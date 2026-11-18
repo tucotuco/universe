@@ -450,7 +450,7 @@ class ReadyWeaponAction(Action):
 
 
 class ShieldEquipmentAction(Action):
-    """Timed Don/Remove for a carried shield with an explicit hand transition.
+    """Timed shield equipment plus tower-shield placement/reorientation.
 
     The shield's adopted swing timing supplies the Don/Remove duration. A
     removed shield stays in the owner's carried possessions; this changes only
@@ -459,34 +459,58 @@ class ShieldEquipmentAction(Action):
 
     HANDS = ReadyWeaponAction.HANDS
 
+    TOWER_ACTION_SECONDS = 2
+
     def __init__(self, encounter, actor_id, shield_id, hand, operation,
-                 start_time, *, id=None):
+                 start_time, *, facing=None, id=None):
         from weapon import WeaponInstance
-        if (type(operation) is not str or operation not in ('don', 'remove')
+        operations = ('don', 'remove', 'plant', 'orient')
+        if (type(operation) is not str or operation not in operations
                 or type(actor_id) is not str or not actor_id
                 or type(shield_id) is not str or not shield_id
-                or actor_id == shield_id or type(hand) is not str or hand not in self.HANDS):
-            raise ValueError('Shield equipment requires a Being, Shield, hand, and Don/Remove operation')
+                or actor_id == shield_id
+                or ((operation in ('don', 'remove'))
+                    and (type(hand) is not str or hand not in self.HANDS))
+                or ((operation in ('plant', 'orient')) and hand is not None)):
+            raise ValueError('Shield equipment requires a native shield and valid operation/hand')
+        actor = encounter.get_being(actor_id)
+        if operation in ('plant', 'orient'):
+            from hex_facing import validate_facing
+            facing = validate_facing(facing)
+            if actor is None or actor.hex_facing is None:
+                raise ValueError('Tower shield placement requires known forward facing')
+        elif facing is not None:
+            raise ValueError('Don/Remove does not declare a tower facing')
         if (type(start_time) not in (int, float) or not math.isfinite(start_time)
                 or start_time < 0 or not float(start_time).is_integer()):
             raise ValueError('Shield equipment must begin at an integer Encounter second')
-        actor = encounter.get_being(actor_id)
         shield = encounter.universe.get_object_by_id(shield_id)
         category = set(encounter.universe.library.weapon_dictionary
                        .get_objects_in_category('Shields'))
         if type(shield) is not WeaponInstance or shield.current.obj_type not in category:
             raise ValueError('Don/Remove requires an exact native Shield Weapon')
-        swing_time = shield.St()
-        if type(swing_time) is not int or swing_time < 1:
-            raise ValueError('Shield lacks an adopted positive swing timing for Don/Remove')
-        seconds = swing_time * (5 if operation == 'don' else 2)
-        event_type = 'don shield' if operation == 'don' else 'remove shield'
+        is_tower = 'tower' in shield.current.obj_type.casefold()
+        if operation in ('plant', 'orient'):
+            if not is_tower:
+                raise ValueError('Plant/Orient requires a tower shield')
+            seconds = self.TOWER_ACTION_SECONDS
+            event_type = 'plant tower shield' if operation == 'plant' else 'orient tower shield'
+        else:
+            if is_tower and operation == 'don':
+                raise ValueError('Tower shields cannot be borne as ordinary shields')
+            swing_time = shield.St()
+            if type(swing_time) is not int or swing_time < 1:
+                raise ValueError('Shield lacks an adopted positive swing timing for Don/Remove')
+            seconds = swing_time * (5 if operation == 'don' else 2)
+            event_type = 'don shield' if operation == 'don' else 'remove shield'
         super().__init__(encounter.universe, start_time, start_time + seconds,
             event_type, actor_id, shield_id, instrument_id=None,
             parent_event_id=encounter.id, id=id)
         self.encounter = encounter
         self.hand = hand
         self.operation = operation
+        self.facing = facing
+        self.reference_facing = actor.hex_facing if operation in ('plant', 'orient') else None
         self.end_time = start_time + seconds
 
     def prepare_schedule(self, encounter):
@@ -501,9 +525,29 @@ class ShieldEquipmentAction(Action):
             raise ValueError('Shield Don/Remove requires a participating Being and Shield')
         if self.start_time < encounter.time:
             raise ValueError('Shield Don/Remove cannot begin before current Encounter time')
-        if (self.target_id not in actor.possessions or actor.possessions.count(self.target_id) != 1
-                or shield.parent_container_id != actor.id or shield.get_position() is not None):
-            raise ValueError('Shield Don/Remove requires exclusive native carried custody')
+        if self.operation in ('don', 'remove', 'plant'):
+            if (self.target_id not in actor.possessions or actor.possessions.count(self.target_id) != 1
+                    or shield.parent_container_id != actor.id or shield.get_position() is not None):
+                raise ValueError('Shield operation requires exclusive native carried custody')
+        if self.operation in ('plant', 'orient'):
+            from weapon import native_tower_shield_plant
+            if actor.get_position() is None or self.reference_facing is None:
+                raise ValueError('Tower shield placement requires known continuous position and facing')
+            direction = (self.facing - self.reference_facing) % 12
+            if direction not in (0, 1, 11):
+                raise ValueError('Tower shield facing must lie in the actor forward facing sector')
+            if self.operation == 'plant':
+                if (self.target_id not in actor.possessions
+                        or self.target_id in actor.weapons
+                        or self.target_id in actor.current.body_parts.values()
+                        or shield.geometry is not None or shield.visual_occlusion is not None):
+                    raise ValueError('Plant requires an unborne tower shield with unused geometry')
+            else:
+                record = native_tower_shield_plant(shield)
+                if (record is None or record['owner_id'] != actor.id
+                        or self.target_id in actor.possessions):
+                    raise ValueError('Orient requires the actor’s previously planted tower shield')
+            return PreparedSchedule.from_action(self)
         body_parts = actor.current.body_parts
         if self.hand not in body_parts:
             raise ValueError('Shield Don/Remove requires the selected represented hand')

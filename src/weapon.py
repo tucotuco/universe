@@ -16,11 +16,28 @@ from utils import convert_to_numeric
 
 
 NATIVE_DRAW_LOCATION_TAG = "universe.native_draw_location"
+NATIVE_TOWER_SHIELD_PLANT_TAG = "universe.tower_shield_plant"
 DRAWABLE_WORN_SHEATH = "worn_sheath"
 NATIVE_READY_PREPARATION_TAG = "universe.native_ready_preparation"
 NATIVE_SHIELD_ATTACHMENT_TAG = "universe.native_shield_attachment"
 NATIVE_LOCKED_GAUNTLET_WEAPON_TAG = "universe.native_locked_gauntlet_weapon_attachment"
 NATIVE_PENDING_DISARM_LANDING_TAG = "universe.native_pending_disarm_landing"
+
+
+def native_tower_shield_plant(shield):
+    """Return validated private ownership/facing facts for a planted tower shield."""
+    if type(shield) is not WeaponInstance or type(shield.current.tags) is not dict:
+        return None
+    value = shield.current.tags.get(NATIVE_TOWER_SHIELD_PLANT_TAG)
+    if value is None:
+        return None
+    if (type(value) is not dict or set(value) != {'version', 'owner_id', 'facing'}
+            or value.get('version') != 1
+            or type(value.get('owner_id')) is not str or not value['owner_id']
+            or type(value.get('facing')) is not int
+            or not 0 <= value['facing'] < 12):
+        raise ValueError('planted tower-shield native record is malformed')
+    return dict(value)
 
 
 def native_pending_disarm_landing(weapon):

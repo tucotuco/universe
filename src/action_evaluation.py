@@ -296,7 +296,7 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
             ad = dict(ad, **_stage.initialization.get(aid, {}))
         if type(ad['id']) is not str or ad['id'] != aid:
             raise EvaluationIntegrityError('Action identity mismatch')
-        if ad['event_type'] not in (('swing', 'thrust', 'stun', 'subdue', 'touch', 'feint', 'coup de grace', 'strike object', 'break weapon', 'disarm', 'grab', 'grab object', 'wrest', 'hold', 'break hold', 'release grip', 'grapple', 'grapple escape', 'takedown','reverse','pin','trip','bull rush','overrun','end-run', 'parry', 'dodge', 'block', 'yield', 'run', 'search', 'spot', 'listen', 'throw', 'pick up', 'ready weapon', 'ready object', 'don shield', 'remove shield', 'delay') + (('observe_group', 'ask_about_past') if _objective else ())):
+        if ad['event_type'] not in (('swing', 'thrust', 'stun', 'subdue', 'touch', 'feint', 'coup de grace', 'strike object', 'break weapon', 'disarm', 'grab', 'grab object', 'wrest', 'hold', 'break hold', 'release grip', 'grapple', 'grapple escape', 'takedown','reverse','pin','trip','bull rush','overrun','end-run', 'parry', 'dodge', 'block', 'yield', 'run', 'search', 'spot', 'listen', 'throw', 'pick up', 'ready weapon', 'ready object', 'don shield', 'remove shield', 'plant tower shield', 'orient tower shield', 'delay') + (('observe_group', 'ask_about_past') if _objective else ())):
             raise UnsupportedEvaluation('unsupported base Action activity')
         if aid in ed['cancelled_action_list'] and ad.get('_atomic_acknowledged_boundary') is not None:
             ack = ad['_atomic_acknowledged_boundary']
@@ -447,6 +447,8 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
         if type(action) is ShieldEquipmentAction:
             selected['hand'] = freeze(ad['hand'])
             selected['shield_operation'] = freeze(ad['operation'])
+            selected['shield_facing'] = freeze(ad.get('facing'))
+            selected['shield_reference_facing'] = freeze(ad.get('reference_facing'))
         if type(action) is ReadyPreparationAction:
             selected['ready_motion'] = freeze(ad['ready_motion'])
             selected['readying_seconds'] = freeze(ad['readying_seconds'])
@@ -651,7 +653,8 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
             category = 'weapon'
             from weapon import (NATIVE_DRAW_LOCATION_TAG, DRAWABLE_WORN_SHEATH,
                                 native_ready_preparation,
-                                native_locked_gauntlet_weapon_attachment)
+                                native_locked_gauntlet_weapon_attachment,
+                                native_tower_shield_plant)
             tags = cd.get('tags')
             if type(tags) is not dict:
                 raise EvaluationIntegrityError('Weapon tags must be a native dictionary')
@@ -673,6 +676,7 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
                         two_handed_design=freeze(tags.get('universe.native_two_handed_design') is True),
                         draw_location=freeze(location),
                         ready_preparation=freeze(native_ready_preparation(obj)),
+                        tower_shield_plant=freeze(native_tower_shield_plant(obj)),
                         locked_gauntlet_attachment=freeze(native_locked_gauntlet_weapon_attachment(obj)))
             flight = object.__getattribute__(obj, '__dict__').get('_projectile_flight')
             if flight is not None:
@@ -954,12 +958,14 @@ class ReadyWeaponEffect:
 
 @dataclass(frozen=True)
 class ShieldEquipmentEffect:
-    """Commit one adopted timed shield Don/Remove hand transition."""
+    """Commit a timed shield hand transition or tower-shield placement."""
     source_action_id: str
     target_id: str  # acting Being
     object_id: str
     hand: str
     operation: str
+    facing: int | None = None
+    position: tuple | None = None
 
 
 @dataclass(frozen=True)
@@ -1164,6 +1170,32 @@ def _helpless(actor):
         or any(d['abilities'][k] == 0 for k in ('STR','DEX','CON')))
 
 
+def _first_tower_shield_path_intersection(snapshot, flight):
+    """Return the earliest planted panel hit by a represented Throw trajectory."""
+    duration = flight.impact_time - flight.release_time
+    from spatial.geometry import OrientedPanel
+    intersections = []
+    for entity in snapshot.entities.values():
+        if (entity.category != 'weapon'
+                or entity.data.get('tower_shield_plant') is None
+                or type(entity.geometry) is not OrientedPanel
+                or entity.position is None):
+            continue
+        elapsed = entity.geometry.ballistic_intersection_time(
+            flight.release_position, flight.velocity_m_s, duration,
+            entity.position, gravity_m_s2=10.0)
+        if elapsed is not None and elapsed < duration - 1e-9:
+            intersections.append((elapsed, entity.id))
+    if not intersections:
+        return None
+    intersections.sort()
+    if (len(intersections) > 1
+            and abs(intersections[0][0] - intersections[1][0]) <= 1e-9):
+        raise UnsupportedEvaluation(
+            'coincident planted tower shields leave the first cover Object underdetermined')
+    return intersections[0][1]
+
+
 def resolve_targeted_throw_arrival(snapshot, flight, projectile_id, rng):
     """Resolve the adopted point-target Throw roll at its flight boundary.
 
@@ -1181,7 +1213,8 @@ def resolve_targeted_throw_arrival(snapshot, flight, projectile_id, rng):
         if type(row) is tuple and len(row) == 4
         and row[0] == snapshot.boundary and row[1] == target.id)
     shields = tuple(target.data.get('shields', ()))
-    if len(shields) > 1 and not shield_allocations:
+    tower_shield_id = _first_tower_shield_path_intersection(snapshot, flight)
+    if len(shields) > 1 and not shield_allocations and tower_shield_id is None:
         raise UnsupportedEvaluation(
             'multiple shields require prior visible-flight allocation before projectile outcomes')
     attacker = snapshot.entities.get(flight.attacker_id)
@@ -1236,14 +1269,18 @@ def resolve_targeted_throw_arrival(snapshot, flight, projectile_id, rng):
     ordinary = rng.roll(f'1d{potential}') + flight.extra_damage
     critical = rng.roll(f'1d{potential}') if attack == 'critical' else 0
     protected = ordinary
-    if shields:
+    if shields or tower_shield_id is not None:
         assigned = next((row[2] for row in shield_allocations
                          if projectile_id in row[3]), None)
-        if shield_allocations:
+        if assigned is not None:
             shield_id = assigned
+        elif tower_shield_id is not None:
+            shield_id = tower_shield_id
+        elif shield_allocations:
+            shield_id = None
         else:
             shield_id = rng.choose_shield(shields)
-        if shield_id is not None and shield_id not in shields:
+        if shield_id is not None and shield_id not in shields and shield_id != tower_shield_id:
             raise EvaluationIntegrityError('projectile allocation names a shield not borne at the snapshot')
         if shield_id is not None:
             shield = snapshot.entity(shield_id)
@@ -2665,19 +2702,45 @@ def ready_weapon_eligibility(snapshot, action):
 
 
 def shield_equipment_eligibility(snapshot, action):
-    """Return a refusal code unless the r61 shield transition is represented."""
+    """Return a refusal code unless the native shield transition is represented."""
     actor, shield = snapshot.entity(action.actor_id), snapshot.entity(action.target_id)
     operation, hand = action.data.get('shield_operation'), action.data.get('hand')
     if actor.category != 'being' or shield.category != 'weapon' or not shield.data.get('is_shield'):
         return 'unavailable'
-    # Revision 61 says a tower shield may be planted for cover but cannot be
-    # wielded as another shield. Ground-cover geometry is not represented by
-    # this hand-equipment transition.
-    if (operation == 'don' and type(shield.data.get('original_type')) is str
-            and 'tower' in shield.data['original_type'].casefold()):
-        return 'unsupported_tower_shield'
     if _helpless(actor):
         return 'unable_to_act'
+    tower = type(shield.data.get('original_type')) is str and 'tower' in shield.data['original_type'].casefold()
+    if operation in ('plant', 'orient'):
+        if not tower:
+            return 'unavailable'
+        if action.nominal_end - action.start != 2:
+            return 'unsupported_tower_timing'
+        facing = action.data.get('shield_facing')
+        reference = action.data.get('shield_reference_facing')
+        if (type(facing) is not int or not 0 <= facing < 12
+                or type(reference) is not int or not 0 <= reference < 12
+                or (facing - reference) % 12 not in (0, 1, 11)):
+            return 'facing_unavailable'
+        if actor.position is None:
+            return 'position_unknown'
+        if operation == 'plant':
+            if (action.target_id not in actor.data.get('possessions', ())
+                    or shield.data.get('parent_container_id') != actor.id
+                    or shield.position is not None
+                    or action.target_id in actor.data.get('weapons', ())
+                    or action.target_id in actor.data.get('held', ())
+                    or shield.geometry is not None or shield.visual_occlusion is not None):
+                return 'unavailable'
+        else:
+            plant = shield.data.get('tower_shield_plant')
+            if (plant is None or plant['owner_id'] != actor.id
+                    or shield.position is None or action.target_id in actor.data.get('possessions', ())):
+                return 'unavailable'
+        return None
+    if operation not in ('don', 'remove'):
+        return 'hand_unavailable'
+    if operation == 'don' and tower:
+        return 'tower_shield_cannot_be_borne'
     if operation not in ('don', 'remove') or hand not in ('left hand', 'right hand'):
         return 'hand_unavailable'
     body = actor.data.get('body_parts')
@@ -3199,7 +3262,11 @@ def evaluate_snapshot(snapshot, action_ids=None):
             else:
                 effect = ShieldEquipmentEffect(action.id, action.actor_id,
                     action.target_id, action.data['hand'],
-                    action.data['shield_operation'])
+                    action.data['shield_operation'],
+                    action.data.get('shield_facing'),
+                    (tuple(snapshot.entity(action.actor_id).position.as_tuple())
+                     if action.data['shield_operation'] == 'plant'
+                     and snapshot.entity(action.actor_id).position is not None else None))
                 proposal = ActionProposal(action.id, action.actor_id,
                     tuple(sorted((action.target_id, action.actor_id), key=str)),
                     'success', (effect,))

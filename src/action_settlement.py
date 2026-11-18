@@ -107,7 +107,8 @@ _OUTCOMES = {
     'ready_weapon': frozenset(('unavailable', 'unable_to_act', 'unsupported_weapon',
                                'hand_unavailable', 'already_ready', 'contested', 'success')),
     'shield_equipment': frozenset(('unavailable', 'unable_to_act', 'unsupported_shield_timing',
-        'unsupported_tower_shield',
+        'unsupported_tower_shield', 'unsupported_tower_timing',
+        'facing_unavailable', 'position_unknown', 'tower_shield_cannot_be_borne',
         'hand_unavailable', 'already_equipped', 'contested', 'success')),
     'ready_preparation': frozenset(('unavailable', 'unable_to_act', 'unsupported_motion', 'unsupported_pole_set',
                                     'unsupported_timing', 'already_ready', 'contested', 'success')),
@@ -169,8 +170,18 @@ def _effect(effect):
         _require(values['hand'] in ('left hand', 'right hand'), 'unsupported native Ready weapon hand')
     if type(effect) is ShieldEquipmentEffect:
         _identity(values['object_id'])
-        _require(values['hand'] in ('left hand', 'right hand')
-                 and values['operation'] in ('don', 'remove'),
+        _require(values['operation'] in ('don', 'remove', 'plant', 'orient')
+                 and ((values['operation'] in ('don', 'remove')
+                       and values['hand'] in ('left hand', 'right hand')
+                       and values['facing'] is None and values['position'] is None)
+                      or (values['operation'] in ('plant', 'orient')
+                          and values['hand'] is None
+                          and type(values['facing']) is int and 0 <= values['facing'] < 12
+                          and ((values['operation'] == 'plant'
+                                and type(values['position']) is tuple
+                                and len(values['position']) == 3)
+                               or (values['operation'] == 'orient'
+                                   and values['position'] is None)))),
                  'unsupported native shield equipment transition')
     if type(effect) in (ReadyPreparationEffect, ReadyConsumptionEffect):
         _identity(values['object_id'])
@@ -705,13 +716,18 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
                  and effect.target_id == action.actor_id and effect.object_id == action.target_id
                  and effect.hand == action.data.get('hand')
                  and effect.operation == action.data.get('shield_operation')
+                 and effect.facing == action.data.get('shield_facing')
+                 and ((effect.operation == 'plant'
+                       and effect.position is not None
+                       and tuple(effect.position) == tuple(snapshot.entity(action.actor_id).position.as_tuple()))
+                      or (effect.operation != 'plant' and effect.position is None))
                  and recipient.category == 'being' and entities[effect.object_id].category == 'weapon',
-                 'Shield equipment effect differs from its declared Object, hand, or operation')
+                 'Shield equipment effect differs from its declared Object, hand, facing, or operation')
         from action_evaluation import shield_equipment_eligibility
         _require(shield_equipment_eligibility(snapshot, action) is None,
                  'Shield equipment effect is ineligible in the common snapshot')
         return effect.target_id, ('shield_equipment', action.id, effect.object_id,
-                                  effect.hand, effect.operation)
+                                  effect.hand, effect.operation, effect.facing, effect.position)
     if type(effect) is ReadyPreparationEffect:
         _identity(effect.object_id)
         _require(action.family == 'ready_preparation' and proposal.outcome == 'success'
@@ -1212,7 +1228,7 @@ def reconcile_boundary(snapshot, result):
                         (action.actor_id, action.data['hand']), ('shield', action.target_id)))
                     else 'success')
         _require(proposals[aid].outcome == expected,
-                 'Shield Don/Remove contradicts common-snapshot hand/Object eligibility')
+                 'Shield operation contradicts common-snapshot hand/Object/facing eligibility')
     from action_evaluation import ready_preparation_eligibility
     preparation_claims = {}
     for aid in due:

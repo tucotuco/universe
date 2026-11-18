@@ -691,7 +691,9 @@ class GeneratedArenaSession:
                         else ReadyWeaponAction.DRAW_DURATION_SECONDS)
             remaining = (None if self._ready_weapon_end_time is None else
                          max(0, int(self._ready_weapon_end_time - candidate.encounter.time)))
-            ready_weapon_action = {"name": (("Don Shield" if native_event.operation == "don" else "Remove Shield")
+            equipment_names = {"don": "Don Shield", "remove": "Remove Shield",
+                               "plant": "Plant Tower Shield", "orient": "Orient Tower Shield"}
+            ready_weapon_action = {"name": (equipment_names[native_event.operation]
                 if is_shield_equipment else "Draw"),
                 "status": "completed" if self._ready_weapon_action_outcome is not None else "executing",
                 "outcome": self._ready_weapon_action_outcome,
@@ -1109,8 +1111,21 @@ class GeneratedArenaSession:
         if evidence.present_state != "ground":
             raise ArenaBrowserRequestError("Pick up is available only for a free ground Object.")
         obj = candidate.universe.get_object_by_id(entity_id)
+        tower_panel = False
+        if obj is not None:
+            from weapon import WeaponInstance, native_tower_shield_plant
+            from spatial.geometry import OrientedPanel
+            from spatial.occlusion import VisualOcclusion
+            try:
+                tower_panel = (type(obj) is WeaponInstance
+                    and native_tower_shield_plant(obj) is not None
+                    and type(obj.geometry) is OrientedPanel
+                    and obj.visual_occlusion == VisualOcclusion(1.0))
+            except (TypeError, ValueError):
+                tower_panel = False
         if (obj is None or obj.parent_container_id is not None or obj.get_position() is None
-                or obj.geometry is not None or obj.visual_occlusion is not None):
+                or ((obj.geometry is not None or obj.visual_occlusion is not None)
+                    and not tower_panel)):
             raise ArenaBrowserRequestError(
                 "This Object is not a supported free ground target for generated-Arena Pick up.")
         if obj.get_position() != evidence.position:
@@ -4535,6 +4550,60 @@ class GeneratedArenaSession:
         arena_rows.append({"name": "Multiple Grapple + Break hold", "group": "Physical contact",
                            "status": contact_program_status, "reason": contact_program_reason,
                            "target": dodge_target, "event_type": "multiple-contact"})
+        # Tower placement is an equipment operation on the observed shield
+        # Object, not a general attack-catalog Action. Offer only the native
+        # two-second transitions supported by the current observer evidence.
+        if (evidence is not None and evidence.category == "object"
+                and selected is not None):
+            from weapon import WeaponInstance, native_tower_shield_plant
+            tower = candidate.universe.get_object_by_id(entity_id)
+            if (type(tower) is WeaponInstance
+                    and "tower" in tower.current.obj_type.casefold()):
+                plant = native_tower_shield_plant(tower)
+                operation = None
+                if evidence.present_state == "carried" and plant is None:
+                    operation = "plant"
+                    reason = "Plant this carried tower shield at your post-movement location; it leaves your carried protection."
+                    if (entity_id not in player.possessions
+                            or tower.parent_container_id != player.id
+                            or tower.get_position() is not None
+                            or entity_id in player.weapons
+                            or entity_id in player.current.body_parts.values()
+                            or tower.geometry is not None or tower.visual_occlusion is not None):
+                        operation = None
+                        reason = "Planting requires the unborne tower shield in your exclusive carried custody."
+                elif (evidence.present_state == "ground" and plant is not None
+                      and plant["owner_id"] == player.id):
+                    operation = "orient"
+                    reason = "Reorient the planted tower shield; its facing does not follow you."
+                facings = ([] if player.hex_facing is None else [
+                    {"facing": (player.hex_facing + offset) % 12,
+                     "label": ("ahead" if offset == 0 else
+                               "ahead-left" if offset == 1 else "ahead-right")}
+                    for offset in (0, 1, -1)])
+                supported = _has_native_transactional_action_contract(ShieldEquipmentAction)
+                if operation is None:
+                    status = "unavailable"
+                elif not supported:
+                    status = "unavailable"
+                    reason = "The native tower-shield Action contract is unavailable."
+                elif player.hex_facing is None or player.get_position() is None:
+                    status = "unavailable"
+                    reason = "Tower placement requires known continuous position and forward facing."
+                else:
+                    status = "available"
+                catalog_rows.append({"name": ("Plant Tower Shield" if operation == "plant"
+                    else "Orient Tower Shield"), "group": "Equipment",
+                    "target_type": "weapon", "required_skill": "", "is_melee": False,
+                    "status": status,
+                    "display_name": ("Plant Tower Shield (2 s)" if operation == "plant"
+                                     else "Orient Tower Shield (2 s)"),
+                    "reason": reason, "target": {"handle": handle,
+                        "name": selected["name"], "type": selected["type"],
+                        "present_state": selected["present_state"]},
+                    "duration_seconds": 2, "operation": operation or
+                        ("plant" if evidence.present_state == "carried" else "orient"),
+                    "hands": [], "facings": facings})
         book = candidate.encounter._choice_book
         player_id = player.id
         has_active_program = any(record.view.state in ("accepted", "executing")
@@ -5522,13 +5591,22 @@ class GeneratedArenaSession:
         from activities import ShieldEquipmentAction
         from arena_perception import ArenaPerceptionLedger
         from weapon import WeaponInstance
-        if (type(payload) is not dict or set(payload) != {"handle", "hand", "operation"}
-                or payload.get("operation") not in ("don", "remove")):
-            raise ArenaBrowserRequestError("Shield equipment requires a visible Shield, selected hand, and Don/Remove operation")
+        if (type(payload) is not dict
+                or set(payload) not in ({"handle", "hand", "operation"},
+                                       {"handle", "hand", "operation", "facing"})
+                or payload.get("operation") not in ("don", "remove", "plant", "orient")):
+            raise ArenaBrowserRequestError("Shield equipment requires a visible Shield and a supported operation")
         handle, hand, operation = payload["handle"], payload["hand"], payload["operation"]
+        facing = payload.get("facing")
+        tower_operation = operation in ("plant", "orient")
+        if tower_operation:
+            if hand is not None or type(facing) is not int or not 0 <= facing < 12:
+                raise ArenaBrowserRequestError("Tower shield plant/orient requires a forward facing and no hand allocation.")
+        elif type(hand) is not str or hand not in ShieldEquipmentAction.HANDS or facing is not None:
+            raise ArenaBrowserRequestError("Don/Remove requires a selected hand and no tower facing.")
         with self._lock:
-            if self._active is None or type(handle) is not str or type(hand) is not str:
-                raise ArenaBrowserRequestError("Shield target or hand is unavailable")
+            if self._active is None or type(handle) is not str:
+                raise ArenaBrowserRequestError("Shield target is unavailable")
             if not _has_native_transactional_action_contract(ShieldEquipmentAction):
                 raise ArenaBrowserRequestError("The native Shield Don/Remove Choice contract is unavailable")
             if self._ready_weapon_action_id is not None and self._ready_weapon_action_outcome is None:
@@ -5540,14 +5618,28 @@ class GeneratedArenaSession:
                 raise ArenaBrowserRequestError("player perception evidence is unavailable")
             evidence = None if entity_id is None else next(
                 (row for row in ledger.current if row.entity_id == entity_id), None)
-            if evidence is None or evidence.category != "object" or evidence.present_state != "carried":
-                raise ArenaBrowserRequestError("Choose a currently perceived carried Shield.")
+            expected_state = ("ground" if operation == "orient" else "carried")
+            if evidence is None or evidence.category != "object" or evidence.present_state != expected_state:
+                raise ArenaBrowserRequestError(
+                    "Choose a currently perceived ground tower shield to orient or carried shield for Don/Remove/Plant.")
             obj = self._active.universe.get_object_by_id(entity_id)
             category = set(self._active.universe.library.weapon_dictionary.get_objects_in_category("Shields"))
             if type(obj) is not WeaponInstance or obj.current.obj_type not in category:
                 raise ArenaBrowserRequestError("The selected carried Object is not an adopted native Shield.")
+            if tower_operation:
+                if "tower" not in obj.current.obj_type.casefold():
+                    raise ArenaBrowserRequestError("Plant/Orient is available only for an adopted Tower shield.")
+                from weapon import native_tower_shield_plant
+                plant = native_tower_shield_plant(obj)
+                if operation == "plant" and plant is not None:
+                    raise ArenaBrowserRequestError("This Tower shield is already planted.")
+                if operation == "orient" and (plant is None or plant["owner_id"] != player.id):
+                    raise ArenaBrowserRequestError("Only the planter can reorient this Tower shield.")
+                if player.hex_facing is None or (facing-player.hex_facing) % 12 not in (0, 1, 11):
+                    raise ArenaBrowserRequestError("Choose one of the three currently forward shield facings.")
             action = ShieldEquipmentAction(self._active.encounter, player.id, entity_id,
-                hand, operation, self._active.encounter.time)
+                hand, operation, self._active.encounter.time,
+                facing=facing if tower_operation else None)
             try:
                 if not self._active.encounter.initiated:
                     self._active.encounter.activate_arena_for_player_action(

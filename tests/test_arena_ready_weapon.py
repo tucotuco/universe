@@ -93,12 +93,13 @@ class TestArenaReadyWeapon(unittest.TestCase):
         ledger._history.append(evidence)
         activate(session)
         entity = next(row for row in session.public_view()["entities"]
-                      if row["name"] == shield.name)
+                      if row["name"] == shield.name
+                      and row["type"] == shield.current.obj_type)
         catalog = session.inspect_entity({"handle": entity["handle"]})["action_catalog"]
         don = next(row for row in catalog["entries"] if row["name"] == "don shield")
         self.assertEqual(don["status"], "available", don["reason"])
         duration = shield.St() * 5
-        accepted = session.choose_shield_equipment({"handle": entity["handle"],
+        session.choose_shield_equipment({"handle": entity["handle"],
             "hand": "right hand", "operation": "don"})
         action = next(member.action for choice in candidate.encounter._choice_book._choices.values()
             for member in choice.members if type(member.action) is ShieldEquipmentAction)
@@ -220,6 +221,158 @@ print('fresh-pending-remove-same-shield-carried')"""
         self.assertIn("tower", don["reason"].casefold())
         self.assertIsNone(player.current.body_parts["right hand"])
         self.assertNotIn(shield_id, player.weapons)
+
+    def test_tower_shield_plant_is_two_second_persisted_ground_cover(self):
+        session, candidate, player = arena(seed=20261161)
+        player.set_hex_facing(0)
+        shield_id = candidate.encounter.make_weapon("Tower shield", "Authored tower shield")
+        shield = candidate.universe.get_object_by_id(shield_id)
+        player.possessions.append(shield_id)
+        shield.parent_container_id = player.id
+        ledger = object.__getattribute__(player, "__dict__")["_arena_perception_ledger"]
+        evidence = ArenaPerceptionEvidence(player.id, shield.id, "object", shield.name,
+            "Tower shield", None, "carried", 0, 0.0)
+        ledger._current[shield.id] = evidence
+        ledger._history.append(evidence)
+        session.choose_delay({"defense": 0})
+        session.advance_one_second()
+        candidate = session.active_candidate
+        player = candidate.participants[0].native.being
+        shield = candidate.universe.get_object_by_id(shield_id)
+        entity = next(row for row in session.public_view()["entities"]
+                      if row["name"] == shield.name)
+        catalog = session.inspect_entity({"handle": entity["handle"]})["action_catalog"]
+        plant = next(row for row in catalog["entries"] if row["name"] == "Plant Tower Shield")
+        self.assertEqual(plant["status"], "available", plant["reason"])
+        self.assertEqual(plant["duration_seconds"], 2)
+        self.assertEqual({row["facing"] for row in plant["facings"]}, {11, 0, 1})
+        session.choose_shield_equipment({"handle": entity["handle"],
+            "hand": None, "operation": "plant", "facing": 0})
+        action = next(member.action for choice in candidate.encounter._choice_book._choices.values()
+            for member in choice.members if type(member.action) is ShieldEquipmentAction)
+        self.assertEqual(action.end_time - action.start_time, 2)
+        for _ in range(2):
+            session.advance_one_second()
+        candidate = session.active_candidate
+        player = candidate.participants[0].native.being
+        shield = candidate.universe.get_object_by_id(shield_id)
+        from spatial.geometry import OrientedPanel
+        from spatial.occlusion import VisualOcclusion
+        from weapon import NATIVE_TOWER_SHIELD_PLANT_TAG
+        self.assertEqual(player.possessions.count(shield_id), 0)
+        self.assertIsNone(shield.parent_container_id)
+        self.assertEqual(shield.get_position(), player.get_position())
+        self.assertEqual(shield.geometry, OrientedPanel(.76, 1.52, 0))
+        self.assertEqual(shield.visual_occlusion, VisualOcclusion(1.0))
+        self.assertEqual(shield.current.tags[NATIVE_TOWER_SHIELD_PLANT_TAG],
+            {"version": 1, "owner_id": player.id, "facing": 0})
+        self.assertEqual(candidate.encounter.inspect_committed(3).action(action.id).facts.outcome,
+                         "success")
+        saved_panel = session.save_encounter_bytes()
+        restore_script = """import sys
+from arena_browser_session import GeneratedArenaSession
+from spatial.geometry import OrientedPanel
+from spatial.occlusion import VisualOcclusion
+from weapon import NATIVE_TOWER_SHIELD_PLANT_TAG
+s=GeneratedArenaSession();s.load_encounter_bytes(sys.stdin.buffer.read())
+c=s.active_candidate;p=c.participants[0].native.being;o=c.universe.get_object_by_id(sys.argv[1])
+assert o.id==sys.argv[1] and o.parent_container_id is None
+assert o.geometry==OrientedPanel(.76,1.52,0) and o.visual_occlusion==VisualOcclusion(1.0)
+assert p.id==o.current.tags[NATIVE_TOWER_SHIELD_PLANT_TAG]['owner_id']
+assert o.id not in p.possessions
+s.choose_delay({'defense':0})
+s.advance_one_second()
+assert c.universe.get_object_by_id(sys.argv[1]).geometry.facing==0
+print('restored-ground-panel-and-continued')"""
+        restored = subprocess.run([sys.executable, "-B", "-c", restore_script, shield_id],
+            input=saved_panel, cwd=ROOT, capture_output=True, env=CHILD_ENV,
+            check=False, timeout=60)
+        self.assertEqual(restored.returncode, 0, restored.stderr.decode("utf-8", "replace"))
+        self.assertEqual(restored.stdout.decode().strip(), "restored-ground-panel-and-continued")
+        planted_position = shield.get_position()
+        entity = next(row for row in session.public_view()["entities"]
+                      if row["name"] == shield.name)
+        catalog = session.inspect_entity({"handle": entity["handle"]})["action_catalog"]
+        orient = next(row for row in catalog["entries"] if row["name"] == "Orient Tower Shield")
+        self.assertEqual(orient["status"], "available", orient["reason"])
+        session.choose_shield_equipment({"handle": entity["handle"], "hand": None,
+            "operation": "orient", "facing": 1})
+        orient_action = next(member.action for choice in candidate.encounter._choice_book._choices.values()
+            for member in choice.members if type(member.action) is ShieldEquipmentAction
+            and member.action.operation == "orient")
+        self.assertEqual(orient_action.end_time - orient_action.start_time, 2)
+        for _ in range(2):
+            session.advance_one_second()
+        shield = session.active_candidate.universe.get_object_by_id(shield_id)
+        player = session.active_candidate.participants[0].native.being
+        self.assertEqual(shield.get_position(), planted_position)
+        self.assertEqual(shield.geometry.facing, 1)
+        self.assertEqual(shield.current.tags[NATIVE_TOWER_SHIELD_PLANT_TAG]["facing"], 1)
+        self.assertEqual(player.hex_facing, 0)
+        self.assertEqual(session.active_candidate.encounter.inspect_committed(5)
+            .action(orient_action.id).facts.outcome, "success")
+        entity = next(row for row in session.public_view()["entities"]
+                      if row["name"] == shield.name)
+        self.assertEqual(entity["present_state"], "ground")
+        session.choose_pickup({"handle": entity["handle"]})
+        pickup_action_id = session._pickup_action_id
+        session.advance_one_second()
+        shield = session.active_candidate.universe.get_object_by_id(shield_id)
+        player = session.active_candidate.participants[0].native.being
+        self.assertEqual(player.possessions.count(shield_id), 1)
+        self.assertEqual(shield.parent_container_id, player.id)
+        self.assertIsNone(shield.get_position())
+        self.assertIsNone(shield.geometry)
+        self.assertIsNone(shield.visual_occlusion)
+        self.assertNotIn(NATIVE_TOWER_SHIELD_PLANT_TAG, shield.current.tags)
+        self.assertEqual(session.active_candidate.encounter.inspect_committed(6)
+            .action(pickup_action_id).facts.outcome, "success")
+
+    def test_tower_shield_plant_publication_failure_rolls_back_for_identical_retry(self):
+        session, candidate, player = arena(seed=20261162)
+        player.set_hex_facing(0)
+        shield_id = candidate.encounter.make_weapon("Tower shield", "Rollback tower shield")
+        shield = candidate.universe.get_object_by_id(shield_id)
+        player.possessions.append(shield_id)
+        shield.parent_container_id = player.id
+        ledger = object.__getattribute__(player, "__dict__")["_arena_perception_ledger"]
+        evidence = ArenaPerceptionEvidence(player.id, shield.id, "object", shield.name,
+            "Tower shield", None, "carried", 0, 0.0)
+        ledger._current[shield.id] = evidence
+        ledger._history.append(evidence)
+        activate(session)
+        entity = next(row for row in session.public_view()["entities"]
+                      if row["name"] == shield.name)
+        session.choose_shield_equipment({"handle": entity["handle"], "hand": None,
+            "operation": "plant", "facing": 0})
+        session.advance_one_second()
+        before_rng = session._rng_cursor.state
+        original_apply = _WritePlan.apply_phase
+
+        def fail_after_target_write(plan, phase):
+            original_apply(plan, phase)
+            if phase == "targets":
+                raise RuntimeError("injected tower-plant publication fault")
+
+        with patch.object(_WritePlan, "apply_phase", fail_after_target_write):
+            with self.assertRaises(ArenaBrowserRequestError) as caught:
+                session.advance_one_second()
+        failure = caught.exception.__cause__
+        self.assertIsInstance(failure, PublicationFailure)
+        self.assertFalse(failure.rollback_errors)
+        self.assertEqual(session._rng_cursor.state, before_rng)
+        self.assertEqual(player.possessions.count(shield_id), 1)
+        self.assertEqual(shield.parent_container_id, player.id)
+        self.assertIsNone(shield.get_position())
+        self.assertIsNone(shield.geometry)
+        self.assertIsNone(shield.visual_occlusion)
+        candidate.encounter.recover_transactional_progression(failure.recovery_token)
+        session.advance_one_second()
+        shield = session.active_candidate.universe.get_object_by_id(shield_id)
+        self.assertNotIn(shield_id, player.possessions)
+        self.assertIsNone(shield.parent_container_id)
+        self.assertEqual(shield.geometry.facing, 0)
+        self.assertIsNotNone(shield.get_position())
 
     def test_generated_forearm_buckler_shows_free_hand_and_restores_bash_choice(self):
         session, candidate, player = arena(seed=20261148)

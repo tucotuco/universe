@@ -217,6 +217,46 @@ class NativeThrowTests(unittest.TestCase):
         self.assertEqual(durability,
             [max(0, protection.incoming - shield_size)])
 
+    def test_thrown_path_intersection_uses_planted_tower_as_one_shield(self):
+        from spatial.geometry import OrientedPanel
+        from spatial.occlusion import VisualOcclusion
+        from weapon import NATIVE_TOWER_SHIELD_PLANT_TAG
+        world, enc, actor, _projectile, rng, original = build_native_scene(seed=116)
+        enc._choice_book.undo(enc._choice_book.for_action(original.id).id)
+        definition = world.library.being_dictionary.get_object_definition('Human')
+        target = BeingInstance(definition, 'Tower-cover Target', id='throw-demo/tower-cover-target')
+        target.set_position(CartesianPosition(8.0, 0.0, 0.0))
+        target.current.hit_points = 100
+        world.add_object(target); enc.add_being(target.id)
+        tower_id = world.make_weapon('Tower shield', 'Planted tower shield')
+        tower = world.get_object_by_id(tower_id)
+        tower.set_position(CartesianPosition(7.99, 0.0, 0.0))
+        tower.set_geometry(OrientedPanel(.76, 1.52, 0))
+        tower.set_visual_occlusion(VisualOcclusion(1.0))
+        tower.current.tags[NATIVE_TOWER_SHIELD_PLANT_TAG] = {
+            'version': 1, 'owner_id': actor.id, 'facing': 0}
+        enc.add_object(tower_id)
+        dagger_id = world.make_weapon_for_being(actor.id, 'Dagger', 'Thrown Dagger')
+        actor.set_body_part_holds_object('right hand', dagger_id)
+        enc.add_object(dagger_id)
+        action = ThrowAction(world, actor.id, dagger_id, enc.time,
+            heavy_load_reference_lb=100.0, elevation_degrees=45,
+            target_id=target.id, id='throw-demo/planted-tower-intersection')
+        enc.schedule_choice((action,))
+        rng.state = random.Random(116).getstate()
+        enc.step(4)
+        flight = world.get_object_by_id(dagger_id).__dict__['_projectile_flight']
+        while flight.impact_outcome is None:
+            enc.step(1)
+            flight = world.get_object_by_id(dagger_id).__dict__['_projectile_flight']
+        self.assertEqual(flight.impact_outcome, 'hit')
+        effects = atomic_publication.target_effects_from(tower, action.id)
+        protection = next(row.effect for row in effects
+            if row.effect.__class__.__name__ == 'ProtectionEffect'
+            and row.effect.layer == 'shield')
+        self.assertTrue(protection.intercepted)
+        self.assertEqual(protection.target_id, tower_id)
+
     def test_multi_shield_projectile_arrival_uses_prior_visible_flight_allocation(self):
         from action_evaluation import UnsupportedEvaluation
         from arena_perception import initialize_arena_perception

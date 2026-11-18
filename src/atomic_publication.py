@@ -711,6 +711,13 @@ def _make_plan(encounter,candidate,rng_owner):
     for actor,obj,object_id in pickup_objects:
         plan.attr('targets',obj,'parent_container_id',actor.id)
         plan.attr('targets',obj,'spatial_state',None)
+        from weapon import NATIVE_TOWER_SHIELD_PLANT_TAG, native_tower_shield_plant
+        if native_tower_shield_plant(obj) is not None:
+            tags=dict(obj.current.tags)
+            tags.pop(NATIVE_TOWER_SHIELD_PLANT_TAG, None)
+            plan.contents('targets',obj.current.tags,tags)
+            plan.attr('targets',obj,'geometry',None)
+            plan.attr('targets',obj,'visual_occlusion',None)
     ready_weapons=[]
     for row in supported.boundary.effects.values():
         effect=row.effect
@@ -756,14 +763,55 @@ def _make_plan(encounter,candidate,rng_owner):
         if (source is None or source.actor_id!=effect.target_id
                 or source.target_id!=effect.object_id
                 or type(actor) is not BeingInstance or type(obj) is not WeaponInstance
-                or effect.hand not in ('left hand','right hand')
-                or effect.operation not in ('don','remove')
-                or effect.object_id not in actor.possessions
-                or obj.parent_container_id!=actor.id or obj.spatial_state is not None):
-            raise PublicationRejected('Shield transition identity or carried custody changed before publication')
+                or effect.operation not in ('don','remove','plant','orient')):
+            raise PublicationRejected('Shield transition identity changed before publication')
         category=set(world.library.weapon_dictionary.get_objects_in_category('Shields'))
         if obj.current.obj_type not in category:
             raise PublicationRejected('Shield transition target is not a configured shield')
+        if effect.operation in ('plant','orient'):
+            from hex_facing import validate_facing
+            from spatial.geometry import OrientedPanel
+            from spatial.occlusion import VisualOcclusion
+            from spatial.state import SpatialState
+            from weapon import (NATIVE_TOWER_SHIELD_PLANT_TAG,
+                                native_tower_shield_plant)
+            if ('tower' not in obj.current.obj_type.casefold()
+                    or source.end_time-source.start_time != 2
+                    or source.operation != effect.operation
+                    or source.hand is not None or source.facing != effect.facing
+                    or type(effect.facing) is not int
+                    or type(source.reference_facing) is not int
+                    or not 0 <= source.reference_facing < 12
+                    or (effect.facing-source.reference_facing) % 12 not in (0,1,11)):
+                raise PublicationRejected('Tower shield action no longer matches its two-second forward-facing rule')
+            validate_facing(effect.facing)
+            if effect.operation == 'plant':
+                if (effect.position is None or actor.get_position() is None
+                        or tuple(actor.get_position().as_tuple()) != tuple(effect.position)
+                        or effect.object_id not in actor.possessions
+                        or actor.possessions.count(effect.object_id)!=1
+                        or obj.parent_container_id!=actor.id or obj.spatial_state is not None
+                        or effect.object_id in actor.weapons
+                        or effect.object_id in actor.current.body_parts.values()
+                        or obj.geometry is not None or obj.visual_occlusion is not None
+                        or native_tower_shield_plant(obj) is not None):
+                    raise PublicationRejected('Tower shield planting custody or position changed before publication')
+            else:
+                record=native_tower_shield_plant(obj)
+                if (record is None or record['owner_id']!=actor.id
+                        or effect.object_id in actor.possessions
+                        or obj.spatial_state is None
+                        or type(obj.geometry) is not OrientedPanel
+                        or obj.geometry.facing!=record['facing']
+                        or effect.position is not None):
+                    raise PublicationRejected('Tower shield reorientation no longer matches its planted state')
+            shield_transitions.append((actor,obj,effect))
+            continue
+        if (effect.hand not in ('left hand','right hand')
+                or effect.facing is not None or effect.position is not None
+                or effect.object_id not in actor.possessions
+                or obj.parent_container_id!=actor.id or obj.spatial_state is not None):
+            raise PublicationRejected('Shield transition identity or carried custody changed before publication')
         if effect.operation=='don':
             if (actor.current.body_parts.get(effect.hand) is not None
                     or effect.object_id in actor.weapons
@@ -774,6 +822,33 @@ def _make_plan(encounter,candidate,rng_owner):
             raise PublicationRejected('Remove Shield hand/Object eligibility changed before publication')
         shield_transitions.append((actor,obj,effect))
     for actor,obj,effect in shield_transitions:
+        if effect.operation == 'plant':
+            from spatial.geometry import OrientedPanel
+            from spatial.occlusion import VisualOcclusion
+            from spatial.state import SpatialState
+            from weapon import NATIVE_TOWER_SHIELD_PLANT_TAG
+            position=CartesianPosition(*effect.position)
+            plan.contents('targets',actor.possessions,
+                [identity for identity in actor.possessions if identity!=effect.object_id])
+            plan.attr('targets',obj,'parent_container_id',None)
+            plan.attr('targets',obj,'spatial_state',SpatialState(position))
+            plan.attr('targets',obj,'geometry',OrientedPanel(.76,1.52,effect.facing))
+            plan.attr('targets',obj,'visual_occlusion',VisualOcclusion(1.0))
+            tags=dict(obj.current.tags)
+            tags[NATIVE_TOWER_SHIELD_PLANT_TAG]={'version':1,
+                'owner_id':actor.id,'facing':effect.facing}
+            plan.contents('targets',obj.current.tags,tags)
+            continue
+        if effect.operation == 'orient':
+            from spatial.geometry import OrientedPanel
+            from weapon import NATIVE_TOWER_SHIELD_PLANT_TAG, native_tower_shield_plant
+            current=native_tower_shield_plant(obj)
+            plan.attr('targets',obj,'geometry',OrientedPanel(
+                obj.geometry.width_m,obj.geometry.height_m,effect.facing))
+            tags=dict(obj.current.tags)
+            tags[NATIVE_TOWER_SHIELD_PLANT_TAG]={**current,'facing':effect.facing}
+            plan.contents('targets',obj.current.tags,tags)
+            continue
         body=dict(actor.current.body_parts)
         if effect.operation=='don':
             plan.contents('targets',actor.weapons,actor.weapons+[effect.object_id])
@@ -1037,6 +1112,10 @@ def _make_plan(encounter,candidate,rng_owner):
     target_anchors={}
     picked_up_ids={row.effect.object_id for row in supported.boundary.effects.values()
                    if type(row.effect) is PickupEffect}
+    from weapon import native_tower_shield_plant
+    picked_up_tower_shields={identity for identity in picked_up_ids
+        if type(objects.get(identity)) is WeaponInstance
+        and native_tower_shield_plant(objects[identity]) is not None}
     from encounter_inspection import prepare_record, fingerprint
     for key,target in supported.boundary.targets.items():
         obj=objects[key]
@@ -1167,6 +1246,9 @@ def _make_plan(encounter,candidate,rng_owner):
     weapon_draws = {row.effect.object_id: (row.effect.target_id,row.effect.hand)
                     for row in supported.boundary.effects.values()
                     if type(row.effect) is ReadyWeaponEffect}
+    tower_placements = {row.effect.object_id: row.effect
+        for row in supported.boundary.effects.values()
+        if type(row.effect) is ShieldEquipmentEffect and row.effect.operation == 'plant'}
     projectile_releases = {row.effect.target_id: row.effect
         for row in supported.boundary.effects.values()
         if type(row.effect) is ProjectileReleaseEffect}
@@ -1204,8 +1286,11 @@ def _make_plan(encounter,candidate,rng_owner):
                 if prior.currently_observable:
                     history.append(updated)
                 continue
-            position = changes['positions'].get(entity_id, view.position)
-            owner_id = pickup_owners.get(entity_id, view.data.get('parent_container_id'))
+            position = (CartesianPosition(*tower_placements[entity_id].position)
+                        if entity_id in tower_placements else
+                        changes['positions'].get(entity_id, view.position))
+            owner_id = (None if entity_id in tower_placements else
+                pickup_owners.get(entity_id, view.data.get('parent_container_id')))
             carried = owner_id is not None
             state = ('present' if prior.category == 'being' else
                      'carried' if carried else 'ground' if position is not None else 'unplaced')
@@ -1396,6 +1481,13 @@ def _committed_consistency(encounter,candidate,plan):
     from objective_reality import _frozen_group
     from observer_proposals import _capture_belief
     objects=encounter.universe.object_registry.object_instances
+    picked_up_ids={row.effect.object_id
+        for row in candidate.supported_candidate.boundary.effects.values()
+        if type(row.effect) is PickupEffect}
+    from weapon import native_tower_shield_plant
+    picked_up_tower_shields={identity for identity in picked_up_ids
+        if type(objects.get(identity)) is WeaponInstance
+        and native_tower_shield_plant(objects[identity]) is not None}
     views={}
     for key,view in candidate.pre_action_snapshot.entities.items():
         if view.category=='being':
@@ -1443,6 +1535,10 @@ def _committed_consistency(encounter,candidate,plan):
                            for key,other in objects.items() if type(other) is BeingInstance
                            and other is not actor for name in ('possessions','weapons','body_parts','armor'))):
                 raise PublicationRejected('Pick up custody post-write consistency failed')
+            if (effect.object_id in picked_up_tower_shields
+                    and (obj.current.tags.get('universe.tower_shield_plant') is not None
+                         or obj.geometry is not None or obj.visual_occlusion is not None)):
+                raise PublicationRejected('Pick up failed to clear planted tower-shield cover state')
         elif type(effect) is ReadyWeaponEffect:
             obj=objects[effect.object_id]
             actor=objects[effect.target_id]
@@ -1458,10 +1554,31 @@ def _committed_consistency(encounter,candidate,plan):
         elif type(effect) is ShieldEquipmentEffect:
             obj=objects[effect.object_id]
             actor=objects[effect.target_id]
-            if (actor.possessions.count(effect.object_id)!=1
+            if effect.operation=='plant':
+                from spatial.geometry import OrientedPanel
+                from spatial.occlusion import VisualOcclusion
+                from weapon import native_tower_shield_plant
+                record=native_tower_shield_plant(obj)
+                if (effect.object_id in actor.possessions or obj.parent_container_id is not None
+                        or obj.get_position() is None or type(obj.geometry) is not OrientedPanel
+                        or obj.geometry.facing!=effect.facing
+                        or obj.visual_occlusion!=VisualOcclusion(1.0)
+                        or record is None or record['owner_id']!=actor.id
+                        or record['facing']!=effect.facing):
+                    raise PublicationRejected('Tower shield plant post-write consistency failed')
+            elif effect.operation=='orient':
+                from spatial.geometry import OrientedPanel
+                from weapon import native_tower_shield_plant
+                record=native_tower_shield_plant(obj)
+                if (record is None or record['owner_id']!=actor.id
+                        or record['facing']!=effect.facing
+                        or type(obj.geometry) is not OrientedPanel
+                        or obj.geometry.facing!=effect.facing):
+                    raise PublicationRejected('Tower shield orientation post-write consistency failed')
+            elif (actor.possessions.count(effect.object_id)!=1
                     or obj.parent_container_id!=actor.id or obj.spatial_state is not None):
                 raise PublicationRejected('Shield custody post-write consistency failed')
-            if effect.operation=='don':
+            elif effect.operation=='don':
                 if (actor.weapons.count(effect.object_id)!=1
                         or actor.current.body_parts.get(effect.hand)!=effect.object_id):
                     raise PublicationRejected('Don Shield equipment post-write consistency failed')

@@ -197,7 +197,8 @@ def _expected_body_parts(meta, target_id, initial, disarm_landings=()):
         effect = row.effect
         if type(effect) is ReadyWeaponEffect and effect.target_id == target_id:
             expected[effect.hand] = effect.object_id
-        elif type(effect) is ShieldEquipmentEffect and effect.target_id == target_id:
+        elif (type(effect) is ShieldEquipmentEffect and effect.target_id == target_id
+              and effect.operation in ('don', 'remove')):
             expected[effect.hand] = effect.object_id if effect.operation == 'don' else None
         elif type(effect) is DropObjectEffect and effect.owner_id == target_id:
             for slot,value in tuple(expected.items()):
@@ -398,9 +399,13 @@ def _validate_live_latest(encounter, targets, meta, objectives, recipients, acti
                       if type(row.effect) is DropObjectEffect and row.effect.target_id==key),None)
         repositioned=next((row.effect for row in meta.effects.values()
                       if type(row.effect) is PositionEffect and row.effect.target_id==key),None)
+        tower_plant=next((row.effect for row in meta.effects.values()
+                      if type(row.effect) is ShieldEquipmentEffect
+                      and row.effect.object_id==key and row.effect.operation=='plant'),None)
         landing=next((row for row in reversed(disarm_landings)
                       if row.target_id==key and row.boundary==meta.end),None)
         expected_position=(CartesianPosition(*landing.position) if landing is not None else None if picked_up else
+                           CartesianPosition(*tower_plant.position) if tower_plant is not None else
                            CartesianPosition(*dropped.position) if dropped is not None else
                            CartesianPosition(*repositioned.position) if repositioned is not None else
                            meta.projectile_states[key].position if key in meta.projectile_states
@@ -413,6 +418,13 @@ def _validate_live_latest(encounter, targets, meta, objectives, recipients, acti
                 _require(actor is not None and key in actor.possessions
                     and obj.parent_container_id==actor.id and obj.spatial_state is None,
                     'unreceipted Pick up custody transfer')
+            if (type(row.effect) is ShieldEquipmentEffect
+                    and row.effect.object_id==key and row.effect.operation=='plant'):
+                actor=objects.get(row.effect.target_id)
+                _require(actor is not None and key not in actor.possessions
+                    and obj.parent_container_id is None
+                    and obj.get_position()==CartesianPosition(*row.effect.position),
+                    'unreceipted tower-shield placement')
             if type(row.effect) is DropObjectEffect and row.effect.target_id==key:
                 owner=objects.get(row.effect.owner_id)
                 _require(owner is not None and key not in owner.weapons
@@ -704,10 +716,13 @@ def inspect_encounter(encounter, boundary=None, *, receipt=None):
                     or same_hex_exception,
                          'Disarm landing receipt names an occupied hex')
         authorized_spatial_transition_ids={
-            row.effect.object_id if type(row.effect) is PickupEffect else row.effect.target_id
+            row.effect.object_id if type(row.effect) in (PickupEffect, ShieldEquipmentEffect)
+            else row.effect.target_id
             for copied in copies for row in copied.inspection.effects.values()
             if type(row.effect) in (PickupEffect, DropObjectEffect,
-                                    ProjectileReleaseEffect)}
+                                    ProjectileReleaseEffect)
+            or (type(row.effect) is ShieldEquipmentEffect
+                and row.effect.operation == 'plant')}
         authorized_spatial_transition_ids.update(row.target_id for row in issued_landings)
         if boundary is not None:
             _require(type(boundary) is int, 'integer committed boundary required')

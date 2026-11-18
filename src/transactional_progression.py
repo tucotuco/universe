@@ -550,16 +550,31 @@ def validate_action_contract(encounter,action,*,_force=False):
         from weapon import WeaponInstance
         shield = encounter.universe.get_object_by_id(action.target_id)
         category = set(encounter.universe.library.weapon_dictionary.get_objects_in_category('Shields'))
-        swing = None if type(shield) is not WeaponInstance else shield.St()
-        expected = None if type(swing) is not int else swing * (5 if action.operation == 'don' else 2)
+        tower = (type(shield) is WeaponInstance
+                 and 'tower' in shield.current.obj_type.casefold())
+        if action.operation in ('plant', 'orient'):
+            expected = 2
+            expected_event = ('plant tower shield' if action.operation == 'plant'
+                              else 'orient tower shield')
+            valid_extra = (tower and action.hand is None
+                           and type(action.facing) is int and 0 <= action.facing < 12
+                           and type(action.reference_facing) is int
+                           and 0 <= action.reference_facing < 12
+                           and (action.facing-action.reference_facing) % 12 in (0,1,11))
+        else:
+            swing = None if type(shield) is not WeaponInstance else shield.St()
+            expected = None if type(swing) is not int else swing * (5 if action.operation == 'don' else 2)
+            expected_event = 'don shield' if action.operation == 'don' else 'remove shield'
+            valid_extra = (action.hand in ('left hand', 'right hand')
+                           and action.facing is None and action.reference_facing is None)
         if (type(action.start_time) not in (int, float)
                 or type(action.end_time) not in (int, float)
                 or not math.isfinite(action.start_time) or not math.isfinite(action.end_time)
-                or action.event_type != ('don shield' if action.operation == 'don' else 'remove shield')
+                or action.event_type != expected_event
                 or type(shield) is not WeaponInstance or shield.current.obj_type not in category
                 or expected is None or action.end_time - action.start_time != expected
-                or action.hand not in ('left hand', 'right hand')):
-            raise TransactionalProgressionError('Shield Don/Remove must retain its native shield, hand, and adopted swing-timing multiple')
+                or not valid_extra):
+            raise TransactionalProgressionError('Shield operation must retain its native shield, hand/facing, and adopted timing')
     from activities import ReadyPreparationAction, DelayAction
     if type(action) is ReadyPreparationAction:
         if (type(action.start_time) not in (int, float)

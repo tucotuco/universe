@@ -583,7 +583,7 @@ _ACTION_ADDITIONS = {
     'activities.PickUpAction': ('encounter', 'map_width_cells', 'map_height_cells'),
     'activities.ReadyPreparationAction': ('encounter', 'ready_motion', 'readying_seconds', 'pole_set'),
     'activities.ReadyWeaponAction': ('encounter', 'hand'),
-    'activities.ShieldEquipmentAction': ('encounter', 'hand', 'operation'),
+    'activities.ShieldEquipmentAction': ('encounter', 'facing', 'hand', 'operation', 'reference_facing'),
     'activities.ThrowAction': ('heavy_load_reference_lb', 'elevation_degrees',
         'azimuth_degrees', 'landing_elevation_m', 'coup_de_grace'),
 }
@@ -600,7 +600,7 @@ _ARENA_TYPED_FIELDS = {
     'action_evaluation.ReadyConsumptionEffect': ('source_action_id target_id object_id ready_action_id').split(),
     'action_evaluation.ReadyPreparationEffect': ('source_action_id target_id object_id motion readying_seconds pole_set').split(),
     'action_evaluation.ReadyWeaponEffect': ('source_action_id target_id object_id hand').split(),
-    'action_evaluation.ShieldEquipmentEffect': ('source_action_id target_id object_id hand operation').split(),
+    'action_evaluation.ShieldEquipmentEffect': ('source_action_id target_id object_id hand operation facing position').split(),
     'encounter_inspection.DisarmLandingReceipt': ('source_action_id target_id owner_id actor_id boundary origin_cell landing_cell margin maximum_landing_hexes position').split(),
     'experience.ActionResolution': ('outcome skill_exercises observations').split(),
     'experience.SkillExercise': ('skill_name experience').split(),
