@@ -498,6 +498,10 @@ FIELD_ADAPTERS = {
         "allowed": 'size_x size_y size_z'.split(),
         "required": 'size_x size_y size_z'.split(),
     },
+    'spatial.geometry.OrientedPanel': {
+        "allowed": 'facing height_m width_m'.split(),
+        "required": 'facing height_m width_m'.split(),
+    },
     'spatial.geometry.Sphere': {
         "allowed": 'radius'.split(),
         "required": 'radius'.split(),
@@ -690,7 +694,8 @@ RUN_SPOT_FIELD_CLOSURE = {
         'optional_values': {
             'spatial_state': ('null', 'spatial.SpatialState'),
             'geometry': ('null', 'spatial.geometry.Sphere',
-                         'spatial.geometry.AxisAlignedBox'),
+                         'spatial.geometry.AxisAlignedBox',
+                         'spatial.geometry.OrientedPanel'),
             'visual_occlusion': ('null', 'spatial.occlusion.VisualOcclusion'),
             '_atomic_target_history': ('absent-before-first-commit',
                                        'list-matching-receipts'),

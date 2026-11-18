@@ -14,7 +14,7 @@ from action_calculations import (attack_hits, saving_throw, hit_outcome,
     defense_succeeds, melee_path_status)
 from utils import experience_level, saving_throw_experience_modifier
 from spatial.state import CartesianPosition, SpatialState
-from spatial.geometry import Sphere, AxisAlignedBox
+from spatial.geometry import Sphere, AxisAlignedBox, OrientedPanel
 from spatial.occlusion import VisualOcclusion
 from spatial.visibility import trace_sightline, trace_physical_path
 
@@ -543,7 +543,7 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
             pos = _stage.positions[key]
         shape = od['geometry']
         if shape is not None:
-            gd = native_data(shape, (Sphere, AxisAlignedBox))
+            gd = native_data(shape, (Sphere, AxisAlignedBox, OrientedPanel))
             shape = type(shape)(**freeze(gd))
         optics = od['visual_occlusion']
         if optics is not None:

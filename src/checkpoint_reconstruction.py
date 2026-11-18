@@ -56,6 +56,7 @@ _SUPPORTED_TAGS = frozenset({
     'skill.Skills', 'states.States', 'strategy.Strategy', 'exertion.Exertion',
     'physical_fatigue.PhysicalFatigueState', 'spatial.state.CartesianPosition',
     'spatial.state.SpatialState', 'spatial.geometry.Sphere',
+    'spatial.geometry.OrientedPanel',
     'spatial.occlusion.VisualOcclusion', 'activities.RunAction',
     'activities.SpotAction', 'action_choice.ChoiceMember',
     'action_choice.ChoiceView', 'action_choice._Accepted',
@@ -213,7 +214,7 @@ class _Graph:
         from armor import ArmorDefinition, ArmorInstance
         from exertion import Exertion
         from physical_fatigue import PhysicalFatigueState
-        from spatial.geometry import Sphere
+        from spatial.geometry import Sphere, OrientedPanel
         from spatial.occlusion import VisualOcclusion
         from spatial.state import CartesianPosition, SpatialState
         from speeds import Speed
@@ -246,6 +247,7 @@ class _Graph:
         elif tag == 'spatial.state.CartesianPosition': obj = CartesianPosition(**values)
         elif tag == 'spatial.state.SpatialState': obj = SpatialState(**values)
         elif tag == 'spatial.geometry.Sphere': obj = Sphere(**values)
+        elif tag == 'spatial.geometry.OrientedPanel': obj = OrientedPanel(**values)
         elif tag == 'spatial.occlusion.VisualOcclusion': obj = VisualOcclusion(**values)
         elif tag == 'arena_perception.ArenaPerceptionEvidence':
             obj = ArenaPerceptionEvidence(**values)

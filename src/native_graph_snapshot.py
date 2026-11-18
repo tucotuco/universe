@@ -166,6 +166,7 @@ _ARENA_TAGS = frozenset({
     'states.States','speeds.Speed','strategy.Strategy','exertion.Exertion',
     'physical_fatigue.PhysicalFatigueState','spatial.state.CartesianPosition',
     'spatial.state.SpatialState','spatial.geometry.Sphere','spatial.geometry.AxisAlignedBox',
+    'spatial.geometry.OrientedPanel',
     'spatial.occlusion.VisualOcclusion',
     'arena_perception.ArenaPerceptionEvidence',
     'arena_perception.ArenaPerceptionLedger','activities.RunAction','activities.SpotAction',
@@ -952,7 +953,7 @@ def restore(envelope, *, native=False, companion_rng_owners=None,
     from object import ObjectInstance
     from weapon import WeaponInstance
     from spatial.state import SpatialState
-    from spatial.geometry import AxisAlignedBox, Sphere
+    from spatial.geometry import AxisAlignedBox, OrientedPanel, Sphere
     from throwing import ProjectileFlight
     from measured_values import is_truncated_measurement
     exact_projectile_spatial_ids = {
@@ -972,7 +973,7 @@ def restore(envelope, *, native=False, companion_rng_owners=None,
                    for value in obj.position.as_tuple()):
                 raise ArenaNativeSnapshotRejected(
                     'native Cartesian position is not canonically truncated')
-        if type(obj) in (Sphere, AxisAlignedBox):
+        if type(obj) in (Sphere, AxisAlignedBox, OrientedPanel):
             if any(not is_truncated_measurement(getattr(obj, name))
                    for name in obj._MEASURED_ATTRIBUTES):
                 raise ArenaNativeSnapshotRejected(

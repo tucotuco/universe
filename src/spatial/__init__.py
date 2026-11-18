@@ -8,7 +8,8 @@ is an equal-area hierarchical triangular grid on a sphere.
 from spatial.cell import CellAddress
 from spatial.isea import ISEAGrid
 from spatial.frame import LocalFrame, LocalPosition
-from spatial.geometry import AxisAlignedBox, Bounds3D, Geometry3D, Sphere, geometry_from_dict
+from spatial.geometry import (AxisAlignedBox, Bounds3D, Geometry3D, OrientedPanel,
+                              Sphere, geometry_from_dict)
 from spatial.occlusion import VisualOcclusion
 from spatial.relation import SpatialRelation
 from spatial.state import CartesianPosition, SpatialState
@@ -23,6 +24,7 @@ __all__ = [
     "ISEAGrid",
     "LocalFrame",
     "LocalPosition",
+    "OrientedPanel",
     "SpatialRelation",
     "SpatialState",
     "SightlineIntersection",

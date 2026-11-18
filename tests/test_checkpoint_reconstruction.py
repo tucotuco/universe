@@ -24,7 +24,7 @@ from library import Library
 from object import ObjectDictionary
 from physical_fatigue import PhysicalFatigueState
 from skill import SkillDictionary
-from spatial.geometry import Sphere
+from spatial.geometry import OrientedPanel, Sphere
 from spatial.state import CartesianPosition
 from universe import Universe
 from weapon import WeaponDictionary
@@ -103,6 +103,19 @@ def source_wire(future=False, facings=None):
 
 
 class TestInitialNativeReconstruction(unittest.TestCase):
+    def test_oriented_panel_geometry_survives_native_checkpoint(self):
+        source_world, source_encounter, _, _, _ = build_source()
+        observer = source_world.get_object_by_id(source_encounter.being_list[0])
+        observer.set_geometry(OrientedPanel(.76, 1.52, 2))
+        envelope = assemble_native_run_spot_envelope(
+            source_world, source_encounter, quiescent=True,
+            rng_scope='exclusive_encounter')
+        result = reconstruct_initial_run_spot(
+            decode_run_spot_wire(encode_run_spot_envelope(envelope)))
+        restored_world, restored_encounter, _ = _NATIVE_GRAPHS[result]
+        restored = restored_world.get_object_by_id(restored_encounter.being_list[0])
+        self.assertEqual(restored.geometry, OrientedPanel(.76, 1.52, 2))
+
     def test_template_derived_originals_rebuild_without_library_aliases(self):
         source_world, source_encounter, _, _, _ = build_source()
         source_beings = [source_world.get_object_by_id(identity)

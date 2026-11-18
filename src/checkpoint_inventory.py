@@ -80,7 +80,7 @@ _CATALOG = {
     'spatial.state':'SpatialState CartesianPosition', 'spatial.frame':'LocalFrame',
     'location_observation':'LocationEvidenceLedger BeingLocationObservation LastSeenLocation',
     'object_observation':'ObjectObservation ObjectObservationLedger',
-    'spatial.geometry':'Sphere AxisAlignedBox', 'spatial.occlusion':'VisualOcclusion',
+    'spatial.geometry':'Sphere AxisAlignedBox OrientedPanel', 'spatial.occlusion':'VisualOcclusion',
     'physical_fatigue':'PhysicalFatigueState',
     'arena_perception':'ArenaPerceptionLedger ArenaPerceptionEvidence',
     'physiology_registry':'PhysiologyRegistry PhysiologyDefinition ResolvedPhysiology',

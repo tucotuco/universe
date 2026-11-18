@@ -8,7 +8,7 @@ import sys
 
 sys.path.insert(0, os.path.abspath('../src'))
 
-from spatial import (AxisAlignedBox, Bounds3D, CartesianPosition, Sphere,
+from spatial import (AxisAlignedBox, Bounds3D, CartesianPosition, OrientedPanel, Sphere,
                      geometry_from_dict, VisualOcclusion)
 
 
@@ -113,6 +113,47 @@ class TestGeometryMetadata(unittest.TestCase):
                 VisualOcclusion(value)
         with self.assertRaises(TypeError):
             VisualOcclusion('opaque')
+
+
+class TestOrientedPanel(unittest.TestCase):
+    def test_vertical_extent_facing_and_segment_intersection(self):
+        panel = OrientedPanel(0.76, 1.52, 0)
+        anchor = P(2, 3, 4)
+        self.assertEqual(panel.bounds(anchor),
+                         Bounds3D(P(2, 2.62, 4), P(2, 3.38, 5.52)))
+        self.assertTrue(panel.contains(P(2, 3.2, 5.5), anchor))
+        self.assertFalse(panel.contains(P(2, 3.39, 5.5), anchor))
+        self.assertEqual(panel.segment_interval(P(1, 3.2, 5), P(3, 3.2, 5), anchor),
+                         (0.5, 0.5))
+        self.assertIsNone(panel.segment_interval(P(1, 3.39, 5), P(3, 3.39, 5), anchor))
+        self.assertIsNone(panel.segment_interval(P(1, 3.2, 5.6), P(3, 3.2, 5.6), anchor))
+
+    def test_rotated_panel_and_segment_running_in_surface(self):
+        panel = OrientedPanel(1.0, 2.0, 3)
+        anchor = P(0, 0, 0)
+        # Facing 3 points along +y, so the panel plane is y=0 and spans x.
+        self.assertEqual(panel.segment_interval(P(-2, -1, 1), P(2, 1, 1), anchor),
+                         (0.5, 0.5))
+        self.assertEqual(panel.segment_interval(P(-2, 0, 1), P(2, 0, 1), anchor),
+                         (0.375, 0.625))
+
+    def test_ballistic_intersection_is_continuous_and_height_aware(self):
+        panel = OrientedPanel(0.76, 1.52, 0)
+        anchor = P(2, 0, 0)
+        self.assertAlmostEqual(panel.ballistic_intersection_time(
+            P(0, 0, 1), (4, 0, 2), 1, anchor), 0.5)
+        self.assertIsNone(panel.ballistic_intersection_time(
+            P(0, 1, 1), (4, 0, 2), 1, anchor))
+        self.assertIsNone(panel.ballistic_intersection_time(
+            P(0, 0, 4), (4, 0, 2), 1, anchor))
+
+    def test_panel_serialization_and_rejects_unknown_facing(self):
+        panel = OrientedPanel(0.769, 1.529, 11)
+        self.assertEqual(panel, OrientedPanel(0.76, 1.52, 11))
+        self.assertEqual(geometry_from_dict(panel.to_dict()), panel)
+        for facing in (-1, 12, True):
+            with self.subTest(facing=facing), self.assertRaises(ValueError):
+                OrientedPanel(1, 1, facing)
 
 
 if __name__ == '__main__':

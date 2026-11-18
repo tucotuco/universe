@@ -1091,7 +1091,7 @@ class NativeInventory(_Inventory):
         from physical_fatigue import PhysicalFatigueState
         from action_choice import ChoiceBook
         from spatial.state import SpatialState
-        from spatial.geometry import Sphere,AxisAlignedBox
+        from spatial.geometry import Sphere,AxisAlignedBox,OrientedPanel
         from spatial.occlusion import VisualOcclusion
         from abilities import Abilities
         from skill import Skills
@@ -1391,7 +1391,7 @@ class NativeInventory(_Inventory):
                          and math.isfinite(level),'Being weapon-skill rank has a missing definition or invalid value')
             self._closed_definition_value(current,owner=owner,mutable_owners=current_owned)
             geometry=data.get('geometry')
-            _require(geometry is None or type(geometry) in (Sphere,AxisAlignedBox),
+            _require(geometry is None or type(geometry) in (Sphere,AxisAlignedBox,OrientedPanel),
                      'unsupported optional Being geometry')
             if geometry is not None:
                 from measured_values import is_truncated_measurement
