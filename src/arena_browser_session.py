@@ -3502,7 +3502,8 @@ class GeneratedArenaSession:
                 f"{prepared.end_time-prepared.start_time:g}s strategy_pool={pool}")
             return self._view_unlocked()
 
-    def _player_block_preflight(self, candidate, player, entity_id, evidence, shield_id):
+    def _player_block_preflight(self, candidate, player, entity_id, evidence, shield_id,
+                                size_points=0, timing_points=0):
         if not _has_native_transactional_action_contract(MeleeDefense):
             raise ArenaBrowserRequestError("The native MeleeDefense scheduler or resolver contract is unavailable.")
         if evidence is None or evidence.category != "being" or evidence.present_state != "present":
@@ -3519,7 +3520,9 @@ class GeneratedArenaSession:
         if strike is None:
             raise ArenaBrowserRequestError("No currently perceived, pending native strike is available to Block.")
         action = MeleeDefense(encounter, player.id, attacker.id, kind="block",
-                              target_action_id=strike.id, weapon_id=shield_id)
+                              target_action_id=strike.id, weapon_id=shield_id,
+                              shield_size_points=size_points,
+                              shield_timing_points=timing_points)
         try:
             prepared = encounter.prepare_action(action)
         except Exception as exc:
@@ -3527,8 +3530,15 @@ class GeneratedArenaSession:
         return action, prepared, strike
 
     def choose_block(self, payload):
-        if type(payload) is not dict or set(payload) != {"handle", "shield_handle"}:
-            raise ArenaBrowserRequestError("Block requires a perceived attacker and an equipped shield handle")
+        if (type(payload) is not dict
+                or not {"handle", "shield_handle"}.issubset(payload)
+                or set(payload) - {"handle", "shield_handle", "size_points", "timing_points"}):
+            raise ArenaBrowserRequestError("Block requires a perceived attacker, equipped shield, and optional magic split")
+        size_points = payload.get("size_points", 0)
+        timing_points = payload.get("timing_points", 0)
+        if (type(size_points) is not int or size_points < 0
+                or type(timing_points) is not int or timing_points < 0):
+            raise ArenaBrowserRequestError("Block magic size/timing allocations must be nonnegative integers")
         with self._lock:
             if self._active is None:
                 raise ArenaBrowserRequestError("Generate an Encounter before choosing Block")
@@ -3544,7 +3554,8 @@ class GeneratedArenaSession:
             evidence = None if entity_id is None else next(
                 (row for row in ledger.current if row.entity_id == entity_id), None)
             action, prepared, strike = self._player_block_preflight(
-                candidate, player, entity_id, evidence, shield_id)
+                candidate, player, entity_id, evidence, shield_id,
+                size_points, timing_points)
             try:
                 candidate.encounter.schedule_action(action)
             except Exception as exc:
@@ -3558,10 +3569,14 @@ class GeneratedArenaSession:
 
     def choose_shield_allocation(self, payload):
         """Accept only the player's opaque, prior-round-observed attack handles."""
-        if (type(payload) is not dict or set(payload) != {"shield_handle", "attack_handles"}
+        if (type(payload) is not dict
+                or not {"shield_handle", "attack_handles"}.issubset(payload)
+                or set(payload) - {"shield_handle", "attack_handles", "size_points", "attack_allocations"}
                 or type(payload.get("shield_handle")) is not str
                 or type(payload.get("attack_handles")) is not list
-                or any(type(value) is not str for value in payload["attack_handles"])):
+                or any(type(value) is not str for value in payload["attack_handles"])
+                or type(payload.get("size_points", 0)) is not int
+                or payload.get("size_points", 0) < 0):
             raise ArenaBrowserRequestError("Passive shield allocation requires a shield and observed attack selections")
         with self._lock:
             candidate = self._active
@@ -3574,9 +3589,24 @@ class GeneratedArenaSession:
                                for value in payload["attack_handles"])
             if shield_id is None or not attack_ids or any(value is None for value in attack_ids):
                 raise ArenaBrowserRequestError("Selection contains stale or unobserved Arena evidence")
+            per_attack_allocations = None
+            if "attack_allocations" in payload:
+                entries = payload["attack_allocations"]
+                if (type(entries) is not list or len(entries) != len(payload["attack_handles"])
+                        or any(type(item) is not dict or set(item) != {"handle", "size_points"}
+                               or type(item.get("handle")) is not str
+                               or type(item.get("size_points")) is not int
+                               or item["size_points"] < 0 for item in entries)
+                        or {item["handle"] for item in entries} != set(payload["attack_handles"])):
+                    raise ArenaBrowserRequestError("Per-Action magic allocations must match the selected attack handles")
+                per_attack_allocations = {
+                    self._shield_attack_handles[item["handle"]]: (item["size_points"], 0)
+                    for item in entries}
             try:
                 candidate.encounter.allocate_passive_shield_coverage(
-                    player.id, shield_id, attack_ids)
+                    player.id, shield_id, attack_ids,
+                    size_points=payload.get("size_points", 0),
+                    per_attack_allocations=per_attack_allocations)
             except (ValueError, TypeError, RuntimeError) as exc:
                 raise ArenaBrowserRequestError(str(exc)) from exc
             self._trace.native_advance(None, None,
@@ -4484,7 +4514,8 @@ class GeneratedArenaSession:
             shield = candidate.universe.get_object_by_id(shield_id)
             if shield_handle is not None and shield is not None:
                 shield_options.append({"handle": shield_handle, "name": shield.name,
-                                       "size": shield.get_weapon_size()})
+                                       "size": shield.get_weapon_size(),
+                                       "magic_bonus": shield.current.magic_bonus})
                 for boundary, attacks in sorted(known_incoming.items()):
                     attack_options = []
                     for attack in attacks:
@@ -4509,17 +4540,28 @@ class GeneratedArenaSession:
                         "reason": (f"Choose up to {int(shield.get_weapon_size())} already observed attacks resolving at second {boundary:g}. This zero-time choice uses no Action capacity; same-second hidden attacks are not shown."),
                         "shield_handle": shield_handle, "shield_name": shield.name,
                         "shield_size": int(shield.get_weapon_size()),
+                        "magic_bonus": shield.current.magic_bonus,
                         "attack_options": attack_options})
                 if entity_id is not None and evidence is not None:
-                    try:
-                        self._player_block_preflight(candidate, player, entity_id,
-                                                     evidence, shield_id)
-                        block_status = "available"
-                        block_reason = (f"Native Block with {shield.name}; its {shield.get_weapon_size()}-second "
-                                        "shield-size timing completes at the observed strike boundary.")
+                    bonus = shield.current.magic_bonus
+                    splits = [(0, 0)]
+                    if type(bonus) is int and bonus > 0:
+                        splits.extend((size_points, timing_points)
+                            for size_points in range(bonus + 1)
+                            for timing_points in range(bonus - size_points + 1)
+                            if size_points or timing_points)
+                    for size_points, timing_points in splits:
+                        try:
+                            self._player_block_preflight(candidate, player, entity_id,
+                                evidence, shield_id, size_points, timing_points)
+                            block_status = "available"
+                            block_reason = (f"Native Block with {shield.name}; choose a legal magic split whose "
+                                "shield-size timing completes at the observed strike boundary.")
+                            break
+                        except ArenaBrowserRequestError as exc:
+                            block_reason = str(exc)
+                    if block_status == "available":
                         break
-                    except ArenaBrowserRequestError as exc:
-                        block_reason = str(exc)
         arena_rows.append({"name": "Block", "group": "Attack responses",
                            "status": block_status, "reason": block_reason,
                            "target": dodge_target, "shields": shield_options})

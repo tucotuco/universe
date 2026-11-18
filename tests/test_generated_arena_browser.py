@@ -650,7 +650,7 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         self.assertIn("actionDodge", page)
         self.assertIn("Retained native Dodge assigned", page)
         self.assertIn("Native Dodge preparation accepted", page)
-        self.assertIn("function submitBlock(handle,shieldHandle)", page)
+        self.assertIn("function submitBlock(handle,shieldHandle,size_points=0,timing_points=0)", page)
         self.assertIn("/api/generated/block", page)
         self.assertIn("actionBlock", page)
         self.assertIn("function submitYield(handle)", page)
@@ -900,13 +900,16 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         defender = candidate.participants[0].native.being
         attacker = candidate.participants[1].native.being
         shield_id = candidate.encounter.make_weapon_for_being(
-            defender.id, "Small shield", "Test defender shield")
+            defender.id, "Medium shield", "Test defender shield")
+        shield = candidate.universe.get_object_by_id(shield_id)
+        shield.current.is_magical = True; shield.current.magic_bonus = 2
         candidate.encounter.arm_being(defender.id, shield_id, "shield hand")
         candidate.universe.get_object_by_id(shield_id).parent_container_id = defender.id
         shield_handle = "test-only-opaque-shield-handle"
         self.session._view_handles[shield_id] = shield_handle
         attacker_weapon_id = attacker.current.body_parts["right hand"]
         attacker_weapon = candidate.universe.get_object_by_id(attacker_weapon_id)
+        attacker_weapon.current.is_magical = True; attacker_weapon.current.magic_bonus = 2
         attacker.set_position(CartesianPosition(defender.get_position().x + 0.1,
             defender.get_position().y, defender.get_position().z))
         attacker.set_hex_facing(nearest_facing((defender.get_position().x - attacker.get_position().x,
@@ -934,11 +937,13 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         self.assertEqual(block_row["status"], "available", block_row["reason"])
         self.assertIn(shield_handle, json.dumps(block_row))
         status, accepted = self.request("/api/generated/block", {
-            "handle": attacker_handle, "shield_handle": shield_handle})
+            "handle": attacker_handle, "shield_handle": shield_handle,
+            "size_points": 0, "timing_points": 1})
         self.assertEqual(status, 200, accepted)
         defense = self.session._latest_melee_defense(candidate, defender)
         self.assertEqual(defense.kind, "block")
         self.assertEqual(defense.target_action_id, strike.id)
+        self.assertEqual((defense.shield_size_points, defense.shield_timing_points), (0, 1))
         while candidate.encounter.time < math.ceil(strike.end_time):
             self.assertEqual(self.request("/api/generated/advance", {"seconds": 1})[0], 200)
         self.assertEqual(defense.resolution.outcome, "blocked")
@@ -2433,6 +2438,9 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         shield_id = candidate.universe.make_weapon_for_being(
             defender.id, "Small shield", "Authored passive shield")
         candidate.universe.arm_being(defender.id, shield_id, "shield hand")
+        magic_shield = candidate.universe.get_object_by_id(shield_id)
+        magic_shield.current.is_magical = True
+        magic_shield.current.magic_bonus = 2
         buckler_id = candidate.universe.make_weapon_for_being(
             defender.id, "Buckler", "Authored attached buckler")
         buckler = candidate.universe.get_object_by_id(buckler_id)
@@ -2453,8 +2461,12 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         strike = next(member.action for record in encounter._choice_book._choices.values()
             for member in record.members
             if type(member.action) is MeleeStrike and member.action.actor_id == player.id)
+        strike_weapon = candidate.universe.get_object_by_id(strike.instrument_id)
+        strike_weapon.current.is_magical = True
+        strike_weapon.current.magic_bonus = 2
         self.session.advance_one_second()
-        encounter.allocate_passive_shield_coverage(defender.id, shield_id, (strike.id,))
+        encounter.allocate_passive_shield_coverage(defender.id, shield_id, (strike.id,),
+            per_attack_allocations={strike.id: (1, 0)})
         try:
             self.session.save_native_encounter_bytes()
         except ArenaBrowserRequestError as exc:
@@ -2503,7 +2515,7 @@ s=GeneratedArenaSession();s.load_encounter_bytes(Path(sys.argv[1]).read_bytes())
 c=s.active_candidate; strike_id,shield_id,other_shield_id,defender_id=sys.argv[2:6]
 assert c.encounter.time==2 and c.universe.get_object_by_id(shield_id).hit_points()>0
 assert {shield_id,other_shield_id}.issubset(set(c.universe.get_object_by_id(defender_id).shielded_with(c.universe).values())), (other_shield_id, c.universe.get_object_by_id(defender_id).shielded_with(c.universe), c.universe.get_object_by_id(other_shield_id).current.obj_type, c.universe.get_object_by_id(other_shield_id).current.tags, c.universe.get_object_by_id(other_shield_id).parent_container_id, c.universe.get_object_by_id(defender_id).possessions, c.universe.get_object_by_id(defender_id).weapons)
-assert any(row==(5,defender_id,shield_id,(strike_id,))
+assert any(row==(5,defender_id,shield_id,((strike_id,1,0),))
            for row in c.encounter._shield_allocation_choices), c.encounter._shield_allocation_choices
 assert any(a.id==strike_id and a.end_time==5 for a in s._all_melee_actions(c))
 for _ in range(3): s.advance_one_second()
@@ -2514,7 +2526,12 @@ protection=next(x for x in facts.effects if type(x) is ProtectionEffect
 damage=sum(x.amount for x in facts.effects if type(x) is DamageEffect
            and x.target_id==shield_id and x.component=='shield')
 shield=c.universe.get_object_by_id(shield_id)
-assert damage==(max(0,protection.incoming-int(shield.get_weapon_size()))
+weapon=c.universe.get_object_by_id(next(a.instrument_id for a in s._all_melee_actions(c)
+    if a.id==strike_id))
+assert (weapon.current.is_magical,weapon.current.magic_bonus)==(True,2)
+assert (shield.current.is_magical,shield.current.magic_bonus)==(True,2)
+effective_size=max(1,int(shield.get_weapon_size())-1)
+assert damage==(max(0,protection.incoming-effective_size)
                 if protection.intercepted else 0)
 assert shield.hit_points()==int(sys.argv[6])-damage
 print(json.dumps({'time':c.encounter.time,'outcome':facts.outcome,'shield_id':shield.id,
@@ -2531,7 +2548,7 @@ print(json.dumps({'time':c.encounter.time,'outcome':facts.outcome,'shield_id':sh
         self.assertEqual(restored["shield_id"], shield_id)
         self.assertTrue(restored["intercepted"])
         self.assertEqual((restored["incoming"], restored["passed"], restored["damage"]),
-                         (2, 0, 0))
+                         (2, 1, 1))
 
     def test_observer_safe_zero_cost_shield_allocation_control(self):
         from melee_combat import MeleeStrike
@@ -2588,18 +2605,27 @@ print(json.dumps({'time':c.encounter.time,'outcome':facts.outcome,'shield_id':sh
                          {self.session._view_handles[key] for key in shield_ids})
         self.assertTrue(all(len(row["attack_options"]) == 1 for row in entries))
         self.assertEqual(self.session._view_handles.get(hidden.id), None)
+        allocated_shield_id = next(key for key in shield_ids
+            if self.session._view_handles[key] == entries[0]["shield_handle"])
+        allocated_shield = candidate.universe.get_object_by_id(allocated_shield_id)
+        allocated_shield.current.is_magical = True
+        allocated_shield.current.magic_bonus = 2
+        attacker_weapon = candidate.universe.get_object_by_id(weapon_id)
+        attacker_weapon.current.is_magical = True
+        attacker_weapon.current.magic_bonus = 2
         before_time = encounter.time
         before_reservations = encounter.active_reservations
         status, accepted = self.request("/api/generated/shield-allocation", {
             "shield_handle": entries[0]["shield_handle"],
-            "attack_handles": [entries[0]["attack_options"][0]["handle"]]})
+            "attack_handles": [entries[0]["attack_options"][0]["handle"]],
+            "attack_allocations": [{
+                "handle": entries[0]["attack_options"][0]["handle"],
+                "size_points": 1}]})
         self.assertEqual(status, 200, accepted)
         self.assertEqual(encounter.time, before_time)
         self.assertEqual(encounter.active_reservations, before_reservations)
         self.assertEqual(encounter._shield_allocation_choices[-1],
-            (strike.end_time, player.id,
-             next(key for key in shield_ids if self.session._view_handles[key] == entries[0]["shield_handle"]),
-             (strike.id,)))
+            (strike.end_time, player.id, allocated_shield_id, ((strike.id, 1, 0),)))
         before_choices = tuple(encounter._shield_allocation_choices)
         refreshed_entries = [row for row in accepted["action_catalog"]["entries"]
                              if row["name"] == "Allocate passive shield coverage"]
