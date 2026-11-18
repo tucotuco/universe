@@ -74,6 +74,8 @@ Verified before implementation: local `main`, `origin/main`, and live GitHub `ma
 - `961315f` — respect magical shield durability limits
 - `652b771` — persist observer-visible projectile flights
 - `c773d89` — set import paths for Arena subprocesses
+- `c30f3dc` — record shield capability evidence
+- `e2aff66` — refine tower-shield cover proposal
 
 All commits are local. No push or history rewrite occurred. The pre-existing staged U-CAP assignment/report deletions and U-THROW patch archive move remain staged. Pre-existing untracked persistence drafts, Arena save files and engineering-review standard remain untouched. No other repository was modified.
 
