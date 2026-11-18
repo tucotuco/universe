@@ -40,10 +40,14 @@ class ArenaPerceptionEvidence:
             raise ValueError("Arena perception identities and labels must be nonempty text")
         if self.category not in ("being", "object"):
             raise ValueError("Arena passive perception supports Beings and physical Objects")
-        if self.present_state not in ("present", "ground", "carried", "unplaced"):
+        if self.present_state not in ("present", "ground", "carried", "unplaced", "in_flight"):
             raise ValueError("unsupported Arena present-state evidence")
         if self.present_state == "ground" and self.position is None:
             raise ValueError("ground Object evidence requires a current position")
+        if self.present_state == "in_flight" and (
+                self.category != "object" or self.position is None
+                or self.motion_interval is None):
+            raise ValueError("in-flight Object evidence requires a position and motion interval")
         if self.owner_id is not None and (type(self.owner_id) is not str or not self.owner_id):
             raise ValueError("Arena Object owner evidence must be a native Being identity or None")
         if self.category == "being" and (self.owner_id is not None or self.equipment_status is not None):

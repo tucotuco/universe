@@ -1167,6 +1167,9 @@ def _make_plan(encounter,candidate,rng_owner):
     weapon_draws = {row.effect.object_id: (row.effect.target_id,row.effect.hand)
                     for row in supported.boundary.effects.values()
                     if type(row.effect) is ReadyWeaponEffect}
+    projectile_releases = {row.effect.target_id: row.effect
+        for row in supported.boundary.effects.values()
+        if type(row.effect) is ProjectileReleaseEffect}
     discovery_evidence = {(row.effect.target_id, row.effect.observed_id): row.effect.basis
         for row in supported.boundary.effects.values()
         if type(row.effect) is AwarenessEffect}
@@ -1236,6 +1239,35 @@ def _make_plan(encounter,candidate,rng_owner):
                     prior.owner_id, prior.equipment_status, prior.motion_interval,
                     prior.currently_observable):
                 history.append(updated)
+        # A projectile that was already visible as a held Object becomes a
+        # visible flight at its committed release boundary. Publish this fact
+        # into the same observer-owned, native-history-backed ledger used by
+        # Arena controls; a browser-side handle must never manufacture sight.
+        for entity_id, effect in projectile_releases.items():
+            prior = current.get(entity_id)
+            if (prior is None or prior.category != 'object'
+                    or not prior.currently_observable):
+                continue
+            release_position = CartesianPosition(*effect.release_position)
+            positions = dict(changes['positions'])
+            positions[entity_id] = release_position
+            if modeled_sightline_blocked(encounter, observer_id, entity_id, positions):
+                continue
+            velocity = tuple(float(value) for value in effect.velocity_m_s)
+            updated = ArenaPerceptionEvidence(observer_id, entity_id, 'object',
+                prior.name, prior.type_key, release_position, 'in_flight',
+                candidate.boundary, float(candidate.boundary), BASIS,
+                currently_observable=True, visibility_boundary=candidate.boundary,
+                motion_interval=(float(effect.release_time), float(effect.impact_time),
+                                 *velocity))
+            current[entity_id] = updated
+            same_boundary = next((index for index in range(len(history) - 1, -1, -1)
+                if history[index].entity_id == entity_id
+                and history[index].visibility_boundary == candidate.boundary), None)
+            if same_boundary is None:
+                history.append(updated)
+            else:
+                history[same_boundary] = updated
         # A successful native Spot may add a previously unknown Being to the
         # observer's actual Awareness in this same atomic boundary. Publish its
         # evidence only when the post-movement segment is not blocked by

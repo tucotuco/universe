@@ -134,13 +134,16 @@ def _evidence_data(row):
     _need(type(fields["time"]) in (int, float) and math.isfinite(fields["time"])
           and fields["time"] >= 0, "evidence time must be finite and nonnegative")
     state = fields["present_state"]
-    _need(state in ("present", "ground", "carried", "unplaced"),
+    _need(state in ("present", "ground", "carried", "unplaced", "in_flight"),
           "unsupported Arena evidence state")
     position = _position_data(fields["position"])
     _need(state != "ground" or position is not None,
           "ground Object evidence requires a position")
     _need(state != "carried" or position is None,
           "carried Object evidence cannot expose a ground position")
+    _need(state != "in_flight" or fields["category"] == "object"
+          and position is not None and fields["motion_interval"] is not None,
+          "in-flight Object evidence requires a position and motion interval")
     _need(fields["category"] != "being" or state == "present",
           "Being evidence must use the present state")
     _need(fields["category"] != "object" or state != "present",

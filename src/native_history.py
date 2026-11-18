@@ -2862,7 +2862,7 @@ def _validate_observer_knowledge(context, latest_boundary, initial, state,
                         or fields_value["boundary"] > fields_value["visibility_boundary"]
                         or fields_value.get("category") not in ("being", "object")
                         or fields_value.get("present_state") not in
-                            ("present", "ground", "carried", "unplaced")
+                            ("present", "ground", "carried", "unplaced", "in_flight")
                         or fields_value.get("position") is not None
                             and (type(fields_value["position"]) is not dict
                                  or fields_value["position"].get("$record") !=

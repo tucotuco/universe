@@ -1,8 +1,12 @@
 """U-THROW-004 exact native release and per-boundary projectile state."""
 import math
+import json
+import os
 from pathlib import Path
 import random
+import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -216,6 +220,7 @@ class NativeThrowTests(unittest.TestCase):
     def test_multi_shield_projectile_arrival_uses_prior_visible_flight_allocation(self):
         from action_evaluation import UnsupportedEvaluation
         from arena_perception import initialize_arena_perception
+        from activities import DelayAction
         world, enc, actor, _projectile, rng, original = build_native_scene(seed=116)
         enc._choice_book.undo(enc._choice_book.for_action(original.id).id)
         definition = world.library.being_dictionary.get_object_definition('Human')
@@ -233,6 +238,13 @@ class NativeThrowTests(unittest.TestCase):
         actor.set_body_part_holds_object('right hand', dagger_id)
         enc.add_object(dagger_id)
         initialize_arena_perception(enc)
+        # Recast the fixture as a fresh generated Arena so Save exercises the
+        # same activated native checkpoint contract as the browser session.
+        enc.initiated = False
+        enc.arena_activation_enabled = True
+        enc.activate_arena_for_player_action(target.id,
+            DelayAction(enc, target.id, defense=0, start_time=enc.time),
+            rng_owner=rng)
         action = ThrowAction(world, actor.id, dagger_id, enc.time,
             heavy_load_reference_lb=100.0, elevation_degrees=45,
             target_id=target.id, id='throw-demo/two-shield-arrival')
@@ -248,6 +260,8 @@ class NativeThrowTests(unittest.TestCase):
             self.fail('fixture must leave at least one allocation boundary after projectile release')
         ledger = target.__dict__['_arena_perception_ledger']
         self.assertTrue(any(row.entity_id == dagger_id
+            and row.present_state == 'in_flight'
+            and row.motion_interval is not None
             and flight.release_time <= row.time < enc.time for row in ledger.history))
         before = (enc.time, rng.state, target.current.hit_points,
                   tuple(world.get_object_by_id(key).hit_points() for key in shield_ids),
@@ -263,8 +277,38 @@ class NativeThrowTests(unittest.TestCase):
         row = enc._shield_allocation_choices[-1]
         self.assertEqual(row[3], (dagger_id,))
 
+        from native_persistence import export_save
+        wire = export_save(enc)
+        with tempfile.TemporaryDirectory(prefix='shield-projectile-restore-') as temp:
+            save_path = Path(temp) / 'pending-visible-shield-allocation.json'
+            save_path.write_bytes(wire)
+            child = '''import json,sys
+from pathlib import Path
+from native_persistence import load_save
+world,enc,_rng=load_save(Path(sys.argv[1]).read_bytes())
+did,sid,pid=sys.argv[2:5];steps=int(sys.argv[5])
+assert any(row[1]==did and row[2]==sid and row[3]==(pid,)
+           for row in enc._shield_allocation_choices)
+enc.step(steps);d=world.get_object_by_id(pid)
+print(json.dumps({'time':enc.time,'outcome':d.__dict__['_projectile_flight'].impact_outcome,
+ 'target_hp':world.get_object_by_id(did).current.hit_points,
+ 'shield_hp':world.get_object_by_id(sid).hit_points()}))'''
+            env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1', PYTHONNOUSERSITE='1',
+                       PYTHONPATH=str(Path(__file__).resolve().parents[1] / 'src'))
+            restored = subprocess.run([sys.executable, '-B', '-c', child,
+                str(save_path), target.id, shield_ids[0], dagger_id, '1'],
+                cwd=Path(__file__).resolve().parents[1], env=env, check=False,
+                capture_output=True, text=True, timeout=60)
+        self.assertEqual(restored.returncode, 0, restored.stderr)
+        fresh_process_result = json.loads(restored.stdout)
+
         enc.step(1)
         resolved = dagger.__dict__['_projectile_flight']
+        self.assertEqual(fresh_process_result['time'], enc.time)
+        self.assertEqual(fresh_process_result['outcome'], resolved.impact_outcome)
+        self.assertEqual(fresh_process_result['target_hp'], target.current.hit_points)
+        self.assertEqual(fresh_process_result['shield_hp'],
+                         world.get_object_by_id(shield_ids[0]).hit_points())
         self.assertIn(resolved.impact_outcome, ('hit', 'miss', 'fatal', 'target_moved'))
         if resolved.impact_outcome == 'hit':
             shield_hp_after = tuple(world.get_object_by_id(key).hit_points()
