@@ -2971,6 +2971,42 @@ class TestActionEvaluation(unittest.TestCase):
         baseline = evaluate_snapshot(snapshot)
         self.assertEqual(baseline, evaluate_snapshot(snapshot))
 
+    def test_multiple_shields_require_unique_explicit_allocations_and_keep_durability_separate(self):
+        from dataclasses import replace
+        # Make the target legally bear one ordinary shield in each hand.
+        self.b.current.body_parts['right hand'] = None
+        self.b.weapons.remove(self.w3)
+        shield_ids = []
+        for hand, name in (('right hand', 'Right shield'), ('left hand', 'Left shield')):
+            shield_id = self.world.make_weapon_for_being(self.b.id, 'Small shield', name)
+            self.world.arm_being(self.b.id, shield_id, hand)
+            shield_ids.append(shield_id)
+        first, second = self.strike(self.w1), self.strike(self.w2)
+        self.schedule(first, second)
+        self.enc.time = 1
+        snapshot = self.snapshot()
+        with self.assertRaisesRegex(UnsupportedEvaluation, 'multiple shields require explicit'):
+            evaluate_snapshot(replace(snapshot, shield_allocations=()))
+
+        self.enc.time = 1
+        self.enc.allocate_passive_shield_coverage(self.b.id, shield_ids[0], (first.id,))
+        before = tuple(self.enc._shield_allocation_choices)
+        with self.assertRaisesRegex(ValueError, 'multiple passive shields'):
+            self.enc.allocate_passive_shield_coverage(self.b.id, shield_ids[1], (first.id,))
+        self.assertEqual(tuple(self.enc._shield_allocation_choices), before)
+        self.enc.allocate_passive_shield_coverage(self.b.id, shield_ids[1], (second.id,))
+        snapshot = self.snapshot()
+        result = self.scripted(snapshot, [15, 4, 1, 15, 4, 1])
+        protections = {effect.source_action_id: effect.target_id
+                      for proposal in result.proposals for effect in proposal.effects
+                      if isinstance(effect, ProtectionEffect) and effect.layer == 'shield'}
+        self.assertEqual(protections, {first.id: shield_ids[0], second.id: shield_ids[1]})
+        shield_losses = {shield_id: sum(effect.amount for proposal in result.proposals
+            for effect in proposal.effects if isinstance(effect, DamageEffect)
+            and effect.target_id == shield_id and effect.component == 'shield')
+            for shield_id in shield_ids}
+        self.assertEqual(shield_losses, {shield_ids[0]: 2, shield_ids[1]: 2})
+
     def test_native_block_applies_hit_penalty_and_adopted_shield_stopping_bonus(self):
         shield = self.shield(self.b)
         strike = self.strike()

@@ -1643,6 +1643,11 @@ def _combat(snapshot, action, rng, dependencies, *, pole_set_charge=False,
                 sid = (snapshot.actions[blocks[0].source_action_id].instrument_id
                        if blocks else None)
                 shields = tuple(recipient.data.get('shields', ()))
+                def assigned_shield():
+                    return next((row[2] for row in snapshot.shield_allocations
+                        if type(row) is tuple and len(row) == 4
+                        and row[0] == snapshot.boundary and row[1] == recipient.id
+                        and action.id in row[3]), None)
                 if not blocks and shields:
                     simultaneous = tuple(row for row in snapshot.actions.values()
                         if row.boundary == snapshot.boundary and row.lifecycle == 'pending'
@@ -1651,16 +1656,18 @@ def _combat(snapshot, action, rng, dependencies, *, pole_set_charge=False,
                         and row.target_id == recipient.id and row.actor_id != recipient.id
                         and ('reach' not in row.data
                              or snapshot.melee_status(row)[0] == 'in_reach'))
-                    if any(len(simultaneous) > int(snapshot.entity(shield_id).data['size'])
-                           for shield_id in shields):
-                        # The overload validator has already required one
-                        # shield and a valid persisted allocation.
-                        sid = shields[0]
-                        allocation = next((row for row in snapshot.shield_allocations
-                            if type(row) is tuple and len(row) == 4
-                            and row[0] == snapshot.boundary and row[1] == recipient.id
-                            and row[2] == sid), None)
-                        if allocation is None or action.id not in allocation[3]:
+                    allocated_shield = assigned_shield()
+                    has_allocation = any(type(row) is tuple and len(row) == 4
+                        and row[0] == snapshot.boundary and row[1] == recipient.id
+                        for row in snapshot.shield_allocations)
+                    if (len(shields) > 1 or has_allocation or
+                            (shields and len(simultaneous) >
+                             int(snapshot.entity(shields[0]).data['size']))):
+                        # A multi-shield bearer must choose the Object identity
+                        # for each protected attack. The adopted rule provides
+                        # no default priority or stacked fallback.
+                        sid = allocated_shield
+                        if sid is None:
                             return damage
                     else:
                         sid = rng.choose_shield(shields)
@@ -2916,6 +2923,7 @@ def evaluate_snapshot(snapshot, action_ids=None):
         if action.boundary == snapshot.boundary and action.lifecycle == 'pending'
         and action.family in ('melee', 'combat')
         and action.data.get('event_type') in ('swing', 'thrust', 'stun', 'subdue'))
+    passive_shield_assignment = {}
     for target_id in {action.target_id for action in due_attacks}:
         target = snapshot.entities.get(target_id)
         if target is None:
@@ -2925,24 +2933,52 @@ def evaluate_snapshot(snapshot, action_ids=None):
             if action.target_id == target_id and action.actor_id != target_id
             and ('reach' not in action.data
                  or snapshot.melee_status(action)[0] == 'in_reach'))
-        for shield_id in shields:
+        rows = [row for row in snapshot.shield_allocations
+                if type(row) is tuple and len(row) == 4
+                and row[0] == snapshot.boundary and row[1] == target_id]
+        rows_by_shield = {}
+        incoming_ids = {item.id for item in incoming}
+        for row in rows:
+            _boundary, _bearer, shield_id, allocated = row
             shield = snapshot.entities.get(shield_id)
-            if shield is None or len(incoming) <= int(shield.data['size']):
-                continue
-            if len(shields) != 1:
-                raise UnsupportedEvaluation('over-capacity allocation with multiple shields is not represented')
-            rows = [row for row in snapshot.shield_allocations
-                    if type(row) is tuple and len(row) == 4
-                    and row[0] == snapshot.boundary and row[1] == target_id
-                    and row[2] == shield_id]
-            if len(rows) != 1:
+            if shield_id not in shields or shield is None:
+                raise EvaluationIntegrityError('passive allocation names a shield not borne at the snapshot')
+            if shield_id in rows_by_shield:
+                raise EvaluationIntegrityError('duplicate passive allocation for one shield and boundary')
+            capacity = shield.data.get('size')
+            if type(capacity) is str and capacity.isdigit():
+                capacity = int(capacity)
+            if (type(capacity) not in (int, float) or not math.isfinite(capacity)
+                    or capacity <= 0 or int(capacity) != capacity or type(allocated) is not tuple
+                    or len(allocated) > capacity or len(set(allocated)) != len(allocated)
+                    or not set(allocated).issubset(incoming_ids)):
+                raise EvaluationIntegrityError(
+                    'passive shield allocation exceeds capacity or names an ineligible attack')
+            rows_by_shield[shield_id] = allocated
+            for attack_id in allocated:
+                if attack_id in passive_shield_assignment:
+                    raise EvaluationIntegrityError('one incoming attack cannot be assigned to multiple shields')
+                passive_shield_assignment[attack_id] = shield_id
+        if len(shields) > 1 and incoming and not rows:
+            raise UnsupportedEvaluation(
+                'multiple shields require explicit per-shield allocation before attack outcomes')
+        if len(shields) == 1 and shields:
+            shield_id = shields[0]
+            shield = snapshot.entities.get(shield_id)
+            if shield is None:
+                raise EvaluationIntegrityError('borne shield is absent from the common snapshot')
+            capacity = shield.data.get('size')
+            if type(capacity) is str and capacity.isdigit():
+                capacity = int(capacity)
+            if (type(capacity) not in (int, float) or not math.isfinite(capacity)
+                    or capacity <= 0 or int(capacity) != capacity):
+                raise EvaluationIntegrityError('borne shield has unsupported attack capacity')
+            if len(incoming) > capacity and shield_id not in rows_by_shield:
                 raise UnsupportedEvaluation(
                     'passive shield capacity exceeded without one persisted bearer allocation')
-            allocated = rows[0][3]
-            incoming_ids = {item.id for item in incoming}
-            if (type(allocated) is not tuple or len(allocated) > int(shield.data['size'])
-                    or not set(allocated).issubset(incoming_ids)):
-                raise EvaluationIntegrityError('passive shield allocation exceeds capacity or names an ineligible attack')
+            if shield_id in rows_by_shield:
+                for attack_id in rows_by_shield[shield_id]:
+                    passive_shield_assignment[attack_id] = shield_id
     if any(a.family not in ('combat', 'melee', 'object_strike', 'disarm', 'grappling', 'end_run', 'defense', 'run', 'spot', 'throw', 'pickup', 'ready_weapon', 'shield_equipment', 'ready_preparation', 'delay') for a in selected):
         raise UnsupportedEvaluation('objective-only declarations require their separate inactive context; complete Action effects remain unsupported')
     pickup_status = {action.id: pickup_eligibility(snapshot, action)
