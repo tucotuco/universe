@@ -2,6 +2,7 @@
 from pathlib import Path
 import json
 import math
+import os
 import subprocess
 import sys
 import unittest
@@ -9,6 +10,8 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
+CHILD_ENV = dict(os.environ, PYTHONPATH=os.pathsep.join(filter(None, (
+    str(ROOT / "src"), str(ROOT / "examples"), os.environ.get("PYTHONPATH")))))
 
 from activities import DelayAction, ReadyPreparationAction, ReadyWeaponAction, ShieldEquipmentAction
 from activities import SpotAction
@@ -121,7 +124,7 @@ assert c.encounter.inspect_committed(int(c.encounter.time)).action(sys.argv[1]).
 print('restored-and-committed-same-shield')"""
         restored = subprocess.run([sys.executable, "-B", "-c", script, action.id,
             shield_id, str(duration)], input=pending, cwd=ROOT, capture_output=True,
-            check=False, timeout=60)
+            env=CHILD_ENV, check=False, timeout=60)
         self.assertEqual(restored.returncode, 0, restored.stderr.decode("utf-8", "replace"))
         self.assertEqual(restored.stdout.decode().strip(), "restored-and-committed-same-shield")
         # Continue in the parent session after the pending state has completed.
@@ -145,7 +148,7 @@ assert p.possessions.count(o.id)==1 and o.parent_container_id==p.id and o.get_po
 print('fresh-completed-don-same-shield')"""
         completed = subprocess.run([sys.executable, "-B", "-c", completed_script,
             shield_id, str(session.active_candidate.encounter.time)], input=completed_don,
-            cwd=ROOT, capture_output=True, check=False, timeout=60)
+            cwd=ROOT, capture_output=True, env=CHILD_ENV, check=False, timeout=60)
         self.assertEqual(completed.returncode, 0, completed.stderr.decode("utf-8", "replace"))
         self.assertEqual(completed.stdout.decode().strip(), "fresh-completed-don-same-shield")
         entity = next(row for row in view["entities"] if row["name"] == shield.name)
@@ -175,7 +178,7 @@ assert c.encounter.inspect_committed(int(c.encounter.time)).action(sys.argv[2]).
 print('fresh-pending-remove-same-shield-carried')"""
         restored_remove = subprocess.run([sys.executable, "-B", "-c", remove_script,
             shield_id, remove_action.id, str(duration)], input=pending_remove, cwd=ROOT,
-            capture_output=True, check=False, timeout=60)
+            capture_output=True, env=CHILD_ENV, check=False, timeout=60)
         self.assertEqual(restored_remove.returncode, 0,
             restored_remove.stderr.decode("utf-8", "replace"))
         self.assertEqual(restored_remove.stdout.decode().strip(),
@@ -370,7 +373,7 @@ print(json.dumps({'outcome':a.resolution.outcome,'time':c.encounter.time,
 """
         restored = subprocess.run([sys.executable, "-B", "-c", script,
             action.id, weapon_id, shield_id], input=saved, cwd=ROOT,
-            capture_output=True, check=False, timeout=90)
+            capture_output=True, env=CHILD_ENV, check=False, timeout=90)
         self.assertEqual(restored.returncode, 0, restored.stderr.decode("utf-8", "replace"))
         evidence = json.loads(restored.stdout)
         self.assertIn(evidence["outcome"], ("normal", "miss"))
@@ -484,7 +487,8 @@ print(json.dumps({'outcome':a.resolution.outcome,'time':c.encounter.time,
     'shield_id':a.instrument_id,'target_id':a.target_id}))
 """
         restored = subprocess.run([sys.executable, "-B", "-c", script, choice.id, shield_id],
-            input=save, cwd=ROOT, capture_output=True, check=False, timeout=60)
+            input=save, cwd=ROOT, capture_output=True, env=CHILD_ENV,
+            check=False, timeout=60)
         self.assertEqual(restored.returncode, 0, restored.stderr.decode("utf-8", "replace"))
         result = json.loads(restored.stdout)
         self.assertIn(result["outcome"], ("normal", "miss"))
