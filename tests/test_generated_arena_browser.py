@@ -2613,6 +2613,47 @@ print(json.dumps({'time':c.encounter.time,'outcome':facts.outcome,'shield_id':sh
         self.assertEqual(tuple(encounter._shield_allocation_choices), before_choices)
         self.assertEqual(encounter.time, before_time)
 
+    def test_tower_shield_plant_uses_http_route_and_shipped_facing_control(self):
+        from arena_perception import ArenaPerceptionEvidence
+        from activities import ShieldEquipmentAction
+        from examples.arena_web import _GENERATED_PAGE
+        self.session = GeneratedArenaSession(root_seed_factory=lambda: 20261163)
+        status, generated = self.request("/api/generated/generate", {
+            "starting_experience": "10000", "width_cells": "10", "height_cells": "5",
+            "equipment_mode": "equipped", "opponent_strategy": "none", "root_seed": "20261163"})
+        self.assertEqual(status, 200, generated)
+        candidate = self.session.active_candidate
+        player = candidate.participants[0].native.being
+        player.set_hex_facing(0)
+        shield_id = candidate.encounter.make_weapon("Tower shield", "HTTP tower shield")
+        shield = candidate.universe.get_object_by_id(shield_id)
+        player.possessions.append(shield_id)
+        shield.parent_container_id = player.id
+        ledger = object.__getattribute__(player, "__dict__")["_arena_perception_ledger"]
+        evidence = ArenaPerceptionEvidence(player.id, shield.id, "object", shield.name,
+            "Tower shield", None, "carried", 0, 0.0)
+        ledger._current[shield.id] = evidence
+        ledger._history.append(evidence)
+        self.assertEqual(self.request("/api/generated/run", {})[0], 200)
+        self.assertEqual(self.request("/api/generated/advance", {"seconds": 1})[0], 200)
+        state = self.request("/api/generated/state")[1]
+        row = next(item for item in state["entities"] if item["name"] == shield.name)
+        status, inspected = self.request("/api/generated/inspect", {"handle": row["handle"]})
+        self.assertEqual(status, 200, inspected)
+        plant = next(item for item in inspected["action_catalog"]["entries"]
+                     if item["name"] == "Plant Tower Shield")
+        self.assertEqual(plant["duration_seconds"], 2)
+        self.assertEqual({item["facing"] for item in plant["facings"]}, {11, 0, 1})
+        status, accepted = self.request("/api/generated/shield-equipment", {
+            "handle": row["handle"], "hand": None, "operation": "plant", "facing": 0})
+        self.assertEqual(status, 200, accepted)
+        action = next(member.action for choice in candidate.encounter._choice_book._choices.values()
+                      for member in choice.members if type(member.action) is ShieldEquipmentAction)
+        self.assertEqual(action.operation, "plant")
+        self.assertEqual(action.end_time - action.start_time, 2)
+        self.assertIn("Tower shield facing", _GENERATED_PAGE)
+        self.assertIn("submitShieldEquipment", _GENERATED_PAGE)
+
     def test_visible_projectile_flight_has_private_opaque_shield_allocation_handle(self):
         from arena_perception import ArenaPerceptionEvidence
         from spatial.state import CartesianPosition
