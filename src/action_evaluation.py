@@ -354,7 +354,7 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
         selected = {'event_type': ad['event_type'], 'strategy': strategy}
         if multiple_action_priority is not None:
             selected['multiple_action_priority'] = multiple_action_priority
-        for key in ('reach','body_region','two_handed','shield_bash','shield_hand','motion','feint_motion','feint_source_action_id','coup_motion','object_motion','break_motion','break_weapon_id','break_target_action_id','disarm_weapon_id','disarm_motion','disarm_hand','ready_motion','readying_seconds','kind','target_action_id','ready_at','threat_at_schedule',
+        for key in ('reach','body_region','two_handed','shield_bash','shield_hand','motion','feint_motion','feint_source_action_id','coup_motion','object_motion','break_motion','break_weapon_id','break_target_action_id','disarm_weapon_id','disarm_motion','disarm_hand','ready_motion','readying_seconds','kind','target_action_id','ready_at','threat_at_schedule','shield_size_points','shield_timing_points',
                     'minimum_distance','practice_experience','max_distance','spotting_conditions','declared_roll','episode_time','topic','experience_policy','canceled_at','cancellation_reason','parry_motion','prepared_defense_action_id','strategy_pool','grab_hand','touch_action_id','touch_willing','grip_id','grapple_id','grapple_position','trip_source_action_id','trip_defender_ability','trip_size_categories','holder_id','holder_hand','object_grip_id','charge','charge_continuation_source_id','bull_rush_target_willing','end_run_exit_position','end_run_movement_conditions','end_run_occupant_willing','end_run_rate','end_run_origin_position','end_run_target_position','end_run_origin_cell','end_run_target_cell','end_run_phase_result'):
             if key in ad:
                 selected[key] = (position(ad[key]) if key in (
@@ -673,6 +673,7 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
                         original_type=freeze(original_type), is_shield=freeze(original_type in shield_names),
                         weapon_categories=freeze(weapon_categories),
                         is_magical=freeze(cd['is_magical']),
+                        magic_bonus=freeze(cd.get('magic_bonus')),
                         two_handed_design=freeze(tags.get('universe.native_two_handed_design') is True),
                         draw_location=freeze(location),
                         ready_preparation=freeze(native_ready_preparation(obj)),
@@ -1196,6 +1197,46 @@ def _first_tower_shield_path_intersection(snapshot, flight):
     return intersections[0][1]
 
 
+def _magic_weapon_can_damage_shield(shield, weapon):
+    """Apply adopted magic-shield damage immunity and enhancement comparison."""
+    if shield.data.get('is_magical') is not True:
+        return True
+    if weapon is None or weapon.data.get('is_magical') is not True:
+        return False
+    shield_bonus = shield.data.get('magic_bonus')
+    weapon_bonus = weapon.data.get('magic_bonus')
+    if (type(shield_bonus) is not int or not 1 <= shield_bonus <= 5
+            or type(weapon_bonus) is not int or not 1 <= weapon_bonus <= 5):
+        raise UnsupportedEvaluation(
+            'magical shield durability requires authored numeric bonuses for both Objects')
+    return weapon_bonus >= shield_bonus
+
+
+def _shield_allocation_entries(row):
+    """Normalize persisted legacy and magic-aware passive allocation rows."""
+    if type(row) is not tuple or len(row) not in (4, 6) or type(row[3]) is not tuple:
+        raise EvaluationIntegrityError('passive shield allocation row is malformed')
+    if len(row) == 4 and row[3] and type(row[3][0]) is tuple:
+        entries = row[3]
+        if any(type(entry) is not tuple or len(entry) != 3
+                or type(entry[0]) is not str
+                or type(entry[1]) is not int or entry[1] < 0
+                or type(entry[2]) is not int or entry[2] < 0
+                for entry in entries):
+            raise EvaluationIntegrityError('passive shield per-Action allocation is malformed')
+        return entries
+    if len(row) == 4:
+        if any(type(identity) is not str for identity in row[3]):
+            raise EvaluationIntegrityError('legacy passive shield allocation is malformed')
+        return tuple((identity, 0, 0) for identity in row[3])
+    size_points, timing_points = row[4:]
+    if (any(type(identity) is not str for identity in row[3])
+            or type(size_points) is not int or size_points < 0
+            or type(timing_points) is not int or timing_points < 0):
+        raise EvaluationIntegrityError('passive shield magic allocation is malformed')
+    return tuple((identity, size_points, timing_points) for identity in row[3])
+
+
 def resolve_targeted_throw_arrival(snapshot, flight, projectile_id, rng):
     """Resolve the adopted point-target Throw roll at its flight boundary.
 
@@ -1210,7 +1251,7 @@ def resolve_targeted_throw_arrival(snapshot, flight, projectile_id, rng):
     if math.dist(target.position.as_tuple(), landing.as_tuple()) > 1e-6:
         return 'target_moved', None, (), 0
     shield_allocations = tuple(row for row in snapshot.shield_allocations
-        if type(row) is tuple and len(row) == 4
+        if type(row) is tuple and len(row) in (4, 6)
         and row[0] == snapshot.boundary and row[1] == target.id)
     shields = tuple(target.data.get('shields', ()))
     tower_shield_id = _first_tower_shield_path_intersection(snapshot, flight)
@@ -1270,8 +1311,9 @@ def resolve_targeted_throw_arrival(snapshot, flight, projectile_id, rng):
     critical = rng.roll(f'1d{potential}') if attack == 'critical' else 0
     protected = ordinary
     if shields or tower_shield_id is not None:
-        assigned = next((row[2] for row in shield_allocations
-                         if projectile_id in row[3]), None)
+        assigned_row = next((row for row in shield_allocations
+            if projectile_id in tuple(item[0] for item in _shield_allocation_entries(row))), None)
+        assigned = None if assigned_row is None else assigned_row[2]
         if assigned is not None:
             shield_id = assigned
         elif tower_shield_id is not None:
@@ -1284,16 +1326,16 @@ def resolve_targeted_throw_arrival(snapshot, flight, projectile_id, rng):
             raise EvaluationIntegrityError('projectile allocation names a shield not borne at the snapshot')
         if shield_id is not None:
             shield = snapshot.entity(shield_id)
-            if (shield.data.get('is_magical') is True
-                    and projectile.data.get('is_magical') is True):
-                raise UnsupportedEvaluation(
-                    'magical shield durability requires authored magic bonuses for both Objects')
-            intercepted, through = shield_impact(protected, shield.data['size'], rng.roll('1d10+0'))
+            allocation = next(((size_points, timing_points)
+                for identity, size_points, timing_points in _shield_allocation_entries(assigned_row)
+                if identity == projectile_id), (0, 0)) if assigned_row is not None else (0, 0)
+            effective_size = max(1, int(shield.data['size']) - allocation[0])
+            intercepted, through = shield_impact(protected, effective_size, rng.roll('1d10+0'))
             effects.append(ProtectionEffect(flight.source_action_id, shield_id, 'shield',
                 protected, through, intercepted))
             if intercepted:
-                shield_hp_loss = max(0, protected - int(shield.data['size']))
-                if shield_hp_loss and shield.data.get('is_magical') is not True:
+                shield_hp_loss = max(0, protected - effective_size)
+                if shield_hp_loss and _magic_weapon_can_damage_shield(shield, projectile):
                     effects.append(DamageEffect(flight.source_action_id, shield_id,
                                                 shield_hp_loss, 'shield'))
             protected = through
@@ -1718,9 +1760,9 @@ def _combat(snapshot, action, rng, dependencies, *, pole_set_charge=False,
                 shields = tuple(recipient.data.get('shields', ()))
                 def assigned_shield():
                     selected = next((row[2] for row in snapshot.shield_allocations
-                        if type(row) is tuple and len(row) == 4
+                        if type(row) is tuple and len(row) in (4, 6)
                         and row[0] == snapshot.boundary and row[1] == recipient.id
-                        and action.id in row[3]), None)
+                        and any(item[0] == action.id for item in _shield_allocation_entries(row))), None)
                     if selected is not None:
                         return selected
                     return next((row.instrument_id for row in snapshot.actions.values()
@@ -1736,7 +1778,7 @@ def _combat(snapshot, action, rng, dependencies, *, pole_set_charge=False,
                         and ('reach' not in row.data
                              or snapshot.melee_status(row)[0] == 'in_reach'))
                     allocated_shield = assigned_shield()
-                    has_allocation = any(type(row) is tuple and len(row) == 4
+                    has_allocation = any(type(row) is tuple and len(row) in (4, 6)
                         and row[0] == snapshot.boundary and row[1] == recipient.id
                         for row in snapshot.shield_allocations)
                     if (len(shields) > 1 or has_allocation or
@@ -1754,12 +1796,19 @@ def _combat(snapshot, action, rng, dependencies, *, pole_set_charge=False,
                     return damage
                 item = snapshot.entity(sid)
                 source_weapon = snapshot.entities.get(action.instrument_id)
-                if (item.data.get('is_magical') is True and source_weapon is not None
-                        and source_weapon.data.get('is_magical') is True):
-                    raise UnsupportedEvaluation(
-                        'magical shield durability requires authored magic bonuses for both Objects')
                 blocked = bool(blocks)
-                shield_size = int(item.data['size']) + (1 if blocked else 0)
+                block_action = snapshot.actions[blocks[0].source_action_id] if blocked else None
+                points = ((block_action.data.get('shield_size_points', 0),
+                           block_action.data.get('shield_timing_points', 0))
+                    if block_action is not None else
+                    next(((size_points, timing_points)
+                        for row in snapshot.shield_allocations
+                        if type(row) is tuple and len(row) in (4, 6)
+                        and row[0] == snapshot.boundary and row[1] == recipient.id
+                        for identity, size_points, timing_points in _shield_allocation_entries(row)
+                        if identity == action.id), (0, 0)))
+                effective_size = max(1, int(item.data['size']) - points[0])
+                shield_size = effective_size + (1 if blocked else 0)
                 intercepted, through = shield_impact(damage, shield_size, rng.roll('1d10+0'))
                 if intercepted and blocked:
                     through = max(0, damage - shield_size - 2)
@@ -1769,8 +1818,8 @@ def _combat(snapshot, action, rng, dependencies, *, pole_set_charge=False,
                     # loses only ordinary incoming damage in excess of the
                     # shield's actual size. Block's temporary stopping bonus
                     # does not redefine the Shield table size for durability.
-                    shield_hp_loss = max(0, damage - int(item.data['size']))
-                    if shield_hp_loss and item.data.get('is_magical') is not True:
+                    shield_hp_loss = max(0, damage - effective_size)
+                    if shield_hp_loss and _magic_weapon_can_damage_shield(item, source_weapon):
                         effects.append(DamageEffect(action.id, sid, shield_hp_loss, 'shield'))
                 return through
             def armor(damage):
@@ -3046,6 +3095,7 @@ def evaluate_snapshot(snapshot, action_ids=None):
         and entity.data.get('projectile_target_id') in snapshot.entities
         and entity.data.get('projectile_impact_time') <= snapshot.boundary}
     passive_shield_assignment = {}
+    passive_shield_magic_points = {}
     active_block_assignment = {action.data.get('target_action_id'): action.instrument_id
         for action in snapshot.actions.values()
         if action.boundary == snapshot.boundary and action.lifecycle == 'pending'
@@ -3062,7 +3112,7 @@ def evaluate_snapshot(snapshot, action_ids=None):
             and ('reach' not in action.data
                  or snapshot.melee_status(action)[0] == 'in_reach'))
         rows = [row for row in snapshot.shield_allocations
-                if type(row) is tuple and len(row) == 4
+                if type(row) is tuple and len(row) in (4, 6)
                 and row[0] == snapshot.boundary and row[1] == target_id]
         rows_by_shield = {}
         incoming_ids = {item.id for item in incoming}
@@ -3070,26 +3120,34 @@ def evaluate_snapshot(snapshot, action_ids=None):
             if snapshot.entity(identity).data.get('projectile_target_id') == target_id}
         eligible_ids = incoming_ids | incoming_projectile_ids
         for row in rows:
-            _boundary, _bearer, shield_id, allocated = row
-            shield = snapshot.entities.get(shield_id)
-            if shield_id not in shields or shield is None:
-                raise EvaluationIntegrityError('passive allocation names a shield not borne at the snapshot')
-            if shield_id in rows_by_shield:
-                raise EvaluationIntegrityError('duplicate passive allocation for one shield and boundary')
-            capacity = shield.data.get('size')
-            if type(capacity) is str and capacity.isdigit():
-                capacity = int(capacity)
-            if (type(capacity) not in (int, float) or not math.isfinite(capacity)
-                    or capacity <= 0 or int(capacity) != capacity or type(allocated) is not tuple
-                    or len(allocated) > capacity or len(set(allocated)) != len(allocated)
-                    or not set(allocated).issubset(eligible_ids)):
-                raise EvaluationIntegrityError(
-                    'passive shield allocation exceeds capacity or names an ineligible attack')
-            rows_by_shield[shield_id] = allocated
-            for attack_id in allocated:
+            for attack_id, size_points, timing_points in _shield_allocation_entries(row):
+                _boundary, _bearer, shield_id = row[:3]
+                shield = snapshot.entities.get(shield_id)
+                if shield_id not in shields or shield is None:
+                    raise EvaluationIntegrityError('passive allocation names a shield not borne at the snapshot')
+                capacity = shield.data.get('size')
+                if type(capacity) is str and capacity.isdigit():
+                    capacity = int(capacity)
+                if (type(capacity) not in (int, float) or not math.isfinite(capacity)
+                        or capacity <= 0 or int(capacity) != capacity
+                        or attack_id not in eligible_ids):
+                    raise EvaluationIntegrityError(
+                        'passive shield allocation exceeds capacity or names an ineligible attack')
+                rows_by_shield.setdefault(shield_id, []).append(attack_id)
+                bonus = shield.data.get('magic_bonus')
+                if timing_points:
+                    raise EvaluationIntegrityError(
+                        'passive shield allocation cannot spend timing points without a timed shield Action')
+                if size_points + timing_points and (type(bonus) is not int
+                        or size_points + timing_points > bonus):
+                    raise EvaluationIntegrityError('passive shield magic allocation exceeds authored bonus')
                 if attack_id in passive_shield_assignment:
                     raise EvaluationIntegrityError('one incoming attack cannot be assigned to multiple shields')
                 passive_shield_assignment[attack_id] = shield_id
+                passive_shield_magic_points[attack_id] = (size_points, timing_points)
+        for shield_id, allocated in rows_by_shield.items():
+            if len(allocated) > int(snapshot.entity(shield_id).data['size']):
+                raise EvaluationIntegrityError('passive shield allocation exceeds per-round capacity')
         if (len(shields) > 1 and incoming and not rows
                 and any(action.id not in active_block_assignment for action in incoming)):
             raise UnsupportedEvaluation(

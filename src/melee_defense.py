@@ -22,11 +22,18 @@ class MeleeDefense(Action):
 
     def __init__(self, encounter, actor_id, attacker_id=None, *, kind,
                  target_action_id=None, weapon_id=None, parry_motion=None,
-                 prepared_defense_action_id=None, strategy=None):
+                 prepared_defense_action_id=None, strategy=None,
+                 shield_size_points=0, shield_timing_points=0):
         if kind not in ('parry', 'dodge', 'block', 'yield'):
             raise ValueError('defensive reaction kind is unsupported')
         self.encounter = encounter
         self.kind = kind
+        if (type(shield_size_points) is not int or shield_size_points < 0
+                or type(shield_timing_points) is not int or shield_timing_points < 0
+                or kind != 'block' and (shield_size_points or shield_timing_points)):
+            raise ValueError('only Block accepts nonnegative magic shield size/timing points')
+        self.shield_size_points = shield_size_points
+        self.shield_timing_points = shield_timing_points
         self.defended_action_ids = ()
         self.success = False
         self.result = None
@@ -172,6 +179,12 @@ class MeleeDefense(Action):
             if (type(shield) is not WeaponInstance
                     or self.instrument_id not in actor.shielded_with(encounter.universe).values()):
                 raise ValueError('block requires an actually equipped native shield')
+            bonus = shield.current.magic_bonus
+            if self.shield_size_points + self.shield_timing_points:
+                if bonus is None:
+                    raise ValueError('magic shield bonus is unknown; Block allocation cannot spend bonus points')
+                if self.shield_size_points + self.shield_timing_points > bonus:
+                    raise ValueError('Block magic allocation exceeds the shield bonus')
         target_action_id = self.target_action_id if target_action_id is None else target_action_id
         proposed_actions = proposed_actions or {}
         strike = proposed_actions.get(target_action_id) or encounter.universe.get_event_by_id(target_action_id)
@@ -206,8 +219,13 @@ class MeleeDefense(Action):
                 raise ValueError('selected Parry weapon motion has no supported native timing')
             preparation = max(1, weapon_timing - 1)
         else:
-            preparation = (2 if self.kind == 'dodge' else
-                           int(self.get_instrument().get_weapon_size()) if self.kind == 'block' else 1)
+            if self.kind == 'block':
+                shield = self.get_instrument()
+                raw_size = int(shield.get_weapon_size())
+                effective_size = max(1, raw_size - self.shield_size_points)
+                preparation = max(1, effective_size - self.shield_timing_points)
+            else:
+                preparation = 2 if self.kind == 'dodge' else 1
             if self.kind == 'block' and preparation < 1:
                 raise ValueError('block requires a positive native shield-size duration')
         ready_at = self.start_time + preparation

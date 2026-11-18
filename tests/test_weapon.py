@@ -48,6 +48,23 @@ class TestWeaponDefinition(unittest.TestCase):
         self.assertEqual(self.def1.Td(), 7)
         self.assertEqual(self.def1.Tp(), 'P')
         self.assertEqual(self.def1.weapon_size, 'M')
+        self.assertEqual(self.def1.magic_bonus, 0)
+
+    def test_magic_bonus_is_validated_copied_and_round_tripped(self):
+        magical = WeaponDefinition(
+            'Magic shield', 3.5, 6, 3600, 10, 6, 6, 7, 'P', 6, 8, 'S', 5, 7, 'P', 'M',
+            is_magical=True, magic_bonus=3)
+        self.assertEqual(magical.copy().magic_bonus, 3)
+        self.assertEqual(json.loads(magical.to_json())['magic_bonus'], 3)
+        legacy_unknown = WeaponDefinition(
+            'Legacy magic blade', 3.5, 6, 3600, 10, 6, 6, 7, 'P', 6, 8, 'S', 5, 7, 'P', 'M',
+            is_magical=True)
+        self.assertIsNone(legacy_unknown.magic_bonus)
+        for invalid in (-1, 6, True, 0):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                WeaponDefinition(
+                    'Invalid magic blade', 3.5, 6, 3600, 10, 6, 6, 7, 'P', 6, 8, 'S', 5, 7, 'P', 'M',
+                    is_magical=True, magic_bonus=invalid)
 
     def test_to_json(self):
         json_data = self.def1.to_json()

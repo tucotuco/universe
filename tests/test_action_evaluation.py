@@ -2909,8 +2909,22 @@ class TestActionEvaluation(unittest.TestCase):
         shield.current.is_magical=True
         self.world.get_object_by_id(self.w1).current.is_magical=True
         snapshot=self.snapshot()
-        with self.assertRaisesRegex(UnsupportedEvaluation, 'authored magic bonuses'):
+        with self.assertRaisesRegex(UnsupportedEvaluation, 'authored numeric bonuses'):
             self.scripted(snapshot,[15,4,1])
+
+    def test_magic_weapon_bonus_must_meet_shield_bonus_to_damage_it(self):
+        action=self.strike();self.schedule(action);shield=self.shield(self.b)
+        shield.current.is_magical=True;shield.current.magic_bonus=2
+        weapon=self.world.get_object_by_id(action.instrument_id)
+        weapon.current.is_magical=True;weapon.current.magic_bonus=1
+        proposal=self.scripted(self.snapshot(),[15,4,1]).proposals[0]
+        self.assertTrue(any(type(effect) is ProtectionEffect and effect.target_id==shield.id
+            for effect in proposal.effects))
+        self.assertFalse(any(type(effect) is DamageEffect and effect.target_id==shield.id
+            for effect in proposal.effects))
+        weapon.current.magic_bonus=2
+        proposal=self.scripted(self.snapshot(),[15,4,1]).proposals[0]
+        self.assertIn(DamageEffect(action.id,shield.id,2,'shield'),proposal.effects)
 
     def test_shield_and_critical_rng_match_live(self):
         action=self.strike();self.schedule(action);shield=self.shield(self.b)
@@ -2956,12 +2970,16 @@ class TestActionEvaluation(unittest.TestCase):
 
     def test_prior_round_shield_allocation_covers_only_selected_simultaneous_attacks(self):
         shield = self.shield(self.b)
+        shield.current.is_magical=True;shield.current.magic_bonus=2
         third = self.world.get_object_by_id(self.world.make_being('Human', 'C'))
         third.set_position(CartesianPosition(3, 0, 0)); third.set_geometry(Sphere(.25))
         third.set_hit_points(100); self.enc.add_being(third.id)
         self.enc.mark_aware(third.id, self.b.id); self.enc.mark_aware(self.b.id, third.id)
         third_weapon = self.world.make_weapon_for_being(third.id, 'Dagger', 'Knife C')
         self.world.arm_being(third.id, third_weapon, 'right hand')
+        for weapon_id in (self.w1, third_weapon):
+            weapon=self.world.get_object_by_id(weapon_id)
+            weapon.current.is_magical=True;weapon.current.magic_bonus=2
         self.a.set_skill_level(self.world.get_skill_dictionary(), 'multi-action', 1)
         first = MeleeStrike(self.enc, self.a.id, self.b.id, self.w1,
                             motion='swing', reach=2)
@@ -2976,9 +2994,12 @@ class TestActionEvaluation(unittest.TestCase):
             self.enc.allocate_passive_shield_coverage(
                 self.b.id, shield.id, (first.id, second.id, third_attack.id))
         self.assertEqual(tuple(self.enc._shield_allocation_choices), before_choices)
-        self.enc.allocate_passive_shield_coverage(
-            self.b.id, shield.id, (first.id, third_attack.id))
+        self.enc.allocate_passive_shield_coverage(self.b.id, shield.id,
+            (first.id, third_attack.id),
+            per_attack_allocations={first.id: (1, 0), third_attack.id: (2, 0)})
         snapshot = self.snapshot()
+        self.assertEqual(snapshot.shield_allocations[0][3],
+                         ((first.id, 1, 0), (third_attack.id, 2, 0)))
         result = self.scripted(snapshot, [20] * 30)
         covered = {effect.source_action_id for proposal in result.proposals
                    for effect in proposal.effects if isinstance(effect, ProtectionEffect)
@@ -2989,6 +3010,23 @@ class TestActionEvaluation(unittest.TestCase):
         self.assertNotIn(second.id, covered)
         baseline = evaluate_snapshot(snapshot)
         self.assertEqual(baseline, evaluate_snapshot(snapshot))
+
+    def test_magic_passive_allocation_reduces_effective_size_and_preserves_separate_durability(self):
+        shield=self.shield(self.b)
+        shield.current.is_magical=True;shield.current.magic_bonus=2
+        first=self.strike();self.schedule(first);self.enc.time=1
+        weapon=self.world.get_object_by_id(first.instrument_id)
+        weapon.current.is_magical=True;weapon.current.magic_bonus=2
+        self.enc.allocate_passive_shield_coverage(self.b.id,shield.id,(first.id,),size_points=1)
+        snapshot=self.snapshot()
+        self.assertEqual(snapshot.shield_allocations[0][3],((first.id,1,0),))
+        result=self.scripted(snapshot,[15,4,1])
+        reconcile_boundary(snapshot,result)
+        proposal=next(row for row in result.proposals if row.action_id==first.id)
+        protection=next(effect for effect in proposal.effects
+            if type(effect) is ProtectionEffect and effect.layer=='shield')
+        self.assertEqual((protection.incoming,protection.passed),(4,3))
+        self.assertIn(DamageEffect(first.id,shield.id,3,'shield'),proposal.effects)
 
     def test_multiple_shields_require_unique_explicit_allocations_and_keep_durability_separate(self):
         from dataclasses import replace
@@ -3055,6 +3093,34 @@ class TestActionEvaluation(unittest.TestCase):
         impact = next(row for row in hit_result.proposals[1].effects if isinstance(row, ProtectionEffect))
         self.assertEqual((impact.target_id, impact.incoming, impact.passed, impact.intercepted),
                          (shield.id, 4, 0, True))
+
+    def test_magic_medium_block_allocates_size_and_timing_points_before_resolution(self):
+        shield_id=self.world.make_weapon_for_being(self.b.id,'Medium shield','Magic Medium shield')
+        self.world.arm_being(self.b.id,shield_id,'shield hand')
+        shield=self.world.get_object_by_id(shield_id)
+        shield.current.is_magical=True;shield.current.magic_bonus=3
+        strike=self.strike();strike.end_time=1
+        weapon=self.world.get_object_by_id(strike.instrument_id)
+        weapon.current.is_magical=True;weapon.current.magic_bonus=3
+        block=MeleeDefense(self.enc,self.b.id,self.a.id,kind='block',
+            target_action_id='incoming',weapon_id=shield_id,
+            shield_size_points=1,shield_timing_points=2)
+        draft=self.enc.propose_choice([ChoiceMember('block',block,'incoming'),
+                                       ChoiceMember('incoming',strike)])
+        checked=self.enc.validate_choice(draft)
+        self.assertTrue(checked.valid,checked.diagnostics)
+        self.enc.publish_choice(self.enc.accept_valid_choice(checked))
+        self.assertEqual(block.end_time-block.start_time,1)
+        self.enc.time=1
+        snapshot=capture_snapshot(self.enc,1)
+        self.assertEqual(snapshot.actions[block.id].data['shield_size_points'],1)
+        self.assertEqual(snapshot.actions[block.id].data['shield_timing_points'],2)
+        result=self.scripted(snapshot,[15,4,1])
+        proposal=next(row for row in result.proposals if row.action_id==strike.id)
+        protection=next(effect for effect in proposal.effects
+            if type(effect) is ProtectionEffect and effect.layer=='shield')
+        self.assertEqual((protection.incoming,protection.passed),(4,0))
+        self.assertIn(DamageEffect(strike.id,shield_id,2,'shield'),proposal.effects)
 
     def test_active_block_selects_one_shield_for_multi_shield_bearer(self):
         self.b.current.body_parts['right hand'] = None

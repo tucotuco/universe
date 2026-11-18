@@ -307,7 +307,7 @@ FIELD_ADAPTERS = {
         "required": '_simultaneous_eligibility actor_id combat_result defended_by encounter end_time event_type hit_type instrument_id location name parent_event_id reach resolution shield_bash start_time strategy target_id two_handed type universe'.split(),
     },
     'melee_defense.MeleeDefense': {
-        "allowed": '_activity_started _atomic_acknowledged_boundary _atomic_effect_ids _atomic_lifecycle actor_id canceled_at cancellation_reason defended_action_ids encounter end_time event_type id instrument_id kind location name parent_event_id parry_motion prepared_defense_action_id ready_at resolution result start_position start_time strategy strategy_pool success target_action_id target_id target_position threat_at_schedule type universe'.split(),
+        "allowed": '_activity_started _atomic_acknowledged_boundary _atomic_effect_ids _atomic_lifecycle actor_id canceled_at cancellation_reason defended_action_ids encounter end_time event_type id instrument_id kind location name parent_event_id parry_motion prepared_defense_action_id ready_at resolution result shield_size_points shield_timing_points start_position start_time strategy strategy_pool success target_action_id target_id target_position threat_at_schedule type universe'.split(),
         "required": 'actor_id defended_action_ids encounter end_time event_type instrument_id kind location name parent_event_id ready_at resolution result start_time strategy success target_action_id target_id threat_at_schedule type universe'.split(),
     },
     'object.ObjectDefinition': {
@@ -551,7 +551,7 @@ FIELD_ADAPTERS = {
         "required": 'critical_floor critical_fresh fast_budget fast_recovery peak_curve peak_floor slow_baseline slow_depletion slow_recovery_awake slow_recovery_sleep'.split(),
     },
     'weapon.WeaponDefinition': {
-        "allowed": 'attacks cost discovery_dc hardness height hit_points is_magical length obj_type tags weapon_categories weapon_size weight width'.split(),
+        "allowed": 'attacks cost discovery_dc hardness height hit_points is_magical length magic_bonus obj_type tags weapon_categories weapon_size weight width'.split(),
         "required": 'attacks cost discovery_dc hardness height hit_points is_magical length obj_type tags weapon_categories weapon_size weight width'.split(),
     },
     'weapon.WeaponDictionary': {
@@ -742,7 +742,7 @@ RUN_SPOT_FIELD_CLOSURE = {
     },
     'weapon.WeaponDefinition': {
         'authoritative': ('obj_type', 'length', 'width', 'height', 'weight', 'cost',
-                          'hardness', 'hit_points', 'is_magical', 'tags',
+                          'hardness', 'hit_points', 'is_magical', 'magic_bonus', 'tags',
                           'weapon_categories', 'discovery_dc', 'weapon_size', 'attacks'),
         'derived': (),
     },

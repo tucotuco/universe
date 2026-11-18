@@ -283,20 +283,23 @@ print(json.dumps({'time':enc.time,
         builder.mark_aware(defender.id, attacker.id)
         dagger = builder.make_weapon(attacker.id, "Dagger", "Block test Dagger",
                                      hand="right hand")
-        shield = builder.make_weapon(defender.id, "Small shield", "Block test shield",
+        shield = builder.make_weapon(defender.id, "Medium shield", "Block test shield",
                                      hand="left hand")
+        dagger.current.is_magical = True; dagger.current.magic_bonus = 3
+        shield.current.is_magical = True; shield.current.magic_bonus = 3
         builder.enable()
         strike = MeleeStrike(builder.encounter, attacker.id, defender.id, dagger.id,
                              motion="thrust", reach=2, strategy=Strategy())
-        strike.end_time = int(shield.get_weapon_size())
+        strike.end_time = 1
         block = MeleeDefense(builder.encounter, defender.id, attacker.id,
                              kind="block", target_action_id="incoming",
-                             weapon_id=shield.id)
+                             weapon_id=shield.id, shield_size_points=1,
+                             shield_timing_points=2)
         builder.encounter.schedule_choice((
             ChoiceMember("block", block, "incoming"),
             ChoiceMember("incoming", strike)))
         wire = export_save(builder.encounter)
-        builder.step(int(shield.get_weapon_size()))
+        builder.step(1)
         inspection = builder.encounter.inspect_committed(builder.encounter.time)
         expected = {
             "time": builder.encounter.time,
@@ -323,7 +326,11 @@ block=next(m.action for m in members if m.action.id==sys.argv[5])
 strike=next(m.action for m in members if m.action.id==sys.argv[6])
 assert choice.state=='accepted' and block.kind=='block'
 assert block.instrument_id==shield.id
-enc.step(int(shield.get_weapon_size()))
+assert (block.shield_size_points,block.shield_timing_points)==(1,2)
+assert (shield.current.is_magical,shield.current.magic_bonus)==(True,3)
+assert (world.get_object_by_id(strike.instrument_id).current.is_magical,
+        world.get_object_by_id(strike.instrument_id).current.magic_bonus)==(True,3)
+enc.step(1)
 inspection=enc.inspect_committed(enc.time)
 print(json.dumps({'time':enc.time,'strike_id':strike.id,'block_id':block.id,
  'block_outcome':inspection.action(block.id).facts.outcome,

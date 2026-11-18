@@ -24,6 +24,19 @@ NATIVE_LOCKED_GAUNTLET_WEAPON_TAG = "universe.native_locked_gauntlet_weapon_atta
 NATIVE_PENDING_DISARM_LANDING_TAG = "universe.native_pending_disarm_landing"
 
 
+def normalize_magic_bonus(is_magical, magic_bonus=None):
+    """Return the native 0..5 weapon bonus, preserving legacy unknown magic."""
+    if type(is_magical) is not bool:
+        raise ValueError('weapon magical status must be Boolean')
+    if magic_bonus is None:
+        return 0 if not is_magical else None
+    if type(magic_bonus) is not int or not 0 <= magic_bonus <= 5:
+        raise ValueError('weapon magic_bonus must be an integer from 0 through 5 or unknown')
+    if (magic_bonus > 0) != is_magical:
+        raise ValueError('weapon magic_bonus must agree with is_magical status')
+    return magic_bonus
+
+
 def native_tower_shield_plant(shield):
     """Return validated private ownership/facing facts for a planted tower shield."""
     if type(shield) is not WeaponInstance or type(shield.current.tags) is not dict:
@@ -221,9 +234,10 @@ class WeaponDefinition(ObjectDefinition):
     '''
     def __init__(self, obj_type, length, weight, cost, hardness, hit_points, Rt, Rd, Rp, 
                  St, Sd, Sp, Tt, Td, Tp, weapon_size, width=0, height=0, is_magical=False, 
-                 tags=None, weapon_categories=None):
+                 tags=None, weapon_categories=None, magic_bonus=None):
         super().__init__(obj_type, length, width, height, weight, cost, hardness, 
                          hit_points, is_magical, tags, weapon_categories)
+        self.magic_bonus = normalize_magic_bonus(is_magical, magic_bonus)
         self.attacks = {
             'R': {'t': convert_to_numeric(Rt), 'd': convert_to_numeric(Rd), 'p': Rp},
             'S': {'t': convert_to_numeric(St), 'd': convert_to_numeric(Sd), 'p': Sp},
@@ -256,7 +270,8 @@ class WeaponDefinition(ObjectDefinition):
             self.height,
             self.is_magical,
             self.tags.copy(),
-            self.weapon_categories.copy())
+            self.weapon_categories.copy(),
+            self.magic_bonus)
         return new_weapon_definition
 
     def to_json(self):
@@ -267,7 +282,8 @@ class WeaponDefinition(ObjectDefinition):
         data = {
             **json.loads(parent_json),
             'attacks': self.attacks,
-            'weapon_size': self.weapon_size
+            'weapon_size': self.weapon_size,
+            'magic_bonus': self.magic_bonus,
         }
         return json.dumps(data)
 

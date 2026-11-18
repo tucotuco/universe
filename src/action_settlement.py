@@ -964,7 +964,7 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
 
 
 
-def _validate_complete_outcome(proposal, action, entities):
+def _validate_complete_outcome(proposal, action, entities, snapshot):
     """Validate required typed contributions, without redoing any calculation."""
     effects = proposal.effects
     pickups = [e for e in effects if type(e) is PickupEffect]
@@ -1065,8 +1065,54 @@ def _validate_complete_outcome(proposal, action, entities):
         impacts = [e for e in damage if e.target_id == protection.target_id and e.component == protection.layer]
         if protection.layer == 'shield':
             if protection.intercepted:
-                expected_hp_loss = max(0, protection.incoming
-                    - int(entities[protection.target_id].data['size']))
+                shield_size = int(entities[protection.target_id].data['size'])
+                size_points = 0
+                if action.family in ('combat', 'melee', 'throw'):
+                    body_id = (proposal.actor_id if proposal.outcome == 'hit self'
+                               else action.target_id)
+                    block = next((candidate for candidate in snapshot.actions.values()
+                        if candidate.family == 'defense'
+                        and candidate.data.get('kind') == 'block'
+                        and candidate.data.get('target_action_id') == action.id
+                        and candidate.instrument_id == protection.target_id), None) \
+                        if action.family in ('combat', 'melee') else None
+                    if block is not None:
+                        size_points = block.data.get('shield_size_points', 0)
+                    else:
+                        allocation_attack_id = action.id
+                        if action.family == 'throw':
+                            projectile_ids = [identity for identity, entity in snapshot.entities.items()
+                                if entity.data.get('projectile_source_action_id') == action.id]
+                            allocation_attack_id = projectile_ids[0] if len(projectile_ids) == 1 else None
+                        def allocates(row):
+                            if len(row) == 6:
+                                return allocation_attack_id in row[3]
+                            if row[3] and type(row[3][0]) is tuple:
+                                return allocation_attack_id in tuple(entry[0] for entry in row[3])
+                            return allocation_attack_id in row[3]
+                        allocation = next((row for row in snapshot.shield_allocations
+                            if type(row) is tuple and len(row) in (4, 6)
+                            and row[0] == snapshot.boundary and row[1] == body_id
+                            and protection.target_id == row[2]
+                            and allocates(row)), None)
+                        if allocation is not None:
+                            if len(allocation) == 6:
+                                size_points = allocation[4]
+                            elif allocation[3] and type(allocation[3][0]) is tuple:
+                                size_points = next(entry[1] for entry in allocation[3]
+                                    if entry[0] == allocation_attack_id)
+                effective_size = max(1, shield_size - size_points)
+                expected_hp_loss = max(0, protection.incoming - effective_size)
+                shield = entities[protection.target_id]
+                weapon = entities.get(action.instrument_id)
+                if shield.data.get('is_magical') is True:
+                    if weapon is None or weapon.data.get('is_magical') is not True:
+                        expected_hp_loss = 0
+                    elif (type(shield.data.get('magic_bonus')) is not int
+                            or type(weapon.data.get('magic_bonus')) is not int):
+                        raise SettlementIntegrityError('magical shield durability lacks numeric bonus facts')
+                    elif weapon.data['magic_bonus'] < shield.data['magic_bonus']:
+                        expected_hp_loss = 0
                 _require(len(impacts) == int(expected_hp_loss > 0)
                          and (not impacts or impacts[0].amount == expected_hp_loss),
                          'shield durability loss differs from ordinary damage in excess of shield size')
@@ -1172,7 +1218,7 @@ def reconcile_boundary(snapshot, result):
         _require({row.identity.slot for row in actual} == set(range(len(expected))), 'missing/extra effect identity slots')
         _require(Counter(_signature(row.effect) for row in actual) == Counter(_signature(e) for e in expected), 'identified effects contradict Action proposal')
     for aid, proposal in proposals.items():
-        _validate_complete_outcome(proposal, actions[aid], entities)
+        _validate_complete_outcome(proposal, actions[aid], entities, snapshot)
     eligible_pickups = {}
     for aid in due:
         action = actions[aid]

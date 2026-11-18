@@ -958,7 +958,9 @@ class Encounter(Event):
         validate_choice_actions(self, actions)
         return self._choice_book.schedule_complete(actions)
 
-    def allocate_passive_shield_coverage(self, bearer_id, shield_id, attack_ids):
+    def allocate_passive_shield_coverage(self, bearer_id, shield_id, attack_ids,
+                                         *, size_points=0, timing_points=0,
+                                         per_attack_allocations=None):
         """Persist a no-cost shield allocation from prior-round-known attacks.
 
         This is the choice required by the adopted passive Shields rule, not a
@@ -976,6 +978,31 @@ class Encounter(Event):
         shield = self.universe.get_object_by_id(shield_id)
         if type(bearer) is not BeingInstance or type(shield) is not WeaponInstance:
             raise ValueError('shield allocation requires native Being and shield identities')
+        bonus = shield.current.magic_bonus
+        if (type(size_points) is not int or size_points < 0
+                or type(timing_points) is not int or timing_points < 0):
+            raise ValueError('magic shield size/timing allocations must be nonnegative integers')
+        if per_attack_allocations is not None:
+            if type(per_attack_allocations) is not dict or set(per_attack_allocations) != set(attack_ids):
+                raise ValueError('per-Action magic allocations must name every selected attack exactly once')
+            normalized_allocations = {}
+            for attack_id in attack_ids:
+                points = per_attack_allocations[attack_id]
+                if (type(points) not in (tuple, list) or len(points) != 2
+                        or any(type(value) is not int or value < 0 for value in points)):
+                    raise ValueError('per-Action magic size/timing allocations must be nonnegative integers')
+                normalized_allocations[attack_id] = tuple(points)
+        else:
+            normalized_allocations = {identity: (size_points, timing_points)
+                                      for identity in attack_ids}
+        if any(timing for _size, timing in normalized_allocations.values()):
+            raise ValueError('passive shield coverage has no timing Action to shorten; allocate magic points to size')
+        for allocated_size, allocated_timing in normalized_allocations.values():
+            if allocated_size + allocated_timing:
+                if bonus is None:
+                    raise ValueError('magic shield bonus is unknown; allocation cannot spend bonus points')
+                if allocated_size + allocated_timing > bonus:
+                    raise ValueError('magic shield allocation exceeds its numeric bonus')
         if shield.current.hit_points <= 0:
             raise ValueError('a destroyed shield cannot receive passive coverage allocation')
         held = shield_id in bearer.shielded_with(self.universe).values()
@@ -1022,13 +1049,38 @@ class Encounter(Event):
                 raise ValueError('one shield allocation can cover only one resolution boundary')
         if boundary is None:
             raise ValueError('shield allocation must select at least one perceived pending attack')
-        row = (boundary, bearer_id, shield_id, selected)
-        choices = [old for old in self._shield_allocation_choices
-                   if not (old[0] == boundary and old[1] == bearer_id and old[2] == shield_id)]
+        def entries(existing):
+            if len(existing) == 6:
+                return tuple((identity, existing[4], existing[5]) for identity in existing[3])
+            if type(existing[3]) is tuple and existing[3] and type(existing[3][0]) is tuple:
+                return existing[3]
+            return tuple((identity, 0, 0) for identity in existing[3])
+
+        selected_entries = tuple((identity, *normalized_allocations[identity])
+                                  for identity in selected)
+        row = ((boundary, bearer_id, shield_id, selected)
+               if all(size == 0 and timing == 0 for _, size, timing in selected_entries)
+               else (boundary, bearer_id, shield_id, selected_entries))
+        choices = []
+        for old in self._shield_allocation_choices:
+            if old[0] != boundary or old[1] != bearer_id or old[2] != shield_id:
+                choices.append(old)
+                continue
+            old_entries = entries(old)
+            remaining = tuple(entry for entry in old_entries if entry[0] not in selected)
+            if remaining:
+                if all(size == 0 and timing == 0 for _, size, timing in remaining):
+                    choices.append((old[0], old[1], old[2], tuple(row[0] for row in remaining)))
+                else:
+                    choices.append((old[0], old[1], old[2], remaining))
         claimed = {attack for old in choices if old[0] == boundary and old[1] == bearer_id
-                   for attack in old[3]}
+                   for attack, _size, _timing in entries(old)}
         if claimed.intersection(selected):
             raise ValueError('one incoming attack cannot be assigned to multiple passive shields')
+        same_shield_count = sum(len(old[3]) for old in choices
+            if old[0] == boundary and old[1] == bearer_id and old[2] == shield_id)
+        if same_shield_count + len(selected) > size:
+            raise ValueError('selected attacks exceed this shield’s per-round size capacity')
         self._shield_allocation_choices = choices + [row]
         return row
 

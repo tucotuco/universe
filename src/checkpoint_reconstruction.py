@@ -275,7 +275,8 @@ class _Graph:
                 attacks['T']['t'],attacks['T']['d'],attacks['T']['p'],
                 values['weapon_size'],width=values['width'],height=values['height'],
                 is_magical=values['is_magical'],tags=values['tags'],
-                weapon_categories=values['weapon_categories'])
+                weapon_categories=values['weapon_categories'],
+                magic_bonus=values.get('magic_bonus'))
             obj.discovery_dc=values['discovery_dc']
         elif tag == 'armor.ArmorDefinition':
             defenses=values['defenses']
