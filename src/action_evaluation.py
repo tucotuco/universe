@@ -704,6 +704,7 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
             # boundary. Position is captured through the common staged frame
             # above; no release cause or future trajectory is exposed here.
             data['projectile_status'] = None
+            data['is_magical'] = freeze(cd['is_magical'])
             data['projectile_target_id'] = None
             data['projectile_impact_time'] = None
             data['projectile_source_action_id'] = None
@@ -1246,12 +1247,16 @@ def resolve_targeted_throw_arrival(snapshot, flight, projectile_id, rng):
             raise EvaluationIntegrityError('projectile allocation names a shield not borne at the snapshot')
         if shield_id is not None:
             shield = snapshot.entity(shield_id)
+            if (shield.data.get('is_magical') is True
+                    and projectile.data.get('is_magical') is True):
+                raise UnsupportedEvaluation(
+                    'magical shield durability requires authored magic bonuses for both Objects')
             intercepted, through = shield_impact(protected, shield.data['size'], rng.roll('1d10+0'))
             effects.append(ProtectionEffect(flight.source_action_id, shield_id, 'shield',
                 protected, through, intercepted))
             if intercepted:
                 shield_hp_loss = max(0, protected - int(shield.data['size']))
-                if shield_hp_loss:
+                if shield_hp_loss and shield.data.get('is_magical') is not True:
                     effects.append(DamageEffect(flight.source_action_id, shield_id,
                                                 shield_hp_loss, 'shield'))
             protected = through
@@ -1711,6 +1716,11 @@ def _combat(snapshot, action, rng, dependencies, *, pole_set_charge=False,
                 if sid is None:
                     return damage
                 item = snapshot.entity(sid)
+                source_weapon = snapshot.entities.get(action.instrument_id)
+                if (item.data.get('is_magical') is True and source_weapon is not None
+                        and source_weapon.data.get('is_magical') is True):
+                    raise UnsupportedEvaluation(
+                        'magical shield durability requires authored magic bonuses for both Objects')
                 blocked = bool(blocks)
                 shield_size = int(item.data['size']) + (1 if blocked else 0)
                 intercepted, through = shield_impact(damage, shield_size, rng.roll('1d10+0'))
@@ -1723,7 +1733,7 @@ def _combat(snapshot, action, rng, dependencies, *, pole_set_charge=False,
                     # shield's actual size. Block's temporary stopping bonus
                     # does not redefine the Shield table size for durability.
                     shield_hp_loss = max(0, damage - int(item.data['size']))
-                    if shield_hp_loss:
+                    if shield_hp_loss and item.data.get('is_magical') is not True:
                         effects.append(DamageEffect(action.id, sid, shield_hp_loss, 'shield'))
                 return through
             def armor(damage):

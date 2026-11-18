@@ -4,7 +4,7 @@
 **Install:** `docs/assignments/U-SHIELD-001.md`
 **Report:** `docs/reports/U-SHIELD-001-report.md`
 **Invocation:** `Execute docs/assignments/U-SHIELD-001.md.`
-**Status:** Assigned, not yet implemented or accepted. Begin only after confirming the preceding persistence program's accepted disposition and the repository state.
+**Status:** ACTIVE under the sole program marker in `TASKS.md`; execution is in progress and acceptance remains open. The accepted persistence publication and current repository state were verified before implementation.
 **Authorization:** Independently complete the coherent implementation with focused verification and small, audited **local** Git commits. No push, history rewrite, destructive cleanup or modifications to other projects.
 
 ## Outcome — one finished capability, not another bounded experiment

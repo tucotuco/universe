@@ -2893,6 +2893,25 @@ class TestActionEvaluation(unittest.TestCase):
         self.assertFalse(any(isinstance(x,DamageEffect) and x.target_id==shield.id for x in p.effects))
         self.assertIn(DamageEffect(action.id,self.b.id,4,'body'),p.effects)
 
+    def test_nonmagical_strike_still_uses_magical_shield_but_cannot_damage_it(self):
+        action=self.strike();self.schedule(action);shield=self.shield(self.b)
+        shield.current.is_magical=True
+        proposal=self.scripted(self.snapshot(),[15,4,1]).proposals[0]
+        self.assertTrue(any(isinstance(effect,ProtectionEffect)
+            and effect.layer=='shield' and effect.target_id==shield.id
+            for effect in proposal.effects))
+        self.assertFalse(any(isinstance(effect,DamageEffect)
+            and effect.target_id==shield.id and effect.component=='shield'
+            for effect in proposal.effects))
+
+    def test_magical_strike_against_magical_shield_refuses_without_bonus_facts(self):
+        action=self.strike();self.schedule(action);shield=self.shield(self.b)
+        shield.current.is_magical=True
+        self.world.get_object_by_id(self.w1).current.is_magical=True
+        snapshot=self.snapshot()
+        with self.assertRaisesRegex(UnsupportedEvaluation, 'authored magic bonuses'):
+            self.scripted(snapshot,[15,4,1])
+
     def test_shield_and_critical_rng_match_live(self):
         action=self.strike();self.schedule(action);shield=self.shield(self.b)
         s=self.snapshot();saved=random.getstate()
