@@ -1,16 +1,16 @@
 # U-SHIELD-001 — Shield capability report
 
-**Status: ACTIVE; acceptance is not complete.** This report records the current verified implementation and the adoption-dependent variants that still prevent a finished capability. It does not mark U-SHIELD-001 done.
+**Status: ACTIVE; acceptance is not complete.** This report records the current verified implementation and the remaining rule/route gates. Tower placement and non-missile cover now follow the adopted 2026-11-18 model. U-SHIELD-001 is not marked done.
 
 ## Problems first
 
-### Tower shield placed as cover — BLOCKED pending rule adoption
+### Tower shield missile obstacle — PARTIAL pending collision consequence and Action route
 
-Revision 61 permits a tower shield to stand on the ground for cover, but does not specify the placement timing, a complete panel height/width and orientation, how incoming paths intersect the panel, or the attack/protection/durability consequence. Table length alone does not define a complete 3-D extent. No placement control or cover outcome has been invented. A concrete model is recorded in [tower-shield cover proposal](../design/tower-shield-cover-proposal.md) for adoption or revision.
+The user adopted a two-second plant/reorientation action, a vertical 5 ft × 2.5 ft panel, three forward-facing headings, continuous 3-D path geometry, ordinary size-5 protection for represented non-missile thrown/ballistic attacks, and an obstacle role in missile combat. Native panel state, Arena controls, Save/Load and Throw interception are implemented. The missile on-intersection durability consequence remains unspecified, and the native catalog has no general Shoot Action to invoke missile-path collision. The implementation refuses to invent damage or a hit/miss result. See the [adopted supplement](../encounters/encounters-adopted-supplement-2026-11-18.md) and [model record](../design/tower-shield-cover-proposal.md).
 
-### Magical shield bonuses — PARTIAL pending authoritative data and allocation semantics
+### Magical shield bonuses — PARTIAL pending adoption of numeric allocation semantics
 
-The adopted text describes +1…+5 magic shields and permits distributing the bonus per Action to diminish shield size and/or timing. The native weapon/Object model currently records only whether an Object is magical; it has no numeric weapon/shield bonus and no per-Action allocation. The implementation now preserves ordinary shield protection against a nonmagical attack while preventing that attack from damaging a magic shield. A magic weapon versus magic shield durability interaction refuses before mutation because the required numeric comparison is unavailable. A proposed size/timing point mapping has been sent for adoption; no unadopted mapping is implemented.
+The adopted text describes +1…+5 magic shields and permits distributing the bonus per Action to diminish shield size and/or timing. The native weapon/Object model currently records only whether an Object is magical; it has no numeric weapon/shield bonus and no per-Action allocation. The implementation preserves ordinary shield protection against a nonmagical attack while preventing that attack from damaging a magic shield. A magic weapon versus magic shield durability interaction refuses before mutation because the required numeric comparison is unavailable. A detailed size/timing proposal includes the worked example of a +3 Medium shield using a 1-point size / 2-point timing split for a one-second Block; that mapping has not been adopted or implemented.
 
 ### Browser manual Open — VERIFY remains separate
 
@@ -25,6 +25,8 @@ The local browser Save action was exercised and reported a portable native archi
 - Fixed the missing native perception publication for a projectile becoming visible in flight. A committed release now adds position and motion to the observer-owned perception ledger in the same atomic interval publication, subject to prior Object visibility and represented sightline occlusion. The evidence is covered by checkpoint and native-history validation.
 - Verified a pending projectile shield allocation through native Save, fresh-process Load and impact. The child process and original process agree on time, outcome, target HP and selected shield HP.
 - Corrected child-process import paths in the shield Don/Remove regression cohort so the supported tests execute from a repository-root invocation.
+- Added the adopted tower-shield placement/reorientation lifecycle: two-second timing, explicit forward-sector facing, same-ID ground placement at post-movement coordinates, opaque cover geometry, pickup cleanup, and served Arena controls.
+- Added strict native persistence for finite vertical `OrientedPanel` geometry, continuous segment and exact ballistic-path intersection, and atomic placed-panel durability through the existing shield resolver for Throw. Publication fault injection confirms complete rollback and identical retry.
 
 ## Variant acceptance matrix
 
@@ -35,7 +37,9 @@ The local browser Save action was exercised and reported a portable native archi
 | Buckler | PASS for represented variants | Same-arm attack/Throw penalties, free hand, shield Bash and native custody distinctions covered by `test_action_evaluation.py`, `test_native_throw_arena.py` and Arena readiness tests. Unmodeled attachment variants remain outside this evidence. |
 | Active Block | PASS for selected-shield interaction | Multi-shield Block uses one explicit shield and does not stack passive protection from another shield on that strike. Native pending Block plus shielded-strike Save/Load regression passes. |
 | Tower shield while borne | PASS for adopted prohibitions | Native Bash, Charge, Overrun and Bull rush restrictions covered by tower-shield tests. |
-| Tower shield planted for cover | BLOCKED | Placement timing, complete panel extent/orientation, path criterion and attack consequence await adoption. Proposal is linked above. |
+| Tower shield while borne | PASS for adopted restrictions | Bash, Charge, Overrun and Bull rush remain unavailable while borne. |
+| Tower shield planted for non-missile cover | PASS for supported Throw | Two-second placement/orientation, 5 ft × 2.5 ft panel, continuous path intersection, ordinary size-5 interception/durability, Save/Load, Arena controls, pickup identity and rollback are covered by tower-focused tests. |
+| Tower shield as missile obstacle | PARTIAL | Panel geometry supports continuous path tests, but no general Shoot Action exists and the adopted text does not define whether missile collision degrades the shield. No missile result is fabricated. |
 | Magic shield, nonmagical attacker | PASS for durability immunity | Shield can protect, but its HP does not decrease from a nonmagical strike. |
 | Magic shield, magical attacker / bonus distribution | PARTIAL | Fails closed for missing numeric enhancement and Action allocation facts; proposed mapping awaits decision. |
 | Observer privacy for projectile allocation | PASS within modeled Arena perception | Native release publishes visible flight evidence; controls use fresh opaque handles only for prior-round observed target flights. The negative unseen-flight and positive observed-flight cases pass. |
@@ -60,6 +64,15 @@ All commands below ran from the repository root unless noted.
 | `.venv/bin/python -m unittest discover -s tests -p 'test_action_evaluation.py' -k magical` | PASS — 2 tests, 0.037 s. |
 | `.venv/bin/python -m unittest discover -s tests -p 'test_action_evaluation.py' -k multiple_shields` | PASS — 1 test, 0.032 s. |
 | `.venv/bin/python -m unittest discover -s tests -p 'test_action_settlement.py' -k passive_shield` | PASS — 1 test, 0.040 s. |
+| `test_arena_ready_weapon.TestArenaReadyWeapon` from `tests/` with `PYTHONPATH=<repo>/src:<repo>/examples` | PASS — 29 tests, 75.990 s. |
+| `test_native_throw_arena` from `tests/` | PASS — 17 tests, 34.314 s. |
+| Shield-focused evaluation cohort: interception, critical, magic refusal, multiple shields, Block; plus buckler/tower actions | PASS — 16 tests. |
+| Shield settlement cohort: accumulated durability and zero-HP shield | PASS — 2 tests. |
+| Arena privacy cohort: Block visibility, pending multi-shield restore, allocation controls, opaque visible-flight handle | PASS — 4 tests, 10.176 s. |
+| `test_spatial_geometry` and `test_checkpoint_reconstruction` | PASS — 26 tests, 3.783 s. |
+| Tower plant publication fault-injection rollback/retry | PASS — 1 test, 1.079 s. |
+| `py_compile` on all changed Python modules and `git diff --check` | PASS. |
+| Broader `test_action_evaluation` + `test_action_settlement` run | PARTIAL — 191 tests ran; 14 settlement fixture errors reject overlapping Actions without acquired Multi-action skill. These errors are outside the shield-specific cases; the focused shield evaluation/settlement cohorts pass. |
 
 The first `test_perception.py` invocation from the repository root failed because that legacy test loads configuration relative to its working directory; the documented retry from `tests/` passed. The first Arena readiness run also exposed missing `PYTHONPATH` setup in five existing child-process calls; the harness was corrected, and the full shield-filtered cohort then passed. These were test invocation/harness issues, not production behavior failures.
 
@@ -81,4 +94,4 @@ All commits are local. No push or history rewrite occurred. The pre-existing sta
 
 ## Where we stand
 
-Implemented ordinary and multi-shield protection, supported buckler and Block interactions, observer-safe projectile allocation, and pending projectile allocation continuation through native fresh-process Load. U-SHIELD-001 remains the sole ACTIVE program until the tower-cover model and magic shield size/timing allocation semantics/data are adopted or explicitly deferred, followed by final cross-variant review and acceptance.
+Implemented ordinary and multi-shield protection, supported buckler and Block interactions, observer-safe projectile allocation, pending allocation continuation through native fresh-process Load, and the adopted tower planting/non-missile Throw-cover variant. U-SHIELD-001 remains the sole ACTIVE program pending the missile collision consequence/route, adoption and implementation of magical bonus allocation semantics, final cross-variant review, and acceptance.
