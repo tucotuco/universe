@@ -65,6 +65,8 @@ All commands below ran from the repository root unless noted.
 | `.venv/bin/python -m unittest discover -s tests -p 'test_action_evaluation.py' -k multiple_shields` | PASS — 1 test, 0.032 s. |
 | `.venv/bin/python -m unittest discover -s tests -p 'test_action_settlement.py' -k passive_shield` | PASS — 1 test, 0.040 s. |
 | `test_arena_ready_weapon.TestArenaReadyWeapon` from `tests/` with `PYTHONPATH=<repo>/src:<repo>/examples` | PASS — 29 tests, 75.990 s. |
+| `test_arena_ready_weapon.TestArenaReadyWeapon.test_tower_shield_plant_publication_failure_rolls_back_for_identical_retry` | PASS — 1 test, 1.079 s. |
+| `test_generated_arena_browser.TestGeneratedArenaBrowser.test_tower_shield_plant_uses_http_route_and_shipped_facing_control` | PASS — 1 test, 0.465 s. |
 | `test_native_throw_arena` from `tests/` | PASS — 17 tests, 34.314 s. |
 | Shield-focused evaluation cohort: interception, critical, magic refusal, multiple shields, Block; plus buckler/tower actions | PASS — 16 tests. |
 | Shield settlement cohort: accumulated durability and zero-HP shield | PASS — 2 tests. |
@@ -75,6 +77,8 @@ All commands below ran from the repository root unless noted.
 | Broader `test_action_evaluation` + `test_action_settlement` run | PARTIAL — 191 tests ran; 14 settlement fixture errors reject overlapping Actions without acquired Multi-action skill. These errors are outside the shield-specific cases; the focused shield evaluation/settlement cohorts pass. |
 
 The first `test_perception.py` invocation from the repository root failed because that legacy test loads configuration relative to its working directory; the documented retry from `tests/` passed. The first Arena readiness run also exposed missing `PYTHONPATH` setup in five existing child-process calls; the harness was corrected, and the full shield-filtered cohort then passed. These were test invocation/harness issues, not production behavior failures.
+
+The additional complete Arena and integration cohorts from this execution can be repeated from `tests/` with `PYTHONPATH="$(cd .. && pwd)/src:$(cd .. && pwd)/examples" ../.venv/bin/python -m unittest <module-or-test-name>`. The 29-test Arena module, 17-test native Throw module, four privacy tests, five focused buckler/tower checks, and two settlement checks used that environment. Panel geometry/checkpoint coverage used `../.venv/bin/python -m unittest test_spatial_geometry test_checkpoint_reconstruction`. Tower publication rollback used `../.venv/bin/python -m unittest test_arena_ready_weapon.TestArenaReadyWeapon.test_tower_shield_plant_publication_failure_rolls_back_for_identical_retry`; the real HTTP-facing control check used `../.venv/bin/python -m unittest test_generated_arena_browser.TestGeneratedArenaBrowser.test_tower_shield_plant_uses_http_route_and_shipped_facing_control`.
 
 ## Git and preserved workspace state
 
@@ -89,8 +93,11 @@ Verified before implementation: local `main`, `origin/main`, and live GitHub `ma
 - `c773d89` — set import paths for Arena subprocesses
 - `c30f3dc` — record shield capability evidence
 - `e2aff66` — refine tower-shield cover proposal
+- `5c93d1b` — implement planted tower shield cover, atomic lifecycle and Arena controls
+- `da7055d` — adopt tower cover, update `TASKS.md`, coverage and active progress
+- `69e8bf9` — test the tower-shield HTTP endpoint and shipped facing control
 
-All commits are local. No push or history rewrite occurred. The pre-existing staged U-CAP assignment/report deletions and U-THROW patch archive move remain staged. Pre-existing untracked persistence drafts, Arena save files and engineering-review standard remain untouched. No other repository was modified.
+`TASKS.md` stayed **U-SHIELD-001 ACTIVE → ACTIVE**; the task register, coverage matrix and derived active view were reconciled and committed in `da7055d`. No new idea ID was created. The verified current checkout is `main` at `69e8bf933dc67cc6d15590e44e0e16a0f8a0ab8b`; `origin/main` remains `074bed5c9a7ecdee1d4f77acc87ffa3402adbe71`, leaving 15 local commits unpublished. All shield commits are local. Publication-safety staged scans passed with 0 findings (18 files before the implementation commit, 15 before the documentation commit, and 7 before the HTTP-test commit); no push or history rewrite occurred. The pre-existing staged U-CAP assignment/report deletions and U-THROW patch archive move remain staged. Pre-existing untracked persistence drafts, Arena save files and engineering-review standard remain untouched. No other repository was modified. The current verification interval's start timestamp was not recorded; it is not backfilled here.
 
 ## Where we stand
 
