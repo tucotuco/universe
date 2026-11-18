@@ -1644,10 +1644,16 @@ def _combat(snapshot, action, rng, dependencies, *, pole_set_charge=False,
                        if blocks else None)
                 shields = tuple(recipient.data.get('shields', ()))
                 def assigned_shield():
-                    return next((row[2] for row in snapshot.shield_allocations
+                    selected = next((row[2] for row in snapshot.shield_allocations
                         if type(row) is tuple and len(row) == 4
                         and row[0] == snapshot.boundary and row[1] == recipient.id
                         and action.id in row[3]), None)
+                    if selected is not None:
+                        return selected
+                    return next((row.instrument_id for row in snapshot.actions.values()
+                        if row.boundary == snapshot.boundary and row.lifecycle == 'pending'
+                        and row.family == 'defense' and row.data.get('kind') == 'block'
+                        and row.data.get('target_action_id') == action.id), None)
                 if not blocks and shields:
                     simultaneous = tuple(row for row in snapshot.actions.values()
                         if row.boundary == snapshot.boundary and row.lifecycle == 'pending'
@@ -2924,6 +2930,12 @@ def evaluate_snapshot(snapshot, action_ids=None):
         and action.family in ('melee', 'combat')
         and action.data.get('event_type') in ('swing', 'thrust', 'stun', 'subdue'))
     passive_shield_assignment = {}
+    active_block_assignment = {action.data.get('target_action_id'): action.instrument_id
+        for action in snapshot.actions.values()
+        if action.boundary == snapshot.boundary and action.lifecycle == 'pending'
+        and action.family == 'defense' and action.data.get('kind') == 'block'
+        and type(action.data.get('target_action_id')) is str
+        and type(action.instrument_id) is str}
     for target_id in {action.target_id for action in due_attacks}:
         target = snapshot.entities.get(target_id)
         if target is None:
@@ -2959,9 +2971,21 @@ def evaluate_snapshot(snapshot, action_ids=None):
                 if attack_id in passive_shield_assignment:
                     raise EvaluationIntegrityError('one incoming attack cannot be assigned to multiple shields')
                 passive_shield_assignment[attack_id] = shield_id
-        if len(shields) > 1 and incoming and not rows:
+        if (len(shields) > 1 and incoming and not rows
+                and any(action.id not in active_block_assignment for action in incoming)):
             raise UnsupportedEvaluation(
                 'multiple shields require explicit per-shield allocation before attack outcomes')
+        for action in incoming:
+            block_shield = active_block_assignment.get(action.id)
+            if block_shield is None:
+                continue
+            if block_shield not in shields:
+                raise EvaluationIntegrityError('designated Block shield is not borne at the snapshot')
+            assigned = passive_shield_assignment.get(action.id)
+            if assigned is not None and assigned != block_shield:
+                raise EvaluationIntegrityError(
+                    'Active Block and passive allocation cannot assign one attack to different shields')
+            passive_shield_assignment[action.id] = block_shield
         if len(shields) == 1 and shields:
             shield_id = shields[0]
             shield = snapshot.entities.get(shield_id)

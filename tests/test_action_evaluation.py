@@ -3037,6 +3037,31 @@ class TestActionEvaluation(unittest.TestCase):
         self.assertEqual((impact.target_id, impact.incoming, impact.passed, impact.intercepted),
                          (shield.id, 4, 0, True))
 
+    def test_active_block_selects_one_shield_for_multi_shield_bearer(self):
+        self.b.current.body_parts['right hand'] = None
+        self.b.weapons.remove(self.w3)
+        shield_ids = []
+        for hand, name in (('right hand', 'Block shield'), ('left hand', 'Passive shield')):
+            shield_id = self.world.make_weapon_for_being(self.b.id, 'Small shield', name)
+            self.world.arm_being(self.b.id, shield_id, hand)
+            shield_ids.append(shield_id)
+        strike = self.strike()
+        strike.end_time = 2
+        block = MeleeDefense(self.enc, self.b.id, self.a.id, kind='block',
+                             target_action_id=strike.id, weapon_id=shield_ids[0])
+        draft = self.enc.propose_choice([ChoiceMember('block', block, 'strike'),
+                                         ChoiceMember('strike', strike)])
+        checked = self.enc.validate_choice(draft)
+        self.assertTrue(checked.valid, checked.diagnostics)
+        self.enc.publish_choice(self.enc.accept_valid_choice(checked))
+        proposal = self.scripted(self.snapshot(), [15, 4, 1]).proposals
+        shield_effects = [effect for row in proposal for effect in row.effects
+                          if isinstance(effect, ProtectionEffect) and effect.layer == 'shield']
+        self.assertEqual(len(shield_effects), 1)
+        self.assertEqual(shield_effects[0].target_id, shield_ids[0])
+        self.assertFalse(any(isinstance(effect, ProtectionEffect) and effect.target_id == shield_ids[1]
+                             for row in proposal for effect in row.effects))
+
     def test_revision61_dodge_can_be_prepared_without_an_attack_and_uses_dexterity_pool(self):
         self.b.set_ability('DEX', 14)
         self.b.set_skill_level(self.world.get_skill_dictionary(), 'tumble', 4)
