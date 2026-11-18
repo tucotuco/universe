@@ -674,6 +674,17 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
                         draw_location=freeze(location),
                         ready_preparation=freeze(native_ready_preparation(obj)),
                         locked_gauntlet_attachment=freeze(native_locked_gauntlet_weapon_attachment(obj)))
+            flight = object.__getattribute__(obj, '__dict__').get('_projectile_flight')
+            if flight is not None:
+                from throwing import ProjectileFlight
+                if type(flight) is not ProjectileFlight:
+                    raise UnsupportedEvaluation('unreviewed Weapon flight descriptor in shield snapshot')
+                data.update(projectile_status=(
+                    flight.status if flight.status == 'miss_unresolved' else
+                    'landed' if flight.impact_time <= boundary else 'in_flight'),
+                    projectile_target_id=flight.target_id,
+                    projectile_impact_time=flight.impact_time,
+                    projectile_source_action_id=flight.source_action_id)
             attachment=data['locked_gauntlet_attachment']
             if attachment is not None:
                 owner=objects.get(attachment['owner_id']);gauntlet=objects.get(attachment['gauntlet_id'])
@@ -693,6 +704,9 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
             # boundary. Position is captured through the common staged frame
             # above; no release cause or future trajectory is exposed here.
             data['projectile_status'] = None
+            data['projectile_target_id'] = None
+            data['projectile_impact_time'] = None
+            data['projectile_source_action_id'] = None
             flight = object.__getattribute__(obj, '__dict__').get('_projectile_flight')
             if flight is not None:
                 from throwing import ProjectileFlight
@@ -701,6 +715,9 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
                 data['projectile_status'] = (
                     flight.status if flight.status == 'miss_unresolved' else
                     'landed' if flight.impact_time <= boundary else 'in_flight')
+                data['projectile_target_id'] = flight.target_id
+                data['projectile_impact_time'] = flight.impact_time
+                data['projectile_source_action_id'] = flight.source_action_id
         spatial_role = ('aggregate_extent' if type(obj) is StatisticalGroup
                         else 'physical_entity')
         entities[key] = EntityView(key, category, freeze(cd['hit_points']), freeze(cd['obj_type']),
@@ -1159,6 +1176,13 @@ def resolve_targeted_throw_arrival(snapshot, flight, projectile_id, rng):
     landing = flight.landing_position
     if math.dist(target.position.as_tuple(), landing.as_tuple()) > 1e-6:
         return 'target_moved', None, (), 0
+    shield_allocations = tuple(row for row in snapshot.shield_allocations
+        if type(row) is tuple and len(row) == 4
+        and row[0] == snapshot.boundary and row[1] == target.id)
+    shields = tuple(target.data.get('shields', ()))
+    if len(shields) > 1 and not shield_allocations:
+        raise UnsupportedEvaluation(
+            'multiple shields require prior visible-flight allocation before projectile outcomes')
     attacker = snapshot.entities.get(flight.attacker_id)
     projectile = snapshot.entities.get(projectile_id)
     if attacker is None or attacker.category != 'being' or projectile is None:
@@ -1211,19 +1235,26 @@ def resolve_targeted_throw_arrival(snapshot, flight, projectile_id, rng):
     ordinary = rng.roll(f'1d{potential}') + flight.extra_damage
     critical = rng.roll(f'1d{potential}') if attack == 'critical' else 0
     protected = ordinary
-    shields = tuple(target.data.get('shields', ()))
     if shields:
-        shield_id = rng.choose_shield(shields)
-        shield = snapshot.entity(shield_id)
-        intercepted, through = shield_impact(protected, shield.data['size'], rng.roll('1d10+0'))
-        effects.append(ProtectionEffect(flight.source_action_id, shield_id, 'shield',
-            protected, through, intercepted))
-        if intercepted:
-            shield_hp_loss = max(0, protected - int(shield.data['size']))
-            if shield_hp_loss:
-                effects.append(DamageEffect(flight.source_action_id, shield_id,
-                                            shield_hp_loss, 'shield'))
-        protected = through
+        assigned = next((row[2] for row in shield_allocations
+                         if projectile_id in row[3]), None)
+        if shield_allocations:
+            shield_id = assigned
+        else:
+            shield_id = rng.choose_shield(shields)
+        if shield_id is not None and shield_id not in shields:
+            raise EvaluationIntegrityError('projectile allocation names a shield not borne at the snapshot')
+        if shield_id is not None:
+            shield = snapshot.entity(shield_id)
+            intercepted, through = shield_impact(protected, shield.data['size'], rng.roll('1d10+0'))
+            effects.append(ProtectionEffect(flight.source_action_id, shield_id, 'shield',
+                protected, through, intercepted))
+            if intercepted:
+                shield_hp_loss = max(0, protected - int(shield.data['size']))
+                if shield_hp_loss:
+                    effects.append(DamageEffect(flight.source_action_id, shield_id,
+                                                shield_hp_loss, 'shield'))
+            protected = through
     armor_id = target.data.get('armor_id')
     if armor_id is not None:
         armor = snapshot.entity(armor_id)
@@ -2806,9 +2837,16 @@ def _activity(snapshot, action, rng):
                     target_position=target.position)
             weapon_skill = (actor.data['weapon_skills'].get(projectile.data.get('original_type'), 0) or 0
                             if projectile.category == 'weapon' else 0)
+            held_throw_hands = tuple(hand for hand, held in actor.data.get('body_parts', {}).items()
+                                      if hand in ('left hand', 'right hand')
+                                      and held == action.instrument_id)
+            buckler_throw_penalty = (4 if held_throw_hands and any(
+                hand.split()[0] in actor.data.get('buckler_arms', ())
+                for hand in held_throw_hands) else 0)
             attack_bonus = ((actor.data['skills'].get('throw', 0) or 0) + weapon_skill
                 + action.data.get('strategy', {}).get('attack', 0)
-                - (action.data.get('multiple_action_priority', 0) or 0))
+                - (action.data.get('multiple_action_priority', 0) or 0)
+                - buckler_throw_penalty)
             range_dc_adjustment = 0
             if intended_target_id is not None:
                 horizontal_range_yards = math.hypot(target.position.x-actor.position.x,
@@ -2929,6 +2967,11 @@ def evaluate_snapshot(snapshot, action_ids=None):
         if action.boundary == snapshot.boundary and action.lifecycle == 'pending'
         and action.family in ('melee', 'combat')
         and action.data.get('event_type') in ('swing', 'thrust', 'stun', 'subdue'))
+    due_projectiles = {identity for identity, entity in snapshot.entities.items()
+        if entity.category in ('object', 'weapon')
+        and entity.data.get('projectile_status') == 'in_flight'
+        and entity.data.get('projectile_target_id') in snapshot.entities
+        and entity.data.get('projectile_impact_time') <= snapshot.boundary}
     passive_shield_assignment = {}
     active_block_assignment = {action.data.get('target_action_id'): action.instrument_id
         for action in snapshot.actions.values()
@@ -2950,6 +2993,9 @@ def evaluate_snapshot(snapshot, action_ids=None):
                 and row[0] == snapshot.boundary and row[1] == target_id]
         rows_by_shield = {}
         incoming_ids = {item.id for item in incoming}
+        incoming_projectile_ids = {identity for identity in due_projectiles
+            if snapshot.entity(identity).data.get('projectile_target_id') == target_id}
+        eligible_ids = incoming_ids | incoming_projectile_ids
         for row in rows:
             _boundary, _bearer, shield_id, allocated = row
             shield = snapshot.entities.get(shield_id)
@@ -2963,7 +3009,7 @@ def evaluate_snapshot(snapshot, action_ids=None):
             if (type(capacity) not in (int, float) or not math.isfinite(capacity)
                     or capacity <= 0 or int(capacity) != capacity or type(allocated) is not tuple
                     or len(allocated) > capacity or len(set(allocated)) != len(allocated)
-                    or not set(allocated).issubset(incoming_ids)):
+                    or not set(allocated).issubset(eligible_ids)):
                 raise EvaluationIntegrityError(
                     'passive shield allocation exceeds capacity or names an ineligible attack')
             rows_by_shield[shield_id] = allocated

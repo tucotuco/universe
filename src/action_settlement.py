@@ -830,9 +830,16 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
                 'targeted projectile must retain a participating Being identity')
         weapon_skill = (actor.data['weapon_skills'].get(recipient.data.get('original_type'), 0) or 0
                         if recipient.category == 'weapon' else 0)
+        held_throw_hands = tuple(hand for hand, held in actor.data.get('body_parts', {}).items()
+                                 if hand in ('left hand', 'right hand')
+                                 and held == action.instrument_id)
+        buckler_throw_penalty = (4 if held_throw_hands and any(
+            hand.split()[0] in actor.data.get('buckler_arms', ())
+            for hand in held_throw_hands) else 0)
         expected_attack = ((actor.data['skills'].get('throw', 0) or 0) + weapon_skill
             + action.data.get('strategy', {}).get('attack', 0)
-            - (action.data.get('multiple_action_priority', 0) or 0))
+            - (action.data.get('multiple_action_priority', 0) or 0)
+            - buckler_throw_penalty)
         expected_range = 0
         if effect.intended_target_id is not None:
             target = entities[effect.intended_target_id]

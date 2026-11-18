@@ -4447,6 +4447,23 @@ class GeneratedArenaSession:
                                  and row.time == candidate.encounter.time), None)
                 if observed is not None:
                     known_incoming.setdefault(incoming.end_time, []).append(incoming)
+            from throwing import ProjectileFlight
+            for object_id in candidate.encounter.non_being_object_list:
+                projectile = candidate.universe.get_object_by_id(object_id)
+                flight = (None if projectile is None else object.__getattribute__(
+                    projectile, '__dict__').get('_projectile_flight'))
+                if (type(flight) is not ProjectileFlight or flight.target_id != player.id
+                        or flight.status != 'in_flight'
+                        or not candidate.encounter.time < flight.impact_time
+                        or flight.impact_time > candidate.encounter.time + 1):
+                    continue
+                prior_view = any(row.entity_id == object_id
+                    and flight.release_time <= row.time < candidate.encounter.time
+                    and row.currently_observable
+                    for row in ledger.history)
+                if prior_view:
+                    known_incoming.setdefault(candidate.encounter.time + 1, []).append(
+                        (projectile, flight))
         for _slot, shield_id in sorted(shields.items()):
             shield_handle = self._view_handles.get(shield_id)
             shield = candidate.universe.get_object_by_id(shield_id)
@@ -4457,11 +4474,21 @@ class GeneratedArenaSession:
                     attack_options = []
                     for attack in attacks:
                         opaque = secrets.token_urlsafe(18)
-                        self._shield_attack_handles[opaque] = attack.id
-                        attack_options.append({"handle": opaque,
-                            "attacker_handle": self._view_handles.get(attack.actor_id),
-                            "name": attack.event_type.title(),
-                            "boundary": boundary})
+                        if isinstance(attack, tuple):
+                            projectile, flight = attack
+                            self._shield_attack_handles[opaque] = projectile.id
+                            attack_options.append({"handle": opaque,
+                                "attacker_handle": self._view_handles.get(flight.attacker_id),
+                                "name": projectile.name or projectile.current.obj_type,
+                                "kind": "visible projectile flight",
+                                "boundary": boundary})
+                        else:
+                            self._shield_attack_handles[opaque] = attack.id
+                            attack_options.append({"handle": opaque,
+                                "attacker_handle": self._view_handles.get(attack.actor_id),
+                                "name": attack.event_type.title(),
+                                "kind": "melee attack",
+                                "boundary": boundary})
                     arena_rows.append({"name": "Allocate passive shield coverage",
                         "group": "Attack responses", "status": "available",
                         "reason": (f"Choose up to {int(shield.get_weapon_size())} already observed attacks resolving at second {boundary:g}. This zero-time choice uses no Action capacity; same-second hidden attacks are not shown."),

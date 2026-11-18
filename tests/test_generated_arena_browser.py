@@ -2416,8 +2416,8 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         self.assertGreater(restored["player_damage"], 0)
         self.assertGreaterEqual(restored["opponent_action_count"], 2)
 
-    def test_pending_passive_shield_hit_restores_and_commits_in_fresh_process(self):
-        """A generated-Arena pending strike keeps shield identity across OS processes."""
+    def test_pending_multi_shield_allocation_restores_and_commits_in_fresh_process(self):
+        """A multi-shield allocation keeps both shield identities across OS processes."""
         from action_evaluation import DamageEffect, ProtectionEffect
         from melee_combat import MeleeStrike
 
@@ -2429,9 +2429,17 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         candidate = self.session.active_candidate
         encounter = candidate.encounter
         player, defender = (row.native.being for row in candidate.participants)
+        from weapon import author_forearm_buckler_attachment
         shield_id = candidate.universe.make_weapon_for_being(
             defender.id, "Small shield", "Authored passive shield")
         candidate.universe.arm_being(defender.id, shield_id, "shield hand")
+        buckler_id = candidate.universe.make_weapon_for_being(
+            defender.id, "Buckler", "Authored attached buckler")
+        buckler = candidate.universe.get_object_by_id(buckler_id)
+        defender.possessions.append(buckler_id)
+        buckler.parent_container_id = defender.id
+        author_forearm_buckler_attachment(buckler, defender.id, "right")
+        shield_ids = [shield_id, buckler_id]
 
         status, moved = self.request("/api/generated/destination", {
             "column": 8, "row": 1, "rate": "walk", "facing_policy": "turn"})
@@ -2447,7 +2455,39 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
             if type(member.action) is MeleeStrike and member.action.actor_id == player.id)
         self.session.advance_one_second()
         encounter.allocate_passive_shield_coverage(defender.id, shield_id, (strike.id,))
-        pending = self.session.save_encounter_bytes()
+        try:
+            self.session.save_native_encounter_bytes()
+        except ArenaBrowserRequestError as exc:
+            self.fail(str(exc))
+        save_handler = object.__new__(make_handler(self.session))
+        save_handler.path = "/api/generated/save"
+        save_handler.server = type("FakeServer", (), {"server_port": 8000})()
+        save_handler.wfile = io.BytesIO()
+        saved = {}
+        save_handler._send = lambda status, body, content_type="application/json; charset=utf-8", extra_headers=None: saved.update(
+            status=status, body=body, content_type=content_type, headers=extra_headers)
+        save_handler.do_GET()
+        self.assertEqual(saved["status"], 200, saved)
+        self.assertEqual(saved["content_type"], "application/octet-stream")
+        pending = saved["body"]
+        self.assertIsInstance(pending, bytes)
+        restored_session = GeneratedArenaSession()
+        load_handler_type = make_handler(restored_session)
+        load_handler = object.__new__(load_handler_type)
+        load_handler.path = "/api/generated/load"
+        load_handler.server = type("FakeServer", (), {"server_port": 8000})()
+        load_handler.wfile = io.BytesIO()
+        load_handler.rfile = io.BytesIO(pending)
+        load_handler.headers = {"Content-Length": str(len(pending)),
+                                "Content-Type": "application/octet-stream"}
+        load_result = {}
+        load_handler._send = lambda status, body, content_type="application/json; charset=utf-8", extra_headers=None: load_result.update(
+            status=status, body=body, content_type=content_type)
+        load_handler.do_POST()
+        self.assertEqual(load_result["status"], 200)
+        loaded_encounter = restored_session.active_candidate.encounter
+        self.assertEqual(loaded_encounter._shield_allocation_choices,
+                         encounter._shield_allocation_choices)
         shield_hp_before = candidate.universe.get_object_by_id(shield_id).hit_points()
         with tempfile.TemporaryDirectory(prefix="arena-passive-shield-fresh-process-") as temp:
             pending_path = Path(temp) / "pending-shield-strike.json"
@@ -2460,8 +2500,9 @@ from pathlib import Path
 from arena_browser_session import GeneratedArenaSession
 from action_evaluation import DamageEffect,ProtectionEffect
 s=GeneratedArenaSession();s.load_encounter_bytes(Path(sys.argv[1]).read_bytes())
-c=s.active_candidate; strike_id,shield_id,defender_id=sys.argv[2:5]
+c=s.active_candidate; strike_id,shield_id,other_shield_id,defender_id=sys.argv[2:6]
 assert c.encounter.time==2 and c.universe.get_object_by_id(shield_id).hit_points()>0
+assert {shield_id,other_shield_id}.issubset(set(c.universe.get_object_by_id(defender_id).shielded_with(c.universe).values())), (other_shield_id, c.universe.get_object_by_id(defender_id).shielded_with(c.universe), c.universe.get_object_by_id(other_shield_id).current.obj_type, c.universe.get_object_by_id(other_shield_id).current.tags, c.universe.get_object_by_id(other_shield_id).parent_container_id, c.universe.get_object_by_id(defender_id).possessions, c.universe.get_object_by_id(defender_id).weapons)
 assert any(row==(5,defender_id,shield_id,(strike_id,))
            for row in c.encounter._shield_allocation_choices), c.encounter._shield_allocation_choices
 assert any(a.id==strike_id and a.end_time==5 for a in s._all_melee_actions(c))
@@ -2475,12 +2516,12 @@ damage=sum(x.amount for x in facts.effects if type(x) is DamageEffect
 shield=c.universe.get_object_by_id(shield_id)
 assert damage==(max(0,protection.incoming-int(shield.get_weapon_size()))
                 if protection.intercepted else 0)
-assert shield.hit_points()==int(sys.argv[5])-damage
+assert shield.hit_points()==int(sys.argv[6])-damage
 print(json.dumps({'time':c.encounter.time,'outcome':facts.outcome,'shield_id':shield.id,
                   'damage':damage,'shield_hp':shield.hit_points(),'intercepted':protection.intercepted,
                   'incoming':protection.incoming,'passed':protection.passed}))"""
             process = subprocess.run([sys.executable, "-B", "-c", code,
-                str(pending_path), strike.id, shield_id, defender.id,
+                str(pending_path), strike.id, shield_id, shield_ids[1], defender.id,
                 str(shield_hp_before)], cwd=ROOT,
                 env=child_env, capture_output=True, text=True, timeout=60)
             self.assertEqual(process.returncode, 0, process.stderr)
@@ -2494,6 +2535,7 @@ print(json.dumps({'time':c.encounter.time,'outcome':facts.outcome,'shield_id':sh
 
     def test_observer_safe_zero_cost_shield_allocation_control(self):
         from melee_combat import MeleeStrike
+        from spatial.geometry import Sphere
         self.session = GeneratedArenaSession(root_seed_factory=lambda: 14)
         status, generated = self.request("/api/generated/generate", {
             "starting_experience": "10000", "width_cells": "10", "height_cells": "5",
@@ -2502,9 +2544,17 @@ print(json.dumps({'time':c.encounter.time,'outcome':facts.outcome,'shield_id':sh
         candidate = self.session.active_candidate
         encounter = candidate.encounter
         player, opponent = (row.native.being for row in candidate.participants)
-        shield_id = candidate.universe.make_weapon_for_being(player.id,
-            "Small shield", "Player allocation shield")
-        candidate.universe.arm_being(player.id, shield_id, "shield hand")
+        for hand, item_id in tuple(player.current.body_parts.items()):
+            if hand in ("left hand", "right hand") and item_id is not None:
+                player.current.body_parts[hand] = None
+                if item_id in player.weapons:
+                    player.weapons.remove(item_id)
+        shield_ids = []
+        for hand, name in (("left hand", "Player left allocation shield"),
+                           ("right hand", "Player right allocation shield")):
+            shield_id = candidate.universe.make_weapon_for_being(player.id, "Small shield", name)
+            candidate.universe.arm_being(player.id, shield_id, hand)
+            shield_ids.append(shield_id)
         status, _ = self.request("/api/generated/destination", {
             "column": 8, "row": 1, "rate": "walk", "facing_policy": "turn"})
         self.assertEqual(status, 200)
@@ -2514,21 +2564,118 @@ print(json.dumps({'time':c.encounter.time,'outcome':facts.outcome,'shield_id':sh
         strike = MeleeStrike(encounter, opponent.id, player.id, weapon_id,
                              motion="swing", reach=20)
         encounter.schedule_action(strike)
+        hidden = candidate.universe.get_object_by_id(
+            candidate.universe.make_being("Human", "Unobserved attacker"))
+        hidden.set_position(opponent.get_position())
+        hidden.set_geometry(Sphere(.25))
+        hidden.set_hit_points(100)
+        encounter.add_being(hidden.id)
+        from arena_perception import ArenaPerceptionLedger
+        hidden._arena_perception_ledger = ArenaPerceptionLedger(hidden.id)
+        encounter.mark_aware(hidden.id, player.id)
+        hidden_weapon = candidate.universe.make_weapon_for_being(
+            hidden.id, "Dagger", "Unobserved attack weapon")
+        candidate.universe.arm_being(hidden.id, hidden_weapon, "right hand")
+        hidden_strike = MeleeStrike(encounter, hidden.id, player.id, hidden_weapon,
+                                    motion="swing", reach=20)
+        encounter.schedule_action(hidden_strike)
         self.session.advance_one_second()
         state = self.session._view_unlocked()
-        entry = next(row for row in state["action_catalog"]["entries"]
-                     if row["name"] == "Allocate passive shield coverage")
-        self.assertEqual(len(entry["attack_options"]), 1)
+        entries = [row for row in state["action_catalog"]["entries"]
+                   if row["name"] == "Allocate passive shield coverage"]
+        self.assertEqual(len(entries), 2)
+        self.assertEqual({row["shield_handle"] for row in entries},
+                         {self.session._view_handles[key] for key in shield_ids})
+        self.assertTrue(all(len(row["attack_options"]) == 1 for row in entries))
+        self.assertEqual(self.session._view_handles.get(hidden.id), None)
         before_time = encounter.time
         before_reservations = encounter.active_reservations
         status, accepted = self.request("/api/generated/shield-allocation", {
-            "shield_handle": entry["shield_handle"],
-            "attack_handles": [entry["attack_options"][0]["handle"]]})
+            "shield_handle": entries[0]["shield_handle"],
+            "attack_handles": [entries[0]["attack_options"][0]["handle"]]})
         self.assertEqual(status, 200, accepted)
         self.assertEqual(encounter.time, before_time)
         self.assertEqual(encounter.active_reservations, before_reservations)
         self.assertEqual(encounter._shield_allocation_choices[-1],
-            (strike.end_time, player.id, shield_id, (strike.id,)))
+            (strike.end_time, player.id,
+             next(key for key in shield_ids if self.session._view_handles[key] == entries[0]["shield_handle"]),
+             (strike.id,)))
+        before_choices = tuple(encounter._shield_allocation_choices)
+        refreshed_entries = [row for row in accepted["action_catalog"]["entries"]
+                             if row["name"] == "Allocate passive shield coverage"]
+        self.assertEqual(len(refreshed_entries), 2)
+        status, refused = self.request("/api/generated/shield-allocation", {
+            "shield_handle": refreshed_entries[1]["shield_handle"],
+            "attack_handles": [refreshed_entries[1]["attack_options"][0]["handle"]]})
+        self.assertEqual(status, 409, refused)
+        self.assertIn("one incoming attack cannot be assigned to multiple passive shields",
+                      refused["error"])
+        self.assertEqual(tuple(encounter._shield_allocation_choices), before_choices)
+        self.assertEqual(encounter.time, before_time)
+
+    def test_visible_projectile_flight_has_private_opaque_shield_allocation_handle(self):
+        from arena_perception import ArenaPerceptionEvidence
+        from spatial.state import CartesianPosition
+        from throwing import ProjectileFlight
+
+        self.session = GeneratedArenaSession(root_seed_factory=lambda: 15)
+        status, generated = self.request("/api/generated/generate", {
+            "starting_experience": "10000", "width_cells": "10", "height_cells": "5",
+            "equipment_mode": "equipped", "opponent_strategy": "none", "root_seed": "15"})
+        self.assertEqual(status, 200, generated)
+        status, _ = self.request("/api/generated/destination", {
+            "column": 8, "row": 1, "rate": "walk", "facing_policy": "turn"})
+        self.assertEqual(status, 200)
+        status, _ = self.request("/api/generated/advance", {"seconds": 1})
+        self.assertEqual(status, 200)
+        candidate = self.session.active_candidate
+        encounter = candidate.encounter
+        player, opponent = (row.native.being for row in candidate.participants)
+        for hand, item_id in tuple(player.current.body_parts.items()):
+            if hand in ("left hand", "right hand") and item_id is not None:
+                player.current.body_parts[hand] = None
+                if item_id in player.weapons:
+                    player.weapons.remove(item_id)
+        shield_ids = []
+        for hand, name in (("left hand", "Observed-flight left shield"),
+                           ("right hand", "Observed-flight right shield")):
+            shield_id = candidate.universe.make_weapon_for_being(player.id, "Small shield", name)
+            candidate.universe.arm_being(player.id, shield_id, hand)
+            shield_ids.append(shield_id)
+        ledger = object.__getattribute__(player, "__dict__")["_arena_perception_ledger"]
+        visible_id = candidate.universe.make_object_for_being(opponent.id, "Rock", "Observed rock")
+        hidden_id = candidate.universe.make_object_for_being(opponent.id, "Rock", "Unseen rock")
+        player_position = player.get_position()
+        flight = ProjectileFlight("observed-flight/source", .5, 2.0,
+            CartesianPosition(1, 0, 1), player_position, (1.0, 0.0, 0.0),
+            player_position.z, (encounter.id, 1, "observed-flight/source", "effect", 0),
+            target_id=player.id, attacker_id=opponent.id, damage_potential=3)
+        candidate.universe.get_object_by_id(visible_id).__dict__["_projectile_flight"] = flight
+        candidate.universe.get_object_by_id(hidden_id).__dict__["_projectile_flight"] = flight
+        encounter.add_object(visible_id)
+        encounter.add_object(hidden_id)
+        evidence = ArenaPerceptionEvidence(player.id, visible_id, "object", "Observed rock",
+            "Rock", flight.position_at(.75), "present", 1, .75)
+        ledger._current[visible_id] = evidence
+        ledger._history.append(evidence)
+
+        before_time = encounter.time
+        state = self.session._view_unlocked()
+        entries = [row for row in state["action_catalog"]["entries"]
+                   if row["name"] == "Allocate passive shield coverage"]
+        self.assertEqual(len(entries), 2)
+        self.assertTrue(all([option["kind"] for option in row["attack_options"]
+                             if option["kind"] == "visible projectile flight"]
+                            for row in entries))
+        visible_handles = [option["handle"] for row in entries for option in row["attack_options"]]
+        self.assertEqual(len(visible_handles), 2)
+        self.assertNotIn(hidden_id, self.session._shield_attack_handles.values())
+        status, accepted = self.request("/api/generated/shield-allocation", {
+            "shield_handle": entries[0]["shield_handle"],
+            "attack_handles": [entries[0]["attack_options"][0]["handle"]]})
+        self.assertEqual(status, 200, accepted)
+        self.assertEqual(encounter.time, before_time)
+        self.assertEqual(encounter._shield_allocation_choices[-1][3], (visible_id,))
 
     def enable_trace(self):
         import io

@@ -967,6 +967,7 @@ class Encounter(Event):
         from being import BeingInstance
         from melee_combat import MeleeStrike
         from weapon import WeaponInstance
+        from throwing import ProjectileFlight
         if self._advancing or self.active_boundary is not None or self.boundary_fault is not None:
             raise RuntimeError('shield coverage cannot be changed during boundary resolution')
         if bearer_id not in self.being_list or not self.initiated:
@@ -992,14 +993,32 @@ class Encounter(Event):
         boundary = None
         for action_id in selected:
             strike = self.universe.get_event_by_id(action_id)
-            if (type(strike) is not MeleeStrike or action_id not in self.pending_action_list
-                    or strike.target_id != bearer_id or strike.end_time <= self.time
-                    or strike.start_time >= self.time or strike.start_time + 1 > self.time
-                    or not self.is_aware(bearer_id, strike.actor_id)):
-                raise ValueError('allocation accepts only prior-round-observable pending attacks resolving next boundary')
+            if type(strike) is MeleeStrike:
+                if (action_id not in self.pending_action_list
+                        or strike.target_id != bearer_id or strike.end_time <= self.time
+                        or strike.start_time >= self.time or strike.start_time + 1 > self.time
+                        or not self.is_aware(bearer_id, strike.actor_id)):
+                    raise ValueError('allocation accepts only prior-round-observable pending attacks resolving next boundary')
+                attack_boundary = strike.end_time
+            else:
+                projectile = self.universe.get_object_by_id(action_id)
+                flight = (None if projectile is None else object.__getattribute__(
+                    projectile, '__dict__').get('_projectile_flight'))
+                if (type(flight) is not ProjectileFlight or flight.target_id != bearer_id
+                        or flight.status != 'in_flight' or flight.impact_time <= self.time
+                        or flight.impact_time > self.time + 1
+                        or flight.release_time >= self.time):
+                    raise ValueError('allocation accepts only an incoming native projectile resolving next boundary')
+                ledger = object.__getattribute__(bearer, '__dict__').get('_arena_perception_ledger')
+                history = () if ledger is None or ledger.observer_id != bearer_id else ledger.history
+                if not any(row.entity_id == action_id
+                           and flight.release_time <= row.time < self.time
+                           and row.currently_observable for row in history):
+                    raise ValueError('projectile allocation requires prior-round observer evidence of the in-flight Object')
+                attack_boundary = self.time + 1
             if boundary is None:
-                boundary = strike.end_time
-            elif strike.end_time != boundary:
+                boundary = attack_boundary
+            elif attack_boundary != boundary:
                 raise ValueError('one shield allocation can cover only one resolution boundary')
         if boundary is None:
             raise ValueError('shield allocation must select at least one perceived pending attack')

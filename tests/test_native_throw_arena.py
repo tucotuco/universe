@@ -23,6 +23,37 @@ from throwing import ProjectileFlight, ProjectileBoundaryState
 
 
 class NativeThrowTests(unittest.TestCase):
+    def test_buckler_penalizes_only_a_throw_from_the_attached_forearm_hand(self):
+        from action_evaluation import ProjectileReleaseEffect
+        from weapon import author_forearm_buckler_attachment
+
+        def release_bonus(arm=None):
+            world, enc, actor, _projectile, _rng, original = build_native_scene(seed=1221)
+            enc._choice_book.undo(enc._choice_book.for_action(original.id).id)
+            weapon_id = world.make_weapon_for_being(actor.id, 'Dagger', 'Held Throw weapon')
+            actor.set_body_part_holds_object('right hand', weapon_id)
+            if arm is not None:
+                buckler_id = world.make_weapon_for_being(actor.id, 'Buckler', 'Throw test buckler')
+                buckler = world.get_object_by_id(buckler_id)
+                actor.possessions.append(buckler_id)
+                buckler.parent_container_id = actor.id
+                author_forearm_buckler_attachment(buckler, actor.id, arm)
+            action = ThrowAction(world, actor.id, weapon_id, enc.time,
+                heavy_load_reference_lb=100.0, elevation_degrees=45,
+                id='throw-demo/buckler-penalty')
+            enc.schedule_choice((action,))
+            enc.step(4)
+            facts = enc.inspect_committed(4).action(action.id).facts
+            effect = next(row for row in facts.effects
+                          if type(row) is ProjectileReleaseEffect)
+            return effect.attack_bonus, facts
+
+        control_bonus, control = release_bonus()
+        same_hand_bonus, same_hand = release_bonus('right')
+        other_hand_bonus, other_hand = release_bonus('left')
+        self.assertEqual(same_hand_bonus, control_bonus - 4)
+        self.assertEqual(other_hand_bonus, control_bonus)
+
     def test_inspection_accepts_committed_weapon_projectile_release_transition(self):
         world, enc, actor, _projectile, _rng, original = build_native_scene(seed=816)
         enc._choice_book.undo(enc._choice_book.for_action(original.id).id)
@@ -181,6 +212,66 @@ class NativeThrowTests(unittest.TestCase):
         self.assertEqual((armor_protection.incoming, armor_protection.passed), (1, 0))
         self.assertEqual(durability,
             [max(0, protection.incoming - shield_size)])
+
+    def test_multi_shield_projectile_arrival_uses_prior_visible_flight_allocation(self):
+        from action_evaluation import UnsupportedEvaluation
+        from arena_perception import initialize_arena_perception
+        world, enc, actor, _projectile, rng, original = build_native_scene(seed=116)
+        enc._choice_book.undo(enc._choice_book.for_action(original.id).id)
+        definition = world.library.being_dictionary.get_object_definition('Human')
+        target = BeingInstance(definition, 'Two-shield target', id='throw-demo/two-shield-target')
+        target.set_position(CartesianPosition(8.0, 0.0, 0.0))
+        target.current.hit_points = 100
+        world.add_object(target);enc.add_being(target.id)
+        shield_ids = []
+        for hand, name in (('left hand', 'Left shield'), ('right hand', 'Right shield')):
+            shield_id = world.make_weapon_for_being(target.id, 'Small shield', name)
+            world.arm_being(target.id, shield_id, hand)
+            enc.add_object(shield_id)
+            shield_ids.append(shield_id)
+        dagger_id = world.make_weapon_for_being(actor.id, 'Dagger', 'Thrown Dagger')
+        actor.set_body_part_holds_object('right hand', dagger_id)
+        enc.add_object(dagger_id)
+        initialize_arena_perception(enc)
+        action = ThrowAction(world, actor.id, dagger_id, enc.time,
+            heavy_load_reference_lb=100.0, elevation_degrees=45,
+            target_id=target.id, id='throw-demo/two-shield-arrival')
+        enc.schedule_choice((action,))
+        rng.state = random.Random(116).getstate()
+        enc.step(4)
+        dagger = world.get_object_by_id(dagger_id)
+        flight = dagger.__dict__['_projectile_flight']
+        impact_boundary = math.ceil(flight.impact_time)
+        while enc.time + 1 < impact_boundary:
+            enc.step(1)
+        if flight.impact_time <= enc.time:
+            self.fail('fixture must leave at least one allocation boundary after projectile release')
+        ledger = target.__dict__['_arena_perception_ledger']
+        self.assertTrue(any(row.entity_id == dagger_id
+            and flight.release_time <= row.time < enc.time for row in ledger.history))
+        before = (enc.time, rng.state, target.current.hit_points,
+                  tuple(world.get_object_by_id(key).hit_points() for key in shield_ids),
+                  dagger.__dict__['_projectile_flight'])
+        with self.assertRaisesRegex(UnsupportedEvaluation, 'prior visible-flight allocation'):
+            enc.step(1)
+        self.assertEqual((enc.time, rng.state, target.current.hit_points,
+            tuple(world.get_object_by_id(key).hit_points() for key in shield_ids),
+            dagger.__dict__['_projectile_flight']), before)
+        shield_hp_before = tuple(world.get_object_by_id(key).hit_points()
+                                 for key in shield_ids)
+        enc.allocate_passive_shield_coverage(target.id, shield_ids[0], (dagger_id,))
+        row = enc._shield_allocation_choices[-1]
+        self.assertEqual(row[3], (dagger_id,))
+
+        enc.step(1)
+        resolved = dagger.__dict__['_projectile_flight']
+        self.assertIn(resolved.impact_outcome, ('hit', 'miss', 'fatal', 'target_moved'))
+        if resolved.impact_outcome == 'hit':
+            shield_hp_after = tuple(world.get_object_by_id(key).hit_points()
+                                    for key in shield_ids)
+            self.assertLessEqual(shield_hp_after[0], shield_hp_before[0])
+            self.assertEqual(shield_hp_after[1], shield_hp_before[1])
+        self.assertNotEqual(rng.state, random.Random(116).getstate())
 
     def test_targeted_throw_aims_at_explicit_being_point_without_body_geometry(self):
         world, enc, actor, projectile, _rng, original = build_native_scene()
