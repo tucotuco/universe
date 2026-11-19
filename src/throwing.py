@@ -178,6 +178,7 @@ class ProjectileFlight:
     impact_outcome: str | None = None
     miss_direction: int | None = None
     coup_de_grace: bool = False
+    is_missile: bool = False
 
     def __post_init__(self):
         if not self.source_action_id or self.status not in ('in_flight', 'landed', 'miss_unresolved'):
@@ -191,7 +192,8 @@ class ProjectileFlight:
                 or self.damage_potential is not None and (type(self.damage_potential) is not int
                     or self.damage_potential <= 0)
                 or type(self.damage_penetration) is not str or not self.damage_penetration
-                or self.impact_outcome not in (None, 'hit', 'miss', 'fatal', 'target_moved')
+                or self.impact_outcome not in (None, 'hit', 'miss', 'fatal', 'target_moved', 'shield_blocked')
+                or type(getattr(self, 'is_missile', False)) is not bool
                 or self.miss_direction is not None and (type(self.miss_direction) is not int
                     or self.miss_direction not in range(1,9))
                 or self.impact_outcome == 'miss' and self.miss_direction is None

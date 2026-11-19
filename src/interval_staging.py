@@ -628,6 +628,7 @@ def _validate_closure(candidate):
             and update.next_flight.extra_damage==update.prior_flight.extra_damage
             and update.next_flight.damage_potential==update.prior_flight.damage_potential
             and update.next_flight.damage_penetration==update.prior_flight.damage_penetration
+            and getattr(update.next_flight,'is_missile',False)==getattr(update.prior_flight,'is_missile',False)
             and getattr(update.next_flight,'coup_de_grace',False)==getattr(update.prior_flight,'coup_de_grace',False)
             and ((update.state.status in ('landed','miss_unresolved'))
                  == (update.prior_flight.impact_time<=candidate.boundary))

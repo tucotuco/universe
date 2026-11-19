@@ -44,6 +44,10 @@ class TestActionSettlement(unittest.TestCase):
             self.world.arm_being(being.id,wid,part)
         self.enc=Encounter(self.world,10,0,initiated=True)
         self.enc.add_being(self.a.id);self.enc.add_being(self.b.id)
+        # The adopted multi-Action budget uses STR to fund fixture-only extra
+        # damage allocations. This value keeps those simultaneous settlement
+        # cases lawful without changing their modeled Action consequences.
+        self.a.current.abilities.set_ability('STR',24)
         self.enc.mark_aware(self.a.id,self.b.id);self.enc.mark_aware(self.b.id,self.a.id)
         self.world.add_event(self.enc)
 
@@ -53,11 +57,35 @@ class TestActionSettlement(unittest.TestCase):
         return Action(self.world,0,None,'thrust',self.a.id,self.b.id,weapon or self.w1,strategy=Strategy(extra_damage=extra))
 
     def snapshot(self,*actions):
-        if actions:self.enc.schedule_choice(actions)
+        if actions:self.schedule(*actions)
         boundary=max((math.ceil(self.world.get_event_by_id(k).end_time) for k in self.enc.pending_action_list),default=1)
         # Test fixture supplies the inactive caller-owned pre-action fence.
         self.enc.time=boundary
         return capture_snapshot(self.enc,boundary)
+
+    def schedule(self,*actions):
+        proposed={action.id:action for action in actions}
+        prepared={action.id:self.enc.prepare_action(action,_proposed_actions=proposed)
+                  for action in actions}
+        by_actor={}
+        for action in actions:by_actor.setdefault(action.actor_id,[]).append(action)
+        members={str(index):ChoiceMember(str(index),action)
+                 for index,action in enumerate(actions)}
+        penalty_rows={2:(0,3),3:(0,2,4),4:(0,1,2,6)}
+        for actor_id,rows in by_actor.items():
+            overlapping=[action for action in rows if any(other is not action
+                and max(prepared[action.id].start_time,prepared[other.id].start_time)
+                    < min(prepared[action.id].end_time,prepared[other.id].end_time)
+                for other in rows)]
+            if not overlapping:continue
+            actor=self.world.get_object_by_id(actor_id)
+            actor.set_skill_level(self.world.get_skill_dictionary(),'multi-action',1)
+            penalties=penalty_rows.get(len(overlapping))
+            if penalties is None:raise AssertionError('fixture supports two through four overlapping Actions')
+            for action,penalty in zip(overlapping,penalties):
+                key=str(actions.index(action))
+                members[key]=ChoiceMember(key,action,priority_penalty=penalty)
+        self.enc.schedule_choice(tuple(members[str(index)] for index in range(len(actions))))
 
     def evaluate(self,snapshot,rolls):
         values=iter(rolls)
@@ -346,7 +374,7 @@ class TestActionSettlement(unittest.TestCase):
     def test_live_resolver_stays_sequential_and_clamped(self):
         self.b.set_hit_points(12)
         one,two=self.attack(extra=4),self.attack(self.w2,extra=3)
-        self.enc.schedule_choice((one,two))
+        self.schedule(one,two)
         with patch('action_settlement.reconcile_boundary',side_effect=AssertionError('must remain inactive')), patch('action.roll_dice',side_effect=[15,4,15,4]):
             self.enc.step(4)
         self.assertEqual(self.b.hit_points(),0)

@@ -938,6 +938,11 @@ class ProjectileReleaseEffect:
     damage_potential: int | None = None
     damage_penetration: str = 'B'
     coup_de_grace: bool = False
+    # A producer with an adopted ranged profile may classify its physical
+    # path as a missile. Native Throw never sets this flag; keeping it on the
+    # released fact lets shield-side collision consume explicit geometry
+    # without claiming a native Shoot Action exists.
+    is_missile: bool = False
 
 
 @dataclass(frozen=True)
@@ -1172,7 +1177,7 @@ def _helpless(actor):
 
 
 def _first_tower_shield_path_intersection(snapshot, flight):
-    """Return the earliest planted panel hit by a represented Throw trajectory."""
+    """Return the earliest planted panel hit by a represented ballistic path."""
     duration = flight.impact_time - flight.release_time
     from spatial.geometry import OrientedPanel
     intersections = []
@@ -1238,30 +1243,53 @@ def _shield_allocation_entries(row):
 
 
 def resolve_targeted_throw_arrival(snapshot, flight, projectile_id, rng):
-    """Resolve the adopted point-target Throw roll at its flight boundary.
+    """Resolve a represented projectile at its impact boundary.
 
-    A hit is available only while the intended Being remains at the represented
-    aim point. A miss records its adopted d8 direction, but its unadopted miss
-    distance remains unresolved and is never converted into a guessed position.
+    Ordinary Throw retains its point-target roll and adopted miss behavior. An
+    explicitly classified missile is supported only when its represented path
+    intersects a planted tower panel; an unobstructed Shoot target route is not
+    inferred. A Throw miss records its adopted d8 direction, but its unadopted
+    miss distance remains unresolved and is never converted into a guessed position.
     """
     target = snapshot.entities.get(flight.target_id)
-    if target is None or target.category != 'being' or target.position is None:
-        return 'target_moved', None, (), 0
-    landing = flight.landing_position
-    if math.dist(target.position.as_tuple(), landing.as_tuple()) > 1e-6:
+    if target is None or target.category != 'being':
         return 'target_moved', None, (), 0
     shield_allocations = tuple(row for row in snapshot.shield_allocations
         if type(row) is tuple and len(row) in (4, 6)
         and row[0] == snapshot.boundary and row[1] == target.id)
     shields = tuple(target.data.get('shields', ()))
     tower_shield_id = _first_tower_shield_path_intersection(snapshot, flight)
-    if len(shields) > 1 and not shield_allocations and tower_shield_id is None:
-        raise UnsupportedEvaluation(
-            'multiple shields require prior visible-flight allocation before projectile outcomes')
     attacker = snapshot.entities.get(flight.attacker_id)
     projectile = snapshot.entities.get(projectile_id)
     if attacker is None or attacker.category != 'being' or projectile is None:
         raise EvaluationIntegrityError('targeted projectile arrival lost its native source facts')
+    if getattr(flight, 'is_missile', False):
+        if tower_shield_id is None:
+            raise UnsupportedEvaluation(
+                'missile flight has no planted-panel intersection; a native Shoot target resolver is not implemented')
+        if flight.damage_potential is None:
+            raise UnsupportedEvaluation(
+                'missile panel collision requires an explicitly represented damage potential')
+        # The adopted missile rule treats the planted tower as an obstacle:
+        # stop before resolving any attack against the Being behind it. Its
+        # fixed size-5 durability uses ordinary damage above shield size.
+        rng.action_id = flight.source_action_id
+        incoming = rng.roll(f'1d{flight.damage_potential}') + flight.extra_damage
+        shield = snapshot.entity(tower_shield_id)
+        durability_loss = max(0, incoming - 5)
+        effects = ()
+        if durability_loss and _magic_weapon_can_damage_shield(shield, projectile):
+            effects = (DamageEffect(flight.source_action_id, tower_shield_id,
+                                    durability_loss, 'shield'),)
+        return 'shield_blocked', None, effects, (durability_loss if effects else 0)
+    if target.position is None:
+        return 'target_moved', None, (), 0
+    landing = flight.landing_position
+    if math.dist(target.position.as_tuple(), landing.as_tuple()) > 1e-6:
+        return 'target_moved', None, (), 0
+    if len(shields) > 1 and not shield_allocations and tower_shield_id is None:
+        raise UnsupportedEvaluation(
+            'multiple shields require prior visible-flight allocation before projectile outcomes')
     posture_adjustment = {'lying': 4, 'prone': 4, 'sitting': 2,
                           'kneeling': 2}.get(target.data.get('posture'), 0)
     size_adjustment = {'diminutive': 12, 'tiny': 8, 'small': 4,

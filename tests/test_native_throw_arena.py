@@ -257,6 +257,177 @@ class NativeThrowTests(unittest.TestCase):
         self.assertTrue(protection.intercepted)
         self.assertEqual(protection.target_id, tower_id)
 
+    def test_represented_missiles_stop_at_first_tower_and_persist_damage(self):
+        """Explicit projectile facts exercise shield collision, not native Shoot."""
+        from dataclasses import replace
+        import json
+        import os
+        import subprocess
+        import tempfile
+        from unittest.mock import patch
+        from action_evaluation import ProjectileReleaseEffect, bind_evaluation_result
+        from action_evaluation import (_ProvisionalRandom, UnsupportedEvaluation,
+                                       capture_snapshot, resolve_targeted_throw_arrival)
+        from activities import ThrowAction
+        from being import BeingInstance
+        from native_persistence import export_save
+        from spatial.geometry import OrientedPanel, Sphere
+        from spatial.occlusion import VisualOcclusion
+        from strategy import Strategy
+        from weapon import NATIVE_TOWER_SHIELD_PLANT_TAG
+
+        world, enc, actor, _stone, rng, original = build_native_scene(seed=116)
+        enc._choice_book.undo(enc._choice_book.for_action(original.id).id)
+        definition = world.library.being_dictionary.get_object_definition('Human')
+        target = BeingInstance(definition, 'Missile obstacle target', id='throw-demo/missile-target')
+        target.set_position(CartesianPosition(8.0, 0.0, 0.0))
+        target.current.hit_points = 100
+        world.add_object(target); enc.add_being(target.id)
+
+        # Two independent Actions share the exact represented lane and panel.
+        # This deliberately supplied projectile classification/damage profile
+        # is an integration fixture, not a native ranged-combat Action.
+        second_actor = BeingInstance(definition, 'Second missile producer',
+                                     id='throw-demo/second-missile-producer')
+        second_actor.set_position(CartesianPosition(0.0, 0.0, 0.0))
+        second_actor.set_geometry(Sphere(.25))
+        second_actor.set_skill_level(world.library.skill_dictionary, 'throw', 1)
+        world.add_object(second_actor); enc.add_being(second_actor.id)
+
+        panels = []
+        for index, x in enumerate((7.98, 7.99), start=1):
+            tower_id = world.make_weapon('Tower shield', f'Missile panel {index}')
+            tower = world.get_object_by_id(tower_id)
+            tower.set_position(CartesianPosition(x, 0.0, 0.0))
+            tower.set_geometry(OrientedPanel(.76, 1.52, 0))
+            tower.set_visual_occlusion(VisualOcclusion(1.0))
+            tower.current.tags[NATIVE_TOWER_SHIELD_PLANT_TAG] = {
+                'version': 1, 'owner_id': actor.id, 'facing': 0}
+            enc.add_object(tower_id)
+            panels.append(tower)
+
+        daggers = []
+        actions = []
+        for owner, suffix in ((actor, 'one'), (second_actor, 'two')):
+            weapon_id = world.make_weapon_for_being(owner.id, 'Dagger', f'Missile fixture {suffix}')
+            world.get_object_by_id(weapon_id).current.attacks['R']['d'] = 10
+            owner.set_body_part_holds_object('right hand', weapon_id)
+            enc.add_object(weapon_id)
+            daggers.append(world.get_object_by_id(weapon_id))
+            action = ThrowAction(world, owner.id, weapon_id, enc.time,
+                heavy_load_reference_lb=100.0, elevation_degrees=45,
+                target_id=target.id, id=f'throw-demo/missile-{suffix}')
+            action.strategy = Strategy(extra_damage=10)
+            actions.append(action)
+
+        # A future ranged producer can supply these facts through the same
+        # persisted release record. Current Throw itself remains non-missile.
+        import observer_proposals
+        evaluate = observer_proposals.evaluate_snapshot
+        def explicit_missile_facts(snapshot, action_ids=None):
+            result = evaluate(snapshot, action_ids)
+            proposals = tuple(replace(proposal, effects=tuple(
+                replace(effect, is_missile=True)
+                if type(effect) is ProjectileReleaseEffect else effect
+                for effect in proposal.effects)) for proposal in result.proposals)
+            return bind_evaluation_result(snapshot, proposals, result.trace,
+                                          result.provisional_rng_state)
+        with patch.object(observer_proposals, 'evaluate_snapshot', explicit_missile_facts):
+            enc.schedule_choice(tuple(actions))
+            enc.step(4)
+
+        # The represented path is already in flight. Moving the intended
+        # Being does not erase an obstacle collision earlier on that path.
+        enc.step(1, velocities={target.id: (0.1, 0.0, 0.0)})
+        flights = [projectile.__dict__['_projectile_flight'] for projectile in daggers]
+        self.assertTrue(all(flight.is_missile and flight.damage_potential == 10
+                            for flight in flights))
+        impact_boundary = max(math.ceil(flight.impact_time) for flight in flights)
+        refusal_snapshot = capture_snapshot(enc, int(enc.time) + 1,
+                                            _decision_preflight=True)
+        refusal_rng = _ProvisionalRandom(rng.state)
+        refusal_before = (refusal_rng.rng.getstate(), tuple(refusal_rng.trace))
+        with self.assertRaisesRegex(UnsupportedEvaluation, 'explicitly represented damage potential'):
+            resolve_targeted_throw_arrival(refusal_snapshot,
+                replace(flights[0], damage_potential=None), daggers[0].id, refusal_rng)
+        self.assertEqual((refusal_rng.rng.getstate(), tuple(refusal_rng.trace)), refusal_before)
+        before_panel_hp = tuple(panel.hit_points() for panel in panels)
+        wire = export_save(enc)
+        with tempfile.TemporaryDirectory(prefix='shield-missile-') as directory:
+            save_path = Path(directory) / 'represented-missile-obstacle.json'
+            save_path.write_bytes(wire)
+            child = r'''import json,sys
+from pathlib import Path
+from native_persistence import load_save
+world,enc,_rng=load_save(Path(sys.argv[1]).read_bytes())
+target_id,first_panel,second_panel=sys.argv[2:5]
+projectiles=sys.argv[5:-1]
+enc.step(int(sys.argv[-1]))
+print(json.dumps({'time':enc.time,
+ 'outcomes':[world.get_object_by_id(i).__dict__['_projectile_flight'].impact_outcome for i in projectiles],
+ 'missile_flags':[world.get_object_by_id(i).__dict__['_projectile_flight'].is_missile for i in projectiles],
+ 'target_hp':world.get_object_by_id(target_id).hit_points(),
+ 'panel_hp':[world.get_object_by_id(i).hit_points() for i in (first_panel,second_panel)]},sort_keys=True))'''
+            env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1', PYTHONNOUSERSITE='1',
+                       PYTHONPATH=str(Path(__file__).resolve().parents[1] / 'src'))
+            restored = subprocess.run([sys.executable, '-B', '-c', child,
+                str(save_path), target.id, panels[0].id, panels[1].id,
+                *(projectile.id for projectile in daggers),
+                str(impact_boundary - enc.time)], cwd=Path(__file__).resolve().parents[1],
+                env=env, check=False, capture_output=True, text=True, timeout=60)
+        self.assertEqual(restored.returncode, 0, restored.stderr)
+        fresh = json.loads(restored.stdout)
+        while enc.time + 1 < impact_boundary:
+            enc.step(1)
+        before_impact = (rng.state, tuple(panel.current for panel in panels),
+            tuple(panel.hit_points() for panel in panels), target.current.hit_points,
+            tuple(projectile.__dict__['_projectile_flight'] for projectile in daggers),
+            tuple(enc.__dict__['_atomic_interval_history']))
+        publish = atomic_publication.publish_interval_candidate
+        def fail_after_target_effects(encounter, candidate, **kwargs):
+            if candidate.boundary == impact_boundary:
+                kwargs['_fail_after'] = 'targets'
+            return publish(encounter, candidate, **kwargs)
+        with patch('atomic_publication.publish_interval_candidate', fail_after_target_effects):
+            with self.assertRaises(PublicationFailure) as failed:
+                enc.step(1)
+        self.assertEqual(enc.time, impact_boundary - 1)
+        self.assertEqual(rng.state, before_impact[0])
+        self.assertEqual(tuple(panel.current for panel in panels), before_impact[1])
+        self.assertEqual(tuple(panel.hit_points() for panel in panels), before_impact[2])
+        self.assertEqual(target.current.hit_points, before_impact[3])
+        self.assertTrue(all(projectile.__dict__['_projectile_flight'] is prior
+            for projectile, prior in zip(daggers, before_impact[4])))
+        self.assertEqual(tuple(enc.__dict__['_atomic_interval_history']), before_impact[5])
+        enc.recover_transactional_progression(failed.exception.recovery_token)
+        enc.step(1)
+        self.assertEqual([flight.impact_outcome for flight in
+                          [p.__dict__['_projectile_flight'] for p in daggers]],
+                         ['shield_blocked', 'shield_blocked'])
+        self.assertEqual(target.current.hit_points, 100)
+        self.assertLess(panels[0].hit_points(), before_panel_hp[0],
+            (before_panel_hp, tuple(panel.hit_points() for panel in panels),
+             panels[0].current.is_magical,
+             tuple(atomic_publication.target_effects_from(panels[0], action.id)
+                   for action in actions)))
+        first_panel_losses = [sum(row.effect.amount for row in
+            atomic_publication.target_effects_from(panels[0], action.id)
+            if type(row.effect).__name__ == 'DamageEffect'
+            and row.effect.component == 'shield') for action in actions]
+        self.assertTrue(all(loss > 0 for loss in first_panel_losses))
+        self.assertEqual(panels[0].hit_points(),
+                         before_panel_hp[0] - sum(first_panel_losses))
+        self.assertEqual([projectile.__dict__['_atomic_projectile_history'][-1].impact_damage
+                          for projectile in daggers], first_panel_losses)
+        self.assertEqual(panels[1].hit_points(), before_panel_hp[1])
+        self.assertEqual(fresh, {
+            'time': enc.time,
+            'outcomes': ['shield_blocked', 'shield_blocked'],
+            'missile_flags': [True, True],
+            'target_hp': 100,
+            'panel_hp': [panels[0].hit_points(), panels[1].hit_points()],
+        })
+
     def test_multi_shield_projectile_arrival_uses_prior_visible_flight_allocation(self):
         from action_evaluation import UnsupportedEvaluation
         from arena_perception import initialize_arena_perception
