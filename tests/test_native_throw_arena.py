@@ -284,7 +284,12 @@ class NativeThrowTests(unittest.TestCase):
         rng.state = random.Random(116).getstate()
         enc.step(4)
         flight = world.get_object_by_id(dagger_id).__dict__['_projectile_flight']
+        tower_snapshot = None
         while flight.impact_outcome is None:
+            if enc.time + 1 >= math.ceil(flight.impact_time):
+                from action_evaluation import capture_snapshot
+                tower_snapshot = capture_snapshot(enc, int(enc.time) + 1,
+                                                   _decision_preflight=True)
             enc.step(1)
             flight = world.get_object_by_id(dagger_id).__dict__['_projectile_flight']
         self.assertEqual(flight.impact_outcome, 'hit')
@@ -294,6 +299,21 @@ class NativeThrowTests(unittest.TestCase):
             and row.effect.layer == 'shield')
         self.assertTrue(protection.intercepted)
         self.assertEqual(protection.target_id, tower_id)
+        from action_evaluation import _first_tower_shield_path_intersection
+        from spatial.ballistic_contacts import (
+            certify_native_stationary_placements, query_ballistic_contacts)
+        self.assertEqual(_first_tower_shield_path_intersection(
+            tower_snapshot, flight), tower_id)
+        placements = certify_native_stationary_placements(enc, flight, (tower,))
+        geometry_contacts = query_ballistic_contacts(
+            flight, placements, projectile_id=dagger_id)
+        tower_contact = next(row for row in geometry_contacts
+                             if row.object_id == tower_id)
+        expected_elapsed = tower.geometry.ballistic_intersection_time(
+            flight.release_position, flight.velocity_m_s,
+            flight.impact_time-flight.release_time, tower.get_position(), 10.0)
+        self.assertAlmostEqual(tower_contact.entry_time,
+                               flight.release_time + expected_elapsed)
 
     def test_represented_missiles_stop_at_first_tower_and_persist_damage(self):
         """Explicit projectile facts exercise shield collision, not native Shoot."""
