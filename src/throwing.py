@@ -38,6 +38,54 @@ WEIGHT_RESPONSE_EXPONENT = 0.6010
 EFFECTIVE_ADJACENT_THROW_THRESHOLD_YD_S = 5.0
 REFERENCE_ARM_DENOMINATOR_INCHES = 28.0
 
+# Explicit rows of the adopted revision-61 Throwing and Carrying Capacity
+# tables. General native Object Throw supports only their shared 3–23 range;
+# weapon profiles remain governed by their authored four-second R attack.
+_MAX_THROW_WEIGHT_LB = {
+    3: 15, 4: 20, 5: 25, 6: 30, 7: 35, 8: 40, 9: 45, 10: 50,
+    11: 58, 12: 65, 13: 75, 14: 88, 15: 100, 16: 115, 17: 130,
+    18: 150, 19: 175, 20: 200, 21: 230, 22: 265, 23: 300,
+}
+_LIGHT_LOAD_UPPER_LB = {
+    3: 10, 4: 13, 5: 16, 6: 20, 7: 23, 8: 26, 9: 30, 10: 33,
+    11: 38, 12: 43, 13: 50, 14: 58, 15: 66, 16: 76, 17: 86,
+    18: 100, 19: 116, 20: 133, 21: 153, 22: 173, 23: 200,
+}
+
+
+def maximum_throwable_weight_lb(strength):
+    """Return the published absolute Throw limit for a tabulated Strength."""
+    if type(strength) is not int or strength not in _MAX_THROW_WEIGHT_LB:
+        raise ValueError('Throw maximum weight is unsupported outside Strength 3–23')
+    return _MAX_THROW_WEIGHT_LB[strength]
+
+
+def heavy_load_throw_reference_lb(strength):
+    """Return the adopted Throw formula normalizer for represented Strength."""
+    maximum_throwable_weight_lb(strength)
+    from movement_intent import _HEAVY_LOAD_UPPER_LB
+    value = _HEAVY_LOAD_UPPER_LB.get(strength)
+    if type(value) is not int:
+        raise ValueError('Throw heavy-load reference is unavailable')
+    return value
+
+
+def object_throw_preparation_seconds(strength, projectile_weight_lb):
+    """Apply the adopted Object Throw timing brackets to represented inputs."""
+    weight = _finite_number(projectile_weight_lb, 'projectile weight', positive=True)
+    maximum = maximum_throwable_weight_lb(strength)
+    light_limit = _LIGHT_LOAD_UPPER_LB[strength]
+    heavy_limit = heavy_load_throw_reference_lb(strength)
+    if weight > maximum:
+        raise ValueError('Object exceeds the adopted maximum throwable weight')
+    if weight <= light_limit / 10:
+        return 4
+    if weight <= light_limit / 5:
+        return 5
+    if weight <= heavy_limit / 10:
+        return 6
+    return 7
+
 
 def _finite_number(value, label, *, positive=False, nonnegative=False):
     if type(value) not in (int, float):

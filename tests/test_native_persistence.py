@@ -1991,13 +1991,13 @@ print(json.dumps({'time':enc.time,'flight_outcome':flight.impact_outcome,
         self.assertEqual(json.loads(result.stdout), json.loads(json.dumps(expected)))
 
     def test_pending_targeted_throw_choice_restores_before_release_and_impact(self):
-        """Initial-state Load resumes the accepted held-Weapon Throw declaration."""
+        """Fresh-process Load resumes a five-second generic Object Throw."""
         import random
         from being import BeingInstance
         from activities import ThrowAction
         from native_throw_arena import build_native_scene
 
-        world, encounter, actor, _stone, rng, original = build_native_scene(seed=116)
+        world, encounter, actor, stone, rng, original = build_native_scene(seed=116)
         encounter._choice_book.undo(encounter._choice_book.for_action(original.id).id)
         target = BeingInstance(world.library.being_dictionary.get_object_definition("Human"),
                                "Pending Throw target", id="native-persist/pending-throw-target")
@@ -2005,12 +2005,12 @@ print(json.dumps({'time':enc.time,'flight_outcome':flight.impact_outcome,
         world.add_object(target)
         encounter.add_being(target.id)
         encounter.mark_aware(actor.id, target.id)
-        weapon_id = world.make_weapon_for_being(actor.id, "Dagger", "Pending Throw Dagger")
-        world.arm_being(actor.id, weapon_id, "right hand")
-        encounter.add_object(weapon_id)
-        action = ThrowAction(world, actor.id, weapon_id, encounter.time,
+        stone.current.weight = 5.0
+        projectile_id = stone.id
+        action = ThrowAction(world, actor.id, projectile_id, encounter.time,
             heavy_load_reference_lb=100.0, elevation_degrees=45,
             target_id=target.id, id="native-persist/pending-throw")
+        self.assertEqual(action.end_time - action.start_time, 5)
         encounter.schedule_choice((action,))
         rng.state = random.Random(116).getstate()
         wire = export_save(encounter)
@@ -2018,7 +2018,7 @@ print(json.dumps({'time':enc.time,'flight_outcome':flight.impact_outcome,
 
         def finish(enc, saved_world, cursor):
             victim = saved_world.get_object_by_id(target.id)
-            thrown = saved_world.get_object_by_id(weapon_id)
+            thrown = saved_world.get_object_by_id(projectile_id)
             event = action
             enc.step(8)
             flight = thrown.__dict__["_projectile_flight"]
@@ -2039,7 +2039,7 @@ print(json.dumps({'time':enc.time,'flight_outcome':flight.impact_outcome,
                 "flight_outcome": flight.impact_outcome,
                 "flight_status": flight.status,
                 "target_hp": victim.get_hit_points(),
-                "weapon_position": thrown.get_position().as_tuple(),
+                "projectile_position": thrown.get_position().as_tuple(),
                 "rng": cursor.state,
                 "history": hashlib.sha256(native_history.encode(log)).hexdigest(),
             }
@@ -2069,11 +2069,11 @@ for boundary in range(1,enc.last_processed_boundary+1):
 print(json.dumps({'time':enc.time,'action_id':event.id,
  'action_outcome':event.resolution.outcome,'flight_outcome':flight.impact_outcome,
  'flight_status':flight.status,'target_hp':victim.get_hit_points(),
- 'weapon_position':thrown.get_position().as_tuple(),'rng':rng.state,
+ 'projectile_position':thrown.get_position().as_tuple(),'rng':rng.state,
  'history':hashlib.sha256(native_history.encode(log)).hexdigest()},sort_keys=True))'''
             result = subprocess.run(
                 [sys.executable, "-B", "-c", child, str(path), target.id,
-                 weapon_id, action.id], cwd=directory,
+                 projectile_id, action.id], cwd=directory,
                 env={**__import__("os").environ,
                      "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
                 text=True, capture_output=True, check=False, timeout=60)

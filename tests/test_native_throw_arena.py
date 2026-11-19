@@ -27,6 +27,44 @@ from throwing import ProjectileFlight, ProjectileBoundaryState
 
 
 class NativeThrowTests(unittest.TestCase):
+    def test_five_second_generic_throw_releases_on_adopted_weight_boundary(self):
+        world, enc, actor, projectile, _rng, original = build_native_scene(seed=916)
+        enc._choice_book.undo(enc._choice_book.for_action(original.id).id)
+        projectile.current.weight = 5.0
+        action = ThrowAction(world, actor.id, projectile.id, enc.time,
+            heavy_load_reference_lb=100.0, elevation_degrees=45,
+            id='throw-demo/five-second-object')
+        self.assertEqual(action.end_time - action.start_time, 5)
+        enc.schedule_choice((action,))
+        enc.step(4)
+        self.assertIsNone(action.resolution)
+        self.assertNotIn('_projectile_flight', projectile.__dict__)
+        enc.step(1)
+        flight = projectile.__dict__['_projectile_flight']
+        self.assertEqual(action.resolution.outcome, 'released')
+        self.assertEqual(flight.release_time, 5)
+        self.assertEqual(flight.source_action_id, action.id)
+
+    def test_six_and_seven_second_generic_throw_boundaries(self):
+        for weight, duration in ((7.0, 6), (20.0, 7)):
+            with self.subTest(weight=weight, duration=duration):
+                world, enc, actor, projectile, _rng, original = build_native_scene(seed=917)
+                enc._choice_book.undo(enc._choice_book.for_action(original.id).id)
+                projectile.current.weight = weight
+                action = ThrowAction(world, actor.id, projectile.id, enc.time,
+                    heavy_load_reference_lb=100.0, elevation_degrees=45,
+                    id=f'throw-demo/{duration}-second-object')
+                self.assertEqual(action.end_time-action.start_time, duration)
+                enc.schedule_choice((action,))
+                enc.step(duration - 1)
+                self.assertIsNone(action.resolution)
+                self.assertNotIn('_projectile_flight', projectile.__dict__)
+                enc.step(1)
+                flight = projectile.__dict__['_projectile_flight']
+                self.assertEqual(action.resolution.outcome, 'released')
+                self.assertEqual(flight.release_time, duration)
+                self.assertEqual(flight.source_action_id, action.id)
+
     def test_buckler_penalizes_only_a_throw_from_the_attached_forearm_hand(self):
         from action_evaluation import ProjectileReleaseEffect
         from weapon import author_forearm_buckler_attachment

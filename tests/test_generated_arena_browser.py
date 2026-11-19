@@ -187,6 +187,7 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         encounter, universe = candidate.encounter, candidate.universe
         projectile_id = universe.make_object_for_being(player.id, "Rock", "Scenario Rock")
         encounter.add_object(projectile_id)
+        universe.get_object_by_id(projectile_id).current.weight = 5.0
         encounter.activate_arena_for_player_action(player.id,
             DelayAction(encounter, player.id, 0, encounter.time),
             rng_owner=self.session._rng_cursor)
@@ -202,6 +203,9 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         self.assertEqual(throw_row["status"], "available")
         self.assertEqual(throw_row["target"]["handle"], target_row["handle"])
         self.assertEqual(throw_row["projectiles"][0]["handle"], projectile_row["handle"])
+        self.assertEqual(throw_row["projectiles"][0]["preparation_seconds"], 5)
+        self.assertEqual(throw_row["duration_seconds"], 5)
+        self.assertEqual(throw_row["display_name"], "Throw (5 s)")
         status, result = self.request("/api/generated/action-program", {"components": [{
             "kind": "throw", "handle": target_row["handle"],
             "projectile_handle": projectile_row["handle"]}]})
@@ -214,7 +218,10 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         self.assertNotIn(target.id, json.dumps(result))
         self.assertNotIn(projectile_id, json.dumps(result))
         encounter.step(4)
+        self.assertIsNone(action.resolution)
+        encounter.step(1)
         flight = universe.get_object_by_id(projectile_id).__dict__["_projectile_flight"]
+        self.assertEqual(flight.release_time, 6)
         self.assertEqual(action.resolution.outcome, "released")
         self.assertEqual(flight.target_id, target.id)
         self.assertLess(math.dist(flight.landing_position.as_tuple(),

@@ -762,6 +762,18 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
                  'Delay defense effect differs from the declared waiting Action')
         return effect.target_id, ('delay_defense', action.id, effect.defense)
     if type(effect) is ProjectileReleaseEffect:
+        from throwing import (maximum_throwable_weight_lb,
+                              heavy_load_throw_reference_lb,
+                              object_throw_preparation_seconds)
+        actor_strength = actor.data.get('abilities', {}).get('STR')
+        try:
+            maximum_weight = maximum_throwable_weight_lb(actor_strength)
+            expected_duration = (4 if recipient.category == 'weapon'
+                else object_throw_preparation_seconds(actor_strength,
+                                                       recipient.data.get('weight')))
+            expected_load_reference = heavy_load_throw_reference_lb(actor_strength)
+        except (KeyError, TypeError, ValueError) as exc:
+            raise SettlementIntegrityError('Throw lacks supported Strength, weight, or timing facts') from exc
         _require(action.family == 'throw' and proposal.outcome == 'released'
                  and action.instrument_id == effect.target_id
                  and recipient.category in ('object','weapon'),
@@ -769,7 +781,7 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
         _require(type(getattr(effect, 'is_missile', False)) is bool,
                  'projectile release has an invalid missile-path classification')
         _require(effect.release_time == action.boundary and effect.impact_time > effect.release_time
-                 and action.nominal_end-action.start==4,
+                 and action.nominal_end-action.start==expected_duration,
                  'invalid projectile release chronology')
         coup_de_grace = action.data.get('coup_de_grace', False)
         _require(type(coup_de_grace) is bool and effect.coup_de_grace == coup_de_grace,
@@ -794,10 +806,11 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
         if actor.position is None or (effect.target_id not in actor.data.get('possessions', ())
                 and effect.target_id not in actor.data.get('held', ())):
             raise SettlementIntegrityError('Throw Object is not a positioned available possession')
-        _require(actor.data.get('abilities',{}).get('STR')==10
-            and type(recipient.data.get('weight')) in (int,float)
-            and 0 < recipient.data['weight'] <= 3.3,
-            'unsupported Throw strength/weight bracket')
+        _require(type(recipient.data.get('weight')) in (int,float)
+            and 0 < recipient.data['weight'] <= maximum_weight,
+            'Throw projectile exceeds its adopted maximum-weight limit')
+        _require(action.data.get('heavy_load_reference_lb') == expected_load_reference,
+            'Throw heavy-load reference differs from its adopted Strength table')
         if recipient.category == 'weapon':
             _require(effect.target_id in actor.data.get('held',())
                 and type(recipient.data.get('attacks')) in (dict,MappingProxyType)

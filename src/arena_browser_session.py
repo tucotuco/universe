@@ -4146,7 +4146,8 @@ class GeneratedArenaSession:
                           "present_state": selected["present_state"]})
                 projectiles, reason = self._throw_projectile_options(candidate, player, entity_id)
                 status = "unavailable"
-                duration = None
+                durations = {row["preparation_seconds"] for row in projectiles}
+                duration = next(iter(durations)) if len(durations) == 1 else None
                 if target_view is None:
                     reason = "Select a currently perceived opposing Being."
                 elif not projectiles:
@@ -4157,10 +4158,9 @@ class GeneratedArenaSession:
                             candidate, player, entity_id, evidence,
                             projectiles[0]["handle"])
                         status = "available"
-                        duration = prepared.end_time - prepared.start_time
-                        reason = ("Four-second native Throw aimed at the selected Being's represented point; "
-                                  "projectile arrival resolves the attack and damage; a miss records its d8 "
-                                  "direction with destination unresolved.")
+                        reason = ("Each listed projectile shows its adopted preparation time. The native Throw "
+                                  "aims at the selected Being's represented point; arrival resolves attack "
+                                  "and damage, while a miss records its d8 direction with destination unresolved.")
                     except ArenaBrowserRequestError as exc:
                         reason = str(exc)
                 catalog_rows.append({"name": name, "group": "Being targets",
@@ -4185,8 +4185,8 @@ class GeneratedArenaSession:
             elif name.casefold().startswith("parry"):
                 continue
             elif name.casefold() == "throw":
-                reason = ("The native Throw resolver has a narrow authored parameter bracket, but the Arena "
-                          "has no supported control for its load and trajectory inputs.")
+                reason = ("Native Throw supports represented Object weight/timing brackets and the authored "
+                          "four-second held-weapon profile; other projectile facts remain unsupported.")
             elif name.casefold().startswith("deflect"):
                 reason = ("Unavailable: observer-owned evidence does not establish awareness of one missile "
                           "throughout its complete trajectory, and its redirected Missing destination is unresolved.")
@@ -4675,6 +4675,8 @@ class GeneratedArenaSession:
         from object import ObjectInstance
         from weapon import WeaponInstance
         from being import BeingInstance
+        from throwing import (maximum_throwable_weight_lb,
+                              object_throw_preparation_seconds)
         target = candidate.encounter.get_being(target_id) if type(target_id) is str else None
         coup_eligible = bool(target is not None and target is not player
             and candidate.encounter.is_aware(player.id, target.id)
@@ -4700,13 +4702,21 @@ class GeneratedArenaSession:
                 and obj.current.attacks.get('R', {}).get('t') == 4
                 and type(obj.current.attacks.get('R', {}).get('d')) is int
                 and type(obj.current.attacks.get('R', {}).get('p')) is str)
-            if ((type(obj) is ObjectInstance and object_id in player.possessions
-                    or is_eligible_weapon)
-                    and type(weight) in (int, float) and math.isfinite(weight)
-                    and 0 < weight <= 3.3):
+            duration = None
+            strength = player.current.abilities.STR()
+            try:
+                if type(obj) is WeaponInstance and is_eligible_weapon:
+                    if weight <= maximum_throwable_weight_lb(strength):
+                        duration = 4
+                elif type(obj) is ObjectInstance and object_id in player.possessions:
+                    duration = object_throw_preparation_seconds(strength, weight)
+            except (TypeError, ValueError):
+                duration = None
+            if duration is not None:
                 rows.append({"handle": handle, "name": obj.name or obj.current.obj_type,
                     "type": obj.current.obj_type, "weight_pounds": float(weight),
                     "weapon": is_eligible_weapon,
+                    "preparation_seconds": duration,
                     "coup_de_grace": bool(is_eligible_weapon and coup_eligible)})
         return tuple(rows), ("Select an eligible held Object with a native weight and a currently authorized handle."
             if not rows else "")
@@ -4717,6 +4727,8 @@ class GeneratedArenaSession:
         from weapon import WeaponInstance
         from being import BeingInstance
         from movement_intent import _HEAVY_LOAD_UPPER_LB
+        from throwing import (maximum_throwable_weight_lb,
+                              object_throw_preparation_seconds)
         if (type(target_id) is not str or target_id == player.id
                 or evidence is None or evidence.entity_id != target_id
                 or evidence.category != "being" or evidence.present_state != "present"
@@ -4734,19 +4746,29 @@ class GeneratedArenaSession:
                 or obj.get_position() is not None
                 or type(obj.current.weight) not in (int, float)
                 or not math.isfinite(obj.current.weight)
-                or not 0 < obj.current.weight <= 3.3):
+                or not 0 < obj.current.weight):
             raise ArenaBrowserRequestError("Throw requires an authorized handle for an eligible Object in the player's custody.")
-        if player.current.abilities.STR() != 10:
-            raise ArenaBrowserRequestError("The current native Throw bracket supports Strength 10 only.")
+        strength = player.current.abilities.STR()
+        try:
+            maximum_weight = maximum_throwable_weight_lb(strength)
+            if obj.current.weight > maximum_weight:
+                raise ValueError('Object exceeds the adopted maximum throwable weight')
+            if type(obj) is WeaponInstance:
+                if obj.current.attacks.get('R', {}).get('t') != 4:
+                    raise ValueError('native Throw supports held weapons with the authored four-second ranged profile')
+            else:
+                object_throw_preparation_seconds(strength, obj.current.weight)
+        except (TypeError, ValueError) as exc:
+            raise ArenaBrowserRequestError(str(exc)) from exc
         if type(coup_de_grace) is not bool:
             raise ArenaBrowserRequestError("The thrown Coup de grace selector must be Boolean.")
         if coup_de_grace and (type(obj) is not WeaponInstance
                 or not candidate.encounter.is_aware(player.id, target_id)
                 or player.is_helpless()):
             raise ArenaBrowserRequestError("Thrown Coup de grace requires an aware helpless target and an able Actor.")
-        reference = _HEAVY_LOAD_UPPER_LB.get(10)
+        reference = _HEAVY_LOAD_UPPER_LB.get(strength)
         if type(reference) not in (int, float) or not math.isfinite(reference) or reference <= 0:
-            raise ArenaBrowserRequestError("The adopted Strength 10 heavy-load reference is unavailable.")
+            raise ArenaBrowserRequestError("The adopted heavy-load reference for this Strength is unavailable.")
         action = ThrowAction(candidate.universe, player.id, projectile_id,
             candidate.encounter.time, heavy_load_reference_lb=reference,
             elevation_degrees=45.0, target_id=target_id,

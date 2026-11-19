@@ -113,9 +113,29 @@ class ThrowAction(Action):
             raise ValueError('Throw target must be a native Being identity')
         if type(coup_de_grace) is not bool:
             raise ValueError('thrown Coup de grace mode must be an explicit Boolean')
-        super().__init__(universe, start_time, start_time + 4, 'throw', actor_id,
+        from throwing import (maximum_throwable_weight_lb,
+                              heavy_load_throw_reference_lb,
+                              object_throw_preparation_seconds)
+        actor = universe.get_object_by_id(actor_id)
+        obj = universe.get_object_by_id(instrument_id)
+        if actor is None or obj is None:
+            raise ValueError('Throw requires registered actor and projectile Objects')
+        strength = actor.current.abilities.STR()
+        weight = obj.current.weight
+        maximum_weight = maximum_throwable_weight_lb(strength)
+        if heavy_load_reference_lb != heavy_load_throw_reference_lb(strength):
+            raise ValueError('Throw heavy-load reference does not match the adopted Strength table')
+        if type(obj) is WeaponInstance:
+            duration = obj.current.attacks.get('R', {}).get('t')
+            if (type(duration) is not int or duration != 4
+                    or type(weight) not in (int, float) or not math.isfinite(weight)
+                    or weight <= 0 or weight > maximum_weight):
+                raise ValueError('native Throw supports held weapons with the authored four-second ranged profile and weight limit')
+        else:
+            duration = object_throw_preparation_seconds(strength, weight)
+        super().__init__(universe, start_time, start_time + duration, 'throw', actor_id,
                          target_id=target_id, instrument_id=instrument_id, id=id)
-        self.end_time = start_time + 4
+        self.end_time = start_time + duration
         self.heavy_load_reference_lb = float(heavy_load_reference_lb)
         self.elevation_degrees = float(elevation_degrees)
         self.azimuth_degrees = float(azimuth_degrees)
@@ -125,8 +145,9 @@ class ThrowAction(Action):
     def prepare_schedule(self, encounter):
         if encounter.progression_mode != 'transactional':
             raise ValueError('ThrowAction requires explicitly selected native transactional progression')
-        if self.end_time - self.start_time != 4:
-            raise ValueError('native Throw currently supports the authored four-second bracket')
+        from throwing import (maximum_throwable_weight_lb,
+                              heavy_load_throw_reference_lb,
+                              object_throw_preparation_seconds)
         actor = encounter.get_being(self.actor_id)
         obj = encounter.universe.get_object_by_id(self.instrument_id)
         if actor is None or type(obj) not in (ObjectInstance, WeaponInstance):
@@ -169,11 +190,18 @@ class ThrowAction(Action):
         weight = obj.current.weight
         if type(weight) not in (int, float) or not math.isfinite(weight) or weight <= 0:
             raise ValueError('Throw Object must have positive finite pound weight')
-        # The implemented preparation contract is deliberately the reviewed
-        # Strength-10, <=3.3 lb, four-second table bracket only.
         strength = actor.current.abilities.STR()
-        if strength != 10 or weight > 3.3:
-            raise ValueError('native Throw supports only the authored Strength 10 four-second weight bracket')
+        maximum_weight = maximum_throwable_weight_lb(strength)
+        if self.heavy_load_reference_lb != heavy_load_throw_reference_lb(strength):
+            raise ValueError('Throw heavy-load reference does not match the adopted Strength table')
+        if weight > maximum_weight:
+            raise ValueError('Throw Object exceeds the adopted maximum throwable weight bracket')
+        expected_duration = (4 if type(obj) is WeaponInstance
+            else object_throw_preparation_seconds(strength, weight))
+        if type(obj) is WeaponInstance and obj.current.attacks.get('R', {}).get('t') != 4:
+            raise ValueError('native Throw supports held weapons with the authored four-second ranged profile')
+        if self.end_time - self.start_time != expected_duration:
+            raise ValueError('Throw duration does not match its adopted weapon/Object timing bracket')
         if actor.get_position() is None:
             raise ValueError('Thrower requires an authored spatial position')
         return PreparedSchedule.from_action(self)

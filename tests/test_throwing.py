@@ -6,6 +6,8 @@ from throwing import (
     REFERENCE_ARM_LENGTH_INCHES,
     is_effective_adjacent_throw,
     maximum_throw_velocity_yd_s,
+    maximum_throwable_weight_lb,
+    object_throw_preparation_seconds,
     reference_arm_inches,
     release_velocity_yd_s,
     aim_drag_free_trajectory_at_point,
@@ -14,6 +16,20 @@ from spatial.state import CartesianPosition
 
 
 class ThrowingReferenceMathTests(unittest.TestCase):
+    def test_adopted_object_throw_weight_and_timing_brackets(self):
+        self.assertEqual(maximum_throwable_weight_lb(10), 50)
+        self.assertEqual(object_throw_preparation_seconds(10, 3.3), 4)
+        self.assertEqual(object_throw_preparation_seconds(10, 3.31), 5)
+        self.assertEqual(object_throw_preparation_seconds(10, 6.6), 5)
+        self.assertEqual(object_throw_preparation_seconds(10, 6.61), 6)
+        self.assertEqual(object_throw_preparation_seconds(10, 10), 6)
+        self.assertEqual(object_throw_preparation_seconds(10, 10.01), 7)
+        self.assertEqual(object_throw_preparation_seconds(10, 50), 7)
+        with self.assertRaisesRegex(ValueError, 'maximum throwable weight'):
+            object_throw_preparation_seconds(10, 50.01)
+        with self.assertRaisesRegex(ValueError, 'Strength 3–23'):
+            maximum_throwable_weight_lb(24)
+
     def test_lower_arc_reaches_explicit_target_point_without_inventing_geometry(self):
         origin = CartesianPosition(0.0, 0.0, 1.8288)
         target = CartesianPosition(6.0, 8.0, 0.0)

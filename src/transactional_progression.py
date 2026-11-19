@@ -657,11 +657,22 @@ def validate_action_contract(encounter,action,*,_force=False):
         if any(type(data.get(key)) is not str or not data[key] for key in expected):
             raise TransactionalProgressionError('native physical-contact Action lacks its exact source identity or hand')
     if type(action) is ThrowAction:
+        from throwing import object_throw_preparation_seconds
+        from weapon import WeaponInstance
+        actor = encounter.universe.get_object_by_id(data.get('actor_id'))
+        projectile = encounter.universe.get_object_by_id(data.get('instrument_id'))
+        duration = None
+        if actor is not None and projectile is not None:
+            duration = (projectile.current.attacks.get('R', {}).get('t')
+                if type(projectile) is WeaponInstance else
+                object_throw_preparation_seconds(actor.current.abilities.STR(),
+                                                  projectile.current.weight))
         if (data.get('event_type') != 'throw'
                 or (data.get('target_id') is not None
                     and (type(data.get('target_id')) is not str or not data['target_id']))
                 or type(data.get('instrument_id')) is not str
-                or data.get('end_time') - data.get('start_time') != 4
+                or type(duration) is not int or duration < 4
+                or data.get('end_time') - data.get('start_time') != duration
                 or any(type(data.get(key)) not in (int,float) or not math.isfinite(data[key])
                        for key in ('heavy_load_reference_lb','elevation_degrees','azimuth_degrees','landing_elevation_m'))):
             raise TransactionalProgressionError('invalid reviewed Throw declaration')

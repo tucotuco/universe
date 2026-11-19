@@ -422,6 +422,7 @@ print(json.dumps({'time':s.active_candidate.encounter.time,
         self.assertEqual(being.current.abilities.STR(), 10)
         object_id = universe.make_object_for_being(being.id, "Rock", "Scenario Rock")
         projectile = universe.get_object_by_id(object_id)
+        projectile.current.weight = 5.0
         projectile.set_position(being.get_position())
         encounter.add_object(object_id)
         encounter.activate_arena_for_player_action(being.id,
@@ -429,7 +430,7 @@ print(json.dumps({'time':s.active_candidate.encounter.time,
             rng_owner=source._rng_cursor)
         encounter.step(1)
         throw = ThrowAction(universe, being.id, object_id, encounter.time,
-            heavy_load_reference_lb=80, elevation_degrees=80,
+            heavy_load_reference_lb=100, elevation_degrees=80,
             target_id=target.id,
             id="arena-test/throw")
         encounter.schedule_action(throw)
@@ -450,9 +451,9 @@ s=GeneratedArenaSession();s.load_encounter_bytes(pathlib.Path(sys.argv[1]).read_
 c=s.active_candidate;e=c.encounter;o=c.universe.get_object_by_id(sys.argv[3])
 assert any(type(c.universe.event_history[action_id]) is ThrowAction
            for action_id in e.pending_action_list)
-e.step(3)
+e.step(4)
 f=o.__dict__['_projectile_flight'];h=o.__dict__['_atomic_projectile_history']
-assert f.status=='in_flight' and h[-1].boundary==5
+assert f.status=='in_flight' and h[-1].boundary==6
 pathlib.Path(sys.argv[2]).write_bytes(s.save_encounter_bytes())
 print(json.dumps({'time':e.time,'id':o.id,'position':o.get_position().as_tuple(),
  'flight':(f.release_time,f.impact_time,f.release_position.as_tuple(),
@@ -467,7 +468,7 @@ print(json.dumps({'time':e.time,'id':o.id,'position':o.get_position().as_tuple()
             self.assertEqual(completed.returncode, 0, completed.stderr)
             restored = json.loads(completed.stdout)
 
-            encounter.step(3)
+            encounter.step(4)
             flight = projectile.__dict__["_projectile_flight"]
             history = projectile.__dict__["_atomic_projectile_history"]
             self.assertEqual(restored["time"], encounter.time)
