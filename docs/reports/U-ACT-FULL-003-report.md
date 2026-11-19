@@ -1,0 +1,67 @@
+# U-ACT-FULL-003 — ranged-combat execution report
+
+## Problems first
+
+The assignment's complete ranged-combat promise is **not complete**. This execution delivered and verified a broader native/served generic Object Throw path. Shoot and Deflect remain blocked by specific adopted-rule/input gaps; no projectile physics or defense was invented.
+
+- **U-ACT-017 Shoot — BLOCKED.** Revision 61's Shoot entry and Bows Table provide weapon timing between shots, range, damage and penetration, but no arrow/bolt velocity or time aloft and no native release boundary/ammunition custody contract. `objects.tsv` has Arrow/Bolt identities and weights but no bow load/link. There is no native Shoot Action/producer. The no-mutation Arena refusal remains correct. A represented missile tower-impact fixture is not Shoot. See [ranged rule-gap options](../design/U-ACT-FULL-003-ranged-rule-gaps.md#native-shoot-launch-facts-and-ammunition-custody).
+- **U-ACT-029 Deflect — BLOCKED.** Revision 61 specifies the one-second action, Unarmed prerequisite, freedom of movement, trajectory awareness, Dexterity check, speed adjustment, light-load cap and armor penalty. Adopted revision 6 gives ordinary ability checks a roll-under 3d6 interpretation. But [Missing](../encounters/encounters-working-draft-adopted-r61.md#missing) gives direction and target-size/attack-margin language without mapping it to a continuous three-dimensional landing displacement. The current observer ledger also cannot certify continuous awareness over every path segment. No Deflect route or substituted defense was added. See [decision options](../design/U-ACT-FULL-003-ranged-rule-gaps.md#deflect-continuous-awareness-and-missing-destination).
+- **Throw Object targets and general cover remain PARTIAL.** The native targeted route accepts a represented Being point. It does not attack a generic Object target, infer Object extent from a display cell, or collide with arbitrary cover. Planted tower behavior remains the specific adopted shield case.
+- **Throw miss locations remain PARTIAL.** The native miss stores the adopted d8 direction and deliberately leaves the off-mark distance/landing location unresolved; it does not guess a cell or coordinate.
+- **Manual Chrome file Open/Load remains U-PER-003 VERIFY.** The new served session Save/Load and fresh-process checks are not a manual Chrome file-picker walkthrough. U-PER-SCALE-001 is not reopened.
+- The broad command `PYTHONPATH=src:examples .venv/bin/python -m unittest tests.test_arena_persistence` was **interrupted by me** after about 56 seconds at the unrelated `test_64_lawful_native_feint_resolutions_segment_history_and_resume`, before a suite result. It is not counted as a pass or a product failure. The directly affected Arena persistence test was rerun separately and passed.
+
+## Implemented bounded result
+
+Native generic Object Throw now follows adopted revision-61 preparation timing: four seconds through one-tenth of the light-load limit, five through one-fifth, six through one-tenth of the heavy-load limit, and seven seconds above that. The implementation uses the explicitly tabulated Strength 3–23 carrying and Throw maxima; it refuses strengths outside that shared table range and objects above their maximum throwable weight. It verifies the formula's heavy-load normalizer against the Strength table.
+
+Held thrown weapons retain the represented four-second ranged profile and actual Weapon identity. The existing drag-free trajectory, per-boundary flight history, common-snapshot targeted arrival, shield protection and atomic settlement are reused. The generated Arena returns per-projectile preparation time on observer-authorized opaque handles; if choices have different timings, the top-level catalog does not claim one duration. Pending actions, release identity, flight and impact survive the tested native and Arena session Save/Load paths.
+
+No Shoot Action, arrow speed, flight-time table, per-shot ammunition rule, Deflect redirect, generic Object collision rule, or new adopted Encounter rule was introduced. A **PROPOSAL / NOT ADOPTED** decision note contains options and consequences for the missing Shoot and Deflect facts.
+
+## Source-linked acceptance matrix
+
+| Variant | Adopted source and live evidence | Status |
+| --- | --- | --- |
+| Generic Object Throw: release timing and maximum weight | [Throwing timing](../encounters/encounters-working-draft-adopted-r61.md#throwing), [Throwing Table](../encounters/encounters-working-draft-adopted-r61.md#throwing-table), [Carrying Capacity Table](../encounters/encounters-working-draft-adopted-r61.md#carrying-capacity-table); `throwing.py`, `ThrowAction`, scheduler and settlement | **PASS** for represented Strength 3–23 and table-defined 4–7 second weight brackets. 5-, 6- and 7-second release boundaries are tested; 4-second prior route remains covered. |
+| Generic Object Throw: represented trajectory and Being target | [Throwing trajectory](../encounters/encounters-working-draft-adopted-r61.md#maximum-distance-and-projectile-trajectory), [Throw](../encounters/encounters-working-draft-adopted-r61.md#throw); native action, atomic release, flight history and impact resolver | **PASS** for represented drag-free inputs and the selected Being point. A target that moves away is not hit retroactively. |
+| Held weapon Throw | [Throwing weapons](../encounters/encounters-working-draft-adopted-r61.md#throwing-weapons); represented four-second Weapon ranged profile and native custody transition | **PASS** for the existing held four-second profile; other ranged weapon profiles/strength adjustments are not claimed. |
+| Throw miss | [Missing](../encounters/encounters-working-draft-adopted-r61.md#missing); targeted native arrival | **PARTIAL:** adopted d8 direction is recorded. Off-mark distance and exact destination remain unresolved. |
+| Throw against Object target; ordinary arbitrary cover/collision | [Strike an object](../encounters/encounters-working-draft-adopted-r61.md#strike-an-object), [Throwing](../encounters/encounters-working-draft-adopted-r61.md#throwing); current `ThrowAction.target_id` and resolver support a Being target only | **PARTIAL:** no generic Object target resolver, Object hit extent/attended state, or general cover collision is inferred. |
+| Tower-panel interception of a represented thrown path; shield-side represented missile stop | [2026-11-18 adopted tower supplement](../encounters/encounters-adopted-supplement-2026-11-18.md#tower-shield-placement-facing-and-cover), shield report and `test_native_throw_arena` | **PASS** for the adopted planted-panel and explicitly represented path/damage variants. Does not create a native Shoot. |
+| Shoot / ammunition identity / launched trajectory | [Shoot](../encounters/encounters-working-draft-adopted-r61.md#shoot), [Bows Table](../encounters/encounters-working-draft-adopted-r61.md#bows-table), `src/config/weapons.tsv`, `src/config/objects.tsv` | **BLOCKED:** adopted velocity/time and release/custody inputs absent; no native producer. |
+| Deflect / observer awareness / redirected landing | [Deflect](../encounters/encounters-working-draft-adopted-r61.md#deflect), [Missing](../encounters/encounters-working-draft-adopted-r61.md#missing), observer flight ledger and current precise Arena refusal | **BLOCKED:** no adopted continuous Missing displacement or whole-path awareness evidence contract. |
+| Save/Load for newly supported Throw timing | `test_pending_targeted_throw_choice_restores_before_release_and_impact`; `test_generated_throw_pending_and_in_flight_survive_fresh_process` | **PASS** for native Save before a five-second release, and Arena-session Save while pending, fresh-process release, in-flight Save and impact continuation. Other manual Chrome interaction is separate **VERIFY**. |
+| Complete ranged Action coverage / U-ACT-GATE-001 | [Action Completeness Gate](../process/ENCOUNTER-ACTION-COMPLETENESS-GATE.md) | **NOT PASSED.** U-ACT-FULL-003 remains ACTIVE/PARTIAL; U-ACT-GATE-001 stays FUTURE/unpassed. |
+
+## Reproduction and verification
+
+All commands ran from the repository root.
+
+| Command | Result |
+| --- | --- |
+| `PYTHONPATH=src .venv/bin/python -m unittest tests.test_throwing` | PASS — 10 tests, 0.010 s; includes all weight/timing bracket boundaries and the maximum-weight refusal. |
+| `PYTHONPATH=src:examples .venv/bin/python -m unittest tests.test_native_throw_arena` | PASS — 20 tests, 41.890 s; includes native 5/6/7-second releases, existing held-weapon damage, shield interception, moving targets, misses, simultaneous arrivals and projectile flight regressions. |
+| `PYTHONPATH=src .venv/bin/python -m unittest tests.test_action_settlement` | PASS — 46 tests, 0.599 s. |
+| `PYTHONPATH=src .venv/bin/python -m unittest tests.test_generated_arena_browser.TestGeneratedArenaBrowser.test_generated_arena_action_program_declares_targeted_throw_by_opaque_handles` | PASS — 1 served handler/session action test, 2.384 s. Generated seed 5051 shows a 5 lb Rock as a five-second Throw, keeps target/projectile IDs private behind handles, does not release at second 4, releases at second 6 (the generated session had already advanced to second 1), and resolves the tested hit on the next boundary. |
+| `PYTHONPATH=src:examples .venv/bin/python -m unittest tests.test_native_persistence.NativePersistenceTests.test_pending_targeted_throw_choice_restores_before_release_and_impact tests.test_arena_persistence.TestArenaPersistence.test_generated_throw_pending_and_in_flight_survive_fresh_process` | PASS — 2 tests, 10.375 s. The first saves a pending five-second Throw before launch and compares full history/continuation in a fresh process. The second exercises Arena session Save/Load pending → release at second 6 → in-flight save → impact continuation. |
+| `PYTHONPATH=src .venv/bin/python -m py_compile src/throwing.py src/activities.py src/transactional_progression.py src/action_settlement.py src/arena_browser_session.py tests/test_throwing.py tests/test_native_throw_arena.py tests/test_native_persistence.py tests/test_arena_persistence.py tests/test_generated_arena_browser.py`; `git diff --check` | PASS — syntax and whitespace checks clean. |
+| `PYTHONPATH=src:examples .venv/bin/python -m unittest tests.test_arena_persistence` | Interrupted by operator at an unrelated Feint test before summary; no result claimed. |
+
+The served test uses the generated Arena HTTP handler/session path, not interactive Chrome. An initial assertion expected release at t=5, overlooking that this generated test had already advanced to t=1 before scheduling; the corrected expected release is t=6 and the rerun passed. One attempted test selector used the wrong class name (`ArenaPersistenceTests`); the correct `TestArenaPersistence` selector was run and passed.
+
+## Task register, ideas and workspace
+
+- IDs reconciled in the committed register: **U-SHIELD-001 ACTIVE → accepted DONE (bounded); U-ACT-FULL-003 DEFERRED → sole ACTIVE/PARTIAL; U-ACT-017 OPEN → BLOCKED; U-ACT-022 PARTIAL → expanded PARTIAL; U-ACT-029 OPEN → BLOCKED; U-ACT-016 remains PARTIAL after accepted shield scope.** U-ACT-GATE-001 remains FUTURE/unpassed; U-NET-001 remains DEFERRED; U-PER-003 remains manual VERIFY.
+- `docs/ideas/` was inspected at startup and again before task-register closeout. The checkout has `docs/ideas/processed/` but no `docs/ideas/inbox/` directory, so there were no inbox files available to reconcile. No Intake ID mapping or new task/idea ID was created. The proposal file is not adopted and remains linked to the existing U-ACT-017/U-ACT-029 blockers.
+- Branch is `main`. The ranged implementation/task-state commit is `4377abe` (full SHA verified after commit). The preceding closeout/start commit is `e1fd875`. The verified remote tip remains `074bed5c9a7ecdee1d4f77acc87ffa3402adbe71`; no push or history rewrite occurred. The report/task-state documentation closeout is a separate local commit after those implementation commits.
+- Pre-existing staged U-CAP-002/003 assignment/report removals and the U-THROW patch archive rename remain staged and were excluded using path-scoped commits. Untracked persistence drafts, Arena save artifacts, the user-provided U-SHIELD finalization file and engineering-review standard were preserved. Independent repositories were not changed.
+- Before the implementation commit, `python tools/check_publication_safety.py --staged` passed with 0 findings across 20 staged names, including the pre-existing staged operations; `git commit --only` included only the 14 ranged-code, test and state/design paths in that commit. No push was authorized.
+
+## Where we stand
+
+**Delivered:** adopted native generic Object Throw now supports Strength-table weight and 4–7 second timing brackets through native scheduling, served generated-Arena controls, and fresh-process continuation. The existing represented held-weapon/targeted-Being route and shield interaction regressions remain green.
+
+**Recommendation:** keep U-ACT-FULL-003 **ACTIVE/PARTIAL**. Continue independent adopted Throw/geometry/privacy work; U-ACT-017 Shoot and U-ACT-029 Deflect require the decisions in the linked **PROPOSAL / NOT ADOPTED** note before their complete routes can be built. No full ranged-program or Action-completeness acceptance is claimed.
+
+**Execution interval:** Start `2026-11-18T23:09:08-08:00`; final report closeout snapshot `2026-11-18T23:38:03-08:00`; elapsed **28m 55s**. The task-register/report commit follows this snapshot.
