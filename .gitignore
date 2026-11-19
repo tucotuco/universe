@@ -133,6 +133,9 @@ dmypy.json
 # Local-only restoration assets. Keep these outside the public repository.
 /legacy/
 /examples/saved/universe-inhabited-scene.json
+/examples/saved/universe-arena.json
+/examples/saved/universe-arena.uarena
+/examples/saved/assignments-directory.DS_Store
 /workspace/ai-encounter.json
 /workspace/combat-session.json
 /workspace/universe-planetary-world.json
