@@ -2,10 +2,10 @@
 
 ## U-SHIELD-001 — active
 
-**VERIFIED:** ordinary/multi-shield allocation, independent capacity/durability, Active Block exclusivity, buckler interactions, observer-owned opaque visible-flight handles, and native fresh-process continuation. Tower Plant/Orient are two-second Actions; the same Object becomes a vertical 5 ft × 2.5 ft panel at the post-movement anchor, with continuous segment/ballistic intersection, Save/Load, Arena controls and rollback. Intersecting non-missile Throw paths use size-5 protection. Magic bonuses +1…+5 and size/timing splits are native, exposed in Block/passive-allocation controls, audited for effective-size durability and preserved through fresh-process Load. The adopted +3 Medium example (1 size, 2 timing → size 2, one-second Block) passes.
+**VERIFIED:** Multi-shield allocation and independent durability; buckler/Active Block interactions; observer-owned opaque prior-round projectile handles; numeric magic bonuses and per-Action allocations; tower Plant/Orient lifecycle and continuous panel geometry; non-missile Throw cover; shield-side missile stop and size-5 durability for explicitly represented paths. Arena controls, atomic rollback, native Save/Load and fresh-process continuation pass the linked focused tests. The missile fixture is not a native Shoot Action.
 
-**REMAINING acceptance gates:** connect the adopted tower missile-obstacle stop-and-durability consequence to a native launched-missile Action; finish cross-variant acceptance and report reconciliation.
+**REMAINING acceptance gates:** coordinator disposition of the executable shield scope; the native launched-missile Shoot route remains a separate U-ACT-017 OPEN capability.
 
-**Current focus:** finish the missile obstacle path and run cross-variant geometry, privacy, persistence and application integration checks.
+**Current focus:** coordinator disposition of the completed executable shield scope.
 
-**Blockers:** Revision 61 Shoot has no native route, and the adopted launch profile still lacks authoritative arrow velocity/flight-time and ammunition-release facts. The panel obstacle therefore cannot yet be exercised as a resolved missile Action without inventing projectile behavior. Manual browser Save/Open remains separate U-PER-003 VERIFY.
+**Blockers:** U-ACT-017 lacks adopted arrow velocity/flight-time and ammunition-release facts for a native Shoot producer. Manual browser file Open/Load remains separate U-PER-003 VERIFY.
