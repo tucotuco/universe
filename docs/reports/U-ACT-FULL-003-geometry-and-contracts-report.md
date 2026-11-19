@@ -57,4 +57,6 @@ The user-approved directions now have a reusable exact geometry-evidence foundat
 
 ## Final local closeout
 
-Pending scoped local commit and final Git status verification.
+Commits created locally: `7a7be6d` (pure contact implementation/tests), `fd34a57` (assignment, proposal, register, report and references), and this report/archival closeout commit (parent `fd34a57`). At report drafting, HEAD was `fd34a57387045ce683b2dd96852adc68808598e9`; remote `origin/main` remains `074bed5c9a7ecdee1d4f77acc87ffa3402adbe71`; no push occurred. The checkout remains on `main`; the final closeout adds one commit to the pre-existing 26-commit ahead range. The top-level assignment listing contains exactly `README.md` and `U-ACT-FULL-003-GEOMETRY-AND-CONTRACTS.md`.
+
+Pre-existing staged U-CAP-002/U-CAP-003 deletions and U-THROW report archival remain staged and excluded from these commits. The unrelated untracked `docs/process/ENGINEERING-REVIEW-STANDARD.md` remains untouched. The completed continuation's source deletion is included with this archival closeout commit so that its already-committed archive copy is a tracked move in final history. No other changes remain in this assignment's working paths.
