@@ -105,14 +105,14 @@ The browser suite's former failing geometry test assumed `Sphere` was unsupporte
 - U-ACT-FULL-003: ACTIVE/PARTIAL before → ACTIVE/PARTIAL after, accurately reflecting the implemented shared Shoot route and remaining milestone acceptance work.
 - U-ACT-017 Shoot: BLOCKED (canonical Action contract) before → PARTIAL after, based on the new native and loopback HTTP evidence. It is not DONE.
 - U-ACT-GATE-001: FUTURE/unpassed before → unchanged. U-NET-001 remains DEFERRED and U-PER-003 remains separate manual-browser VERIFY.
-- No new task IDs or idea inbox items were added. The `docs/ideas/inbox/` directory is absent. `TASKS.md` remains the sole register; Active Progress is the concise derived view.
+- No new task IDs or idea inbox items were added. The `docs/ideas/inbox/` directory is absent. `TASKS.md` remains the sole register; Active Progress is the concise derived view. At closeout the local branch is `main`, the local `origin/main` ref remains `074bed5c9a7ecdee1d4f77acc87ffa3402adbe71`, and `main` is 40 commits ahead after this final report update. No push occurred. Final worktree status contains only the originally staged U-CAP/THROW changes and the originally supplied untracked assignment/design/process documents; no implementation or report file is left uncommitted.
 - The previously accepted physical-archery slice assignment is archived once at `docs/assignments/archive/U-ACT-FULL-003-PHYSICAL-ARCHERY.md`; the current complete assignment remains at the top level with `README.md`.
 
 ## Git, safety and publication
 
 - Start state was branch `main`, HEAD `3ba14fe0ecd9e3aa24c50de00702e37b24062078`, with `origin/main` verified at `074bed5c9a7ecdee1d4f77acc87ffa3402adbe71`. The checkout also contained pre-staged U-CAP/THROW archive changes and user-provided untracked assignment/design/process files. Those independent stages and untracked user documents were preserved and excluded from implementation commits.
 - Local archival source/rename commits: `4c49eb6` (record completed predecessor assignment) and `def4ebb` (archive the accepted physical-archery slice). No push, rebase, reset or history rewrite occurred.
-- Implementation commit: `292d42a` (`Implement canonical native physical Shoot profiles`). Documentation/archive commit: pending. Pre-commit staged-content audits: source index, 19 files/0 findings; main index before the implementation commit, 10 files/0 findings; docs index audit will be appended before its commit. The original U-CAP/THROW staged changes remain outside the implementation commit. No remote publication is authorized or performed.
+- Implementation commit: `292d42a` (`Implement canonical native physical Shoot profiles`). Documentation/archive commit: `b8dc76c` (`Record physical Shoot verification and remaining gates`). This report has a final evidence/interval metadata-only follow-up commit on `main`. The isolated staged-content audits passed: source 19/0, docs 7/0, and final report follow-up 1/0 files/findings. Main-index scans before the source/docs commits passed 10/0 and 9/0; the final main-index report-stage scan passed 7/0. The original U-CAP/THROW staged changes remain staged and excluded from both commits. No remote publication is authorized or performed.
 
 ## Where we stand
 
@@ -121,5 +121,5 @@ U-ACT-FULL-003 remains ACTIVE/PARTIAL and U-ACT-GATE-001 remains unpassed. The b
 ## Execution intervals
 
 - Start: 2026-11-20T09:02:56Z
-- End: pending final verification/commit
-- Elapsed: pending final verification/commit
+- End: 2026-11-20T10:04:13Z
+- Elapsed: PT1H1M17S
