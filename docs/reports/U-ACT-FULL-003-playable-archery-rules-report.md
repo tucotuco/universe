@@ -65,6 +65,9 @@ The evidence sources distinguish historical measurements/context from proposed e
 | Command | Result |
 | --- | --- |
 | `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src .venv/bin/python -B -m unittest tests.test_proposed_archery_table_consistency` | PASS — 2 tests, 0.001 s; all ten profile rows and ammunition masses agree with the proposed table/runtime data |
+| `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src:examples .venv/bin/python -B -m unittest tests.test_canonical_shoot` | PASS — 9 existing native Shoot tests, 18.873 s |
+| `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src:examples .venv/bin/python -B -m unittest tests.test_generated_arena_browser.TestGeneratedArenaBrowser.test_generated_arena_http_shoot_selector_uses_opaque_equipment_handles` | PASS — 1 served HTTP handler test, 11.659 s; fixture-based only, not an equipped player journey |
+| Four focused `NativePersistenceTests` for fresh-process shield contact, unresolved miss, target movement and simultaneous projectile arrivals | PASS — 4 tests, 21.187 s; these preserve evidence of the bounded persistence behavior and existing miss limitation |
 | `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src:examples .venv/bin/python -B examples/physical_archery_end_to_end.py` | PASS as a bounded existing demonstration — completed in 4.3 s and showed hit, unresolved miss, moving-target avoidance, tower interception and box-object contact; it also confirmed the unresolved-miss limitation below |
 | `python docs/encounters/tools/generate_outstanding_todo.py` | PASS — regenerated the outstanding-only file; no resulting content diff |
 | `python docs/encounters/tools/update_encounters_toc.py` | PASS — current TOC; script defaults to historical R60 |
@@ -94,9 +97,9 @@ Save/Load architecture was not changed. Prior bounded native release-flight pers
 ## Git, workspace preservation, and publication
 
 - Start checkout: branch `main`, HEAD `6af26680d6498f6b1c56a3b0a0cd63763b58c703`, local `origin/main` `074bed5c9a7ecdee1d4f77acc87ffa3402adbe71`. The earlier live remote check confirmed remote `main` at `074bed5c9a7ecdee1d4f77acc87ffa3402adbe71`; this work was not pushed.
-- Scoped local archive commit: `81161a2` records the prior incomplete assignment. The superseded candidate table is a `git mv` archive plus a pointer at its old path. No reset, clean, rebase or history rewrite occurred.
+- Scoped local commits: `81161a2` records the prior incomplete assignment; `ee5de24` records the consolidated pending-rules proposal, tables, consistency test, report and state summaries. The superseded candidate table is archived with a pointer at its old path. No reset, clean, rebase or history rewrite occurred.
 - The pre-existing staged U-CAP deletions and U-THROW archive move are preserved. The unrelated untracked design/process files and current assignment remain untouched. Private saves, `.venv`, backups, `npc-generator`, geology and older Universe checkouts were not accessed.
-- The proposed-rules/report/table-consistency commit is scoped to those artifacts and current state summaries; only explicitly listed paths will be committed, leaving pre-existing staged data alone. No push is authorized.
+- Current branch `main`, HEAD `ee5de247df9bf919cc32ab32afb1c70b277c71aa`; live remote `origin/main` remains `074bed5c9a7ecdee1d4f77acc87ffa3402adbe71`. The pre-existing staged deletions/archive move and unrelated untracked user documents remain in the worktree. No push is authorized.
 
 ## Where we stand
 
@@ -105,5 +108,5 @@ The complete proposed Encounter package is reviewable from the README, and its t
 ## Execution interval
 
 - Start: 2026-11-20T20:06:24Z
-- End: 2026-11-20T21:41:20Z (UTC; documentation and bounded verification work through this checkpoint)
-- Elapsed: 1 h 34 min 56 sec
+- End: 2026-11-20T21:44:43Z (UTC; this is a progress-report checkpoint, not assignment completion)
+- Elapsed: 1 h 38 min 19 sec
