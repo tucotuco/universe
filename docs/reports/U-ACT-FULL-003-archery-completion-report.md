@@ -74,7 +74,7 @@ The headless demo command is a reproduction of the bounded result, not the one-c
 
 ## Git, preservation and publication
 
-- Start state verified: branch `main`, HEAD `80207d0db885f7f4eff8d012ad5824735f86207b`, local `origin/main` ref `074bed5c9a7ecdee1d4f77acc87ffa3402adbe71`. At the end of implementation, branch `main` was 43 commits ahead and zero behind that local ref. No push, fetch, reset, clean, rebase or history rewrite was performed; the current work is not published.
+- Start state verified: branch `main`, HEAD `80207d0db885f7f4eff8d012ad5824735f86207b`, local `origin/main` ref `074bed5c9a7ecdee1d4f77acc87ffa3402adbe71`. `git ls-remote origin refs/heads/main` confirmed live remote `main` still at that hash. Before the final report closeout commit, local `main` was 44 commits ahead and zero behind; that scoped report commit brings it to 45 ahead. The work remains unpublished. No push, fetch, reset, clean, rebase or history rewrite was performed.
 - Scoped local commits: `5e3a983` archives the completed predecessor assignment; `35e58b9` adds continuous ballistic sphere contact querying and its focused tests. Before each commit `python tools/check_publication_safety.py --staged` passed; the archive audit scanned 7 staged paths with 0 findings and the implementation audit scanned 8 staged paths with 0 findings (the index also held the unrelated pre-existing user stages).
 - Existing staged U-CAP deletions and U-THROW archival rename remain staged and untouched. Untracked supplied design/process files and the active assignment remain unmodified. `.venv`, saves, `legacy/`, backups, and the independent `npc-generator` repository were not modified or published.
 - The archived predecessor bytes were verified by the checksum above. Only the explicitly assigned archival destination was added.
@@ -86,5 +86,5 @@ U-ACT-FULL-003 remains ACTIVE/PARTIAL. The sphere contact calculation is verifie
 ## Execution interval
 
 - Start: 2026-11-20T12:50:56Z
-- End: pending final closeout timestamp
-- Elapsed: pending
+- End: 2026-11-20T13:04:46Z
+- Elapsed: PT13M50S
