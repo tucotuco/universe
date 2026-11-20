@@ -1306,10 +1306,21 @@ def resolve_targeted_throw_arrival(snapshot, flight, projectile_id, rng):
     landing = flight.landing_position
     if getattr(flight, 'is_missile', False):
         target_height = target.data.get('height') or target.data.get('length')
-        vertical_limit = (target_height * .0254 if type(target_height) in (int, float) else 0)
-        coincident = (math.hypot(target.position.x-landing.x,
-                                 target.position.y-landing.y) <= .35
-            and 0 <= landing.z-target.position.z <= vertical_limit)
+        target_weight = target.data.get('weight')
+        if (type(target_height) not in (int, float)
+                or type(target_weight) not in (int, float)):
+            raise UnsupportedEvaluation(
+                'Being projectile contact requires represented height and weight')
+        from archery_geometry import being_hit_envelope
+        try:
+            envelope = being_hit_envelope(position=target.position,
+                height_inches=target_height, weight_lb=target_weight,
+                posture=target.data.get('posture') or 'standing',
+                facing=target.data.get('hex_facing'))
+        except (TypeError, ValueError) as exc:
+            raise UnsupportedEvaluation(
+                f'Being projectile envelope is unavailable: {exc}') from exc
+        coincident = envelope.contains(landing)
     else:
         coincident = math.dist(target.position.as_tuple(), landing.as_tuple()) <= 1e-6
     if not coincident:
