@@ -36,10 +36,10 @@ _NATIVE_OBJECT_LAST = ObjectObservationLedger.last_observation
 _NATIVE_SAMPLE = SampledGroupObservation.sample
 _NATIVE_INTERPRET = FieldInterpreter.interpret
 from action import Action
-from activities import RunAction, SpotAction, ThrowAction, PickUpAction, ReadyWeaponAction, ShieldEquipmentAction, ReadyPreparationAction, DelayAction
+from activities import RunAction, SpotAction, ThrowAction, ShootAction, PickUpAction, ReadyWeaponAction, ShieldEquipmentAction, ReadyPreparationAction, DelayAction
 from melee_combat import MeleeStrike
 from melee_defense import MeleeDefense
-_NATIVE_RESOLVERS = {cls:cls.resolve for cls in (Action,RunAction,SpotAction,ThrowAction,PickUpAction,ReadyWeaponAction,ShieldEquipmentAction,ReadyPreparationAction,DelayAction,MeleeStrike,MeleeDefense,ObserveGroupAction,AskAboutPastAction)}
+_NATIVE_RESOLVERS = {cls:cls.resolve for cls in (Action,RunAction,SpotAction,ThrowAction,ShootAction,PickUpAction,ReadyWeaponAction,ShieldEquipmentAction,ReadyPreparationAction,DelayAction,MeleeStrike,MeleeDefense,ObserveGroupAction,AskAboutPastAction)}
 _RECORDS = (FieldObservation, CountReport, FieldInterpretation, BeliefRevision,
     EvidenceReassessment, InquiryProposal, InquiryRecord, HeardAccount, CartesianPosition,
     BeingLocationObservation, LastSeenLocation, ObjectObservation)

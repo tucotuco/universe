@@ -98,6 +98,62 @@ class Action(Event):
         Encounter invokes only reviewed native implementations. The Encounter
         argument is read-only during preparation, never an extension sandbox.
         """
+        if self.event_type == 'shoot':
+            from activities import ShootAction
+            from archery_catalog import ENERGY_TAG, validate_pairing
+            from archery_physics import POUNDS_TO_KILOGRAMS
+            from being import BeingInstance
+            from object import ObjectInstance
+            from weapon import WeaponInstance
+            if type(self) is not ShootAction or encounter.progression_mode != 'transactional':
+                raise ValueError('Shoot requires native transactional progression')
+            actor = encounter.get_being(self.actor_id)
+            target = encounter.universe.get_object_by_id(self.target_id)
+            launcher_id = getattr(self, 'launcher_id', None)
+            launcher = encounter.universe.get_object_by_id(launcher_id)
+            missile = encounter.universe.get_object_by_id(self.instrument_id)
+            target_is_being = type(target) is BeingInstance and self.target_id in encounter.being_list
+            target_is_object = (type(target) in (ObjectInstance, WeaponInstance)
+                and self.target_id in encounter.non_being_object_list
+                and target.geometry is not None)
+            if (type(actor) is not BeingInstance or not (target_is_being or target_is_object)
+                    or target is actor
+                    or not encounter.is_aware(actor.id, target.id)
+                    or type(launcher) is not WeaponInstance
+                    or launcher_id not in actor.possessions
+                    or launcher_id not in actor.weapons
+                    or launcher_id not in actor.current.body_parts.values()
+                    or type(missile) is not ObjectInstance
+                    or self.instrument_id not in actor.possessions
+                    or missile.parent_container_id != actor.id
+                    or actor.get_position() is None or target.get_position() is None):
+                raise ValueError('Shoot requires a held launcher, carried ammunition and a perceived positioned target with geometry')
+            from archery_catalog import profile_for
+            profile = profile_for(launcher.current.obj_type)
+            if profile is None:
+                raise ValueError('unsupported launcher definition')
+            mass = missile.current.weight * POUNDS_TO_KILOGRAMS
+            validate_pairing(launcher.current.obj_type, missile.current.obj_type, mass)
+            from archery_catalog import ENERGY_TAG
+            energy = launcher.current.tags.get(ENERGY_TAG)
+            if energy is not None and (type(energy) not in (int, float)
+                    or not math.isfinite(energy) or energy <= 0):
+                raise ValueError('launcher has invalid realized archery energy')
+            strength = actor.current.abilities.STR()
+            if profile.minimum_strength is not None and strength < profile.minimum_strength:
+                raise ValueError('Being does not meet this bow profile minimum Strength')
+            duration = max(1, profile.first_shot_seconds -
+                self.strategy.timing_adjustment())
+            if self.end_time - self.start_time != duration:
+                raise ValueError('Shoot preparation time differs from the launcher profile')
+            for prior in encounter.universe.event_history.values():
+                if (type(prior) is ShootAction and prior.event_type == 'shoot'
+                        and getattr(prior, 'launcher_id', None) == launcher_id
+                        and prior.id not in encounter.cancelled_action_list
+                        and (prior.resolution is None or prior.resolution.outcome == 'released')
+                        and abs(self.end_time - prior.end_time) < profile.between_release_seconds):
+                    raise ValueError('Shoot violates the launcher between-release interval')
+            return PreparedSchedule.from_action(self)
         if self.event_type in ('stun', 'subdue'):
             from encounter import Encounter
             from being import BeingInstance

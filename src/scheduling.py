@@ -33,6 +33,9 @@ class PreparedSchedule:
         if data['event_type'] == 'experimental bow shot':
             active += tuple(value for value in (data.get('target_id'), instrument)
                             if value is not None and value not in active)
+        if data['event_type'] == 'shoot':
+            active += tuple(value for value in (data.get('launcher_id'), data.get('target_id'), instrument)
+                            if value is not None and value not in active)
         if data['event_type'] in ('grab object','wrest','don shield','remove shield') and data.get('target_id') is not None:
             active += (data['target_id'],)
         return cls(data['id'], data['start_time'],
@@ -50,14 +53,14 @@ def native_preparer(action):
     """
     from action import Action
     from activities import RunAction, SpotAction, PickUpAction, ReadyWeaponAction, ShieldEquipmentAction, ReadyPreparationAction, DelayAction
-    from activities import ThrowAction
+    from activities import ThrowAction, ShootAction
     from melee_combat import MeleeStrike
     from melee_defense import MeleeDefense
     from group_observation import ObserveGroupAction
     from history_conversation import AskAboutPastAction
 
     cls = type(action)
-    native = (Action, RunAction, SpotAction, ThrowAction, PickUpAction, ReadyWeaponAction, ShieldEquipmentAction, ReadyPreparationAction, DelayAction, MeleeStrike, MeleeDefense,
+    native = (Action, RunAction, SpotAction, ThrowAction, ShootAction, PickUpAction, ReadyWeaponAction, ShieldEquipmentAction, ReadyPreparationAction, DelayAction, MeleeStrike, MeleeDefense,
               ObserveGroupAction, AskAboutPastAction)
     if not issubclass(cls, Action):
         raise UnsupportedScheduleExtension(

@@ -1,0 +1,250 @@
+"""Native Shoot smoke and versioned bow/ammunition catalogue checks."""
+import math
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / 'src'), str(ROOT / 'examples')]
+
+from archery_catalog import PROFILES, validate_pairing
+from archery_physics import POUNDS_TO_KILOGRAMS, launch_speed_m_s
+from activities import ShootAction
+from being import BeingInstance
+from native_persistence import export_save, load_save
+from object import ObjectInstance
+from spatial.state import CartesianPosition
+from weapon import WeaponInstance
+from experimental_archery_native import build_scene
+
+
+class CanonicalShootTests(unittest.TestCase):
+    def test_reproducible_native_end_to_end_demo(self):
+        result = subprocess.run([sys.executable, '-B',
+            str(ROOT / 'examples/physical_archery_end_to_end.py')], cwd=ROOT,
+            env=dict(os.environ, PYTHONDONTWRITEBYTECODE='1'),
+            capture_output=True, text=True, timeout=60, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for expected in ('outcome=hit', 'outcome=miss',
+                'outcome=shield_blocked', 'outcome=object_contact',
+                'outcome=miss status=miss_unresolved', 'profile comparison:'):
+            self.assertIn(expected, result.stdout)
+
+    def test_all_r61_launcher_rows_have_executable_ammunition_definitions(self):
+        world, _encounter, *_ = build_scene()
+        weapons = world.library.weapon_dictionary.objects
+        objects = world.library.object_dictionary.objects
+        self.assertEqual(len(PROFILES), 10)
+        for name, profile in PROFILES.items():
+            with self.subTest(weapon=name):
+                self.assertIn(name, weapons)
+                for ammunition in profile.ammunition:
+                    self.assertIn(ammunition, objects)
+                    definition = objects[ammunition]
+                    mass = definition.weight * POUNDS_TO_KILOGRAMS
+                    self.assertTrue(profile.min_mass_kg <= mass <= profile.max_mass_kg)
+                    self.assertGreater(launch_speed_m_s(
+                        effective_energy_j=profile.energy_j,
+                        projectile_mass_kg_value=mass), 0)
+
+    def test_all_ten_launcher_variants_release_their_compatible_object(self):
+        for index, (weapon_type, profile) in enumerate(PROFILES.items()):
+            with self.subTest(weapon=weapon_type):
+                world, encounter, archer, _old_bow, _old_arrow, _tower, _rng, _ = build_scene(index + 1)
+                encounter._choice_book.undo(encounter._choice_book.for_action('archery/plant').id)
+                definition = world.library.being_dictionary.get_object_definition('Human')
+                target = BeingInstance(definition, 'Catalogue target', id=f'catalogue/target/{index}')
+                target.current.height = 69
+                target.set_position(CartesianPosition(2.0, 0.0, 0.0))
+                world.add_object(target); encounter.add_being(target.id)
+                encounter.mark_aware(archer.id, target.id)
+                launcher_id = world.make_weapon_for_being(archer.id, weapon_type,
+                    f'Catalogue {weapon_type}')
+                launcher = world.get_object_by_id(launcher_id)
+                encounter.add_object(launcher_id)
+                archer.add_possession(launcher_id); launcher.parent_container_id = archer.id
+                archer.set_body_part_holds_object('right hand', launcher_id)
+                ammo_type = profile.ammunition[0]
+                missile = ObjectInstance(world.library.object_dictionary.get_object_definition(ammo_type),
+                    f'{weapon_type} test ammunition', id=f'catalogue/ammo/{index}')
+                world.add_object(missile); encounter.add_object(missile.id)
+                archer.add_possession(missile.id); missile.parent_container_id = archer.id
+                action = ShootAction(world, archer.id, target.id, launcher_id,
+                    missile.id, encounter.time, id=f'catalogue/shoot/{index}')
+                encounter.schedule_choice((action,)); encounter.step(profile.first_shot_seconds)
+                self.assertEqual(action.resolution.outcome, 'released')
+                self.assertIs(missile.__dict__.get('_projectile_flight') is not None, True)
+
+    def test_r61_between_release_interval_is_distinct_from_first_preparation(self):
+        world, encounter, archer, target, bow, first = self._scene()
+        first_shot = ShootAction(world, archer.id, target.id, bow.id, first.id,
+            encounter.time, id='shoot/cadence-first')
+        encounter.schedule_choice((first_shot,))
+        encounter.step(PROFILES['Longbow'].first_shot_seconds)
+        self.assertEqual(first_shot.resolution.outcome, 'released')
+        second = ObjectInstance(world.library.object_dictionary
+            .get_object_definition('Arrow (war)'), 'Second war arrow', id='shoot/second-arrow')
+        world.add_object(second); encounter.add_object(second.id)
+        archer.add_possession(second.id); second.parent_container_id = archer.id
+        too_soon = ShootAction(world, archer.id, target.id, bow.id, second.id,
+            first_shot.end_time + 2, id='shoot/cadence-too-soon')
+        with self.assertRaisesRegex(ValueError, 'between-release interval'):
+            too_soon.prepare_schedule(encounter)
+        at_interval = ShootAction(world, archer.id, target.id, bow.id, second.id,
+            first_shot.end_time + 4, id='shoot/cadence-at-interval')
+        prepared = at_interval.prepare_schedule(encounter)
+        self.assertEqual(prepared.end_time - prepared.start_time,
+                         PROFILES['Longbow'].first_shot_seconds)
+        from strategy import Strategy
+        timed = ShootAction(world, archer.id, target.id, bow.id, second.id,
+            first_shot.end_time + 5, strategy=Strategy(timing=2),
+            id='shoot/cadence-timed')
+        self.assertEqual(timed.end_time - timed.start_time, 1)
+        self.assertEqual(timed.prepare_schedule(encounter).end_time, first_shot.end_time + 6)
+
+    def _scene(self, seed=5):
+        world, encounter, archer, bow, _old_arrow, _tower, _rng, _ = build_scene(seed)
+        plant = encounter._choice_book.for_action('archery/plant')
+        encounter._choice_book.undo(plant.id)
+        target_definition = world.library.being_dictionary.get_object_definition('Human')
+        target_definition.height = 69
+        target = BeingInstance(target_definition, 'Shoot target', id='shoot/target')
+        target.current.height = 69
+        target.set_position(CartesianPosition(20.0, 0.0, 0.0))
+        world.add_object(target)
+        encounter.add_being(target.id)
+        encounter.mark_aware(archer.id, target.id)
+        archer.weapons.append(bow.id)
+        archer.set_body_part_holds_object('right hand', bow.id)
+        missile = ObjectInstance(
+            world.library.object_dictionary.get_object_definition('Arrow (war)'),
+            'War arrow', id='shoot/arrow')
+        world.add_object(missile)
+        encounter.add_object(missile.id)
+        archer.add_possession(missile.id)
+        missile.parent_container_id = archer.id
+        return world, encounter, archer, target, bow, missile
+
+    def test_one_native_shot_releases_same_arrow_and_resumes_after_save(self):
+        world, encounter, archer, target, bow, missile = self._scene()
+        shot = ShootAction(world, archer.id, target.id, bow.id, missile.id,
+            encounter.time, id='shoot/action')
+        encounter.schedule_choice((shot,))
+        encounter.step(2)
+        self.assertEqual(shot.resolution.outcome, 'released')
+        self.assertNotIn(missile.id, archer.possessions)
+        flight = missile.__dict__['_projectile_flight']
+        self.assertEqual(flight.source_action_id, shot.id)
+        self.assertEqual(flight.attacker_id, archer.id)
+        mass = missile.current.weight * POUNDS_TO_KILOGRAMS
+        self.assertAlmostEqual(math.sqrt(sum(v*v for v in flight.velocity_m_s)),
+            launch_speed_m_s(effective_energy_j=PROFILES['Longbow'].energy_j,
+                             projectile_mass_kg_value=mass))
+        wire = export_save(encounter)
+        restored_world, restored_encounter, _rng = load_save(wire)
+        restored_missile = restored_world.get_object_by_id(missile.id)
+        restored_target = restored_world.get_object_by_id(target.id)
+        restored_encounter.step(1)
+        restored_flight = restored_missile.__dict__['_projectile_flight']
+        self.assertEqual(restored_flight.source_action_id, shot.id)
+        self.assertEqual(restored_flight.status, 'landed')
+        self.assertIn(restored_flight.impact_outcome, ('hit', 'miss'))
+        self.assertIsNone(world.get_object_by_id(missile.id).__dict__.get('_duplicate_projectile'))
+        child = r'''import json,sys
+from pathlib import Path
+from native_persistence import load_save
+w,e,_=load_save(Path(sys.argv[1]).read_bytes())
+a=w.get_object_by_id(sys.argv[2]);t=w.get_object_by_id(sys.argv[3])
+e.step(1);f=a.__dict__['_projectile_flight']
+print(json.dumps({'action':f.source_action_id,'status':f.status,
+ 'outcome':f.impact_outcome,'target_hp':t.current.hit_points,
+ 'arrow_id':a.id},sort_keys=True))'''
+        with tempfile.TemporaryDirectory(prefix='shoot-flight-') as directory:
+            save_path = Path(directory) / 'shoot.native.json'
+            save_path.write_bytes(wire)
+            result = subprocess.run([sys.executable, '-B', '-c', child,
+                str(save_path), missile.id, target.id], cwd=ROOT,
+                env=dict(os.environ, PYTHONDONTWRITEBYTECODE='1',
+                         PYTHONPATH=str(ROOT / 'src')),
+                capture_output=True, text=True, timeout=30, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        continued = json.loads(result.stdout)
+        self.assertEqual(continued['action'], shot.id)
+        self.assertEqual(continued['arrow_id'], missile.id)
+        self.assertEqual(continued['outcome'], restored_flight.impact_outcome)
+        self.assertEqual(continued['target_hp'], restored_target.current.hit_points)
+
+    def test_moving_target_avoids_frozen_shoot_aim(self):
+        world, encounter, archer, target, bow, missile = self._scene(seed=5)
+        shot = ShootAction(world, archer.id, target.id, bow.id, missile.id,
+            encounter.time, id='shoot/moving-target')
+        encounter.schedule_choice((shot,))
+        encounter.step(2)
+        encounter.step(1, velocities={target.id: (1.0, 0.0, 0.0)})
+        flight = missile.__dict__['_projectile_flight']
+        self.assertEqual(flight.impact_outcome, 'miss')
+        self.assertEqual(flight.status, 'miss_unresolved')
+        self.assertNotEqual(target.get_position().x, flight.landing_position.x)
+
+    def test_planted_tower_intercepts_before_shot_target(self):
+        world, encounter, archer, bow, _old_arrow, _tower, _rng, _ = build_scene(seed=5)
+        target_definition = world.library.being_dictionary.get_object_definition('Human')
+        target = BeingInstance(target_definition, 'Behind cover', id='shoot/behind-cover')
+        target.current.height = 69
+        target.set_position(CartesianPosition(20.0, 0.0, 0.0))
+        world.add_object(target); encounter.add_being(target.id)
+        encounter.mark_aware(archer.id, target.id)
+        archer.weapons.append(bow.id); archer.set_body_part_holds_object('right hand', bow.id)
+        missile = ObjectInstance(world.library.object_dictionary.get_object_definition('Arrow (war)'),
+            'Intercepted arrow', id='shoot/intercepted-arrow')
+        world.add_object(missile); encounter.add_object(missile.id)
+        archer.add_possession(missile.id); missile.parent_container_id = archer.id
+        shot = ShootAction(world, archer.id, target.id, bow.id, missile.id,
+            encounter.time, id='shoot/tower-intercept')
+        encounter.schedule_choice((shot,)); encounter.step(3)
+        flight = missile.__dict__['_projectile_flight']
+        self.assertEqual(flight.impact_outcome, 'shield_blocked')
+        self.assertIsNotNone(flight.collision_time)
+        self.assertEqual(target.current.hit_points, 10)
+
+    def test_authored_object_box_is_a_real_contact_without_invented_damage(self):
+        from spatial.geometry import AxisAlignedBox
+        world, encounter, archer, bow, _old_arrow, _tower, _rng, _ = build_scene(seed=5)
+        encounter._choice_book.undo(encounter._choice_book.for_action('archery/plant').id)
+        target = ObjectInstance(world.library.object_dictionary.get_object_definition('Rock'),
+            'Box target', id='shoot/object-target')
+        target.set_position(CartesianPosition(20.0, 0.0, 1.0))
+        target.set_geometry(AxisAlignedBox(1.0, 1.0, 1.0))
+        world.add_object(target); encounter.add_object(target.id)
+        encounter.mark_aware(archer.id, target.id)
+        archer.weapons.append(bow.id); archer.set_body_part_holds_object('right hand', bow.id)
+        missile = ObjectInstance(world.library.object_dictionary.get_object_definition('Arrow (war)'),
+            'Object-target arrow', id='shoot/object-arrow')
+        world.add_object(missile); encounter.add_object(missile.id)
+        archer.add_possession(missile.id); missile.parent_container_id = archer.id
+        shot = ShootAction(world, archer.id, target.id, bow.id, missile.id,
+            encounter.time, id='shoot/object-contact')
+        encounter.schedule_choice((shot,)); encounter.step(3)
+        flight = missile.__dict__['_projectile_flight']
+        self.assertEqual(flight.impact_outcome, 'object_contact')
+        self.assertEqual(flight.status, 'landed')
+        self.assertEqual(target.current.hit_points, 5)
+
+    def test_pairing_rejects_wrong_family_and_mass(self):
+        self.assertEqual(validate_pairing('Longbow', 'Arrow (war)', .08).weapon_type,
+                         'Longbow')
+        for weapon, ammo, mass in (
+                ('Pelletbow', 'Arrow (war)', .08),
+                ('Heavy crossbow', 'Bolt, hand crossbow', .03),
+                ('Longbow', 'Arrow (war)', .5)):
+            with self.subTest(weapon=weapon, ammo=ammo):
+                with self.assertRaises(ValueError):
+                    validate_pairing(weapon, ammo, mass)
+
+
+if __name__ == '__main__':
+    unittest.main()

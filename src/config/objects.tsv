@@ -17,6 +17,16 @@ Brick	1	0.5	0.3	1.5	1	3	2
 Brocade (yd.)	3	3	0.1	8	1800	0	1
 Arrow (ea.)	3	0.1	0.1	0.3	30	0	1
 Bolt, hand crossbow	1	0.1	1	0.3	40	1	1
+Bolt, hand crossbow (light)	1	0.1	1	0.0661386785	35	0	1
+Arrow (light)	3	0.1	0.1	0.132277357	30	0	1
+Arrow (war)	3	0.1	0.1	0.17636981	40	0	1
+Pellet (stone)	0.15	0.15	0.15	0.0771617929	1	5	1
+Pellet (lead)	0.15	0.15	0.15	0.0771617929	4	0	1
+Bolt, light crossbow	1	0.1	1	0.165346697	30	1	1
+Bolt, heavy crossbow	1.5	0.15	1.5	0.220462262	40	1	1
+Bolt, repeating crossbow	0.8	0.1	0.8	0.0661386785	20	0	1
+Bolt, ballista	6	0.3	6	2.64554716	300	2	4
+Dart, ballista	3	0.2	3	2.64554716	250	2	3
 Barley, rye, corn  (lb.)	0.3	0.3	0.3	1	4 	0	1
 Beef (lb.)	0.3	0.3	0.3	1	20	0	1
 Acid (strong, oz.)	0.1	0.1	0.1	0.1	200	0	1

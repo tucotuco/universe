@@ -170,7 +170,7 @@ _ARENA_TAGS = frozenset({
     'spatial.occlusion.VisualOcclusion',
     'arena_perception.ArenaPerceptionEvidence',
     'arena_perception.ArenaPerceptionLedger','activities.RunAction','activities.SpotAction',
-    'activities.ThrowAction','throwing.ProjectileFlight','throwing.ProjectileBoundaryState',
+    'activities.ThrowAction','activities.ShootAction','throwing.ProjectileFlight','throwing.ProjectileBoundaryState',
     'activities.PickUpAction','activities.ReadyWeaponAction','activities.ShieldEquipmentAction','activities.ReadyPreparationAction','activities.DelayAction','melee_combat.MeleeStrike',
     'melee_combat.MeleeResult','melee_defense.MeleeDefense',
     'atomic_publication.PublishedInterval','atomic_publication.TargetIntervalRecord',

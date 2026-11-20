@@ -81,7 +81,7 @@ class BoundaryCandidate:
 
 
 _EFFECTS = (DamageEffect, FatalEffect, ProtectionEffect, PracticeEffect, AwarenessEffect, DefenseEffect, DelayDefenseEffect, ProjectileReleaseEffect, PickupEffect, ReadyWeaponEffect, ShieldEquipmentEffect, ReadyPreparationEffect, ReadyConsumptionEffect, DropObjectEffect, DisarmTakeEffect, DisarmLandingPendingEffect, GrappleStateEffect, PositionEffect, ObjectGripEffect, StunEffect, SubdualEffect)
-_FAMILIES = frozenset(('combat', 'melee', 'object_strike', 'disarm', 'grappling', 'end_run', 'defense', 'run', 'spot', 'throw', 'experimental_archery', 'pickup', 'ready_weapon', 'shield_equipment', 'ready_preparation', 'delay', 'observe_group', 'history_request'))
+_FAMILIES = frozenset(('combat', 'melee', 'object_strike', 'disarm', 'grappling', 'end_run', 'defense', 'run', 'spot', 'throw', 'experimental_archery', 'shoot', 'pickup', 'ready_weapon', 'shield_equipment', 'ready_preparation', 'delay', 'observe_group', 'history_request'))
 _ATTACK_OUTCOMES = frozenset(('normal', 'critical', 'stunned', 'stunned_critical', 'stun_failed', 'fatal', 'hit self', 'miss', 'spectacular miss', 'drop weapon'))
 _OUTCOMES = {
     'observe_group': frozenset(('unplaced', 'out_of_range', 'success', 'failure')),
@@ -102,6 +102,7 @@ _OUTCOMES = {
                        'no_search_access', 'no_audible_evidence', 'impossible')),
     'throw': frozenset(('unplaced', 'unavailable', 'released')),
     'experimental_archery': frozenset(('unavailable', 'unsupported_pairing', 'unsupported_trajectory', 'released')),
+    'shoot': frozenset(('unavailable', 'unreachable', 'released')),
     'pickup': frozenset(('unplaced', 'unavailable', 'inaccessible', 'over_capacity',
                          'unknown_weight', 'unknown_capacity', 'unable_to_act',
                          'unsupported_contents', 'contested', 'success')),
@@ -128,6 +129,7 @@ _METADATA = {'combat': ('distance',), 'melee': ('distance','relative_charge_spee
              'pickup': (), 'ready_weapon': (), 'shield_equipment': (), 'ready_preparation': (), 'delay': (), 'grappling': ('contact_kind',)}
 _METADATA['throw'] = ('release_speed_yd_s', 'impact_time')
 _METADATA['experimental_archery'] = ('effective_energy_j', 'projectile_mass_kg', 'launch_speed_m_s', 'impact_time')
+_METADATA['shoot'] = ('effective_energy_j', 'projectile_mass_kg', 'launch_speed_m_s', 'range_dc_adjustment', 'impact_time')
 _METADATA['end_run'] = ('rolls','initiator_total','occupant_total','reason','exit_distance_m')
 
 
@@ -429,7 +431,7 @@ def _copy_proposal(proposal, actions, entities):
     if action.lifecycle == 'cancelled':
         _require(not effects and not defenses, 'interrupted Action may not propose active effects')
     expected_targets = set(() if action.target_id is None else (action.target_id,))
-    if action.family in ('combat', 'melee', 'object_strike', 'disarm', 'grappling', 'throw', 'experimental_archery'):
+    if action.family in ('combat', 'melee', 'object_strike', 'disarm', 'grappling', 'throw', 'experimental_archery', 'shoot'):
         expected_targets.update(e.target_id for e in effects)
     if action.family == 'pickup':
         expected_targets.update(e.target_id for e in effects)
@@ -764,6 +766,51 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
                  'Delay defense effect differs from the declared waiting Action')
         return effect.target_id, ('delay_defense', action.id, effect.defense)
     if type(effect) is ProjectileReleaseEffect:
+        if action.family == 'shoot':
+            from archery_catalog import profile_for, validate_pairing
+            from archery_physics import POUNDS_TO_KILOGRAMS, launch_speed_m_s
+            from throwing import aim_drag_free_trajectory_at_point
+            from spatial.state import CartesianPosition as ShootPosition
+            bow = entities.get(action.data.get('launcher_id'))
+            missile = recipient
+            target = entities.get(action.target_id)
+            profile = None if bow is None else profile_for(bow.obj_type)
+            try:
+                mass = missile.data['weight'] * POUNDS_TO_KILOGRAMS
+                validate_pairing(bow.obj_type, missile.obj_type, mass)
+                energy = bow.data.get('archery_energy_j') or profile.energy_j
+                speed = launch_speed_m_s(effective_energy_j=energy, projectile_mass_kg_value=mass)
+                release_height = actor.data.get('height') or actor.data.get('length')
+                release = ShootPosition(actor.position.x, actor.position.y,
+                    actor.position.z + release_height * .0254 * .72)
+                if target.category == 'being':
+                    target_height = target.data.get('height') or target.data.get('length')
+                    aim = ShootPosition(target.position.x, target.position.y,
+                        target.position.z + target_height * .0254 * .55)
+                else:
+                    from spatial.geometry import AxisAlignedBox
+                    if type(target.geometry) is not AxisAlignedBox:
+                        raise ValueError('Object Shoot requires axis-aligned box geometry')
+                    aim = target.position
+                _elevation, _azimuth, projection = aim_drag_free_trajectory_at_point(
+                    release_velocity_yd_s=speed/.9144, release_position=release,
+                    target_position=aim)
+            except (TypeError, ValueError, KeyError, AttributeError) as exc:
+                raise SettlementIntegrityError('Shoot release does not match native launcher/ammunition facts') from exc
+            _require(proposal.outcome == 'released' and action.target_id is not None
+                and action.instrument_id == effect.target_id and missile.category == 'object'
+                and bow.category == 'weapon' and target.category in ('being', 'object', 'weapon')
+                and action.data['launcher_id'] in actor.data.get('possessions', ())
+                and action.instrument_id in actor.data.get('possessions', ())
+                and effect.intended_target_id == target.id and effect.is_missile is True
+                and effect.attacker_id == actor.id and effect.release_time == action.boundary
+                and effect.velocity_m_s == projection.velocity_m_s
+                and effect.release_position == projection.release_position.as_tuple()
+                and effect.landing_position == projection.landing_position.as_tuple()
+                and math.isclose(effect.impact_time, action.boundary+projection.flight_time_s,
+                    rel_tol=1e-13, abs_tol=1e-13),
+                'Shoot release differs from its scheduled launcher, target, or frozen trajectory')
+            return effect.target_id, ('projectile_release', action.id, action.target_id)
         if action.family == 'experimental_archery':
             from archery_physics import (launch_speed_m_s, projectile_mass_kg,
                                          validate_profile)
@@ -1060,7 +1107,7 @@ def _validate_complete_outcome(proposal, action, entities, snapshot):
         and proposal.outcome=='success'),
         'missing/extra adopted Charge-Overrun position receipt')
     releases = [e for e in effects if type(e) is ProjectileReleaseEffect]
-    _require(len(releases) == int(action.family in ('throw','experimental_archery') and proposal.outcome == 'released'),
+    _require(len(releases) == int(action.family in ('throw','experimental_archery','shoot') and proposal.outcome == 'released'),
              'missing/extra projectile release contribution')
     practice = [e for e in effects if type(e) is PracticeEffect]
     expected_practice = None

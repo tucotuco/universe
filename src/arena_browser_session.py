@@ -18,7 +18,7 @@ from pathlib import Path
 
 from action import Action
 from arena_initialization import ArenaInitializationRefusal, initialize_two_being_arena
-from activities import RunAction, ReadyWeaponAction, ShieldEquipmentAction, ThrowAction
+from activities import RunAction, ReadyWeaponAction, ShieldEquipmentAction, ThrowAction, ShootAction
 from melee_combat import MeleeStrike, effective_melee_reach_meters
 from atomic_publication import RNGCursor
 from arena_hex_map import HexAddress
@@ -826,7 +826,7 @@ class GeneratedArenaSession:
             action_type: _has_native_transactional_action_contract(action_type)
             for action_type in (Action, RunAction, SpotAction, PickUpAction, ReadyWeaponAction,
                                 ShieldEquipmentAction,
-                                ReadyPreparationAction, DelayAction, ThrowAction,
+                                ReadyPreparationAction, DelayAction, ThrowAction, ShootAction,
                                 MeleeStrike, MeleeDefense)
         }
         perceived = []
@@ -961,6 +961,8 @@ class GeneratedArenaSession:
                 "position_meters": None if p is None else
                     {"x": p.x, "y": p.y, "z": p.z},
             })
+        active_owned_projectile = any(row["status"] == "in_flight"
+                                       for row in owned_projectiles)
         spectator_projection = None
         if self._encounter_mode == "arena_vs_arena":
             chronology = []
@@ -1084,6 +1086,7 @@ class GeneratedArenaSession:
                                    or (opponent_defense_action is not None
                                        and opponent_defense_action["status"] in ("accepted", "preparing", "committed"))
                                    or opponent_can_act
+                                   or active_owned_projectile
                                    or movement_plan is not None))),
             "movement_available": movement_available,
             "movement_reason": None if movement_available else _MOVEMENT_DISABLED,
@@ -2261,6 +2264,7 @@ class GeneratedArenaSession:
         allowed = {"kind", "handle", "action", "motion", "hand", "position", "unarmed",
                    "shield_handle",
                    "weapon_handle",
+                   "launcher_handle", "ammunition_handle",
                    "body_region",
                    "projectile_handle",
                    "coup_de_grace",
@@ -2367,9 +2371,9 @@ class GeneratedArenaSession:
                         "Deflect is unavailable: this observer has no committed evidence of awareness "
                         "throughout the missile's entire trajectory, and the redirected Missing destination is unresolved.")
                 elif kind == "shoot":
-                    raise ArenaBrowserRequestError(
-                        "Shoot is unavailable: adopted bow data do not define arrow velocity/flight time "
-                        "or a native ammunition release profile.")
+                    action, _prepared = self._shoot_preflight(candidate, player,
+                        entity_id, evidence, component.get("launcher_handle"),
+                        component.get("ammunition_handle"))
                 elif kind == "ready-weapon":
                     from activities import ReadyWeaponAction
                     if evidence is None or evidence.category not in ("object", "weapon"):
@@ -2468,6 +2472,14 @@ class GeneratedArenaSession:
                                 or motion)
                             base = instrument.St() if motion_name == "swing" else instrument.Tt()
                         action.end_time = action.start_time + max(1, base - adjustment)
+                    elif event_type == "shoot":
+                        from archery_catalog import profile_for
+                        launcher = candidate.universe.get_object_by_id(action.launcher_id)
+                        profile = None if launcher is None else profile_for(launcher.current.obj_type)
+                        if profile is None:
+                            raise ArenaBrowserRequestError("Shoot lost its profiled launcher during declaration.")
+                        action.end_time = action.start_time + max(1,
+                            profile.first_shot_seconds - adjustment)
                 key = f"component-{index + 1}"
                 members.append(ChoiceMember(key, action,
                     priority_penalty=component.get("priority_penalty")))
@@ -3670,6 +3682,7 @@ class GeneratedArenaSession:
 
     def _action_catalog_unlocked(self, candidate, player, selected, supported_actions):
         from activities import PickUpAction, RunAction, SpotAction, ReadyPreparationAction, DelayAction
+        from archery_catalog import PROFILES
         from weapon import WeaponInstance
         from attention_intent import eligible_discovery_targets
 
@@ -4169,6 +4182,86 @@ class GeneratedArenaSession:
                     "display_name": f"Throw ({duration:g} s)" if duration is not None else "Throw",
                     "reason": reason, "target": target_view,
                     "projectiles": list(projectiles), "duration_seconds": duration})
+                continue
+            elif name.casefold() == "shoot being":
+                target_view = (None if selected is None or selected.get("category") != "being"
+                    else {"handle": handle, "name": selected["name"],
+                          "type": selected["type"], "present_state": selected["present_state"]})
+                launchers, ammunition = self._shoot_equipment_options(candidate, player)
+                status, reason, duration = "unavailable", "Select an observed opposing Being.", None
+                shoot_options = []
+                if target_view is not None and launchers and ammunition and supported_actions.get(ShootAction, False):
+                    matching = [(launcher, ammo) for launcher in launchers for ammo in ammunition
+                        if ammo["type"] in PROFILES[launcher["type"]].ammunition]
+                    for launcher, ammo in matching:
+                        try:
+                            _action, prepared = self._shoot_preflight(candidate, player,
+                                entity_id, evidence, launcher["handle"], ammo["handle"])
+                            duration = prepared.end_time-prepared.start_time
+                            shoot_options.append({"launcher_handle": launcher["handle"],
+                                "launcher_name": launcher["name"],
+                                "ammunition_handle": ammo["handle"],
+                                "ammunition_name": ammo["name"],
+                                "duration_seconds": duration})
+                        except ArenaBrowserRequestError as exc:
+                            reason = str(exc)
+                    if shoot_options:
+                        status = "available"
+                        duration = shoot_options[0]["duration_seconds"]
+                        reason = "Select a held launcher and compatible carried ammunition. Range is physical; range increments add attack difficulty."
+                    elif matching:
+                        reason = "No compatible launcher and ammunition pair is currently usable. " + reason
+                    else:
+                        reason = "No held launcher has compatible carried ammunition."
+                elif target_view is not None and not launchers:
+                    reason = "No held bow or crossbow and compatible ammunition are currently available."
+                catalog_rows.append({"name": name, "group": "Being targets",
+                    "target_type": "being", "required_skill": source_row["required_skill"],
+                    "is_melee": False, "status": status,
+                    "display_name": f"Shoot ({duration:g} s)" if duration is not None else "Shoot",
+                    "reason": reason, "target": target_view,
+                    "launchers": list(launchers), "ammunition": list(ammunition),
+                    "shoot_options": shoot_options,
+                    "duration_seconds": duration})
+                continue
+            elif name.casefold() == "shoot object":
+                target_view = (None if selected is None or selected.get("category") != "object"
+                    else {"handle": handle, "name": selected["name"],
+                          "type": selected["type"], "present_state": selected["present_state"]})
+                launchers, ammunition = self._shoot_equipment_options(candidate, player)
+                status, reason, duration = "unavailable", "Select a currently observed Object with authored box geometry.", None
+                shoot_options = []
+                if target_view is not None and launchers and ammunition and supported_actions.get(ShootAction, False):
+                    matching = [(launcher, ammo) for launcher in launchers for ammo in ammunition
+                        if ammo["type"] in PROFILES[launcher["type"]].ammunition]
+                    for launcher, ammo in matching:
+                        try:
+                            _action, prepared = self._shoot_preflight(candidate, player,
+                                entity_id, evidence, launcher["handle"], ammo["handle"])
+                            duration = prepared.end_time-prepared.start_time
+                            shoot_options.append({"launcher_handle": launcher["handle"],
+                                "launcher_name": launcher["name"],
+                                "ammunition_handle": ammo["handle"],
+                                "ammunition_name": ammo["name"],
+                                "duration_seconds": duration})
+                        except ArenaBrowserRequestError as exc:
+                            reason = str(exc)
+                    if shoot_options:
+                        status = "available"
+                        duration = shoot_options[0]["duration_seconds"]
+                        reason = "Shoot at the observed Object's represented box center. A hit stops the same missile; this candidate does not add Object damage."
+                    elif matching:
+                        reason = "No compatible launcher and ammunition pair is currently usable. " + reason
+                    else:
+                        reason = "No held launcher has compatible carried ammunition."
+                catalog_rows.append({"name": name, "group": "Object targets",
+                    "target_type": "object", "required_skill": source_row["required_skill"],
+                    "is_melee": False, "status": status,
+                    "display_name": f"Shoot Object ({duration:g} s)" if duration is not None else "Shoot Object",
+                    "reason": reason, "target": target_view,
+                    "launchers": list(launchers), "ammunition": list(ammunition),
+                    "shoot_options": shoot_options,
+                    "duration_seconds": duration})
                 continue
             elif name.casefold() == "delay":
                 available = supported_actions.get(DelayAction, False)
@@ -4675,6 +4768,7 @@ class GeneratedArenaSession:
         from object import ObjectInstance
         from weapon import WeaponInstance
         from being import BeingInstance
+        from spatial.geometry import AxisAlignedBox
         from throwing import (maximum_throwable_weight_lb,
                               object_throw_preparation_seconds)
         target = candidate.encounter.get_being(target_id) if type(target_id) is str else None
@@ -4778,6 +4872,79 @@ class GeneratedArenaSession:
         except (TypeError, ValueError) as exc:
             raise ArenaBrowserRequestError(str(exc)) from exc
         return action, prepared, projectile_id
+
+    def _shoot_equipment_options(self, candidate, player):
+        from archery_catalog import PROFILES
+        from object import ObjectInstance
+        from weapon import WeaponInstance
+        launchers, ammunition = [], []
+        for object_id in sorted(player.possessions):
+            obj = candidate.universe.get_object_by_id(object_id)
+            handle = self._view_handles.get(object_id)
+            if handle is None or obj is None or obj.parent_container_id != player.id:
+                continue
+            if type(obj) is WeaponInstance and obj.current.obj_type in PROFILES:
+                if object_id in player.current.body_parts.values():
+                    launchers.append({"handle": handle, "name": obj.name or obj.current.obj_type,
+                        "type": obj.current.obj_type})
+            elif type(obj) is ObjectInstance:
+                ammunition.append({"handle": handle, "name": obj.name or obj.current.obj_type,
+                    "type": obj.current.obj_type, "weight_pounds": float(obj.current.weight)})
+        return tuple(launchers), tuple(ammunition)
+
+    def _shoot_preflight(self, candidate, player, target_id, evidence,
+                         launcher_handle, ammunition_handle):
+        from archery_catalog import ENERGY_TAG, profile_for, validate_pairing
+        from archery_physics import POUNDS_TO_KILOGRAMS
+        from object import ObjectInstance
+        from weapon import WeaponInstance
+        from being import BeingInstance
+        target_is_being = (type(target_id) is str and target_id in candidate.encounter.being_list
+            and evidence is not None and evidence.category == "being"
+            and evidence.present_state == "present")
+        target_is_object = (type(target_id) is str and target_id in candidate.encounter.non_being_object_list
+            and evidence is not None and evidence.category == "object"
+            and evidence.present_state in ("present", "ground"))
+        if (type(target_id) is not str or target_id == player.id
+                or evidence is None or evidence.entity_id != target_id
+                or not (target_is_being or target_is_object)):
+            raise ArenaBrowserRequestError("Shoot needs a currently observed eligible target.")
+        launcher_id = next((key for key, value in self._view_handles.items()
+                            if value == launcher_handle), None)
+        ammunition_id = next((key for key, value in self._view_handles.items()
+                            if value == ammunition_handle), None)
+        launcher = None if launcher_id is None else candidate.universe.get_object_by_id(launcher_id)
+        missile = None if ammunition_id is None else candidate.universe.get_object_by_id(ammunition_id)
+        target = candidate.universe.get_object_by_id(target_id)
+        target_geometry_ok = (type(target) is BeingInstance if target_is_being else
+            type(target) in (ObjectInstance, WeaponInstance) and
+            type(target.geometry) is AxisAlignedBox)
+        if (type(launcher) is not WeaponInstance or type(missile) is not ObjectInstance
+                or not target_geometry_ok or launcher_id not in player.possessions
+                or launcher_id not in player.current.body_parts.values()
+                or ammunition_id not in player.possessions or missile.parent_container_id != player.id
+                or launcher.get_position() is not None or missile.get_position() is not None):
+            raise ArenaBrowserRequestError("Shoot requires an actually held launcher and carried ammunition.")
+        profile = profile_for(launcher.current.obj_type)
+        try:
+            validate_pairing(launcher.current.obj_type, missile.current.obj_type,
+                missile.current.weight * POUNDS_TO_KILOGRAMS)
+        except (TypeError, ValueError) as exc:
+            raise ArenaBrowserRequestError(str(exc)) from exc
+        if (profile.minimum_strength is not None
+                and player.current.abilities.STR() < profile.minimum_strength):
+            raise ArenaBrowserRequestError("Being does not meet this bow profile minimum Strength.")
+        energy = launcher.current.tags.get(ENERGY_TAG)
+        if energy is not None and (type(energy) not in (int, float)
+                or not math.isfinite(energy) or energy <= 0):
+            raise ArenaBrowserRequestError("Launcher has an invalid realized archery energy.")
+        action = ShootAction(candidate.universe, player.id, target_id,
+            launcher_id, ammunition_id, candidate.encounter.time)
+        try:
+            prepared = action.prepare_schedule(candidate.encounter)
+        except (TypeError, ValueError) as exc:
+            raise ArenaBrowserRequestError(str(exc)) from exc
+        return action, prepared
 
     def _player_character_sheet_unlocked(self, candidate, participant, position, cell,
                                          movement_plan):
@@ -5866,6 +6033,14 @@ class GeneratedArenaSession:
             if self._active is None:
                 raise ArenaBrowserRequestError("Generate an Encounter before advancing")
             candidate = self._active
+            from throwing import ProjectileFlight
+            active_owned_projectile = any(
+                type(object.__getattribute__(obj, "__dict__").get("_projectile_flight"))
+                    is ProjectileFlight
+                and object.__getattribute__(obj, "__dict__")["_projectile_flight"].status == "in_flight"
+                and object.__getattribute__(obj, "__dict__")["_projectile_flight"].attacker_id
+                    == candidate.participants[0].native.being.id
+                for obj in candidate.universe.object_registry.object_instances.values())
             if self._encounter_mode == "arena_vs_arena" and not candidate.encounter.initiated:
                 from activities import RunAction
                 actor = candidate.participants[0].native.being
@@ -5946,6 +6121,7 @@ class GeneratedArenaSession:
                     and not action_program_pending
                     and not player_defense_pending
                     and not opponent_melee_pending and not opponent_can_act
+                    and not active_owned_projectile
                     and self._movement_plan is None):
                 self._trace_advance_state(candidate, trace_request_id, trace_client_sequence,
                                           before_time, before_position, before_cell, None,
@@ -5965,7 +6141,8 @@ class GeneratedArenaSession:
                     and not coup_pending and not object_strike_pending
                     and not disarm_pending
                     and not action_program_pending
-                    and not opponent_melee_pending and not opponent_can_act):
+                    and not opponent_melee_pending and not opponent_can_act
+                    and not active_owned_projectile):
                 self._trace_advance_state(candidate, trace_request_id, trace_client_sequence,
                                           before_time, before_position, before_cell, None,
                                           "refused", reason="run_choice_resolved")
@@ -5984,7 +6161,8 @@ class GeneratedArenaSession:
                     and not coup_pending and not object_strike_pending
                     and not disarm_pending
                     and not action_program_pending
-                    and not opponent_melee_pending and not opponent_can_act):
+                    and not opponent_melee_pending and not opponent_can_act
+                    and not active_owned_projectile):
                 raise ArenaBrowserRequestError("the accepted Pick up Choice has already resolved")
             if (self._movement_plan is None and self._ready_weapon_action_id is not None
                     and self._ready_weapon_action_outcome is not None and not melee_pending
@@ -5998,7 +6176,8 @@ class GeneratedArenaSession:
                     and not coup_pending and not object_strike_pending
                     and not disarm_pending
                     and not action_program_pending
-                    and not opponent_melee_pending and not opponent_can_act):
+                    and not opponent_melee_pending and not opponent_can_act
+                    and not active_owned_projectile):
                 raise ArenaBrowserRequestError("the accepted Ready weapon Choice has already resolved")
             try:
                 for actor_index, decision in controller_decisions.items():

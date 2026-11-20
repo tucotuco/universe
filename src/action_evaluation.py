@@ -263,10 +263,10 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
     shield_names = freeze(weapon_dictionary['object_categories']).get('Shields', ())
     participants = tuple(dict.fromkeys(freeze(ed['being_list']) + freeze(ed['non_being_object_list'])))
     actions = {}
-    from activities import ThrowAction, PickUpAction, ReadyWeaponAction, ShieldEquipmentAction, ReadyPreparationAction, DelayAction
+    from activities import ThrowAction, ShootAction, PickUpAction, ReadyWeaponAction, ShieldEquipmentAction, ReadyPreparationAction, DelayAction
     families = {Action: 'combat', MeleeStrike: 'melee', MeleeDefense: 'defense',
                 RunAction: 'run', SpotAction: 'spot', ThrowAction: 'throw',
-                PickUpAction: 'pickup', ReadyWeaponAction: 'ready_weapon',
+                ShootAction: 'shoot', PickUpAction: 'pickup', ReadyWeaponAction: 'ready_weapon',
                 ShieldEquipmentAction: 'shield_equipment',
                 ReadyPreparationAction: 'ready_preparation', DelayAction: 'delay'}
     objective_actions = {}
@@ -296,7 +296,7 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
             ad = dict(ad, **_stage.initialization.get(aid, {}))
         if type(ad['id']) is not str or ad['id'] != aid:
             raise EvaluationIntegrityError('Action identity mismatch')
-        if ad['event_type'] not in (('swing', 'thrust', 'stun', 'subdue', 'touch', 'feint', 'coup de grace', 'strike object', 'break weapon', 'disarm', 'grab', 'grab object', 'wrest', 'hold', 'break hold', 'release grip', 'grapple', 'grapple escape', 'takedown','reverse','pin','trip','bull rush','overrun','end-run', 'parry', 'dodge', 'block', 'yield', 'run', 'search', 'spot', 'listen', 'throw', 'experimental bow shot', 'pick up', 'ready weapon', 'ready object', 'don shield', 'remove shield', 'plant tower shield', 'orient tower shield', 'delay') + (('observe_group', 'ask_about_past') if _objective else ())):
+        if ad['event_type'] not in (('swing', 'thrust', 'stun', 'subdue', 'touch', 'feint', 'coup de grace', 'strike object', 'break weapon', 'disarm', 'grab', 'grab object', 'wrest', 'hold', 'break hold', 'release grip', 'grapple', 'grapple escape', 'takedown','reverse','pin','trip','bull rush','overrun','end-run', 'parry', 'dodge', 'block', 'yield', 'run', 'search', 'spot', 'listen', 'throw', 'shoot', 'experimental bow shot', 'pick up', 'ready weapon', 'ready object', 'don shield', 'remove shield', 'plant tower shield', 'orient tower shield', 'delay') + (('observe_group', 'ask_about_past') if _objective else ())):
             raise UnsupportedEvaluation('unsupported base Action activity')
         if aid in ed['cancelled_action_list'] and ad.get('_atomic_acknowledged_boundary') is not None:
             ack = ad['_atomic_acknowledged_boundary']
@@ -353,6 +353,8 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
                 if multiple_action_priority is not None:
                     break
         selected = {'event_type': ad['event_type'], 'strategy': strategy}
+        if type(action) is ShootAction:
+            selected['launcher_id'] = freeze(ad['launcher_id'])
         if multiple_action_priority is not None:
             selected['multiple_action_priority'] = multiple_action_priority
         for key in ('reach','body_region','two_handed','shield_bash','shield_hand','motion','feint_motion','feint_source_action_id','coup_motion','object_motion','break_motion','break_weapon_id','break_target_action_id','disarm_weapon_id','disarm_motion','disarm_hand','ready_motion','readying_seconds','kind','target_action_id','ready_at','threat_at_schedule','shield_size_points','shield_timing_points',
@@ -680,6 +682,7 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
                         ready_preparation=freeze(native_ready_preparation(obj)),
                         tower_shield_plant=freeze(native_tower_shield_plant(obj)),
                         archery_profile=freeze(tags.get('universe.experimental_archery_profile')),
+                        archery_energy_j=freeze(tags.get('universe.archery_energy_j')),
                         locked_gauntlet_attachment=freeze(native_locked_gauntlet_weapon_attachment(obj)))
             flight = object.__getattribute__(obj, '__dict__').get('_projectile_flight')
             if flight is not None:
@@ -1263,7 +1266,7 @@ def resolve_targeted_throw_arrival(snapshot, flight, projectile_id, rng):
     projectile = snapshot.entities.get(projectile_id)
     if attacker is None or attacker.category != 'being' or projectile is None:
         raise EvaluationIntegrityError('targeted projectile arrival lost its native source facts')
-    if getattr(flight, 'is_missile', False):
+    if getattr(flight, 'is_missile', False) and (tower_shield_id is not None or target is None):
         if tower_shield_id is None:
             raise UnsupportedEvaluation(
                 'missile flight has no planted-panel intersection; a native Shoot target resolver is not implemented')
@@ -1283,11 +1286,36 @@ def resolve_targeted_throw_arrival(snapshot, flight, projectile_id, rng):
                                     durability_loss, 'shield'),)
         return 'shield_blocked', None, effects, (durability_loss if effects else 0)
     if target is None or target.category != 'being':
+        if getattr(flight, 'is_missile', False):
+            from spatial.geometry import AxisAlignedBox
+            if (target is not None and target.category in ('object', 'weapon')
+                    and type(target.geometry) is AxisAlignedBox
+                    and target.position is not None
+                    and target.geometry.contains(flight.landing_position, target.position)):
+                # Bounded Object contact stops the same missile; this candidate
+                # does not invent durability damage for an unmodeled attack.
+                return 'object_contact', None, (), 0
+            rng.action_id = flight.source_action_id
+            return 'miss', rng.roll('1d8'), (), 0
         return 'target_moved', None, (), 0
     if target.position is None:
+        if getattr(flight, 'is_missile', False):
+            rng.action_id = flight.source_action_id
+            return 'miss', rng.roll('1d8'), (), 0
         return 'target_moved', None, (), 0
     landing = flight.landing_position
-    if math.dist(target.position.as_tuple(), landing.as_tuple()) > 1e-6:
+    if getattr(flight, 'is_missile', False):
+        target_height = target.data.get('height') or target.data.get('length')
+        vertical_limit = (target_height * .0254 if type(target_height) in (int, float) else 0)
+        coincident = (math.hypot(target.position.x-landing.x,
+                                 target.position.y-landing.y) <= .35
+            and 0 <= landing.z-target.position.z <= vertical_limit)
+    else:
+        coincident = math.dist(target.position.as_tuple(), landing.as_tuple()) <= 1e-6
+    if not coincident:
+        if getattr(flight, 'is_missile', False):
+            rng.action_id = flight.source_action_id
+            return 'miss', rng.roll('1d8'), (), 0
         return 'target_moved', None, (), 0
     if len(shields) > 1 and not shield_allocations and tower_shield_id is None:
         raise UnsupportedEvaluation(
@@ -2997,6 +3025,72 @@ def _activity(snapshot, action, rng):
                 metadata.extend((('effective_energy_j', profile['effective_energy_j']),
                     ('projectile_mass_kg', mass_kg), ('launch_speed_m_s', speed_m_s),
                     ('impact_time', snapshot.boundary + trajectory.flight_time_s)))
+    elif action.family == 'shoot':
+        from archery_catalog import ENERGY_TAG, profile_for, validate_pairing
+        from archery_physics import POUNDS_TO_KILOGRAMS, launch_speed_m_s
+        from throwing import aim_drag_free_trajectory_at_point
+        from spatial.state import CartesianPosition
+        target = snapshot.entity(action.target_id)
+        bow = snapshot.entity(action.data['launcher_id'])
+        missile = snapshot.entity(action.instrument_id)
+        profile = profile_for(bow.obj_type)
+        if (target.category not in ('being', 'object', 'weapon') or target.position is None
+                or actor.position is None or bow.category != 'weapon'
+                or missile.category != 'object' or profile is None
+                or action.data['launcher_id'] not in actor.data.get('possessions', ())
+                or action.instrument_id not in actor.data.get('possessions', ())):
+            outcome = 'unavailable'
+        else:
+            try:
+                mass_kg = missile.data['weight'] * POUNDS_TO_KILOGRAMS
+                validate_pairing(bow.obj_type, missile.obj_type, mass_kg)
+                energy = bow.data.get('archery_energy_j') or profile.energy_j
+                speed = launch_speed_m_s(effective_energy_j=energy,
+                    projectile_mass_kg_value=mass_kg)
+                actor_inches = actor.data.get('height') or actor.data.get('length')
+                if not actor_inches:
+                    raise ValueError('shooter physical height is unavailable')
+                release = CartesianPosition(actor.position.x, actor.position.y,
+                    actor.position.z + actor_inches * .0254 * .72)
+                if target.category == 'being':
+                    target_inches = target.data.get('height') or target.data.get('length')
+                    if not target_inches:
+                        raise ValueError('target physical height is unavailable')
+                    aim = CartesianPosition(target.position.x, target.position.y,
+                        target.position.z + target_inches * .0254 * .55)
+                else:
+                    from spatial.geometry import AxisAlignedBox
+                    if type(target.geometry) is not AxisAlignedBox:
+                        raise ValueError('Object Shoot requires represented axis-aligned box geometry')
+                    aim = target.position
+                _elevation, _azimuth, trajectory = aim_drag_free_trajectory_at_point(
+                    release_velocity_yd_s=speed / .9144,
+                    release_position=release, target_position=aim)
+            except (TypeError, ValueError, KeyError) as exc:
+                outcome = 'unreachable'
+            else:
+                distance_yards = math.hypot(target.position.x-actor.position.x,
+                                            target.position.y-actor.position.y) / .9144
+                range_dc = max(0, math.ceil(distance_yards / profile.increment_yards) - 1)
+                weapon_skill = actor.data['weapon_skills'].get(bow.obj_type, 0) or 0
+                attack_bonus = (weapon_skill + action.data.get('strategy', {}).get('attack', 0)
+                    + (actor.data['abilities']['STR'] - 10) // 2
+                        if profile.weapon_type.startswith('Composite') else
+                    weapon_skill + action.data.get('strategy', {}).get('attack', 0))
+                attack_bonus -= action.data.get('multiple_action_priority', 0) or 0
+                effects.append(ProjectileReleaseEffect(action.id, missile.id,
+                    snapshot.boundary, release.as_tuple(), trajectory.velocity_m_s,
+                    snapshot.boundary + trajectory.flight_time_s,
+                    trajectory.landing_position.as_tuple(), trajectory.landing_position.z,
+                    target.id, attack_bonus, range_dc,
+                    actor.id in snapshot.moving_ids, actor.id,
+                    action.data.get('strategy', {}).get('extra_damage', 0),
+                    profile.damage, profile.penetration, False, True))
+                outcome = 'released'
+                metadata.extend((('effective_energy_j', energy),
+                    ('projectile_mass_kg', mass_kg), ('launch_speed_m_s', speed),
+                    ('range_dc_adjustment', range_dc),
+                    ('impact_time', snapshot.boundary + trajectory.flight_time_s)))
     elif action.family == 'throw':
         from throwing import (release_velocity_yd_s, project_drag_free_trajectory,
                               aim_drag_free_trajectory_at_point)
@@ -3129,7 +3223,7 @@ def _activity(snapshot, action, rng):
                         effects.append(AwarenessEffect(action.id, actor.id, target.id,
                                                        distance, None, basis))
     affected = (() if action.target_id is None else (action.target_id,))
-    if action.family in ('throw', 'experimental_archery'):
+    if action.family in ('throw', 'experimental_archery', 'shoot'):
         affected = tuple(dict.fromkeys(affected + tuple(effect.target_id for effect in effects)))
     return ActionProposal(action.id, actor.id, affected,
                           outcome, tuple(effects), metadata=tuple(metadata))
@@ -3256,7 +3350,7 @@ def evaluate_snapshot(snapshot, action_ids=None):
             if shield_id in rows_by_shield:
                 for attack_id in rows_by_shield[shield_id]:
                     passive_shield_assignment[attack_id] = shield_id
-    if any(a.family not in ('combat', 'melee', 'object_strike', 'disarm', 'grappling', 'end_run', 'defense', 'run', 'spot', 'throw', 'experimental_archery', 'pickup', 'ready_weapon', 'shield_equipment', 'ready_preparation', 'delay') for a in selected):
+    if any(a.family not in ('combat', 'melee', 'object_strike', 'disarm', 'grappling', 'end_run', 'defense', 'run', 'spot', 'throw', 'experimental_archery', 'shoot', 'pickup', 'ready_weapon', 'shield_equipment', 'ready_preparation', 'delay') for a in selected):
         raise UnsupportedEvaluation('objective-only declarations require their separate inactive context; complete Action effects remain unsupported')
     pickup_status = {action.id: pickup_eligibility(snapshot, action)
                      for action in selected if action.lifecycle == 'pending'

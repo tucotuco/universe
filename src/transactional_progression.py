@@ -599,7 +599,7 @@ def validate_action_contract(encounter,action,*,_force=False):
     import inspect
     from action import Action
     from activities import RunAction,SpotAction,PickUpAction,ReadyWeaponAction,ShieldEquipmentAction,ReadyPreparationAction,DelayAction
-    from activities import ThrowAction
+    from activities import ThrowAction, ShootAction
     from melee_combat import MeleeStrike
     from melee_defense import MeleeDefense
     from group_observation import ObserveGroupAction
@@ -607,14 +607,14 @@ def validate_action_contract(encounter,action,*,_force=False):
     from observer_proposals import _NATIVE_RESOLVERS,_NATIVE_HOOKS,_capture_belief,frozen_value
     from objective_reality import objective_action_data
     from action_evaluation import UnsupportedEvaluation
-    if type(action) not in (Action,RunAction,SpotAction,ThrowAction,PickUpAction,ReadyWeaponAction,ShieldEquipmentAction,ReadyPreparationAction,DelayAction,MeleeStrike,MeleeDefense,ObserveGroupAction,AskAboutPastAction):
+    if type(action) not in (Action,RunAction,SpotAction,ThrowAction,ShootAction,PickUpAction,ReadyWeaponAction,ShieldEquipmentAction,ReadyPreparationAction,DelayAction,MeleeStrike,MeleeDefense,ObserveGroupAction,AskAboutPastAction):
         raise UnsupportedEvaluation('transactional progression requires a reviewed exact native Action family')
     data=object.__getattribute__(action,'__dict__')
     if (inspect.getattr_static(type(action),'resolve') is not _NATIVE_RESOLVERS[type(action)]
             or 'on_completed' in data or inspect.getattr_static(type(action),'on_completed',None) is not _NATIVE_HOOKS.get(type(action))
             or any(callable(value) for key,value in data.items() if key!='generate')):
         raise UnsupportedEvaluation('transactional Action callback/override requires a reviewed proposal adapter')
-    if type(action) is Action and data['event_type'] not in ('swing','thrust','stun','subdue','touch','feint','coup de grace','strike object','break weapon','disarm','grab','grab object','wrest','hold','break hold','release grip','grapple','grapple escape','takedown','reverse','pin','trip','bull rush','overrun','end-run','don shield','remove shield','delay','experimental bow shot'):
+    if type(action) is Action and data['event_type'] not in ('swing','thrust','stun','subdue','touch','feint','coup de grace','strike object','break weapon','disarm','grab','grab object','wrest','hold','break hold','release grip','grapple','grapple escape','takedown','reverse','pin','trip','bull rush','overrun','end-run','don shield','remove shield','delay','experimental bow shot','shoot'):
         raise UnsupportedEvaluation('unsupported transactional base Action activity')
     if type(action) is Action and data['event_type'] == 'touch' and (
             data.get('instrument_id') is not None

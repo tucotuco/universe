@@ -350,7 +350,7 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         shoot_row = next(row for row in inspected["action_catalog"]["entries"]
             if row["name"].casefold().startswith("shoot"))
         self.assertIn("throughout its complete trajectory", deflect_row["reason"])
-        self.assertIn("no arrow", shoot_row["reason"])
+        self.assertIn("No held bow or crossbow", shoot_row["reason"])
         time_before_deflect = encounter.time
         rng_before_deflect = self.session._rng_cursor.state
         pending_before_deflect = tuple(encounter.pending_action_list)
@@ -364,7 +364,7 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         status, refusal = self.request("/api/generated/action-program", {"components": [{
             "kind": "shoot", "handle": target_row["handle"]}]})
         self.assertEqual(status, 409)
-        self.assertIn("do not define arrow velocity/flight time", refusal["error"])
+        self.assertIn("held launcher", refusal["error"])
         self.assertEqual(encounter.time, time_before_deflect)
         self.assertEqual(tuple(encounter.pending_action_list), pending_before_deflect)
         self.assertEqual(self.session._rng_cursor.state, rng_before_deflect)
@@ -5006,26 +5006,130 @@ print(json.dumps({'encounter_id':e.id,
         self.assertEqual(subdual_recovery_state(1, recovery_anchor,
                          recovery_anchor+3600), (0, recovery_anchor+3600))
 
-    def test_passive_refresh_refuses_later_unmodeled_geometry_without_partial_publication(self):
+    def test_passive_refresh_accepts_supported_spherical_geometry(self):
         from spatial.geometry import Sphere
         self.session.generate({"starting_experience": "10000", "width_cells": "10", "height_cells": "5"})
         candidate = self.session.active_candidate
         player = candidate.participants[0].native.being
         other = candidate.participants[1].native.being
-        initial_view = self.session.public_view()
-        initial_ledger = (dict(player._arena_perception_ledger._current),
-                          list(player._arena_perception_ledger._history))
+        initial_time = candidate.encounter.time
+        initial_history = len(player._arena_perception_ledger._history)
         other.set_geometry(Sphere(.25))
         target = next(cell for cell in candidate.arena_map.layout.addresses()
                       if candidate.arena_map.layout.center_position(cell) != player.get_position())
         self.session.choose_destination({"column": target.column, "row": target.row,
                                          "rate": "walk", "facing_policy": "turn"})
-        with self.assertRaisesRegex(ArenaBrowserRequestError, "state is unchanged"):
-            self.session.advance_one_second()
-        self.assertEqual(candidate.encounter.time, 0)
-        self.assertEqual(player._arena_perception_ledger._current, initial_ledger[0])
-        self.assertEqual(player._arena_perception_ledger._history, initial_ledger[1])
-        self.assertEqual(self.session.public_view()["player"], initial_view["player"])
+        view = self.session.advance_one_second()
+        self.assertEqual(candidate.encounter.time, initial_time + 1)
+        self.assertEqual(view["time_seconds"], initial_time + 1)
+        self.assertEqual(other.geometry, Sphere(.25))
+        self.assertGreaterEqual(len(player._arena_perception_ledger._history), initial_history)
+
+    def test_generated_arena_http_shoot_selector_uses_opaque_equipment_handles(self):
+        from http.server import ThreadingHTTPServer
+        from threading import Thread
+        from urllib.error import HTTPError
+        from urllib.request import Request, urlopen
+        from object import ObjectInstance
+
+        self.session = GeneratedArenaSession(root_seed_factory=lambda: 20261120,
+            default_equipment_mode="equipped")
+        server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(self.session))
+        worker = Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        self.addCleanup(worker.join, 2)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+        def served(path, payload):
+            request = Request(f"http://127.0.0.1:{server.server_port}{path}",
+                data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"},
+                method="POST")
+            try:
+                with urlopen(request, timeout=10) as response:
+                    return response.status, json.loads(response.read())
+            except HTTPError as response:
+                return response.code, json.loads(response.read())
+
+        status, view = served("/api/generated/generate", {
+            "starting_experience": "10000", "width_cells": "5", "height_cells": "5",
+            "root_seed": "20261120", "opponent_strategy": "none",
+            "equipment_mode": "equipped"})
+        self.assertEqual(status, 200, view)
+        candidate = self.session.active_candidate
+        player = candidate.participants[0].native.being
+        target = candidate.participants[1].native.being
+        launcher_id = candidate.universe.make_weapon_for_being(player.id,
+            "Shortbow", "Arena Shoot fixture bow")
+        launcher = candidate.universe.get_object_by_id(launcher_id)
+        candidate.encounter.add_object(launcher_id)
+        player.add_possession(launcher_id)
+        launcher.parent_container_id = player.id
+        player.set_body_part_holds_object("left hand", launcher_id)
+        ammunition = ObjectInstance(candidate.universe.library.object_dictionary
+            .get_object_definition("Arrow (light)"), "Arena Shoot fixture arrow")
+        candidate.universe.add_object(ammunition)
+        candidate.encounter.add_object(ammunition.id)
+        player.add_possession(ammunition.id)
+        ammunition.parent_container_id = player.id
+
+        self.assertEqual(served("/api/generated/run", {})[0], 200)
+        self.assertEqual(served("/api/generated/advance", {"seconds": 1})[0], 200)
+
+        view = self.session.public_view()
+        target_row = next(row for row in view["entities"]
+            if row["category"] == "being" and row["present_state"] == "present")
+        status, inspected = served("/api/generated/inspect",
+            {"handle": target_row["handle"]})
+        self.assertEqual(status, 200, inspected)
+        shoot = next(row for row in inspected["action_catalog"]["entries"]
+            if row["name"] == "shoot being")
+        self.assertEqual(shoot["status"], "available", shoot["reason"])
+        option = shoot["shoot_options"][0]
+        self.assertNotIn(launcher_id, json.dumps(inspected))
+        self.assertNotIn(ammunition.id, json.dumps(inspected))
+
+        status, accepted = served("/api/generated/action-program", {
+            "components": [{"kind": "shoot", "handle": target_row["handle"],
+                "launcher_handle": option["launcher_handle"],
+                "ammunition_handle": option["ammunition_handle"]}]})
+        self.assertEqual(status, 200, accepted)
+        self.assertEqual(served("/api/generated/advance", {"seconds": 1})[0], 200)
+        released = served("/api/generated/advance", {"seconds": 1})
+        self.assertEqual(released[0], 200, released[1])
+        flight_rows = released[1]["projectiles"]
+        self.assertEqual(len(flight_rows), 1)
+        self.assertIsNotNone(flight_rows[0]["position_meters"])
+        self.assertNotIn(ammunition.id, json.dumps(released[1]))
+        self.assertEqual(flight_rows[0]["status"], "in_flight")
+        arena_save = self.session.save_encounter_bytes()
+        restored = GeneratedArenaSession(root_seed_factory=lambda: 7)
+        loaded = restored.load_encounter_bytes(arena_save)
+        self.assertEqual(len(loaded["projectiles"]), 1)
+        self.assertEqual(loaded["projectiles"][0]["status"], flight_rows[0]["status"])
+        self.assertEqual(loaded["projectiles"][0]["position_meters"],
+                         flight_rows[0]["position_meters"])
+        continued, restored_continued = released[1], loaded
+        for _ in range(20):
+            if continued["projectiles"][0]["status"] != "in_flight":
+                break
+            continued = self.session.advance_one_second()
+            restored_continued = restored.advance_one_second()
+            self.assertEqual(continued["projectiles"][0]["status"],
+                             restored_continued["projectiles"][0]["status"])
+            self.assertEqual(continued["projectiles"][0]["outcome"],
+                             restored_continued["projectiles"][0]["outcome"])
+        self.assertNotEqual(continued["projectiles"][0]["status"], "in_flight")
+        terminal_restore = GeneratedArenaSession(root_seed_factory=lambda: 8)
+        terminal_view = terminal_restore.load_encounter_bytes(
+            self.session.save_encounter_bytes())
+        self.assertEqual(terminal_view["projectiles"][0]["status"],
+                         continued["projectiles"][0]["status"])
+        self.assertEqual(terminal_view["projectiles"][0]["outcome"],
+                         continued["projectiles"][0]["outcome"])
+        from examples.arena_web import _GENERATED_PAGE
+        self.assertIn("shoot being", _GENERATED_PAGE)
+        self.assertIn("shoot_options?.length", _GENERATED_PAGE)
 
 
 if __name__ == "__main__":

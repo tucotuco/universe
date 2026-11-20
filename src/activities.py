@@ -211,6 +211,29 @@ class ThrowAction(Action):
         raise RuntimeError('ThrowAction resolves only through native transactional publication')
 
 
+class ShootAction(Action):
+    """Native targeted bow release using a distinct launcher and missile ID."""
+
+    def __init__(self, universe, actor_id, target_id, launcher_id, ammunition_id,
+                 start_time, *, strategy=None, id=None):
+        from archery_catalog import profile_for
+        launcher = universe.get_object_by_id(launcher_id)
+        profile = None if launcher is None else profile_for(launcher.current.obj_type)
+        if profile is None:
+            raise ValueError('Shoot requires a supported launcher profile')
+        duration = max(1, profile.first_shot_seconds -
+            (0 if strategy is None else strategy.timing_adjustment()))
+        super().__init__(universe, start_time,
+            start_time + duration, 'shoot', actor_id,
+            target_id, ammunition_id, strategy=strategy, id=id)
+        self.end_time = start_time + duration
+        self.launcher_id = launcher_id
+
+    def resolve(self, difficulty_class):
+        guard_legacy_action(self, effect=True)
+        raise RuntimeError('Shoot resolves only through native transactional publication')
+
+
 class PickUpAction(Action):
     """Revision-64 one-second acquisition of a free ground Object in Arena."""
 
