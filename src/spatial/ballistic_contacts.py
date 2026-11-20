@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import math
 
-from spatial.geometry import AxisAlignedBox, Geometry3D, OrientedPanel
+from spatial.geometry import AxisAlignedBox, Geometry3D, OrientedPanel, Sphere
 from spatial.state import CartesianPosition
 from throwing import ProjectileFlight
 
@@ -80,6 +80,112 @@ def _real_roots(a: float, b: float, c: float) -> tuple[float, ...]:
         return tuple(x for x in ((-b-root)/(2*a), (-b+root)/(2*a))
                      if math.isfinite(x))
     return tuple(x for x in (q/a, c/q) if math.isfinite(x))
+
+
+def _poly_value(coefficients, x):
+    value = 0.0
+    for coefficient in reversed(coefficients):
+        value = value*x + coefficient
+    return value
+
+
+def _polynomial_roots_in(coefficients, low, high):
+    """Isolate every real root of a degree <= 4 polynomial on an interval.
+
+    Recursive derivative partitioning makes each open partition monotonic, so
+    sign-change bisection finds every crossing and derivative roots retain
+    tangent contacts. This small deterministic solver is used only for the
+    quartic sphere/path equation; it avoids sampling fast projectiles at
+    arbitrary time steps.
+    """
+    coefficients = list(coefficients)
+    while len(coefficients) > 1 and coefficients[-1] == 0.0:
+        coefficients.pop()
+    degree = len(coefficients)-1
+    if degree <= 0 or low > high:
+        return ()
+    if degree == 1:
+        root = -coefficients[0]/coefficients[1]
+        return (root,) if low <= root <= high and math.isfinite(root) else ()
+
+    derivative = tuple(index*coefficients[index]
+                       for index in range(1, len(coefficients)))
+    critical = _polynomial_roots_in(derivative, low, high)
+    cuts = [low]
+    cuts.extend(root for root in critical if low < root < high)
+    cuts.append(high)
+    scale = max(1.0, *(abs(value) for value in coefficients),
+                abs(low), abs(high))
+    value_tolerance = 2e-12*scale
+    roots = []
+    for point in (*cuts, *critical):
+        if low <= point <= high and abs(_poly_value(coefficients, point)) <= value_tolerance:
+            roots.append(point)
+    for left, right in zip(cuts, cuts[1:]):
+        f_left = _poly_value(coefficients, left)
+        f_right = _poly_value(coefficients, right)
+        if f_left == 0.0 or f_right == 0.0 or (f_left < 0) == (f_right < 0):
+            continue
+        lo, hi = left, right
+        sign_left = f_left < 0
+        for _ in range(80):
+            mid = (lo+hi)/2.0
+            if mid == lo or mid == hi:
+                break
+            f_mid = _poly_value(coefficients, mid)
+            if (f_mid < 0) == sign_left:
+                lo = mid
+            else:
+                hi = mid
+        roots.append((lo+hi)/2.0)
+    roots.sort()
+    unique = []
+    for root in roots:
+        if not unique or abs(root-unique[-1]) > 2e-10:
+            unique.append(root)
+    return tuple(unique)
+
+
+def _sphere_intervals(flight, sphere, center, start, end):
+    """Exact-degree ballistic sphere intervals, partitioned at quartic roots."""
+    p0 = flight.release_position
+    vx, vy, vz = flight.velocity_m_s
+    dx, dy, dz = p0.x-center.x, p0.y-center.y, p0.z-center.z
+    r = sphere.radius
+    # Relative path is (dx+vx*t, dy+vy*t, dz+vz*t-5*t^2).
+    coefficients = (
+        dx*dx + dy*dy + dz*dz-r*r,
+        2.0*(dx*vx + dy*vy + dz*vz),
+        vx*vx + vy*vy + vz*vz - 10.0*dz,
+        -10.0*vz,
+        25.0,
+    )
+    elapsed_start, elapsed_end = start-flight.release_time, end-flight.release_time
+    roots = _polynomial_roots_in(coefficients, elapsed_start, elapsed_end)
+    cuts = sorted(set((elapsed_start, elapsed_end, *roots)))
+
+    def inside(elapsed):
+        return _poly_value(coefficients, elapsed) <= 1e-9
+
+    pieces = []
+    for left, right in zip(cuts, cuts[1:]):
+        if inside((left+right)/2.0):
+            pieces.append([left, right])
+    for elapsed in cuts:
+        if inside(elapsed):
+            if pieces and elapsed <= pieces[-1][1]+1e-10:
+                pieces[-1][1] = max(pieces[-1][1], elapsed)
+            else:
+                pieces.append([elapsed, elapsed])
+    pieces.sort()
+    merged = []
+    for left, right in pieces:
+        if merged and left <= merged[-1][1]+1e-10:
+            merged[-1][1] = max(merged[-1][1], right)
+        else:
+            merged.append([left, right])
+    return tuple((flight.release_time+left, flight.release_time+right)
+                 for left, right in merged)
 
 
 def _box_intervals(flight: ProjectileFlight, box: AxisAlignedBox,
@@ -180,9 +286,10 @@ def query_ballistic_contacts(flight: ProjectileFlight,
                              projectile_id: str):
     """Return deterministic geometric contacts over a lawful represented flight.
 
-    Supported exactly: global-axis-aligned boxes (solid volume intervals) and
-    existing oriented vertical panels (zero-thickness surface contacts). Sphere,
-    other Geometry3D implementations, uncertain placement history and moving
+    Supported exactly: global-axis-aligned boxes (solid volume intervals),
+    spheres (quartic ballistic intervals), and existing oriented vertical
+    panels (zero-thickness surface contacts). Other Geometry3D implementations,
+    uncertain placement history and moving
     Objects are intentionally outside this input contract. Placements are
     accepted only from ``certify_native_stationary_placements``, which checks
     committed history at every whole-second boundary spanning the flight.
@@ -213,6 +320,8 @@ def query_ballistic_contacts(flight: ProjectileFlight,
         geometry = placed.geometry
         if type(geometry) is AxisAlignedBox:
             intervals = _box_intervals(flight, geometry, placed.position, start, end)
+        elif type(geometry) is Sphere:
+            intervals = _sphere_intervals(flight, geometry, placed.position, start, end)
         elif type(geometry) is OrientedPanel:
             t = geometry.ballistic_intersection_time(
                 flight.release_position, flight.velocity_m_s, end-start,

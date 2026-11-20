@@ -18,6 +18,7 @@ from native_throw_arena import build_native_scene, build_projection
 from object import ObjectDefinition, ObjectInstance
 from spatial.ballistic_contacts import (
     BallisticObjectPlacement,
+    _polynomial_roots_in,
     certify_native_stationary_placements,
     query_ballistic_contacts,
 )
@@ -74,7 +75,7 @@ def _contact_scene(*, include_panel=False, coverage_cases=False,
             objects.append(shape)
     if include_sphere:
         sphere = ObjectInstance(ObjectDefinition('sphere', 1, 1, 1, 1, 0, 0, 1),
-            'Unsupported ballistic sphere', id='contact/sphere')
+            'Explicit stationary sphere', id='contact/sphere')
         sphere.set_position(contact_point)
         sphere.set_geometry(Sphere(1))
         world.add_object(sphere)
@@ -185,10 +186,22 @@ print(json.dumps([{'projectile_id':c.projectile_id,'source_action_id':c.source_a
         decoy.set_geometry(objects[0].geometry)
         with self.assertRaises(ValueError):
             certify_native_stationary_placements(enc, flight, (decoy,))
-        with self.assertRaises(NotImplementedError):
-            _world, enc2, _actor2, projectile2, _rng2, _action2, flight2, _objs2, place2 = \
-                _contact_scene(include_sphere=True)
-            query_ballistic_contacts(flight2, place2, projectile_id=projectile2.id)
+        _world, _enc2, _actor2, projectile2, _rng2, _action2, flight2, _objs2, place2 = \
+            _contact_scene(include_sphere=True)
+        sphere_contacts = query_ballistic_contacts(
+            flight2, place2, projectile_id=projectile2.id)
+        sphere = next(row for row in sphere_contacts if row.object_id == 'contact/sphere')
+        self.assertLess(sphere.entry_time, 14.3)
+        self.assertGreater(sphere.exit_time, 14.3)
+        sphere_center = next(obj.get_position() for obj in _objs2
+                             if obj.id == 'contact/sphere')
+        for point in (sphere.entry_position, sphere.exit_position):
+            self.assertAlmostEqual(math.dist(
+                point.as_tuple(), sphere_center.as_tuple()), 1.0, places=7)
+
+    def test_quartic_root_isolation_preserves_a_tangent_root(self):
+        self.assertEqual(_polynomial_roots_in((1.0, -2.0, 1.0), 0.0, 2.0),
+                         (1.0,))
 
     def test_native_position_history_refuses_moving_object(self):
         _world, enc, _actor, _projectile, _rng, _action, flight, objects, _ = \
