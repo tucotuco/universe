@@ -153,6 +153,23 @@ preserved pre-existing staged CAP/THROW changes), reported zero findings, and
 passed. The scoped commit included only the 13 listed source/example/test paths;
 no unrelated staged operation was committed.
 
+Documentation/archive commit: `abfbe4d` (`Document experimental physical
+archery slice`). Its staged audit examined 14 indexed paths, including the
+still-preserved unrelated staged operations, with zero findings. The final
+remaining staged-entry scan covered six pre-existing CAP/THROW operations and
+passed with zero findings; these remain staged and untouched. `git diff
+--check` passes. At this closeout the branch is `main`, the report's parent
+HEAD is `abfbe4d8b7ab739e17732178de393dbd3d29a841`, `origin/main` remains
+`074bed5c9a7ecdee1d4f77acc87ffa3402adbe71`, and no push or history rewrite was
+performed. The supplied active assignment, direction record, and unrelated
+engineering review file remain untracked and byte-preserved. The archived
+contact-validation assignment is committed at its one archive path.
+
+Final execution end: `2026-11-20T07:42:02Z`. Start was not captured at execution
+start; elapsed time cannot be computed and is not estimated. The final report
+closeout is a separate small local commit after the implementation and
+documentation commits above.
+
 ## Where we stand
 
 There is now a runnable, energy-derived native bow/arrow release and trajectory
