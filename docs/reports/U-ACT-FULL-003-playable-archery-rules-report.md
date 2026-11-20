@@ -99,7 +99,7 @@ Save/Load architecture was not changed. Prior bounded native release-flight pers
 - Start checkout: branch `main`, HEAD `6af26680d6498f6b1c56a3b0a0cd63763b58c703`, local `origin/main` `074bed5c9a7ecdee1d4f77acc87ffa3402adbe71`. The earlier live remote check confirmed remote `main` at `074bed5c9a7ecdee1d4f77acc87ffa3402adbe71`; this work was not pushed.
 - Scoped local commits: `81161a2` records the prior incomplete assignment; `ee5de24` records the consolidated pending-rules proposal, tables, consistency test, report and state summaries. The superseded candidate table is archived with a pointer at its old path. No reset, clean, rebase or history rewrite occurred.
 - The pre-existing staged U-CAP deletions and U-THROW archive move are preserved. The unrelated untracked design/process files and current assignment remain untouched. Private saves, `.venv`, backups, `npc-generator`, geology and older Universe checkouts were not accessed.
-- Current branch `main`, HEAD `ee5de247df9bf919cc32ab32afb1c70b277c71aa`; live remote `origin/main` remains `074bed5c9a7ecdee1d4f77acc87ffa3402adbe71`. The pre-existing staged deletions/archive move and unrelated untracked user documents remain in the worktree. No push is authorized.
+- Current branch `main`. HEAD was `ee5de247df9bf919cc32ab32afb1c70b277c71aa` for the live remote comparison and then the scoped report-only verification update was committed as `349739de94242dd05b6d60a6d6e7272e20ab30db`; live remote `origin/main` remains `074bed5c9a7ecdee1d4f77acc87ffa3402adbe71`. The pre-existing staged deletions/archive move and unrelated untracked user documents remain in the worktree. No push is authorized.
 
 ## Where we stand
 
