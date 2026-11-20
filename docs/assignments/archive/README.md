@@ -13,3 +13,5 @@ On 2026-11-19, the superseded [U-ACT-FULL-003 execution phase](U-ACT-FULL-003.md
 On 2026-11-19, the completed [U-ACT-FULL-003 continuation](U-ACT-FULL-003-CONTINUE.md) was archived when the geometry-and-contracts phase became active. The assignment remains the same ACTIVE/PARTIAL program; historical instructions are retained for provenance only.
 
 On 2026-11-19, the completed [U-ACT-FULL-003 geometry-and-contracts phase](U-ACT-FULL-003-GEOMETRY-AND-CONTRACTS.md) was archived when contact validation became the current active instruction. The program remains ACTIVE/PARTIAL.
+
+The completed [U-ACT-FULL-003 contact-validation phase](U-ACT-FULL-003-CONTACT-VALIDATION.md) was archived at the beginning of the physical-archery phase. Its supplied file was untracked in the checkout, so this move preserves its bytes but cannot add prior Git history. The current user-supplied physical-archery assignment remains at the active top level pending coordinator acceptance.
