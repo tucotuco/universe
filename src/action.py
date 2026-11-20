@@ -748,6 +748,36 @@ class Action(Event):
                 if any(value not in order for value in sizes):
                     raise ValueError('Trip requires explicit native size categories for both Beings')
             return PreparedSchedule.from_action(self)
+        if self.event_type == 'experimental bow shot':
+            from archery_physics import ARCHERY_PROFILE_TAG, validate_profile
+            from object import ObjectInstance
+            from weapon import WeaponInstance
+            actor = encounter.get_being(self.actor_id)
+            bow = encounter.universe.get_object_by_id(self.target_id)
+            arrow = encounter.universe.get_object_by_id(self.instrument_id)
+            if (actor is None or type(bow) is not WeaponInstance
+                    or 'bow' not in bow.current.obj_type.casefold()
+                    or type(arrow) is not ObjectInstance
+                    or self.target_id not in encounter.non_being_object_list
+                    or self.instrument_id not in actor.possessions
+                    or arrow.parent_container_id != actor.id
+                    or self.target_id not in actor.possessions
+                    or bow.parent_container_id != actor.id):
+                raise ValueError('experimental bow shot requires carried native bow and arrow Objects')
+            profile = validate_profile(bow.current.tags.get(ARCHERY_PROFILE_TAG))
+            if (profile['strength_compatible'] is not True
+                    or profile['ammunition_type'] != arrow.current.obj_type
+                    or self.end_time - self.start_time != profile['preparation_seconds']):
+                raise ValueError('experimental bow shot lacks compatibility or matching ammunition/preparation facts')
+            for prior in encounter.universe.event_history.values():
+                if (type(prior) is Action and prior is not self
+                        and prior.event_type == 'experimental bow shot'
+                        and prior.target_id == self.target_id
+                        and prior.id not in encounter.cancelled_action_list
+                        and (prior.resolution is None or prior.resolution.outcome == 'released')
+                        and abs(self.end_time - prior.end_time) < profile['between_release_seconds']):
+                    raise ValueError('experimental bow shot violates its profile between-release interval')
+            return PreparedSchedule.from_action(self)
         if self.instrument_id is not None and self.event_type not in ('swing', 'thrust'):
             if encounter.universe.get_object_by_id(self.instrument_id) is None:
                 raise ValueError('action instrument must be an existing Object')

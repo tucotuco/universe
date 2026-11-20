@@ -462,6 +462,13 @@ print(json.dumps({'time':enc.time,
         self.assertEqual([flight.impact_outcome for flight in
                           [p.__dict__['_projectile_flight'] for p in daggers]],
                          ['shield_blocked', 'shield_blocked'])
+        for projectile in daggers:
+            flight = projectile.__dict__['_projectile_flight']
+            contact = projectile.__dict__['_atomic_projectile_history'][-1]
+            self.assertIsNotNone(flight.collision_time)
+            self.assertEqual(flight.collision_position, projectile.get_position())
+            self.assertEqual(flight.collision_position, contact.position)
+            self.assertLess(flight.collision_time, flight.impact_time)
         self.assertEqual(target.current.hit_points, 100)
         self.assertLess(panels[0].hit_points(), before_panel_hp[0],
             (before_panel_hp, tuple(panel.hit_points() for panel in panels),

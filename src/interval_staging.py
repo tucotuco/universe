@@ -966,7 +966,8 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
         for update in sorted(projectile_updates,
                 key=lambda row:row.prior_flight.source_effect_identity):
             flight = update.next_flight
-            if flight.target_id is None or flight.impact_time > next_boundary:
+            if ((flight.target_id is None and not flight.is_missile)
+                    or flight.impact_time > next_boundary):
                 updated_projectiles.append(update)
                 continue
             outcome, direction, resolved_effects, damage = resolve_targeted_throw_arrival(
@@ -975,6 +976,23 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
                 miss_direction=direction, impact_damage=damage)
             resolved_flight = replace(flight, impact_outcome=outcome,
                 miss_direction=direction)
+            if outcome == 'shield_blocked':
+                from action_evaluation import _first_tower_shield_path_intersection
+                tower_id = _first_tower_shield_path_intersection(context.snapshot, flight)
+                tower_view = None if tower_id is None else context.snapshot.entity(tower_id)
+                if tower_view is None or tower_view.geometry is None or tower_view.position is None:
+                    raise UnsupportedEvaluation('tower interception lacks its committed contact geometry')
+                elapsed = tower_view.geometry.ballistic_intersection_time(
+                    flight.release_position, flight.velocity_m_s,
+                    flight.impact_time-flight.release_time, tower_view.position, 10.0)
+                if elapsed is None:
+                    raise UnsupportedEvaluation('tower interception lost its continuous contact root')
+                collision_time = flight.release_time + elapsed
+                collision_position = flight.position_at(collision_time)
+                resolved_flight = replace(resolved_flight,
+                    collision_time=collision_time, collision_position=collision_position)
+                positions[update.object_id] = collision_position
+                impact_state = replace(impact_state, position=collision_position)
             # A missed trajectory's true destination is not specified by the
             # adopted miss rule. Retain its prior committed position and mark
             # the destination unresolved instead of landing at the target point.

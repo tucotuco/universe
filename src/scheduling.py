@@ -30,6 +30,9 @@ class PreparedSchedule:
         instrument = data.get('instrument_id')
         active = ((instrument,) if instrument is not None and
                   data['event_type'] in ('swing', 'thrust', 'subdue', 'parry', 'block', 'throw') else ())
+        if data['event_type'] == 'experimental bow shot':
+            active += tuple(value for value in (data.get('target_id'), instrument)
+                            if value is not None and value not in active)
         if data['event_type'] in ('grab object','wrest','don shield','remove shield') and data.get('target_id') is not None:
             active += (data['target_id'],)
         return cls(data['id'], data['start_time'],

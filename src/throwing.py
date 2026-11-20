@@ -227,6 +227,8 @@ class ProjectileFlight:
     miss_direction: int | None = None
     coup_de_grace: bool = False
     is_missile: bool = False
+    collision_time: float | None = None
+    collision_position: CartesianPosition | None = None
 
     def __post_init__(self):
         if not self.source_action_id or self.status not in ('in_flight', 'landed', 'miss_unresolved'):
@@ -248,6 +250,14 @@ class ProjectileFlight:
                 or self.impact_outcome != 'miss' and self.miss_direction is not None
                 or type(getattr(self, 'coup_de_grace', False)) is not bool):
             raise ValueError('invalid targeted projectile impact result')
+        if ((self.collision_time is None) != (self.collision_position is None)
+                or self.collision_time is not None
+                and (type(self.collision_time) not in (int, float)
+                     or not math.isfinite(self.collision_time)
+                     or not self.release_time < self.collision_time <= self.impact_time)
+                or self.collision_position is not None
+                and type(self.collision_position) is not CartesianPosition):
+            raise ValueError('invalid committed projectile obstacle contact')
         if (type(self.source_effect_identity) is not tuple or len(self.source_effect_identity) != 5
                 or self.source_effect_identity[2] != self.source_action_id):
             raise ValueError('projectile must retain its native release effect identity')
@@ -267,6 +277,8 @@ class ProjectileFlight:
 
     def position_at(self, time):
         time = _finite_number(time, 'projectile time')
+        if self.collision_time is not None and time >= self.collision_time:
+            return self.collision_position
         elapsed = min(max(time - self.release_time, 0.0), self.impact_time - self.release_time)
         vx, vy, vz = self.velocity_m_s
         return CartesianPosition(

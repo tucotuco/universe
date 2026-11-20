@@ -822,7 +822,9 @@ def inspect_encounter(encounter, boundary=None, *, receipt=None):
                 obj = objects.get(object_id)
                 flight = None if obj is None else object.__getattribute__(obj, '__dict__').get('_projectile_flight')
                 if (state.impact_outcome in ('hit', 'fatal') and flight is not None
-                        and flight.target_id is not None):
+                        and flight.target_id is not None
+                        or state.impact_outcome == 'shield_blocked' and flight is not None
+                        and flight.is_missile):
                     impacting_throw_sources.add(state.source_action_id)
             for eid, row in meta.effects.items():
                 impact_effect = (eid.source_action_id in impacting_throw_sources
