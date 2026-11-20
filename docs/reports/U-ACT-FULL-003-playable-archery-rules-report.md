@@ -92,7 +92,7 @@ Save/Load architecture was not changed. Prior bounded native release-flight pers
 - `U-ACT-017 Shoot`: PARTIAL before → PARTIAL after. Its summary now distinguishes proposed rules/table coverage from the still-missing runtime implementations.
 - No additional task or idea IDs were added. `docs/ideas/inbox/` is absent.
 - `docs/reports/ACTIVE-PROGRESS.md` remains a derived concise view with verified table-consistency evidence and actual remaining runtime gates.
-- The superseded assignment was archived as incomplete. The active top-level assignments are `README.md` and `U-ACT-FULL-003-PLAYABLE-ARCHERY-RULES.md`.
+- The superseded [playable-archery rules assignment](../assignments/archive/U-ACT-FULL-003-PLAYABLE-ARCHERY-RULES.md) is archived as incomplete. At this report update, the active top-level assignments are `README.md` and `U-ACT-FULL-003-PLAYABLE-DELIVERY-AND-REPORT-ARCHIVE.md`.
 
 ## Git, workspace preservation, and publication
 
