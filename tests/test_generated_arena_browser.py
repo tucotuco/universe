@@ -4332,6 +4332,13 @@ print(json.dumps({'encounter_id':e.id,
                 candidate = self.session.active_candidate
                 player = candidate.participants[0].native.being
                 target = candidate.participants[1].native.being
+                from arena_hex_map import terminal_surfaces_from_encounter_map
+                terminal_surfaces = terminal_surfaces_from_encounter_map(
+                    candidate.encounter.map)
+                self.assertEqual(len(terminal_surfaces), 1)
+                surface_id, surface_center, surface_size = terminal_surfaces[0]
+                self.assertEqual(surface_id, "terminal-surface/arena-floor")
+                self.assertAlmostEqual(surface_center[2] + surface_size[2] / 2, 0.0)
                 from archery_features import FEATURE_REGIONS_TAG
                 practice_marker = target.current.tags[FEATURE_REGIONS_TAG]["practice_marker"]
                 self.assertEqual(practice_marker["offset_m"], (0.0, 0.0, 1.0))

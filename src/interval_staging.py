@@ -179,6 +179,15 @@ def _first_geometry_contact(snapshot, flight, projectile_id, movement):
                 continue
             placements.append(BallisticSegmentPlacement(entity.id,
                 geometry, object_start, tuple(velocity)))
+        from arena_hex_map import terminal_surfaces_from_encounter_map
+        from spatial.geometry import AxisAlignedBox
+        for surface_id, center_m, size_m in terminal_surfaces_from_encounter_map(
+                snapshot.encounter_map):
+            if surface_id in snapshot.entities:
+                raise UnsupportedEvaluation(
+                    'terminal-surface identity collides with a native Object ID')
+            placements.append(BallisticSegmentPlacement(surface_id,
+                AxisAlignedBox(*size_m), CartesianPosition(*center_m)))
         if placements:
             rows = query_ballistic_segment_contacts(flight,
                 tuple(placements), projectile_id=projectile_id,
@@ -683,7 +692,21 @@ def _validate_closure(candidate):
     _require(type(candidate.projectile_updates) is tuple
         and len({u.object_id for u in candidate.projectile_updates})==len(candidate.projectile_updates),
         'invalid projectile boundary update set')
+    from arena_hex_map import terminal_surfaces_from_encounter_map
+    terminal_surface_ids = {row[0] for row in
+        terminal_surfaces_from_encounter_map(snapshot.encounter_map)}
     for update in candidate.projectile_updates:
+        collision_ids_valid = False
+        if (type(update) is ProjectileMotionUpdate
+                and type(update.next_flight) is ProjectileFlight):
+            collision_ids_valid = (update.next_flight.collision_time is None or
+                (update.next_flight.collision_time <= candidate.boundary
+                 and update.next_flight.collision_object_id in
+                     set(snapshot.entities).union(terminal_surface_ids)
+                 and all(identity in snapshot.entities or identity in terminal_surface_ids
+                     for identity in update.next_flight.collision_object_ids)
+                 and update.next_flight.collision_position==update.next_flight.position_at(
+                     update.next_flight.collision_time)))
         _require(type(update) is ProjectileMotionUpdate and type(update.prior_flight) is ProjectileFlight
             and type(update.next_flight) is ProjectileFlight and type(update.state) is ProjectileBoundaryState
             and update.state.boundary==candidate.boundary
@@ -734,13 +757,7 @@ def _validate_closure(candidate):
             and getattr(update.next_flight,'is_missile',False)==getattr(update.prior_flight,'is_missile',False)
             and getattr(update.next_flight,'coup_de_grace',False)==getattr(update.prior_flight,'coup_de_grace',False)
             and update.state.collision_object_id==update.next_flight.collision_object_id
-            and (update.next_flight.collision_time is None
-                 or (update.next_flight.collision_time <= candidate.boundary
-                     and update.next_flight.collision_object_id in snapshot.entities
-                     and all(identity in snapshot.entities for identity in
-                         update.next_flight.collision_object_ids)
-                     and update.next_flight.collision_position==update.next_flight.position_at(
-                         update.next_flight.collision_time)))
+            and collision_ids_valid
             and ((update.state.status in ('landed','miss_unresolved'))
                  == (update.prior_flight.impact_time<=candidate.boundary
                      or update.next_flight.collision_time is not None

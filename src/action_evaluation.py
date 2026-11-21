@@ -1324,6 +1324,11 @@ def resolve_targeted_throw_arrival(snapshot, flight, projectile_id, rng):
     projectile = snapshot.entities.get(projectile_id)
     if attacker is None or attacker.category != 'being' or projectile is None:
         raise EvaluationIntegrityError('targeted projectile arrival lost its native source facts')
+    if getattr(flight, 'is_missile', False) and collision_id is not None:
+        from arena_hex_map import terminal_surfaces_from_encounter_map
+        if collision_id in {row[0] for row in
+                terminal_surfaces_from_encounter_map(snapshot.encounter_map)}:
+            return 'terminal_surface_contact', None, (), 0
     if getattr(flight, 'is_missile', False) and collision_id is None:
         if flight.aim_mode == 'fixed':
             return ('location_reached' if flight.accuracy_success else 'miss',

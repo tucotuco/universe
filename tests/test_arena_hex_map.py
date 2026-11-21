@@ -7,7 +7,9 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from arena_hex_map import ArenaHexLayout, HexAddress, YARDS_TO_METERS
+from arena_hex_map import (ArenaHexLayout, HexAddress, YARDS_TO_METERS,
+    encounter_map_descriptor, layout_from_encounter_map,
+    terminal_surfaces_from_encounter_map)
 from spatial.state import CartesianPosition
 
 
@@ -82,6 +84,26 @@ class TestArenaHexMap(unittest.TestCase):
             HexAddress(1, 1), HexAddress(2, 1), HexAddress(3, 3)))
         self.assertTrue(expanded.contains(HexAddress(2, 1)))
         self.assertIn(HexAddress(2, 1), expanded.neighbors(HexAddress(1, 1)))
+
+    def test_terminal_surface_requires_explicit_finite_box_geometry(self):
+        surface = {"surface_id": "terminal-surface/floor",
+            "shape": "box", "center_m": (1.0, 2.0, -0.05),
+            "size_m": (8.0, 6.0, 0.1)}
+        descriptor = encounter_map_descriptor(self.layout,
+            terminal_surfaces=(surface,))
+        self.assertEqual(layout_from_encounter_map(descriptor), self.layout)
+        self.assertEqual(terminal_surfaces_from_encounter_map(descriptor), (
+            ("terminal-surface/floor", (1.0, 2.0, -0.05), (8.0, 6.0, 0.1)),))
+        old = encounter_map_descriptor(self.layout)
+        self.assertEqual(terminal_surfaces_from_encounter_map(old), ())
+        with self.assertRaisesRegex(ValueError, "explicit box geometry"):
+            encounter_map_descriptor(self.layout, terminal_surfaces=(
+                {"surface_id": "terminal-surface/implicit", "center_m": (0, 0, 0)},))
+        with self.assertRaisesRegex(ValueError, "positive finite 3-vector"):
+            encounter_map_descriptor(self.layout, terminal_surfaces=(
+                {**surface, "size_m": (1, 0, 1)},))
+        with self.assertRaisesRegex(ValueError, "unique"):
+            encounter_map_descriptor(self.layout, terminal_surfaces=(surface, surface))
 
 
 if __name__ == "__main__":

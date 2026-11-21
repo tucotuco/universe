@@ -940,7 +940,7 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
         self.assertEqual(flight.collision_object_id, 'shoot/tie-a')
         self.assertEqual(flight.impact_outcome, 'simultaneous_contact')
         self.assertTrue(all(blocker.current.hit_points < 10 for blocker in blockers))
-        restored_world, _restored_encounter, _ = load_save(export_save(encounter))
+        restored_world, restored_encounter, _ = load_save(export_save(encounter))
         restored = restored_world.get_object_by_id(missile.id).__dict__['_projectile_flight']
         self.assertEqual(restored.collision_object_ids, flight.collision_object_ids)
         self.assertEqual(restored.impact_outcome, 'simultaneous_contact')
@@ -986,6 +986,41 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
         self.assertEqual(restored.impact_outcome, flight.impact_outcome)
         self.assertEqual(restored_world.get_object_by_id(shield_id).hit_points(),
             world.get_object_by_id(shield_id).hit_points())
+
+    def test_authored_terminal_surface_stops_and_persists_the_same_missile(self):
+        from arena_hex_map import ArenaHexLayout, encounter_map_descriptor
+        world, encounter, archer, target, bow, missile = self._scene(seed=31)
+        target.set_position(CartesianPosition(20.0, 10.0, 0.0))
+        world.get_object_by_id('archery/cover-bearer').set_position(
+            CartesianPosition(0.0, 10.0, 0.0))
+        surface_id = 'terminal-surface/authored-test-floor'
+        encounter.map = encounter_map_descriptor(ArenaHexLayout.rectangle(6, 5),
+            terminal_surfaces=({"surface_id": surface_id, "shape": "box",
+                "center_m": (20.0, 0.0, -0.05), "size_m": (40.0, 20.0, 0.1)},))
+        shot = ShootAction(world, archer.id, None, bow.id, missile.id,
+            encounter.time, aim_mode='fixed', aim_position=(20.0, 0.0, 0.0),
+            aim_radius_m=.1, strategy=Strategy(attack=50),
+            id='shoot/terminal-surface-shot')
+        encounter.schedule_choice((shot,))
+        encounter.step(shot.end_time - encounter.time + 12)
+        flight = missile.__dict__['_projectile_flight']
+        self.assertEqual(flight.impact_outcome, 'terminal_surface_contact')
+        self.assertEqual(flight.status, 'landed')
+        self.assertEqual(flight.collision_object_id, surface_id)
+        self.assertEqual(flight.collision_object_ids, (surface_id,))
+        self.assertIsNone(missile.parent_container_id)
+        self.assertEqual(missile.get_position(), flight.collision_position)
+        self.assertIs(world.get_object_by_id(missile.id), missile)
+        restored_world, restored_encounter, _ = load_save(export_save(encounter))
+        restored = restored_world.get_object_by_id(missile.id)
+        restored_flight = restored.__dict__['_projectile_flight']
+        self.assertEqual(restored_flight.status, 'landed')
+        self.assertEqual(restored_flight.collision_object_id, surface_id)
+        self.assertEqual(restored_flight.collision_object_ids, (surface_id,))
+        self.assertEqual(restored_flight.collision_position, flight.collision_position)
+        self.assertEqual(restored.get_position(), flight.collision_position)
+        self.assertEqual(restored_encounter.map["terminal_surfaces"][0]["surface_id"],
+            surface_id)
 
     def test_earlier_object_geometry_stops_shoot_before_nominal_target(self):
         from spatial.geometry import AxisAlignedBox

@@ -26,9 +26,34 @@ def author_scenario(candidate, scenario_id):
     """Equip one held native launcher and six distinct compatible missiles."""
     from being import BeingInstance
     from weapon import WeaponInstance
+    from arena_hex_map import (encounter_map_descriptor,
+        layout_from_encounter_map, terminal_surfaces_from_encounter_map)
 
     if scenario_id not in SCENARIO_IDS:
         raise ArenaArcheryScenarioRefusal("unsupported authored archery loadout")
+    layout = layout_from_encounter_map(candidate.encounter.map)
+    if layout is None:
+        raise ArenaArcheryScenarioRefusal("archery scenario requires an authored Encounter footprint")
+    prior_surfaces = terminal_surfaces_from_encounter_map(candidate.encounter.map)
+    surface_id = "terminal-surface/arena-floor"
+    if any(identity == surface_id for identity, _center, _size in prior_surfaces):
+        raise ArenaArcheryScenarioRefusal("archery terminal surface identity is already authored")
+    points = []
+    for address in layout.addresses():
+        center = layout.center_position(address)
+        points.extend((center.x + dx, center.y + dy)
+            for dx, dy in layout.vertex_offsets_meters)
+    min_x, max_x = min(point[0] for point in points), max(point[0] for point in points)
+    min_y, max_y = min(point[1] for point in points), max(point[1] for point in points)
+    # The scenario explicitly contributes a finite box slab whose top is at
+    # z=0. The display hexes alone never imply physical ground geometry.
+    surface = {"surface_id": surface_id, "shape": "box",
+        "center_m": ((min_x + max_x) / 2, (min_y + max_y) / 2, -0.05),
+        "size_m": (max_x - min_x, max_y - min_y, 0.1)}
+    candidate.encounter.map = encounter_map_descriptor(layout,
+        terminal_surfaces=tuple({"surface_id": identity, "shape": "box",
+            "center_m": center, "size_m": size}
+            for identity, center, size in prior_surfaces) + (surface,))
     players = [row.native.being for row in candidate.participants
                if row.role == "player_controlled"]
     if len(players) != 1 or type(players[0]) is not BeingInstance:

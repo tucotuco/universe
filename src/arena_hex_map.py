@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import math
+from collections.abc import Mapping
 
 from spatial.state import CartesianPosition
 
@@ -25,14 +26,61 @@ _AXIAL_NEIGHBORS = ((1, 0), (1, -1), (0, -1), (-1, 0), (-1, 1), (0, 1))
 ENCOUNTER_MAP_SCHEMA = "flat-top-hex-1-yard-v1"
 
 
-def encounter_map_descriptor(layout: "ArenaHexLayout") -> dict:
+def encounter_map_descriptor(layout: "ArenaHexLayout", *, terminal_surfaces=()) -> dict:
     """Return the strict, serializable map contract used by Arena Encounters."""
     if (type(layout) is not ArenaHexLayout or type(layout.cell_ids) is not range
             or layout.cell_ids != range(layout.width_columns * layout.height_rows)):
         raise ValueError("Encounter map descriptor requires a rectangular native hex layout")
-    return {"schema": ENCOUNTER_MAP_SCHEMA,
+    result = {"schema": ENCOUNTER_MAP_SCHEMA,
             "width_columns": layout.width_columns,
             "height_rows": layout.height_rows}
+    if terminal_surfaces:
+        rows = tuple(_validated_terminal_surface(row) for row in terminal_surfaces)
+        ids = tuple(row["surface_id"] for row in rows)
+        if len(set(ids)) != len(ids):
+            raise ValueError("terminal surface IDs must be unique")
+        result["terminal_surfaces"] = rows
+    return result
+
+
+def _finite_vector(values, label, *, positive=False):
+    if (type(values) not in (tuple, list) or len(values) != 3
+            or any(type(value) not in (int, float) or not math.isfinite(value)
+                   or positive and value <= 0 for value in values)):
+        qualifier = "positive finite" if positive else "finite"
+        raise ValueError(f"terminal surface {label} must be a {qualifier} 3-vector")
+    return tuple(float(value) for value in values)
+
+
+def _validated_terminal_surface(row):
+    if (not isinstance(row, Mapping)
+            or set(row) != {"surface_id", "shape", "center_m", "size_m"}
+            or type(row["surface_id"]) is not str
+            or not row["surface_id"].startswith("terminal-surface/")
+            or len(row["surface_id"]) <= len("terminal-surface/")
+            or row["shape"] != "box"):
+        raise ValueError("terminal surface must have a stable ID and explicit box geometry")
+    center = _finite_vector(row["center_m"], "center")
+    size = _finite_vector(row["size_m"], "size", positive=True)
+    return {"surface_id": row["surface_id"], "shape": "box",
+            "center_m": center, "size_m": size}
+
+
+def terminal_surfaces_from_encounter_map(value):
+    """Return explicit finite box surfaces; no ground is inferred from map z."""
+    if value is None:
+        return ()
+    if not isinstance(value, Mapping):
+        raise ValueError("Encounter map descriptor must be a mapping")
+    raw = value.get("terminal_surfaces", ())
+    if type(raw) not in (tuple, list):
+        raise ValueError("terminal surfaces must be a sequence")
+    rows = tuple(_validated_terminal_surface(row) for row in raw)
+    ids = tuple(row["surface_id"] for row in rows)
+    if len(set(ids)) != len(ids):
+        raise ValueError("terminal surface IDs must be unique")
+    return tuple((row["surface_id"], row["center_m"], row["size_m"])
+        for row in rows)
 
 
 def layout_from_encounter_map(value) -> "ArenaHexLayout | None":
@@ -41,11 +89,13 @@ def layout_from_encounter_map(value) -> "ArenaHexLayout | None":
         return None
     from types import MappingProxyType
     if (type(value) not in (dict, MappingProxyType)
-            or set(value) != {"schema", "width_columns", "height_rows"}
+            or set(value) not in ({"schema", "width_columns", "height_rows"},
+                {"schema", "width_columns", "height_rows", "terminal_surfaces"})
             or value["schema"] != ENCOUNTER_MAP_SCHEMA
             or type(value["width_columns"]) is not int
             or type(value["height_rows"]) is not int):
         raise ValueError("unsupported Encounter map descriptor")
+    terminal_surfaces_from_encounter_map(value)
     return ArenaHexLayout.rectangle(value["width_columns"], value["height_rows"])
 
 
