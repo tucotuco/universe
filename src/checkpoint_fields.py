@@ -607,16 +607,18 @@ _ARENA_TYPED_FIELDS = {
     'experience.SkillExercise': ('skill_name experience').split(),
     'melee_combat.MeleeResult': ('action_id at_time actor_id target_id instrument_id motion outcome distance actor_hp_before actor_hp_after target_hp_before target_hp_after target_armor_damage actor_armor_damage').split(),
     'throwing.ProjectileBoundaryState': ('source_action_id boundary position status impact_time source_effect_identity impact_outcome miss_direction impact_damage collision_object_id').split(),
-    'throwing.ProjectileFlight': ('source_action_id release_time impact_time release_position landing_position velocity_m_s landing_elevation_m source_effect_identity status landing_recorded_at target_id attack_bonus range_dc_adjustment source_moving attacker_id extra_damage damage_potential damage_penetration impact_outcome miss_direction coup_de_grace is_missile collision_time collision_position collision_object_id').split(),
+    'throwing.ProjectileFlight': ('source_action_id release_time impact_time release_position landing_position velocity_m_s landing_elevation_m source_effect_identity status landing_recorded_at target_id attack_bonus range_dc_adjustment source_moving attacker_id extra_damage damage_potential damage_penetration impact_outcome miss_direction coup_de_grace is_missile collision_time collision_position collision_object_id aim_arrival_time').split(),
 }
 for _tag, _fields in _ARENA_TYPED_FIELDS.items():
-    optional = {'action_evaluation.ProjectileReleaseEffect', 'throwing.ProjectileFlight'}
+    optional_fields = ({'is_missile', 'aim_arrival_time'}
+        if _tag == 'throwing.ProjectileFlight' else
+        {'is_missile'} if _tag == 'action_evaluation.ProjectileReleaseEffect' else set())
     FIELD_ADAPTERS[_tag] = {
         'allowed': list(_fields),
         'required': [field for field in _fields
-                     if not (field == 'is_missile' and _tag in optional)],
+                     if field not in optional_fields],
     }
-del optional
+del optional_fields
 del _ACTION_ALLOWED, _ACTION_REQUIRED, _ACTION_ADDITIONS, _ARENA_TYPED_FIELDS, _tag, _additions, _fields
 
 # These Arena fields are reconstructed from authoritative saved state or

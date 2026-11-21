@@ -1239,6 +1239,13 @@ class GeneratedArenaSession:
         pole_names = set(categories.get('Spears', ())) | set(categories.get('Lances', ()))
         if weapon.current.obj_type in pole_names and 'thrust' in weapon.get_melee_types():
             options.append({"motion": "set pole", "duration_seconds": 4})
+        from archery_catalog import profile_for
+        archery = profile_for(weapon.current.obj_type)
+        span_seconds = {'Hand crossbow': 3, 'Light crossbow': 4,
+                        'Heavy crossbow': 6}.get(weapon.current.obj_type)
+        if (archery is not None and archery.mechanism in
+                ('manual-spanning', 'mechanical-spanning') and span_seconds is not None):
+            options.append({"motion": "span", "duration_seconds": span_seconds})
         if not options:
             return (), ("No supported weapon motion can be readied as a positive-duration native Action. "
                         + "; ".join(reasons))
@@ -2381,7 +2388,7 @@ class GeneratedArenaSession:
                     hand = component.get("hand")
                     action = ReadyWeaponAction(encounter, player.id, entity_id,
                         hand, encounter.time)
-                elif kind == "ready-preparation" and motion in ("swing", "thrust", "set pole"):
+                elif kind == "ready-preparation" and motion in ("swing", "thrust", "set pole", "span"):
                     from activities import ReadyPreparationAction
                     options, reason = self._ready_preparation_options_unlocked(
                         candidate, player, entity_id, evidence)

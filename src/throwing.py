@@ -230,6 +230,7 @@ class ProjectileFlight:
     collision_time: float | None = None
     collision_position: CartesianPosition | None = None
     collision_object_id: str | None = None
+    aim_arrival_time: float | None = None
 
     def __post_init__(self):
         if not self.source_action_id or self.status not in ('in_flight', 'landed', 'miss_unresolved'):
@@ -267,6 +268,11 @@ class ProjectileFlight:
             raise ValueError('projectile must retain its native release effect identity')
         for value in (self.release_time, self.impact_time, self.landing_elevation_m):
             _finite_number(value, 'projectile flight value')
+        if (self.aim_arrival_time is not None
+                and (type(self.aim_arrival_time) not in (int, float)
+                     or not math.isfinite(self.aim_arrival_time)
+                     or not self.release_time < self.aim_arrival_time <= self.impact_time)):
+            raise ValueError('projectile aim-arrival receipt is invalid')
         if self.impact_time <= self.release_time:
             raise ValueError('projectile impact must follow release')
         if type(self.velocity_m_s) is not tuple or len(self.velocity_m_s) != 3:
@@ -283,7 +289,9 @@ class ProjectileFlight:
         time = _finite_number(time, 'projectile time')
         if self.collision_time is not None and time >= self.collision_time:
             return self.collision_position
-        elapsed = min(max(time - self.release_time, 0.0), self.impact_time - self.release_time)
+        elapsed = max(time - self.release_time, 0.0)
+        if self.impact_outcome != 'miss' or self.status != 'in_flight':
+            elapsed = min(elapsed, self.impact_time - self.release_time)
         vx, vy, vz = self.velocity_m_s
         return CartesianPosition(
             self.release_position.x + vx * elapsed,

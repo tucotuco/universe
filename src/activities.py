@@ -285,13 +285,25 @@ class ReadyPreparationAction(Action):
 
     def __init__(self, encounter, actor_id, weapon_id, motion, start_time=None, *, strategy=None, id=None):
         from weapon import WeaponInstance, weapon_readying_time
-        if type(motion) is not str or motion not in ('swing', 'thrust', 'set pole'):
-            raise ValueError('weapon Ready requires swing, thrust, or the adopted set-pole preparation')
+        from strategy import Strategy
+        if type(motion) is not str or motion not in ('swing', 'thrust', 'set pole', 'span'):
+            raise ValueError('weapon Ready requires swing, thrust, set-pole, or crossbow-span preparation')
         weapon = encounter.universe.get_object_by_id(weapon_id)
         if type(weapon) is not WeaponInstance:
             raise ValueError('weapon Ready requires an exact native WeaponInstance')
         pole_set = motion == 'set pole'
-        if pole_set:
+        if motion == 'span':
+            from archery_catalog import profile_for
+            profile = profile_for(weapon.current.obj_type)
+            span_seconds = {'Hand crossbow': 3, 'Light crossbow': 4,
+                            'Heavy crossbow': 6}.get(weapon.current.obj_type)
+            if profile is None or profile.mechanism not in (
+                    'manual-spanning', 'mechanical-spanning') or span_seconds is None:
+                raise ValueError('span requires a supported hand, light, or heavy crossbow')
+            selected_strategy = strategy or Strategy()
+            seconds = max(1, span_seconds-selected_strategy.timing_adjustment())
+            ready_motion = 'span'
+        elif pole_set:
             dictionary = encounter.universe.library.weapon_dictionary
             groups = dictionary.object_categories
             pole_names = set(groups.get('Spears', ())) | set(groups.get('Lances', ()))
@@ -341,6 +353,17 @@ class ReadyPreparationAction(Action):
             if (self.ready_motion != 'set pole' or self.readying_seconds != expected
                     or self.end_time - self.start_time != expected):
                 raise ValueError('set pole requires its adopted four-second base preparation with normal timing adjustment')
+        if self.ready_motion == 'span':
+            from archery_catalog import profile_for
+            span_seconds = {'Hand crossbow': 3, 'Light crossbow': 4,
+                            'Heavy crossbow': 6}.get(weapon.current.obj_type)
+            expected = (None if profile_for(weapon.current.obj_type) is None
+                or profile_for(weapon.current.obj_type).mechanism not in (
+                    'manual-spanning', 'mechanical-spanning') or span_seconds is None
+                else max(1, span_seconds-self.strategy.timing_adjustment()))
+            if (expected is None or self.readying_seconds != expected
+                    or self.end_time-self.start_time != expected):
+                raise ValueError('crossbow span timing differs from its launcher profile')
         return PreparedSchedule.from_action(self)
 
     def resolve(self, difficulty_class):

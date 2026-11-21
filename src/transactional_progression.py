@@ -577,14 +577,21 @@ def validate_action_contract(encounter,action,*,_force=False):
             raise TransactionalProgressionError('Shield operation must retain its native shield, hand/facing, and adopted timing')
     from activities import ReadyPreparationAction, DelayAction
     if type(action) is ReadyPreparationAction:
+        span_weapon = encounter.universe.get_object_by_id(action.target_id)
+        span_base = ({'Hand crossbow':3,'Light crossbow':4,'Heavy crossbow':6}.get(
+            getattr(getattr(span_weapon, 'current', None), 'obj_type', None))
+            if action.ready_motion == 'span' else None)
+        span_expected = (None if span_base is None else
+            max(1, span_base-action.strategy.timing_adjustment()))
         if (type(action.start_time) not in (int, float)
                 or type(action.end_time) not in (int, float)
                 or not math.isfinite(action.start_time) or not math.isfinite(action.end_time)
                 or action.event_type != 'ready object'
-                or type(action.ready_motion) is not str or action.ready_motion not in ('swing', 'thrust', 'set pole')
+                or type(action.ready_motion) is not str or action.ready_motion not in ('swing', 'thrust', 'set pole', 'span')
                 or type(action.readying_seconds) is not int or action.readying_seconds < 1
                 or action.end_time - action.start_time != action.readying_seconds
-                or (action.ready_motion == 'set pole' and action.readying_seconds != max(1,4-action.strategy.timing_adjustment()))):
+                or (action.ready_motion == 'set pole' and action.readying_seconds != max(1,4-action.strategy.timing_adjustment()))
+                or (action.ready_motion == 'span' and action.readying_seconds != span_expected)):
             raise TransactionalProgressionError('weapon Ready must retain its selected motion and one-third timing')
     if type(action) is DelayAction:
         if (action.event_type != 'delay' or action.target_id is not None

@@ -13,7 +13,7 @@ sys.path[:0] = [str(ROOT / 'src'), str(ROOT / 'examples')]
 
 from archery_catalog import PROFILES, validate_pairing
 from archery_physics import POUNDS_TO_KILOGRAMS, launch_speed_m_s
-from activities import ShootAction
+from activities import ReadyPreparationAction, ShootAction
 from being import BeingInstance
 from native_persistence import export_save, load_save
 from object import ObjectInstance
@@ -31,7 +31,8 @@ class CanonicalShootTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         for expected in ('outcome=hit', 'outcome=miss',
                 'outcome=shield_blocked', 'outcome=object_contact',
-                'outcome=miss status=miss_unresolved', 'profile comparison:'):
+                'outcome=miss status=in_flight', 'profile comparison:',
+                'miss continues physically'):
             self.assertIn(expected, result.stdout)
 
     def test_all_r61_launcher_rows_have_executable_ammunition_definitions(self):
@@ -54,7 +55,7 @@ class CanonicalShootTests(unittest.TestCase):
     def test_all_ten_launcher_variants_release_their_compatible_object(self):
         for index, (weapon_type, profile) in enumerate(PROFILES.items()):
             with self.subTest(weapon=weapon_type):
-                world, encounter, archer, _old_bow, _old_arrow, _tower, _rng, _ = build_scene(index + 1)
+                world, encounter, archer, _old_bow, old_arrow, _tower, _rng, _ = build_scene(index + 1)
                 encounter._choice_book.undo(encounter._choice_book.for_action('archery/plant').id)
                 definition = world.library.being_dictionary.get_object_definition('Human')
                 target = BeingInstance(definition, 'Catalogue target', id=f'catalogue/target/{index}')
@@ -68,6 +69,25 @@ class CanonicalShootTests(unittest.TestCase):
                 encounter.add_object(launcher_id)
                 archer.add_possession(launcher_id); launcher.parent_container_id = archer.id
                 archer.set_body_part_holds_object('right hand', launcher_id)
+                if profile.mechanism in ('manual-spanning', 'mechanical-spanning'):
+                    unopened = ShootAction(world, archer.id, target.id,
+                        launcher.id, old_arrow.id, encounter.time,
+                        id=f'catalogue/unspanned/{index}')
+                    with self.assertRaisesRegex(ValueError, 'span Action'):
+                        unopened.prepare_schedule(encounter)
+                    span_seconds = {'Hand crossbow': 3, 'Light crossbow': 4,
+                                    'Heavy crossbow': 6}[weapon_type]
+                    span = ReadyPreparationAction(encounter, archer.id, launcher.id,
+                        'span', encounter.time, id=f'catalogue/span/{index}')
+                    encounter.schedule_choice((span,)); encounter.step(span_seconds)
+                    self.assertEqual(span.resolution.outcome, 'success')
+                    wire = export_save(encounter)
+                    world, encounter, _rng = load_save(wire)
+                    archer = world.get_object_by_id(archer.id)
+                    target = world.get_object_by_id(target.id)
+                    launcher = world.get_object_by_id(launcher.id)
+                    from weapon import native_ready_preparation
+                    self.assertEqual(native_ready_preparation(launcher)['motion'], 'span')
                 ammo_type = profile.ammunition[0]
                 missile = ObjectInstance(world.library.object_dictionary.get_object_definition(ammo_type),
                     f'{weapon_type} test ammunition', id=f'catalogue/ammo/{index}')
@@ -78,6 +98,9 @@ class CanonicalShootTests(unittest.TestCase):
                 encounter.schedule_choice((action,)); encounter.step(profile.first_shot_seconds)
                 self.assertEqual(action.resolution.outcome, 'released')
                 self.assertIs(missile.__dict__.get('_projectile_flight') is not None, True)
+                if profile.mechanism in ('manual-spanning', 'mechanical-spanning'):
+                    from weapon import native_ready_preparation
+                    self.assertIsNone(native_ready_preparation(launcher))
 
     def test_r61_between_release_interval_is_distinct_from_first_preparation(self):
         world, encounter, archer, target, bow, first = self._scene()
@@ -151,8 +174,16 @@ class CanonicalShootTests(unittest.TestCase):
         restored_encounter.step(1)
         restored_flight = restored_missile.__dict__['_projectile_flight']
         self.assertEqual(restored_flight.source_action_id, shot.id)
-        self.assertEqual(restored_flight.status, 'landed')
         self.assertIn(restored_flight.impact_outcome, ('hit', 'miss'))
+        self.assertEqual(restored_flight.status,
+            'landed' if restored_flight.impact_outcome == 'hit' else 'in_flight')
+        if restored_flight.impact_outcome == 'miss':
+            before = restored_flight.position_at(restored_encounter.time)
+            restored_encounter.step(1)
+            continued_flight = restored_missile.__dict__['_projectile_flight']
+            self.assertEqual(continued_flight.status, 'in_flight')
+            self.assertEqual(continued_flight.impact_outcome, 'miss')
+            self.assertNotEqual(before, continued_flight.position_at(restored_encounter.time))
         self.assertIsNone(world.get_object_by_id(missile.id).__dict__.get('_duplicate_projectile'))
         child = r'''import json,sys
 from pathlib import Path
@@ -205,6 +236,9 @@ print(json.dumps({'action':f.source_action_id,'status':f.status,
             'Intercepted arrow', id='shoot/intercepted-arrow')
         world.add_object(missile); encounter.add_object(missile.id)
         archer.add_possession(missile.id); missile.parent_container_id = archer.id
+        encounter.step(2)  # Commit the separate plant Action before the shot.
+        bearer = world.get_object_by_id('archery/cover-bearer')
+        encounter.step(1, velocities={bearer.id: (0.0, 10.0, 0.0)})
         shot = ShootAction(world, archer.id, target.id, bow.id, missile.id,
             encounter.time, id='shoot/tower-intercept')
         encounter.schedule_choice((shot,)); encounter.step(3)
@@ -217,6 +251,8 @@ print(json.dumps({'action':f.source_action_id,'status':f.status,
         from spatial.geometry import AxisAlignedBox
         world, encounter, archer, bow, _old_arrow, _tower, _rng, _ = build_scene(seed=5)
         encounter._choice_book.undo(encounter._choice_book.for_action('archery/plant').id)
+        world.get_object_by_id('archery/cover-bearer').set_position(
+            CartesianPosition(1.0, 10.0, 0.0))
         target = ObjectInstance(world.library.object_dictionary.get_object_definition('Rock'),
             'Box target', id='shoot/object-target')
         target.set_position(CartesianPosition(20.0, 0.0, 1.0))
@@ -239,6 +275,8 @@ print(json.dumps({'action':f.source_action_id,'status':f.status,
     def test_earlier_object_geometry_stops_shoot_before_nominal_target(self):
         from spatial.geometry import AxisAlignedBox
         world, encounter, archer, target, bow, missile = self._scene(seed=5)
+        world.get_object_by_id('archery/cover-bearer').set_position(
+            CartesianPosition(1.0, 10.0, 0.0))
         blocker = ObjectInstance(world.library.object_dictionary
             .get_object_definition('Rock'), 'Unobserved path obstruction',
             id='shoot/path-obstruction')

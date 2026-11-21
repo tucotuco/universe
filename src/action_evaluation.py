@@ -2939,6 +2939,24 @@ def ready_preparation_eligibility(snapshot, action):
     if _helpless(actor):
         return 'unable_to_act'
     pole_set = action.data.get('ready_motion') == 'set pole'
+    if action.data.get('ready_motion') == 'span':
+        from archery_catalog import profile_for
+        profile = profile_for(weapon.obj_type)
+        span_seconds = {'Hand crossbow': 3, 'Light crossbow': 4,
+                        'Heavy crossbow': 6}.get(weapon.obj_type)
+        if (profile is None or profile.mechanism not in
+                ('manual-spanning', 'mechanical-spanning') or span_seconds is None):
+            return 'unsupported_motion'
+        expected = max(1, span_seconds-
+            _timing_adjustment(action.data.get('strategy', {})))
+        if (type(action.data.get('readying_seconds')) is not int
+                or action.data['readying_seconds'] != expected):
+            return 'unsupported_timing'
+        if (action.target_id not in actor.data.get('weapons', ())
+                or action.target_id not in actor.data.get('held', ())):
+            return 'unavailable'
+        return ('already_ready' if weapon.data.get('ready_preparation') is not None
+                else None)
     motion = 'thrust' if pole_set else action.data.get('ready_motion')
     attacks = weapon.data.get('attacks', {})
     key = {'swing': 'S', 'thrust': 'T'}.get(motion)
@@ -3096,6 +3114,11 @@ def _activity(snapshot, action, rng):
                 or action.data['launcher_id'] not in actor.data.get('possessions', ())
                 or action.instrument_id not in actor.data.get('possessions', ())):
             outcome = 'unavailable'
+        elif (profile.mechanism in ('manual-spanning', 'mechanical-spanning')
+                and (bow.data.get('ready_preparation') is None
+                     or bow.data['ready_preparation'].get('owner_id') != actor.id
+                     or bow.data['ready_preparation'].get('motion') != 'span')):
+            outcome = 'unavailable'
         else:
             try:
                 mass_kg = missile.data['weight'] * POUNDS_TO_KILOGRAMS
@@ -3142,6 +3165,10 @@ def _activity(snapshot, action, rng):
                     actor.id in snapshot.moving_ids, actor.id,
                     action.data.get('strategy', {}).get('extra_damage', 0),
                     profile.damage, profile.penetration, False, True))
+                if profile.mechanism in ('manual-spanning', 'mechanical-spanning'):
+                    ready = bow.data['ready_preparation']
+                    effects.append(ReadyConsumptionEffect(action.id, actor.id,
+                        bow.id, ready['ready_action_id']))
                 outcome = 'released'
                 metadata.extend((('effective_energy_j', energy),
                     ('projectile_mass_kg', mass_kg), ('launch_speed_m_s', speed),

@@ -190,7 +190,7 @@ def _effect(effect):
     if type(effect) in (ReadyPreparationEffect, ReadyConsumptionEffect):
         _identity(values['object_id'])
     if type(effect) is ReadyPreparationEffect:
-        _require(values['motion'] in ('swing', 'thrust') and type(values['pole_set']) is bool
+        _require(values['motion'] in ('swing', 'thrust', 'span') and type(values['pole_set']) is bool
                  and type(values['readying_seconds']) is int and values['readying_seconds'] >= 1,
                  'unsupported native Ready preparation descriptor')
     if type(effect) is ReadyConsumptionEffect:
@@ -743,14 +743,22 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
                  and recipient.category == 'being'
                  and entities[effect.object_id].category == 'weapon',
                  'Ready preparation effect does not match its declared actor, Weapon, and motion')
+        if effect.motion == 'span':
+            from archery_catalog import profile_for
+            profile = profile_for(entities[effect.object_id].obj_type)
+            _require(profile is not None and profile.mechanism in
+                     ('manual-spanning', 'mechanical-spanning') and not effect.pole_set,
+                     'crossbow span effect names a non-spanning launcher')
         from action_evaluation import ready_preparation_eligibility
         _require(ready_preparation_eligibility(snapshot, action) is None,
                  'Ready preparation effect is ineligible in the common snapshot')
         return effect.target_id, ('ready_preparation', action.id, effect.object_id, effect.motion)
     if type(effect) is ReadyConsumptionEffect:
         _identity(effect.object_id); _identity(effect.ready_action_id)
+        ready_object_id = (action.data.get('launcher_id')
+            if action.family == 'shoot' else action.instrument_id)
         preparation = entities.get(effect.object_id)
-        _require(action.lifecycle == 'pending' and action.instrument_id == effect.object_id
+        _require(action.lifecycle == 'pending' and ready_object_id == effect.object_id
                  and effect.target_id == action.actor_id and recipient.category == 'being'
                  and preparation is not None and preparation.category == 'weapon'
                  and preparation.data.get('ready_preparation') is not None
@@ -1410,11 +1418,14 @@ def reconcile_boundary(snapshot, result):
                  'Ready preparation outcome contradicts same-snapshot eligibility/contention')
     for aid in due:
         action = actions[aid]
-        preparation = (None if action.instrument_id is None else
-                       snapshot.entity(action.instrument_id).data.get('ready_preparation'))
+        ready_object_id = (action.data.get('launcher_id')
+            if action.family == 'shoot' else action.instrument_id)
+        preparation = (None if ready_object_id is None else
+                       snapshot.entity(ready_object_id).data.get('ready_preparation'))
         expected = (preparation is not None and action.lifecycle == 'pending'
                     and action.family not in ('ready_preparation', 'ready_weapon', 'delay')
-                    and preparation.get('owner_id') == action.actor_id)
+                    and preparation.get('owner_id') == action.actor_id
+                    and (action.family != 'shoot' or preparation.get('motion') == 'span'))
         actual = [effect for effect in proposals[aid].effects
                   if type(effect) is ReadyConsumptionEffect]
         _require(len(actual) == int(expected),

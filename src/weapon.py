@@ -200,7 +200,7 @@ def native_ready_preparation(weapon):
             or set(record) not in ({"owner_id", "motion", "ready_action_id", "completed_at", "readying_seconds"},
                                    {"owner_id", "motion", "ready_action_id", "completed_at", "readying_seconds", "pole_set"})
             or type(record.get("owner_id")) is not str or not record["owner_id"]
-            or record.get("motion") not in ("swing", "thrust")
+            or record.get("motion") not in ("swing", "thrust", "span")
             or type(record.get("ready_action_id")) is not str or not record["ready_action_id"]
             or type(record.get("completed_at")) is not int or record["completed_at"] < 0
             or type(record.get("readying_seconds")) is not int or record["readying_seconds"] < 1

@@ -132,6 +132,12 @@ class Action(Event):
             profile = profile_for(launcher.current.obj_type)
             if profile is None:
                 raise ValueError('unsupported launcher definition')
+            if profile.mechanism in ('manual-spanning', 'mechanical-spanning'):
+                from weapon import native_ready_preparation
+                prepared = native_ready_preparation(launcher)
+                if (prepared is None or prepared.get('owner_id') != actor.id
+                        or prepared.get('motion') != 'span'):
+                    raise ValueError('crossbow must complete its span Action before Shoot')
             mass = missile.current.weight * POUNDS_TO_KILOGRAMS
             validate_pairing(launcher.current.obj_type, missile.current.obj_type, mass)
             from archery_catalog import ENERGY_TAG

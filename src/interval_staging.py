@@ -675,9 +675,19 @@ def _validate_closure(candidate):
             and update.next_flight.source_action_id==update.prior_flight.source_action_id
             and update.next_flight.source_effect_identity==update.prior_flight.source_effect_identity
             and update.next_flight.release_time==update.prior_flight.release_time
-            and update.next_flight.impact_time==update.prior_flight.impact_time
+            and (update.next_flight.impact_time==update.prior_flight.impact_time
+                 or (update.next_flight.is_missile
+                     and update.next_flight.impact_outcome=='miss'
+                     and update.next_flight.collision_time is None
+                     and update.next_flight.impact_time==candidate.boundary+1))
+            and update.next_flight.aim_arrival_time==update.prior_flight.aim_arrival_time
             and update.next_flight.release_position==update.prior_flight.release_position
-            and update.next_flight.landing_position==update.prior_flight.landing_position
+            and (update.next_flight.landing_position==update.prior_flight.landing_position
+                 or (update.next_flight.is_missile
+                     and update.next_flight.impact_outcome=='miss'
+                     and update.next_flight.collision_time is None
+                     and update.next_flight.landing_position==
+                         update.next_flight.position_at(update.next_flight.impact_time)))
             and update.next_flight.velocity_m_s==update.prior_flight.velocity_m_s
             and update.next_flight.target_id==update.prior_flight.target_id
             and update.next_flight.attack_bonus==update.prior_flight.attack_bonus
@@ -698,7 +708,11 @@ def _validate_closure(candidate):
             and ((update.state.status in ('landed','miss_unresolved'))
                  == (update.prior_flight.impact_time<=candidate.boundary
                      or update.next_flight.collision_time is not None
-                        and update.next_flight.collision_time<=candidate.boundary))
+                        and update.next_flight.collision_time<=candidate.boundary)
+                 if not (update.next_flight.is_missile
+                         and update.next_flight.impact_outcome=='miss'
+                         and update.next_flight.collision_time is None)
+                 else update.state.status=='in_flight')
             and (update.next_flight.landing_recorded_at==float(candidate.boundary)
                  if update.state.status=='landed' else update.next_flight.landing_recorded_at is None)
             and (update.state.status!='miss_unresolved'
@@ -810,10 +824,23 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
                 and prior_state.position==flight.position_at(ed['time'])
                 and prior_state.position==positions[key],
                 'projectile starting position disagrees with its committed boundary state')
-            landed=flight.impact_time<=next_boundary
-            target_position=flight.landing_position if landed else flight.position_at(next_boundary)
-            next_flight=replace(flight,status='landed' if landed else 'in_flight',
-                landing_recorded_at=float(next_boundary) if landed else None)
+            continuing_miss = (flight.is_missile and flight.impact_outcome=='miss'
+                and flight.collision_object_id is None)
+            if continuing_miss:
+                # A missed missile has no adopted terminal surface. Keep its
+                # physical trajectory in flight and advance a bounded horizon
+                # so every committed boundary remains exactly replayable.
+                next_flight=replace(flight,status='in_flight',
+                    impact_time=float(next_boundary+1),landing_recorded_at=None)
+                next_flight=replace(next_flight,
+                    landing_position=next_flight.position_at(next_flight.impact_time))
+                target_position=next_flight.position_at(next_boundary)
+                landed=False
+            else:
+                landed=flight.impact_time<=next_boundary
+                target_position=flight.landing_position if landed else flight.position_at(next_boundary)
+                next_flight=replace(flight,status='landed' if landed else 'in_flight',
+                    landing_recorded_at=float(next_boundary) if landed else None)
             state=ProjectileBoundaryState(flight.source_action_id,next_boundary,target_position,
                 next_flight.status,flight.impact_time,
                 flight.source_effect_identity)
@@ -1035,7 +1062,7 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
             flight = update.next_flight
             if flight.is_missile and flight.collision_object_id is None:
                 contact = _first_geometry_contact(context.snapshot,
-                    update.prior_flight, update.object_id, movement)
+                    flight, update.object_id, movement)
                 if contact is not None:
                     flight = replace(flight, status='landed',
                         landing_recorded_at=float(next_boundary),
@@ -1049,6 +1076,10 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
                     positions[update.object_id] = contact.entry_position
             collided_now = (flight.collision_time is not None
                 and flight.collision_time <= next_boundary)
+            if (flight.is_missile and flight.impact_outcome=='miss'
+                    and flight.collision_object_id is None and not collided_now):
+                updated_projectiles.append(update)
+                continue
             if ((flight.target_id is None and not flight.is_missile)
                     or flight.impact_time > next_boundary and not collided_now):
                 updated_projectiles.append(update)
@@ -1078,10 +1109,22 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
                 positions[update.object_id] = collision_position
                 impact_state = replace(impact_state, position=collision_position,
                     collision_object_id=tower_id, impact_time=collision_time)
-            # A missed trajectory's true destination is not specified by the
-            # adopted miss rule. Retain its prior committed position and mark
-            # the destination unresolved instead of landing at the target point.
-            if outcome == 'miss' and resolved_flight.collision_object_id is None:
+            # A missile miss keeps flying along its committed physical ray.
+            # No terminal surface is inferred from an absent map feature.
+            if (outcome == 'miss' and resolved_flight.is_missile
+                    and resolved_flight.collision_object_id is None):
+                horizon=float(next_boundary+1)
+                resolved_flight=replace(resolved_flight,status='in_flight',
+                    landing_recorded_at=None,impact_time=horizon)
+                resolved_flight=replace(resolved_flight,
+                    landing_position=resolved_flight.position_at(horizon))
+                miss_position=resolved_flight.position_at(next_boundary)
+                impact_state=replace(impact_state,status='in_flight',
+                    position=miss_position,impact_time=horizon)
+                positions[update.object_id]=miss_position
+            # Legacy Throw has no adopted miss distance; preserve its existing
+            # explicit unresolved custody outcome.
+            elif outcome == 'miss' and resolved_flight.collision_object_id is None:
                 history = object.__getattribute__(objects[update.object_id], '__dict__').get(
                     '_atomic_projectile_history', ())
                 positions[update.object_id] = history[-1].position

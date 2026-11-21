@@ -675,7 +675,8 @@ def _make_plan(encounter,candidate,rng_owner):
             source_moving=effect.source_moving,attacker_id=effect.attacker_id,
             extra_damage=effect.extra_damage,damage_potential=effect.damage_potential,
             damage_penetration=effect.damage_penetration,
-            coup_de_grace=effect.coup_de_grace,is_missile=effect.is_missile)
+            coup_de_grace=effect.coup_de_grace,is_missile=effect.is_missile,
+            aim_arrival_time=effect.impact_time if effect.is_missile else None)
         state=ProjectileBoundaryState(effect.source_action_id,candidate.boundary,
             release_position,'in_flight',effect.impact_time,identity)
         if obj.spatial_state is None:
@@ -896,7 +897,10 @@ def _make_plan(encounter,candidate,rng_owner):
         actor=objects.get(effect.target_id)
         obj=objects.get(effect.object_id)
         preparation=None if type(obj) is not WeaponInstance else native_ready_preparation(obj)
-        if (source is None or source.instrument_id!=effect.object_id
+        source_object_id = (getattr(source, 'launcher_id', None)
+            if source is not None and source.event_type == 'shoot'
+            else None if source is None else source.instrument_id)
+        if (source is None or source_object_id!=effect.object_id
                 or source.actor_id!=effect.target_id
                 or type(actor) is not BeingInstance or type(obj) is not WeaponInstance
                 or preparation is None or preparation['owner_id']!=actor.id

@@ -28,6 +28,12 @@ def shoot_case(label, *, seed, target_kind='being', tower=False, moving=False,
     world, encounter, actor, old_bow, _old_arrow, _tower, _rng, _ = build_scene(seed)
     if not tower:
         encounter._choice_book.undo(encounter._choice_book.for_action('archery/plant').id)
+        world.get_object_by_id('archery/cover-bearer').set_position(
+            CartesianPosition(1.0, 10.0, 0.0))
+    else:
+        encounter.step(2)
+        bearer = world.get_object_by_id('archery/cover-bearer')
+        encounter.step(1, velocities={bearer.id: (0.0, 10.0, 0.0)})
     if weapon_type == 'Longbow':
         bow = old_bow
     else:
@@ -66,7 +72,7 @@ def shoot_case(label, *, seed, target_kind='being', tower=False, moving=False,
     encounter.step(PROFILES[weapon_type].first_shot_seconds)
     flight = missile.__dict__['_projectile_flight']
     released_position = flight.position_at(flight.release_time)
-    encounter.step(1, velocities=({target.id: (1.0, 0.0, 0.0)} if moving else None))
+    encounter.step(1, velocities=({target.id: (100.0, 0.0, 0.0)} if moving else None))
     flight = missile.__dict__['_projectile_flight']
     print(f'{label}: weapon={weapon_type} arrow_or_bolt={missile.id} '
           f'boundary={encounter.time} release_m={released_position.as_tuple()} '
@@ -96,7 +102,9 @@ def main():
             and moved.impact_outcome == 'miss' and tower.impact_outcome == 'shield_blocked'
             and object_hit.impact_outcome == 'object_contact'):
         raise SystemExit('one or more fixed-seed native Shoot outcomes changed')
-    print('Known limitation: miss custody is unresolved after target-plane contact; no terminal surface was fabricated.')
+    if moved.status != 'in_flight' or moved.impact_outcome != 'miss':
+        raise SystemExit('missed missile did not continue along its represented physical trajectory')
+    print('miss continues physically: no absent terminal surface was fabricated.')
 
 
 if __name__ == '__main__':
