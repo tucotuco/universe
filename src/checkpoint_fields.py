@@ -475,7 +475,7 @@ FIELD_ADAPTERS = {
         "required": '_records _revision _validators'.split(),
     },
     'scheduling.PreparedSchedule': {
-        "allowed": 'action_id active_object_ids actor_id end_time initialization instrument_id parent_event_id start_time target_id'.split(),
+        "allowed": 'action_id active_object_ids actor_id crew_ids end_time initialization instrument_id parent_event_id start_time target_id'.split(),
         "required": 'action_id active_object_ids actor_id end_time initialization instrument_id parent_event_id start_time target_id'.split(),
     },
     'skill.SkillDefinition': {
@@ -584,12 +584,12 @@ _ACTION_ADDITIONS = {
     'activities.ReadyPreparationAction': ('encounter', 'ready_motion', 'readying_seconds', 'pole_set', 'ammunition_ids'),
     'activities.ReadyWeaponAction': ('encounter', 'hand'),
     'activities.ShieldEquipmentAction': ('encounter', 'facing', 'hand', 'operation', 'reference_facing'),
-    'activities.ShootAction': ('launcher_id', 'aim_mode', 'aim_position', 'aim_radius_m'),
+    'activities.ShootAction': ('launcher_id', 'aim_mode', 'aim_position', 'aim_radius_m', 'crew_ids'),
     'activities.ThrowAction': ('heavy_load_reference_lb', 'elevation_degrees',
         'azimuth_degrees', 'landing_elevation_m', 'coup_de_grace'),
 }
 for _tag, _additions in _ACTION_ADDITIONS.items():
-    optional_additions = ({'aim_mode', 'aim_position', 'aim_radius_m'}
+    optional_additions = ({'aim_mode', 'aim_position', 'aim_radius_m', 'crew_ids'}
         if _tag == 'activities.ShootAction' else
         {'ammunition_ids'} if _tag == 'activities.ReadyPreparationAction' else set())
     FIELD_ADAPTERS[_tag] = {

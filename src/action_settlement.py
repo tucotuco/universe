@@ -784,14 +784,21 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
             target = entities.get(action.target_id)
             fixed_aim = effect.aim_mode == 'fixed'
             profile = None if bow is None else profile_for(bow.obj_type)
+            ballista = profile is not None and profile.mechanism == 'mounted-crew-operated'
+            crew_ids = tuple(action.data.get('crew_ids', ()))
             try:
                 mass = missile.data['weight'] * POUNDS_TO_KILOGRAMS
                 validate_pairing(bow.obj_type, missile.obj_type, mass)
                 energy = bow.data.get('archery_energy_j') or profile.energy_j
                 speed = launch_speed_m_s(effective_energy_j=energy, projectile_mass_kg_value=mass)
-                release_height = actor.data.get('height') or actor.data.get('length')
-                release = ShootPosition(actor.position.x, actor.position.y,
-                    actor.position.z + release_height * .0254 * .72)
+                if ballista:
+                    bounds = bow.geometry.bounds(bow.position)
+                    release = ShootPosition(bow.position.x, bow.position.y,
+                        bounds.maximum.z + .01)
+                else:
+                    release_height = actor.data.get('height') or actor.data.get('length')
+                    release = ShootPosition(actor.position.x, actor.position.y,
+                        actor.position.z + release_height * .0254 * .72)
                 if (type(effect.release_aim_position) is not tuple
                         or len(effect.release_aim_position) != 3):
                     raise ValueError('Shoot release lacks a frozen aim solution')
@@ -842,7 +849,13 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
                       and effect.prediction_velocity == predicted_velocity
                       and effect.prediction_acceleration == predicted_acceleration
                       and effect.prediction_uncertainty_m == uncertainty))
-                and action.data['launcher_id'] in actor.data.get('possessions', ())
+                and ((not ballista and action.data['launcher_id'] in actor.data.get('possessions', ()))
+                    or (ballista and len(crew_ids) == 3 and len(set(crew_ids)) == 3
+                        and actor.id in crew_ids and bow.position is not None
+                        and all(identity in entities and entities[identity].category == 'being'
+                            and entities[identity].position is not None
+                            and math.dist(entities[identity].position.as_tuple(),
+                                bow.position.as_tuple()) <= 1.5 for identity in crew_ids)))
                 and action.instrument_id in actor.data.get('possessions', ())
                 and effect.is_missile is True
                 and effect.attacker_id == actor.id and effect.release_time == action.boundary

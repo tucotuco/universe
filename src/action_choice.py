@@ -216,6 +216,7 @@ def declaration(action, *, _initialization=None):
     names += ('grab_hand', 'touch_action_id', 'grip_id', 'grapple_id',
               'grapple_position','trip_source_action_id','trip_defender_ability','trip_size_categories')
     names += ('heavy_load_reference_lb','elevation_degrees','azimuth_degrees','landing_elevation_m')
+    names += ('launcher_id','aim_mode','aim_position','aim_radius_m','crew_ids')
     names += ('group_fully_visible', 'location_ledger', 'object_ledger')
     names += ('map_width_cells', 'map_height_cells')
     names += ('hand', 'operation')
@@ -376,6 +377,39 @@ class ChoiceBook:
                             object_id, (reservation.start, reservation.boundary),
                             other.action_id, other.choice_id, (other.start, other.boundary)))
                 reservations.append(reservation)
+        # Ballista crew reservations use a separate namespace and conflict with
+        # both another crew reservation and any overlapping Action by a crew
+        # member acting in the ordinary actor role.
+        proposed_crew=[]
+        for member,packet in packets:
+            for crew_id in packet.crew_ids:
+                proposed_crew.append((member,packet,crew_id))
+        for member,packet,crew_id in proposed_crew:
+            for other_member,other_packet in packets:
+                if (other_packet.action_id != packet.action_id
+                        and (other_packet.actor_id == crew_id
+                             or crew_id in other_packet.crew_ids)
+                        and max(packet.start_time,other_packet.start_time)
+                            < min(packet.end_time,other_packet.end_time)):
+                    errors.append(ChoiceDiagnostic('ballista_crew_conflict',member.key,
+                        f'Crew Being {crew_id} has another overlapping Action',
+                        interval=(packet.start_time,packet.end_time),
+                        conflicting_action=other_packet.action_id))
+            for book in self.encounter.universe._choice_books:
+                for record in book._choices.values():
+                    if record.view.id == exclude_choice or record.view.state not in ('accepted','executing'):
+                        continue
+                    for other_member,other_packet in zip(record.members,record.prepared):
+                        if (other_packet.action_id != interrupt
+                                and (other_packet.actor_id == crew_id
+                                     or crew_id in other_packet.crew_ids)
+                                and max(packet.start_time,other_packet.start_time)
+                                    < min(packet.end_time,other_packet.end_time)):
+                            errors.append(ChoiceDiagnostic('ballista_crew_conflict',member.key,
+                                f'Crew Being {crew_id} is reserved by another overlapping Action',
+                                interval=(packet.start_time,packet.end_time),
+                                conflicting_action=other_packet.action_id,
+                                conflicting_choice=record.view.id))
         proposed_hands = []
         from transactional_progression import is_automatic_hold_schedule
         for member, packet in packets:

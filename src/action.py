@@ -134,23 +134,47 @@ class Action(Event):
                         for value in aim_position)
                 and type(aim_radius_m) in (int, float)
                 and math.isfinite(aim_radius_m) and aim_radius_m > 0)
+            from archery_catalog import profile_for
+            profile = None if type(launcher) is not WeaponInstance else profile_for(launcher.current.obj_type)
+            ballista = profile is not None and profile.mechanism == 'mounted-crew-operated'
+            held_launcher = (type(actor) is BeingInstance and launcher_id in actor.possessions
+                and launcher_id in actor.weapons
+                and launcher_id in actor.current.body_parts.values())
             if aim_mode not in ('tracked', 'fixed') or (aim_mode == 'tracked'
                     and aim_position is not None):
                 raise ValueError('Shoot aim declaration is malformed')
             if (type(actor) is not BeingInstance or not (target_valid or fixed_valid)
                     or type(launcher) is not WeaponInstance
-                    or launcher_id not in actor.possessions
-                    or launcher_id not in actor.weapons
-                    or launcher_id not in actor.current.body_parts.values()
+                    or (not ballista and not held_launcher)
+                    or (ballista and (launcher.get_position() is None
+                        or self.instrument_id not in actor.possessions))
                     or type(missile) is not ObjectInstance
                     or self.instrument_id not in actor.possessions
                     or missile.parent_container_id != actor.id
                     or actor.get_position() is None):
-                raise ValueError('Shoot requires a held launcher, carried ammunition, and either a perceived target or fixed world-space aim')
-            from archery_catalog import profile_for
-            profile = profile_for(launcher.current.obj_type)
+                raise ValueError('Shoot requires a held launcher (or operated mounted Ballista), carried ammunition, and either a perceived target or fixed world-space aim')
             if profile is None:
                 raise ValueError('unsupported launcher definition')
+            if ballista:
+                from spatial.geometry import AxisAlignedBox, OrientedPanel, Sphere
+                crew = tuple(getattr(self, 'crew_ids', ()))
+                if (len(crew) != 3 or len(set(crew)) != 3 or actor.id not in crew
+                        or launcher_id not in encounter.non_being_object_list
+                        or launcher.parent_container_id is not None
+                        or launcher_id in actor.possessions or launcher_id in actor.weapons
+                        or launcher_id in actor.current.body_parts.values()
+                        or type(launcher.geometry) not in (AxisAlignedBox, OrientedPanel, Sphere)
+                        or self.end_time-self.start_time != profile.first_shot_seconds):
+                    raise ValueError('Ballista requires a mounted launcher with represented emplacement geometry, three crew, and its six-second operation')
+                for crew_id in crew:
+                    member = encounter.get_being(crew_id)
+                    if (type(member) is not BeingInstance or member.get_position() is None
+                            or member.is_helpless()
+                            or math.dist(member.get_position().as_tuple(),
+                                launcher.get_position().as_tuple()) > 1.5):
+                        raise ValueError('Ballista crew must be three able participating Beings at the represented emplacement')
+            elif getattr(self, 'crew_ids', ()):
+                raise ValueError('only Ballista Shoot declares an operational crew')
             if profile.mechanism == 'six-bolt-magazine':
                 from weapon import native_repeating_crossbow_magazine
                 magazine = native_repeating_crossbow_magazine(launcher)

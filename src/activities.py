@@ -216,7 +216,7 @@ class ShootAction(Action):
 
     def __init__(self, universe, actor_id, target_id, launcher_id, ammunition_id,
                  start_time, *, strategy=None, aim_mode='tracked',
-                 aim_position=None, aim_radius_m=0.05, id=None):
+                 aim_position=None, aim_radius_m=0.05, crew_ids=(), id=None):
         if aim_mode not in ('tracked', 'fixed'):
             raise ValueError('Shoot aim mode must be tracked or fixed')
         if aim_mode == 'tracked' and (type(target_id) is not str or not target_id
@@ -236,6 +236,15 @@ class ShootAction(Action):
         profile = None if launcher is None else profile_for(launcher.current.obj_type)
         if profile is None:
             raise ValueError('Shoot requires a supported launcher profile')
+        if type(crew_ids) not in (tuple, list) or any(type(value) is not str or not value for value in crew_ids):
+            raise ValueError('Shoot crew identities must be a sequence of native Being IDs')
+        crew_ids = tuple(crew_ids)
+        if profile.mechanism == 'mounted-crew-operated':
+            if (len(crew_ids) != 3 or len(set(crew_ids)) != 3
+                    or actor_id not in crew_ids):
+                raise ValueError('Ballista Shoot requires three distinct crew Beings including its operator')
+        elif crew_ids:
+            raise ValueError('only a mounted crew-operated launcher accepts declared crew')
         duration = max(1, profile.first_shot_seconds -
             (0 if strategy is None else strategy.timing_adjustment()))
         super().__init__(universe, start_time,
@@ -243,6 +252,7 @@ class ShootAction(Action):
             target_id, ammunition_id, strategy=strategy, id=id)
         self.end_time = start_time + duration
         self.launcher_id = launcher_id
+        self.crew_ids = crew_ids
         self.aim_mode = aim_mode
         self.aim_position = None if aim_position is None else tuple(float(value) for value in aim_position)
         self.aim_radius_m = float(aim_radius_m)

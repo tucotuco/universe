@@ -24,6 +24,92 @@ from experimental_archery_native import build_scene
 
 
 class CanonicalShootTests(unittest.TestCase):
+    def test_ballista_is_a_mounted_six_second_three_person_crew_operation(self):
+        from spatial.geometry import AxisAlignedBox
+        from activities import DelayAction
+        from action_choice import ChoiceRejected
+        world, encounter, operator, _old_bow, _old_arrow, _tower, _rng, target = build_scene(77)
+        encounter._choice_book.undo(encounter._choice_book.for_action('archery/plant').id)
+        human = world.library.being_dictionary.get_object_definition('Human')
+        helper = BeingInstance(human, 'Ballista loader', id='ballista/loader')
+        loader = BeingInstance(human, 'Ballista crew', id='ballista/crew')
+        for member in (helper,loader):
+            encounter.universe.add_object(member); encounter.add_being(member.id)
+        operator.set_position(CartesianPosition(0, 0, 0))
+        helper.set_position(CartesianPosition(0, 1, 0))
+        loader.set_position(CartesianPosition(1, 0, 0))
+        launcher_id = world.make_weapon_for_being(operator.id, 'Ballista', 'Mounted Ballista')
+        launcher = world.get_object_by_id(launcher_id)
+        for hand, identity in tuple(operator.current.body_parts.items()):
+            if identity == launcher_id:
+                operator.current.body_parts[hand] = None
+        if launcher_id in operator.possessions:
+            operator.possessions.remove(launcher_id)
+        if launcher_id in operator.weapons:
+            operator.weapons.remove(launcher_id)
+        launcher.parent_container_id = None
+        launcher.set_position(CartesianPosition(0, 0, .5))
+        launcher.set_geometry(AxisAlignedBox(.5, .5, .5))
+        encounter.add_object(launcher_id)
+        bolt = ObjectInstance(world.library.object_dictionary
+            .get_object_definition('Bolt, ballista'), 'Ballista bolt', id='ballista/bolt')
+        world.add_object(bolt); encounter.add_object(bolt.id)
+        operator.add_possession(bolt.id); bolt.parent_container_id = operator.id
+        second_bolt = ObjectInstance(world.library.object_dictionary
+            .get_object_definition('Dart, ballista'), 'Ballista follow-up dart', id='ballista/dart')
+        world.add_object(second_bolt); encounter.add_object(second_bolt.id)
+        operator.add_possession(second_bolt.id); second_bolt.parent_container_id = operator.id
+        shot = ShootAction(world, operator.id, None, launcher_id, bolt.id,
+            encounter.time, aim_mode='fixed', aim_position=(5, 0, 3),
+            aim_radius_m=.5, crew_ids=(operator.id, helper.id, loader.id),
+            id='ballista/shot')
+        self.assertEqual(shot.end_time-shot.start_time, 6)
+        competing = DelayAction(encounter, helper.id, 0, encounter.time)
+        with self.assertRaises(ChoiceRejected):
+            encounter.schedule_choice((shot, competing))
+        encounter.schedule_choice((shot,))
+        encounter.step(6)
+        self.assertEqual(shot.resolution.outcome, 'released')
+        self.assertIsNotNone(bolt.__dict__.get('_projectile_flight'))
+        self.assertIsNone(launcher.parent_container_id)
+        self.assertIsNotNone(launcher.get_position())
+        second = ShootAction(world, operator.id, None, launcher_id, second_bolt.id,
+            shot.end_time + 12, aim_mode='fixed', aim_position=(5, 0, 3),
+            aim_radius_m=.5, crew_ids=(operator.id, helper.id, loader.id),
+            id='ballista/second-shot')
+        self.assertEqual(second.end_time-shot.end_time, 18)
+        encounter.schedule_choice((second,))
+        encounter.step(second.end_time-encounter.time)
+        self.assertEqual(second.resolution.outcome, 'released')
+        restored_world, restored_encounter, _ = load_save(export_save(encounter))
+        restored_shot = restored_world.get_event_by_id(shot.id)
+        self.assertEqual(restored_shot.crew_ids, (operator.id, helper.id, loader.id))
+        self.assertEqual(restored_world.get_object_by_id(launcher_id).get_position(),
+            launcher.get_position())
+        self.assertIsNotNone(restored_world.get_object_by_id(second_bolt.id)
+            .__dict__.get('_projectile_flight'))
+        child = r'''import json,sys
+from native_persistence import load_save
+world,enc,_=load_save(open(sys.argv[1],'rb').read())
+action=world.get_event_by_id(sys.argv[2])
+launcher=world.get_object_by_id(sys.argv[3])
+missile=world.get_object_by_id(sys.argv[4])
+assert len(action.crew_ids)==3 and launcher.parent_container_id is None
+assert missile.__dict__.get('_projectile_flight') is not None
+print(json.dumps({'crew_ids':action.crew_ids,'launcher_position':launcher.get_position().as_tuple(),
+ 'missile_id':missile.id,'time':enc.time}))'''
+        with tempfile.TemporaryDirectory(prefix='ballista-crew-fresh-process-') as directory:
+            save_path=Path(directory)/'ballista.native.json'
+            save_path.write_bytes(export_save(encounter))
+            process=subprocess.run([sys.executable,'-B','-c',child,str(save_path),
+                second.id,launcher_id,second_bolt.id],cwd=ROOT,
+                env=dict(os.environ,PYTHONDONTWRITEBYTECODE='1',
+                    PYTHONPATH=os.pathsep.join((str(ROOT/'src'),str(ROOT/'examples')))),
+                capture_output=True,text=True,timeout=30,check=False)
+        self.assertEqual(process.returncode,0,process.stderr)
+        self.assertEqual(json.loads(process.stdout)['crew_ids'],
+            [operator.id,helper.id,loader.id])
+
     def test_repeating_crossbow_depletes_reloads_for_thirty_seconds_and_persists(self):
         from archery_catalog import profile_for
         from activities import ReadyPreparationAction
@@ -137,6 +223,9 @@ print(json.dumps({'ids':row['ammunition_ids'],'time':enc.time,
     def test_all_ten_launcher_variants_release_their_compatible_object(self):
         for index, (weapon_type, profile) in enumerate(PROFILES.items()):
             with self.subTest(weapon=weapon_type):
+                if profile.mechanism == 'mounted-crew-operated':
+                    # Ballista has a separate full mounted crew/cadence/fresh-save route below.
+                    continue
                 world, encounter, archer, _old_bow, old_arrow, _tower, _rng, _ = build_scene(index + 1)
                 encounter._choice_book.undo(encounter._choice_book.for_action('archery/plant').id)
                 definition = world.library.being_dictionary.get_object_definition('Human')

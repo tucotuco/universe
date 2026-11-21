@@ -355,6 +355,7 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
         selected = {'event_type': ad['event_type'], 'strategy': strategy}
         if type(action) is ShootAction:
             selected['launcher_id'] = freeze(ad['launcher_id'])
+            selected['crew_ids'] = freeze(ad.get('crew_ids', ()))
             selected['aim_mode'] = freeze(ad.get('aim_mode', 'tracked'))
             selected['aim_position'] = (None if ad.get('aim_position') is None
                 else tuple(freeze(value) for value in ad['aim_position']))
@@ -3220,6 +3221,8 @@ def _activity(snapshot, action, rng):
         bow = snapshot.entity(action.data['launcher_id'])
         missile = snapshot.entity(action.instrument_id)
         profile = profile_for(bow.obj_type)
+        ballista = profile is not None and profile.mechanism == 'mounted-crew-operated'
+        crew_ids = action.data.get('crew_ids', ())
         fixed_aim = action.data.get('aim_mode', 'tracked') == 'fixed'
         if ((not fixed_aim and (target is None
                 or target.category not in ('being', 'object', 'weapon')
@@ -3229,7 +3232,14 @@ def _activity(snapshot, action, rng):
                     or action.data.get('aim_radius_m', 0) <= 0))
                 or actor.position is None or bow.category != 'weapon'
                 or missile.category != 'object' or profile is None
-                or action.data['launcher_id'] not in actor.data.get('possessions', ())
+                or (not ballista and action.data['launcher_id'] not in actor.data.get('possessions', ()))
+                or (ballista and (len(crew_ids) != 3 or len(set(crew_ids)) != 3
+                    or actor.id not in crew_ids or bow.position is None
+                    or any(snapshot.entity(identity).category != 'being'
+                        or snapshot.entity(identity).position is None
+                        or _helpless(snapshot.entity(identity))
+                        or math.dist(snapshot.entity(identity).position.as_tuple(),
+                            bow.position.as_tuple()) > 1.5 for identity in crew_ids)))
                 or action.instrument_id not in actor.data.get('possessions', ())):
             outcome = 'unavailable'
         elif (profile.mechanism in ('manual-spanning', 'mechanical-spanning')
@@ -3245,10 +3255,17 @@ def _activity(snapshot, action, rng):
                 speed = launch_speed_m_s(effective_energy_j=energy,
                     projectile_mass_kg_value=mass_kg)
                 actor_inches = actor.data.get('height') or actor.data.get('length')
-                if not actor_inches:
-                    raise ValueError('shooter physical height is unavailable')
-                release = CartesianPosition(actor.position.x, actor.position.y,
-                    actor.position.z + actor_inches * .0254 * .72)
+                if ballista:
+                    if bow.position is None:
+                        raise ValueError('Ballista emplacement position is unavailable')
+                    bounds = bow.geometry.bounds(bow.position)
+                    release = CartesianPosition(bow.position.x, bow.position.y,
+                        bounds.maximum.z + .01)
+                else:
+                    if not actor_inches:
+                        raise ValueError('shooter physical height is unavailable')
+                    release = CartesianPosition(actor.position.x, actor.position.y,
+                        actor.position.z + actor_inches * .0254 * .72)
                 if fixed_aim:
                     aim = CartesianPosition(*action.data['aim_position'])
                 elif target.category == 'being':
@@ -3296,8 +3313,9 @@ def _activity(snapshot, action, rng):
             except (TypeError, ValueError, KeyError) as exc:
                 outcome = 'unreachable'
             else:
-                distance_yards = math.hypot(aim.x-actor.position.x,
-                                            aim.y-actor.position.y) / .9144
+                launch_origin = bow.position if ballista else actor.position
+                distance_yards = math.hypot(aim.x-launch_origin.x,
+                                            aim.y-launch_origin.y) / .9144
                 range_dc = max(0, math.ceil(distance_yards / profile.increment_yards) - 1)
                 weapon_skill = actor.data['weapon_skills'].get(bow.obj_type, 0) or 0
                 attack_bonus = (weapon_skill + action.data.get('strategy', {}).get('attack', 0)

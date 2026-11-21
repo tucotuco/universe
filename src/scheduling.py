@@ -22,6 +22,7 @@ class PreparedSchedule:
     parent_event_id: str | None
     active_object_ids: tuple = ()
     initialization: tuple = ()
+    crew_ids: tuple = ()
 
     @classmethod
     def from_action(cls, action, *, end_time=None, initialization=()):
@@ -41,7 +42,8 @@ class PreparedSchedule:
         return cls(data['id'], data['start_time'],
                    data['end_time'] if end_time is None else end_time,
                    data['actor_id'], data.get('target_id'), instrument,
-                   data.get('parent_event_id'), active, tuple(initialization))
+                   data.get('parent_event_id'), active, tuple(initialization),
+                   tuple(data.get('crew_ids', ())))
 
 
 def native_preparer(action):
