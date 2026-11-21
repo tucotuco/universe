@@ -4312,6 +4312,7 @@ print(json.dumps({'encounter_id':e.id,
         from weapon import WeaponInstance
 
         _, page = self.request("/")
+        self.assertEqual(self.request("/api/generated/profile", {"profile_id": "none"})[0], 200)
         self.assertIn("Physical archery · held Shortbow and six war arrows", page)
         self.assertIn("Physical archery · held Light crossbow and six bolts", page)
         for scenario_id, launcher_type in (
@@ -4399,6 +4400,8 @@ print(json.dumps({'encounter_id':e.id,
                     advance_status, advanced = self.request(
                         "/api/generated/advance", {"seconds": 1})
                     self.assertEqual(advance_status, 200, advanced)
+                    if candidate.encounter.time < shoot_seconds + (4 if launcher_type == "Light crossbow" else 0):
+                        self.assertTrue(advanced["advance_available"])
                 missile = candidate.universe.get_object_by_id(missile_id)
                 flight = missile.__dict__.get("_projectile_flight")
                 self.assertIsNotNone(flight)

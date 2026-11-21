@@ -984,6 +984,11 @@ class GeneratedArenaSession:
             })
         active_owned_projectile = any(row["status"] == "in_flight"
                                        for row in owned_projectiles)
+        action_program_pending = any(
+            program["status"] in ("accepted", "executing")
+            and any(component["seconds_remaining"] > 0
+                    for component in program["components"])
+            for program in action_programs)
         spectator_projection = None
         if self._encounter_mode == "arena_vs_arena":
             chronology = []
@@ -1084,6 +1089,7 @@ class GeneratedArenaSession:
             "advance_available": (self._encounter_mode == "arena_vs_arena" or
                                    (disarm_landing_choice is None and ((self._player_action_id is not None
                                     and self._player_action_outcome is None)
+                                   or action_program_pending
                                    or (self._pickup_action_id is not None
                                        and self._pickup_action_outcome is None)
                                    or (self._ready_weapon_action_id is not None
