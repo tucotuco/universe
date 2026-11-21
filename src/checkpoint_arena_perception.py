@@ -417,6 +417,10 @@ def encode_arena_perception_ledger(ledger, *, observer, encounter, registry):
         expected_state = ("present" if category == "being" else
                           "carried" if parent is not None else
                           "ground" if position is not None else "unplaced")
+        from throwing import ProjectileFlight
+        flight = object.__getattribute__(entity, "__dict__").get("_projectile_flight")
+        if type(flight) is ProjectileFlight and flight.status == "in_flight":
+            expected_state = "in_flight"
         expected_position = None if expected_state == "carried" else position
         expected_owner = parent if category == "object" and parent is not None else None
         expected_equipment = None

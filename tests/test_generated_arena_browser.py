@@ -4410,7 +4410,7 @@ print(json.dumps({'encounter_id':e.id,
                                  "Shoot")
                 with tempfile.TemporaryDirectory(prefix="arena-archery-shoot-replay-") as temp:
                     path = Path(temp) / "released.json"
-                    path.write_bytes(self.session.save_encounter_bytes())
+                    path.write_bytes(self.session.save_native_encounter_bytes())
                     child = r'''import json,sys
 from pathlib import Path
 from arena_browser_session import GeneratedArenaSession
