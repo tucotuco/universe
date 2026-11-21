@@ -6,7 +6,9 @@
 
 **TRANSACTION EVIDENCE:** Fresh-process Arena Load continues a tracked flight carrying three observer samples and reproduces the subsequent missile position. Injected release and impact publication failures both restore the pre-boundary state; retry matches a clean same-seed run.
 
-**REMAINING acceptance gates:** add authored tracked feature regions (eye/belly), repeating magazine/reload and Ballista crew operation; complete tied/incidental contact consequences and explicit represented terminal custody; exercise the Arena kit through a full ordinary browser flow; finish pending/post-impact and crossbow/repeater readiness fresh-process persistence; reconcile all ten operational paths against the revised tables. The Encounter proposal remains pending adoption; manual browser Save/Open remains a separate VERIFY.
+**BROWSER CHECK:** Ordinary browser interaction generated the physical-archery encounter and displayed its 11 distinct ground Objects, native starting equipment and observer history. This verifies setup and visibility only; selecting/equipping a launcher, firing, advancing, observing, and Save/Load through a complete human Shoot workflow remain open.
+
+**REMAINING acceptance gates:** add authored tracked feature regions (eye/belly), repeating magazine/reload and Ballista crew operation; complete tied/incidental contact consequences and explicit represented terminal custody; finish the Arena Shoot workflow; finish pending/post-impact and crossbow/repeater readiness fresh-process persistence; reconcile all ten operational paths against the revised tables. The Encounter proposal remains pending adoption; manual browser Save/Open remains a separate VERIFY.
 
 **Current focus:** finish launcher operation state and precise feature aim; then close collision consequences, fresh-process Arena playback and the final integrated rules/runtime matrix.
 
