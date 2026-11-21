@@ -820,6 +820,7 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
             _require(proposal.outcome == 'released'
                 and action.instrument_id == effect.target_id and missile.category == 'object'
                 and bow.category == 'weapon'
+                and effect.aim_feature_id == action.data.get('aim_feature_id')
                 and ((fixed_aim and action.target_id is None
                       and effect.intended_target_id is None
                       and effect.aim_mode == action.data.get('aim_mode') == 'fixed'
@@ -869,7 +870,7 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
                 action.target_id, effect.aim_mode, effect.aim_position,
                 effect.release_aim_position, effect.accuracy_total,
                 effect.aim_radius_m, effect.accuracy_dc, effect.accuracy_success,
-                effect.accuracy_outcome,
+                effect.accuracy_outcome, effect.aim_feature_id,
                 effect.failure_margin, effect.miss_direction)
         if action.family == 'experimental_archery':
             from archery_physics import (launch_speed_m_s, projectile_mass_kg,
@@ -1063,8 +1064,10 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
                     and proposal.outcome == 'released'
                     and projectile is not None
                     and projectile.data.get('projectile_source_action_id') == action.id
-                    and projectile.data.get('projectile_impact_outcome') == 'object_contact'
-                    and projectile.data.get('projectile_collision_object_id') == effect.target_id)
+                    and projectile.data.get('projectile_impact_outcome') in
+                        ('object_contact', 'simultaneous_contact', 'feature_miss_incidental')
+                    and effect.target_id in (projectile.data.get('projectile_collision_object_ids')
+                        or (projectile.data.get('projectile_collision_object_id'),)))
                 valid_target = (effect.target_id == action.target_id if action.data.get('event_type') == 'strike object'
                     else action.data.get('event_type') == 'break weapon' and effect.target_id in
                         (action.instrument_id,action.data.get('break_weapon_id'))

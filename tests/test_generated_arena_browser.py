@@ -4316,6 +4316,7 @@ print(json.dumps({'encounter_id':e.id,
         self.assertIn("Physical archery · held Shortbow and six war arrows", page)
         self.assertIn("Physical archery · held Light crossbow and six bolts", page)
         self.assertIn("loaded repeating crossbow", page)
+        self.assertIn("Track feature ·", page)
         for scenario_id, launcher_type in (
                 ("physical-archery-shortbow", "Shortbow"),
                 ("physical-archery-light-crossbow", "Light crossbow"),
@@ -4388,14 +4389,23 @@ print(json.dumps({'encounter_id':e.id,
                         if row["name"] == "shoot being")
                     self.assertEqual(shoot["status"], "available", shoot["reason"])
                     self.assertTrue(shoot["shoot_options"])
-                option = shoot["shoot_options"][0]
+                feature_option = next((row for row in shoot["shoot_options"]
+                    if row.get("aim_feature_id") == "practice_marker"), None)
+                self.assertIsNotNone(feature_option, repr(shoot))
+                self.assertEqual(feature_option["aim_feature_name"], "practice marker")
+                option = (feature_option if launcher_type == "Shortbow"
+                    else shoot["shoot_options"][0])
                 missile_id = next(identity for identity in player.possessions
                     if self.session._view_handles[identity] == option["ammunition_handle"])
+                component = {"kind": "shoot", "handle":
+                    self.session._view_handles[target.id],
+                    "launcher_handle": option["launcher_handle"],
+                    "ammunition_handle": option["ammunition_handle"]}
+                if option.get("aim_feature_id"):
+                    component.update(aim_mode="tracked",
+                        aim_feature_id=option["aim_feature_id"])
                 action_status, accepted = self.request("/api/generated/action-program", {
-                    "components": [{"kind": "shoot", "handle":
-                        self.session._view_handles[target.id],
-                        "launcher_handle": option["launcher_handle"],
-                        "ammunition_handle": option["ammunition_handle"]}]})
+                    "components": [component]})
                 self.assertEqual(action_status, 200, accepted)
                 from archery_catalog import profile_for
                 shoot_seconds = profile_for(launcher_type).first_shot_seconds
@@ -4409,6 +4419,8 @@ print(json.dumps({'encounter_id':e.id,
                 flight = missile.__dict__.get("_projectile_flight")
                 self.assertIsNotNone(flight)
                 self.assertEqual(flight.aim_mode, "tracked")
+                if option.get("aim_feature_id"):
+                    self.assertEqual(flight.aim_feature_id, "practice_marker")
                 if launcher_type == "Repeating crossbow":
                     from weapon import native_repeating_crossbow_magazine
                     self.assertEqual(len(native_repeating_crossbow_magazine(launcher)['ammunition_ids']), 5)
@@ -4432,6 +4444,7 @@ flight=missile.__dict__['_projectile_flight']
 after=flight.position_at(candidate.encounter.time).as_tuple()
 print(json.dumps({'scenario':s._authored_scenario_id,'time':candidate.encounter.time,
  'missile_id':missile.id,'aim_mode':flight.aim_mode,'status':flight.status,
+ 'aim_feature_id':flight.aim_feature_id,
  'impact':flight.impact_outcome,'before':before,'after':after,
  'samples_before':samples_before,'samples_after':len(flight.prediction_samples)}))'''
                     replay = subprocess.run([sys.executable, "-B", "-c", child,
@@ -4445,6 +4458,8 @@ print(json.dumps({'scenario':s._authored_scenario_id,'time':candidate.encounter.
                 self.assertEqual(replayed["scenario"], scenario_id)
                 self.assertEqual(replayed["missile_id"], missile_id)
                 self.assertEqual(replayed["aim_mode"], "tracked")
+                self.assertEqual(replayed["aim_feature_id"],
+                    option.get("aim_feature_id"))
                 self.assertEqual(replayed["samples_before"],
                     len(flight.prediction_samples))
                 self.assertGreaterEqual(replayed["samples_after"],

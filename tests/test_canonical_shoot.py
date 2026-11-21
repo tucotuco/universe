@@ -687,6 +687,37 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
         with self.assertRaisesRegex(ValueError, 'perceived target'):
             shot.prepare_schedule(encounter)
 
+    def test_authored_feature_contact_and_incidental_body_contact_are_distinct(self):
+        from archery_features import define_archery_feature
+        outcomes = []
+        for label, radius in (('contact', .55), ('incidental', .05)):
+            world, encounter, archer, target, bow, missile = self._scene(seed=5)
+            target.set_position(CartesianPosition(5.0, 0.0, 0.0))
+            world.get_object_by_id('archery/cover-bearer').set_position(
+                CartesianPosition(0.0, 10.0, 0.0))
+            from arena_perception import ArenaPerceptionEvidence, ArenaPerceptionLedger
+            ledger = ArenaPerceptionLedger(archer.id)
+            archer._arena_perception_ledger = ledger
+            evidence = ArenaPerceptionEvidence(archer.id, target.id, 'being',
+                target.name, target.current.obj_type, target.get_position(),
+                'present', encounter.time, time=encounter.time)
+            ledger._current[target.id] = evidence
+            ledger._history.append(evidence)
+            define_archery_feature(target, 'right_eye', offset_m=(-1.2, 0.0, 1.5),
+                                   radius_m=radius)
+            shot = ShootAction(world, archer.id, target.id, bow.id, missile.id,
+                encounter.time, aim_feature_id='right_eye',
+                strategy=Strategy(attack=50), id=f'shoot/feature-{label}')
+            encounter.schedule_choice((shot,)); encounter.step(3)
+            if '_projectile_flight' not in missile.__dict__:
+                self.fail(f'feature shot did not release: {shot.resolution!r}')
+            flight = missile.__dict__['_projectile_flight']
+            self.assertEqual(flight.collision_object_id, target.id, repr(flight))
+            self.assertLess(target.current.hit_points, 10)
+            outcomes.append(flight.impact_outcome)
+        self.assertIn('hit', outcomes)
+        self.assertIn('feature_miss_incidental', outcomes)
+
     def test_fixed_location_aim_is_motion_independent_but_contact_is_physical(self):
         outcomes = []
         for label, start_y in (('arrives', 1.0), ('late', 10.0)):
@@ -710,6 +741,28 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
         self.assertIsNone(late.collision_object_id)
         self.assertEqual(late.impact_outcome, 'location_reached' if late.accuracy_success else 'miss')
 
+    def test_distinct_accuracy_margins_produce_distinct_seeded_dispersion(self):
+        results = []
+        for seed in (5, 6):
+            world, encounter, archer, target, bow, missile = self._scene(seed=seed)
+            target.set_position(CartesianPosition(10.0, 10.0, 0.0))
+            world.get_object_by_id('archery/cover-bearer').set_position(
+                CartesianPosition(0.0, 20.0, 0.0))
+            declared = (10.0, 0.0, 1.2)
+            shot = ShootAction(world, archer.id, None, bow.id, missile.id,
+                encounter.time, aim_mode='fixed', aim_position=declared,
+                aim_radius_m=.05, strategy=Strategy(attack=0),
+                id=f'shoot/dispersion-{seed}')
+            encounter.schedule_choice((shot,)); encounter.step(2)
+            flight = missile.__dict__['_projectile_flight']
+            self.assertFalse(flight.accuracy_success)
+            amount = math.dist(declared, flight.release_aim_position)
+            self.assertAlmostEqual(amount, .10 + .25 * flight.failure_margin)
+            results.append((flight.failure_margin, amount, flight.aim_miss_direction))
+        self.assertEqual(results[0][0], 2)
+        self.assertEqual(results[1][0], 3)
+        self.assertGreater(results[1][1], results[0][1])
+
     def test_tracked_aim_predicts_only_from_observed_position_history(self):
         from action_evaluation import _tracked_observation_prediction
         accelerating = ((0.0, 20.0, 0.0, 0.0), (1.0, 21.0, 0.0, 0.0),
@@ -721,6 +774,40 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
         self.assertEqual(fast[0][0], 25.5)
         self.assertEqual(slow[0][0], 23.5)
         self.assertNotEqual(fast, slow)
+
+    def test_tracked_shot_lead_uses_only_its_three_observed_positions(self):
+        from arena_perception import ArenaPerceptionEvidence, ArenaPerceptionLedger
+        results = []
+        for label, positions in (
+                ('steady', (19.0, 19.5, 20.0)),
+                ('changing', (18.0, 19.5, 20.0))):
+            world, encounter, archer, target, bow, missile = self._scene(seed=41)
+            world.get_object_by_id('archery/cover-bearer').set_position(
+                CartesianPosition(0.0, 10.0, 0.0))
+            target.set_position(CartesianPosition(20.0, 0.0, 0.0))
+            encounter.step(2)
+            ledger = ArenaPerceptionLedger(archer.id)
+            archer._arena_perception_ledger = ledger
+            samples = []
+            for boundary, x in enumerate(positions):
+                evidence = ArenaPerceptionEvidence(archer.id, target.id,
+                    'being', target.name, target.current.obj_type,
+                    CartesianPosition(x, 0.0, 0.0), 'present', boundary,
+                    time=float(boundary))
+                samples.append(evidence)
+                ledger._history.append(evidence)
+            ledger._current[target.id] = samples[-1]
+            shot = ShootAction(world, archer.id, target.id, bow.id, missile.id,
+                encounter.time, strategy=Strategy(attack=50), id=f'shoot/lead-{label}')
+            encounter.schedule_choice((shot,)); encounter.step(3)
+            flight = missile.__dict__['_projectile_flight']
+            results.append(flight)
+        self.assertNotEqual(results[0].prediction_acceleration,
+                            results[1].prediction_acceleration)
+        self.assertNotEqual(results[0].release_aim_position,
+                            results[1].release_aim_position)
+        self.assertEqual(len(results[0].prediction_samples), 3)
+        self.assertEqual(len(results[1].prediction_samples), 3)
 
     def test_continuous_being_capsule_contact_stops_shoot(self):
         world, encounter, archer, target, bow, missile = self._scene(seed=5)
@@ -789,6 +876,34 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
         self.assertEqual(flight.impact_outcome, 'object_contact')
         self.assertEqual(flight.status, 'landed')
         self.assertEqual(target.current.hit_points, 4)
+
+    def test_simultaneous_object_contacts_resolve_against_one_snapshot(self):
+        from spatial.geometry import Sphere
+        world, encounter, archer, target, bow, missile = self._scene(seed=5)
+        world.get_object_by_id('archery/cover-bearer').set_position(
+            CartesianPosition(0.0, 10.0, 0.0))
+        blockers = []
+        for identity in ('shoot/tie-a', 'shoot/tie-b'):
+            blocker = ObjectInstance(world.library.object_dictionary
+                .get_object_definition('Rock'), identity, id=identity)
+            blocker.current.hardness = 0
+            blocker.set_position(CartesianPosition(10.0, 0.0, 1.2))
+            blocker.set_geometry(Sphere(.5))
+            world.add_object(blocker); encounter.add_object(blocker.id)
+            blockers.append(blocker)
+        shot = ShootAction(world, archer.id, None, bow.id, missile.id,
+            encounter.time, aim_mode='fixed', aim_position=(20.0, 0.0, 1.2),
+            aim_radius_m=1.0, strategy=Strategy(attack=50), id='shoot/tied-objects')
+        encounter.schedule_choice((shot,)); encounter.step(3)
+        flight = missile.__dict__['_projectile_flight']
+        self.assertEqual(flight.collision_object_ids, ('shoot/tie-a', 'shoot/tie-b'))
+        self.assertEqual(flight.collision_object_id, 'shoot/tie-a')
+        self.assertEqual(flight.impact_outcome, 'simultaneous_contact')
+        self.assertTrue(all(blocker.current.hit_points < 10 for blocker in blockers))
+        restored_world, _restored_encounter, _ = load_save(export_save(encounter))
+        restored = restored_world.get_object_by_id(missile.id).__dict__['_projectile_flight']
+        self.assertEqual(restored.collision_object_ids, flight.collision_object_ids)
+        self.assertEqual(restored.impact_outcome, 'simultaneous_contact')
 
     def test_earlier_object_geometry_stops_shoot_before_nominal_target(self):
         from spatial.geometry import AxisAlignedBox

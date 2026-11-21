@@ -216,7 +216,7 @@ def declaration(action, *, _initialization=None):
     names += ('grab_hand', 'touch_action_id', 'grip_id', 'grapple_id',
               'grapple_position','trip_source_action_id','trip_defender_ability','trip_size_categories')
     names += ('heavy_load_reference_lb','elevation_degrees','azimuth_degrees','landing_elevation_m')
-    names += ('launcher_id','aim_mode','aim_position','aim_radius_m','crew_ids')
+    names += ('launcher_id','aim_mode','aim_position','aim_radius_m','aim_feature_id','crew_ids')
     names += ('group_fully_visible', 'location_ledger', 'object_ledger')
     names += ('map_width_cells', 'map_height_cells')
     names += ('hand', 'operation')

@@ -709,7 +709,8 @@ def _make_plan(encounter,candidate,rng_owner):
             prediction_samples=effect.prediction_samples,
             prediction_velocity=effect.prediction_velocity,
             prediction_acceleration=effect.prediction_acceleration,
-            prediction_uncertainty_m=effect.prediction_uncertainty_m)
+            prediction_uncertainty_m=effect.prediction_uncertainty_m,
+            aim_feature_id=effect.aim_feature_id)
         state=ProjectileBoundaryState(effect.source_action_id,candidate.boundary,
             release_position,'in_flight',effect.impact_time,identity)
         if obj.spatial_state is None:

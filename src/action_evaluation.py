@@ -360,6 +360,7 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
             selected['aim_position'] = (None if ad.get('aim_position') is None
                 else tuple(freeze(value) for value in ad['aim_position']))
             selected['aim_radius_m'] = freeze(ad.get('aim_radius_m', 0.05))
+            selected['aim_feature_id'] = freeze(ad.get('aim_feature_id'))
             observed_samples = ()
             if ad.get('target_id') is not None:
                 actor_native = objects.get(ad['actor_id'])
@@ -586,6 +587,13 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
             size_codes = {'diminutive':'D','tiny':'T','small':'S','medium':'M',
                           'large':'L','huge':'H','gargantuan':'G','colossal':'C'}
             state_values = dict(native_data(cd['states'], (States,))['states'])
+            from archery_features import FEATURE_REGIONS_TAG, validate_feature_regions
+            try:
+                feature_regions = validate_feature_regions(
+                    cd.get('tags', {}).get(FEATURE_REGIONS_TAG, {}))
+            except ValueError as exc:
+                raise EvaluationIntegrityError(
+                    f'Being {obj.id} has malformed authored archery features') from exc
             stun_until = state_values.get('stunned_until')
             if type(stun_until) in (int, float):
                 state_values['stunned'] = stun_active_at(stun_until, boundary)
@@ -610,6 +618,7 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
                 dominant_hand=freeze((cd.get('tags') or {}).get('universe.native_dominant_hand')),
                 experience=freeze(cd['experience']), armor_id=freeze(cd['armor_id']),
                 height=freeze(cd.get('height')), length=freeze(cd.get('length')),
+                archery_feature_regions=freeze_named_data(feature_regions),
                 body_parts=freeze(cd['body_parts']), strategy=strategy_view,
                 fatigue_level=freeze(od['fatigue_level']),
                 exertion=freeze_named_data(native_data(od['exertion'], (Exertion,))),
@@ -717,6 +726,7 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
                     projectile_impact_time=flight.impact_time,
                     projectile_source_action_id=flight.source_action_id,
                     projectile_collision_object_id=flight.collision_object_id,
+                    projectile_collision_object_ids=flight.collision_object_ids,
                     projectile_impact_outcome=flight.impact_outcome)
             attachment=data['locked_gauntlet_attachment']
             if attachment is not None:
@@ -989,6 +999,7 @@ class ProjectileReleaseEffect:
     prediction_velocity: tuple = (0.0, 0.0, 0.0)
     prediction_acceleration: tuple = (0.0, 0.0, 0.0)
     prediction_uncertainty_m: float = 0.0
+    aim_feature_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1428,6 +1439,25 @@ def resolve_targeted_throw_arrival(snapshot, flight, projectile_id, rng):
             rng.action_id = flight.source_action_id
             return 'miss', rng.roll('1d8'), (), 0
         return 'target_moved', None, (), 0
+    feature_miss_incidental = False
+    if (getattr(flight, 'is_missile', False)
+            and getattr(flight, 'aim_feature_id', None) is not None
+            and collision_id == flight.target_id):
+        feature = target.data.get('archery_feature_regions', {}).get(
+            flight.aim_feature_id)
+        if feature is None:
+            raise EvaluationIntegrityError(
+                'tracked feature receipt lost its authored region')
+        from archery_features import feature_center
+        velocity = snapshot.motion_velocities_m_s.get(target.id, (0.0, 0.0, 0.0))
+        elapsed = max(0.0, snapshot.boundary - flight.collision_time)
+        contact_parent = CartesianPosition(
+            target.position.x - velocity[0] * elapsed,
+            target.position.y - velocity[1] * elapsed,
+            target.position.z - velocity[2] * elapsed)
+        center = feature_center(contact_parent, feature)
+        feature_miss_incidental = math.dist(
+            center.as_tuple(), landing.as_tuple()) > feature['radius_m']
     if len(shields) > 1 and not shield_allocations and tower_shield_id is None:
         raise UnsupportedEvaluation(
             'multiple shields require prior visible-flight allocation before projectile outcomes')
@@ -1455,8 +1485,9 @@ def resolve_targeted_throw_arrival(snapshot, flight, projectile_id, rng):
     elif coup_de_grace:
         return 'target_moved', None, (), 0
     elif (flight.accuracy_success is not None
-            and collision_id == flight.target_id):
-        if not flight.accuracy_success:
+            and collision_id == flight.target_id
+            and not feature_miss_incidental):
+        if not flight.accuracy_success and not feature_miss_incidental:
             return 'miss', flight.aim_miss_direction, (), 0
         attack = flight.accuracy_outcome or 'normal'
     else:
@@ -1528,7 +1559,8 @@ def resolve_targeted_throw_arrival(snapshot, flight, projectile_id, rng):
         if not save(target, 10 + protected + critical):
             effects.append(FatalEffect(flight.source_action_id, target.id))
             return 'fatal', None, tuple(effects), protected + critical
-    return 'hit', None, tuple(effects), protected + critical
+    return ('feature_miss_incidental' if feature_miss_incidental else 'hit',
+            None, tuple(effects), protected + critical)
 
 
 def _defense(snapshot, action, rng):
@@ -3224,6 +3256,7 @@ def _activity(snapshot, action, rng):
         ballista = profile is not None and profile.mechanism == 'mounted-crew-operated'
         crew_ids = action.data.get('crew_ids', ())
         fixed_aim = action.data.get('aim_mode', 'tracked') == 'fixed'
+        feature = None
         if ((not fixed_aim and (target is None
                 or target.category not in ('being', 'object', 'weapon')
                 or target.position is None
@@ -3268,6 +3301,13 @@ def _activity(snapshot, action, rng):
                         actor.position.z + actor_inches * .0254 * .72)
                 if fixed_aim:
                     aim = CartesianPosition(*action.data['aim_position'])
+                elif action.data.get('aim_feature_id') is not None:
+                    feature = target.data.get('archery_feature_regions', {}).get(
+                        action.data['aim_feature_id'])
+                    if target.category != 'being' or feature is None:
+                        raise ValueError('tracked Being feature lacks an authored physical region')
+                    from archery_features import feature_center
+                    aim = feature_center(target.position, feature)
                 elif target.category == 'being':
                     target_inches = target.data.get('height') or target.data.get('length')
                     if not target_inches:
@@ -3287,11 +3327,15 @@ def _activity(snapshot, action, rng):
                         _tracked_observation_prediction(
                             action.data.get('observed_target_samples', ()), snapshot.boundary))
                     if predicted is not None:
-                        height_offset = (0.0 if target.category != 'being' else
-                            (target.data.get('height') or target.data.get('length') or 0)
-                            * .0254 * .55)
-                        aim = CartesianPosition(predicted[0], predicted[1],
-                            predicted[2] + height_offset)
+                        if feature is not None:
+                            from archery_features import feature_center
+                            aim = feature_center(CartesianPosition(*predicted), feature)
+                        else:
+                            height_offset = (0.0 if target.category != 'being' else
+                                (target.data.get('height') or target.data.get('length') or 0)
+                                * .0254 * .55)
+                            aim = CartesianPosition(predicted[0], predicted[1],
+                                predicted[2] + height_offset)
                 declared_aim = aim
                 _elevation, _azimuth, trajectory = aim_drag_free_trajectory_at_point(
                     release_velocity_yd_s=speed / .9144,
@@ -3302,11 +3346,15 @@ def _activity(snapshot, action, rng):
                             _tracked_observation_prediction(
                                 action.data['observed_target_samples'],
                                 snapshot.boundary + trajectory.flight_time_s))
-                        height_offset = (0.0 if target.category != 'being' else
-                            (target.data.get('height') or target.data.get('length') or 0)
-                            * .0254 * .55)
-                        aim = CartesianPosition(predicted[0], predicted[1],
-                            predicted[2] + height_offset)
+                        if feature is not None:
+                            from archery_features import feature_center
+                            aim = feature_center(CartesianPosition(*predicted), feature)
+                        else:
+                            height_offset = (0.0 if target.category != 'being' else
+                                (target.data.get('height') or target.data.get('length') or 0)
+                                * .0254 * .55)
+                            aim = CartesianPosition(predicted[0], predicted[1],
+                                predicted[2] + height_offset)
                         _elevation, _azimuth, trajectory = aim_drag_free_trajectory_at_point(
                             release_velocity_yd_s=speed / .9144,
                             release_position=release, target_position=aim)
@@ -3340,7 +3388,11 @@ def _activity(snapshot, action, rng):
                         'large': -4, 'huge': -8, 'gargantuan': -12,
                         'colossal': -16}.get(target.data.get('size_category'), 0)
                     feature_adjustment = 0
-                    if target.category in ('object', 'weapon') and target.geometry is not None:
+                    if feature is not None:
+                        diameter = 2.0 * feature['radius_m']
+                        if diameter < 1.0:
+                            feature_adjustment = math.ceil(2 * math.log2(1.0 / diameter))
+                    elif target.category in ('object', 'weapon') and target.geometry is not None:
                         from spatial.geometry import AxisAlignedBox, Sphere
                         diameter = (2.0 * target.geometry.radius
                             if type(target.geometry) is Sphere else
@@ -3352,7 +3404,10 @@ def _activity(snapshot, action, rng):
                     samples = action.data.get('observed_target_samples', ())
                     unknown_motion = len(samples) < 2
                     moving_adjustment = 2 if any(prediction_velocity) else 0
-                    uncertainty_adjustment = math.ceil(prediction_uncertainty/.5)
+                    uncertainty_diameter = (max(.10, 2.0 * feature['radius_m'])
+                        if feature is not None else .5)
+                    uncertainty_adjustment = math.ceil(
+                        prediction_uncertainty / uncertainty_diameter)
                     accuracy_dc = (snapshot.difficulty + range_dc + posture_adjustment
                         + size_adjustment + feature_adjustment + moving_adjustment
                         + (4 if unknown_motion else 0) + uncertainty_adjustment
@@ -3411,12 +3466,14 @@ def _activity(snapshot, action, rng):
                     profile.damage, profile.penetration, False, True,
                     'fixed' if fixed_aim else 'tracked', declared_aim.as_tuple(),
                     aim.as_tuple(),
-                    action.data['aim_radius_m'] if fixed_aim else None,
+                    (action.data['aim_radius_m'] if fixed_aim else
+                     2.0 * feature['radius_m'] if feature is not None else None),
                     accuracy_total, accuracy_dc, accuracy_success,
                     accuracy_outcome, failure_margin, miss_direction,
                     tuple(action.data.get('observed_target_samples', ())) if not fixed_aim else (),
                     prediction_velocity, prediction_acceleration,
-                    prediction_uncertainty if not fixed_aim else 0.0))
+                    prediction_uncertainty if not fixed_aim else 0.0,
+                    aim_feature_id=action.data.get('aim_feature_id')))
                 if profile.mechanism in ('manual-spanning', 'mechanical-spanning'):
                     ready = bow.data['ready_preparation']
                     effects.append(ReadyConsumptionEffect(action.id, actor.id,

@@ -216,12 +216,17 @@ class ShootAction(Action):
 
     def __init__(self, universe, actor_id, target_id, launcher_id, ammunition_id,
                  start_time, *, strategy=None, aim_mode='tracked',
-                 aim_position=None, aim_radius_m=0.05, crew_ids=(), id=None):
+                 aim_position=None, aim_radius_m=0.05, aim_feature_id=None,
+                 crew_ids=(), id=None):
         if aim_mode not in ('tracked', 'fixed'):
             raise ValueError('Shoot aim mode must be tracked or fixed')
         if aim_mode == 'tracked' and (type(target_id) is not str or not target_id
                 or aim_position is not None):
             raise ValueError('tracked Shoot requires a target ID and no fixed point')
+        if (aim_feature_id is not None and
+                (aim_mode != 'tracked' or type(aim_feature_id) is not str
+                 or not aim_feature_id.strip())):
+            raise ValueError('tracked feature aim requires a stable feature ID')
         if aim_mode == 'fixed':
             if target_id is not None or type(aim_position) not in (tuple, list) or len(aim_position) != 3:
                 raise ValueError('fixed Shoot requires a world-space point and no target ID')
@@ -256,6 +261,7 @@ class ShootAction(Action):
         self.aim_mode = aim_mode
         self.aim_position = None if aim_position is None else tuple(float(value) for value in aim_position)
         self.aim_radius_m = float(aim_radius_m)
+        self.aim_feature_id = aim_feature_id
 
     def resolve(self, difficulty_class):
         guard_legacy_action(self, effect=True)

@@ -2312,7 +2312,7 @@ class GeneratedArenaSession:
                    "shield_handle",
                    "weapon_handle",
                    "launcher_handle", "ammunition_handle",
-                   "aim_mode", "aim_position", "aim_radius_m",
+                   "aim_mode", "aim_position", "aim_radius_m", "aim_feature_id",
                    "body_region",
                    "projectile_handle",
                    "coup_de_grace",
@@ -2427,7 +2427,8 @@ class GeneratedArenaSession:
                         component.get("ammunition_handle"),
                         aim_mode=component.get("aim_mode", "tracked"),
                         aim_position=component.get("aim_position"),
-                        aim_radius_m=component.get("aim_radius_m", .05))
+                        aim_radius_m=component.get("aim_radius_m", .05),
+                        aim_feature_id=component.get("aim_feature_id"))
                 elif kind == "ready-weapon":
                     from activities import ReadyWeaponAction
                     if evidence is None or evidence.category not in ("object", "weapon"):
@@ -4269,18 +4270,30 @@ class GeneratedArenaSession:
                 if target_view is not None and launchers and ammunition and supported_actions.get(ShootAction, False):
                     matching = [(launcher, ammo) for launcher in launchers for ammo in ammunition
                         if ammo["type"] in PROFILES[launcher["type"]].ammunition]
+                    from archery_features import validate_feature_regions, FEATURE_REGIONS_TAG
+                    from being import BeingInstance
+                    selected_object = candidate.universe.get_object_by_id(entity_id)
+                    authored_features = (validate_feature_regions(
+                        selected_object.current.tags.get(FEATURE_REGIONS_TAG, {}))
+                        if type(selected_object) is BeingInstance else {})
                     for launcher, ammo in matching:
-                        try:
-                            _action, prepared = self._shoot_preflight(candidate, player,
-                                entity_id, evidence, launcher["handle"], ammo["handle"])
-                            duration = prepared.end_time-prepared.start_time
-                            shoot_options.append({"launcher_handle": launcher["handle"],
-                                "launcher_name": launcher["name"],
-                                "ammunition_handle": ammo["handle"],
-                                "ammunition_name": ammo["name"],
-                                "duration_seconds": duration})
-                        except ArenaBrowserRequestError as exc:
-                            reason = str(exc)
+                        for feature_id in (None, *authored_features.keys()):
+                            try:
+                                _action, prepared = self._shoot_preflight(candidate, player,
+                                    entity_id, evidence, launcher["handle"], ammo["handle"],
+                                    aim_feature_id=feature_id)
+                                duration = prepared.end_time-prepared.start_time
+                                row = {"launcher_handle": launcher["handle"],
+                                    "launcher_name": launcher["name"],
+                                    "ammunition_handle": ammo["handle"],
+                                    "ammunition_name": ammo["name"],
+                                    "duration_seconds": duration}
+                                if feature_id is not None:
+                                    row["aim_feature_id"] = feature_id
+                                    row["aim_feature_name"] = feature_id.replace('_', ' ')
+                                shoot_options.append(row)
+                            except ArenaBrowserRequestError as exc:
+                                reason = str(exc)
                     if shoot_options:
                         status = "available"
                         duration = shoot_options[0]["duration_seconds"]
@@ -4981,7 +4994,7 @@ class GeneratedArenaSession:
 
     def _shoot_preflight(self, candidate, player, target_id, evidence,
                          launcher_handle, ammunition_handle, *, aim_mode='tracked',
-                         aim_position=None, aim_radius_m=.05):
+                         aim_position=None, aim_radius_m=.05, aim_feature_id=None):
         from archery_catalog import ENERGY_TAG, profile_for, validate_pairing
         from archery_physics import POUNDS_TO_KILOGRAMS
         from object import ObjectInstance
@@ -5005,6 +5018,14 @@ class GeneratedArenaSession:
         target_is_object = (not fixed_aim and type(target_id) is str and target_id in candidate.encounter.non_being_object_list
             and evidence is not None and evidence.category == "object"
             and evidence.present_state in ("present", "ground"))
+        if (aim_feature_id is not None and
+                (aim_mode != 'tracked' or not target_is_being)):
+            raise ArenaBrowserRequestError("A precise feature must be a tracked feature of an observed Being.")
+        if aim_feature_id is not None:
+            from archery_features import feature_region_for
+            if feature_region_for(candidate.universe.get_object_by_id(target_id),
+                    aim_feature_id) is None:
+                raise ArenaBrowserRequestError("The selected Being has no authored region with that feature ID.")
         if (not fixed_aim and (type(target_id) is not str or target_id == player.id
                 or evidence is None or evidence.entity_id != target_id
                 or not (target_is_being or target_is_object))):
@@ -5046,7 +5067,7 @@ class GeneratedArenaSession:
             launcher_id, ammunition_id, candidate.encounter.time,
             aim_mode=aim_mode,
             aim_position=None if aim_position is None else tuple(aim_position),
-            aim_radius_m=aim_radius_m)
+            aim_radius_m=aim_radius_m, aim_feature_id=aim_feature_id)
         try:
             prepared = action.prepare_schedule(candidate.encounter)
         except (TypeError, ValueError) as exc:

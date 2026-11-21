@@ -129,6 +129,7 @@ def _first_geometry_contact(snapshot, flight, projectile_id, movement):
     from spatial.ballistic_contacts import (BallisticSegmentPlacement,
         _CapsuleGeometry, query_ballistic_segment_contacts)
     contacts = []
+    feature_owners = {}
     for segment in movement:
         start = max(segment.start, flight.release_time+1e-9)
         end = min(segment.end, flight.impact_time)
@@ -163,14 +164,28 @@ def _first_geometry_contact(snapshot, flight, projectile_id, movement):
                     CartesianPosition(*(value-origin for value, origin in zip(
                         envelope.axis_end.as_tuple(), object_start.as_tuple()))),
                     envelope.radius_m)
+                feature_regions = entity.data.get('archery_feature_regions', {})
+                if feature_regions:
+                    from spatial.geometry import Sphere
+                    from archery_features import feature_center
+                    for feature_id, region in feature_regions.items():
+                        center = feature_center(object_start, region)
+                        placement_id = f'{entity.id}#archery-feature:{feature_id}'
+                        feature_owners[placement_id] = entity.id
+                        placements.append(BallisticSegmentPlacement(
+                            placement_id, Sphere(region['radius_m']), center,
+                            tuple(velocity)))
             if geometry is None:
                 continue
             placements.append(BallisticSegmentPlacement(entity.id,
                 geometry, object_start, tuple(velocity)))
         if placements:
-            contacts.extend(query_ballistic_segment_contacts(flight,
+            rows = query_ballistic_segment_contacts(flight,
                 tuple(placements), projectile_id=projectile_id,
-                start_time=start, end_time=end))
+                start_time=start, end_time=end)
+            contacts.extend(replace(row,
+                object_id=feature_owners.get(row.object_id, row.object_id))
+                for row in rows)
     if not contacts:
         return None
     earliest = min(row.entry_time for row in contacts)
@@ -179,8 +194,12 @@ def _first_geometry_contact(snapshot, flight, projectile_id, movement):
     tower_ids = {entity.id for entity in snapshot.entities.values()
         if entity.category == 'weapon'
         and entity.data.get('tower_shield_plant') is not None}
-    return min(tied, key=lambda row:(row.object_id not in tower_ids,
-                                     row.object_id, row.exit_time))
+    tower_ties = tuple(sorted({row.object_id for row in tied
+                               if row.object_id in tower_ids}))
+    selected_ids = (tower_ties[:1] if tower_ties else
+        tuple(sorted({row.object_id for row in tied})))
+    by_id = {row.object_id: row for row in tied}
+    return tuple(by_id[identity] for identity in selected_ids)
 
 
 @dataclass(frozen=True)
@@ -695,6 +714,7 @@ def _validate_closure(candidate):
             and update.next_flight.prediction_velocity==update.prior_flight.prediction_velocity
             and update.next_flight.prediction_acceleration==update.prior_flight.prediction_acceleration
             and update.next_flight.prediction_uncertainty_m==update.prior_flight.prediction_uncertainty_m
+            and update.next_flight.aim_feature_id==update.prior_flight.aim_feature_id
             and update.next_flight.release_position==update.prior_flight.release_position
             and (update.next_flight.landing_position==update.prior_flight.landing_position
                  or (update.next_flight.is_missile
@@ -717,6 +737,8 @@ def _validate_closure(candidate):
             and (update.next_flight.collision_time is None
                  or (update.next_flight.collision_time <= candidate.boundary
                      and update.next_flight.collision_object_id in snapshot.entities
+                     and all(identity in snapshot.entities for identity in
+                         update.next_flight.collision_object_ids)
                      and update.next_flight.collision_position==update.next_flight.position_at(
                          update.next_flight.collision_time)))
             and ((update.state.status in ('landed','miss_unresolved'))
@@ -1075,14 +1097,17 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
                 key=lambda row:row.prior_flight.source_effect_identity):
             flight = update.next_flight
             if flight.is_missile and flight.collision_object_id is None:
-                contact = _first_geometry_contact(context.snapshot,
+                contacts = _first_geometry_contact(context.snapshot,
                     flight, update.object_id, movement)
-                if contact is not None:
+                if contacts:
+                    contact = contacts[0]
+                    contact_ids = tuple(row.object_id for row in contacts)
                     flight = replace(flight, status='landed',
                         landing_recorded_at=float(next_boundary),
                         collision_time=contact.entry_time,
                         collision_position=contact.entry_position,
-                        collision_object_id=contact.object_id)
+                        collision_object_id=contact.object_id,
+                        collision_object_ids=contact_ids)
                     update = replace(update, next_flight=flight,
                         state=replace(update.state, position=contact.entry_position,
                             status='landed', impact_time=contact.entry_time,
@@ -1098,8 +1123,23 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
                     or flight.impact_time > next_boundary and not collided_now):
                 updated_projectiles.append(update)
                 continue
-            outcome, direction, resolved_effects, damage = resolve_targeted_throw_arrival(
-                context.snapshot, flight, update.object_id, impact_rng)
+            contact_ids = flight.collision_object_ids or (
+                (flight.collision_object_id,) if flight.collision_object_id else ())
+            if len(contact_ids) > 1:
+                results = [resolve_targeted_throw_arrival(context.snapshot,
+                    replace(flight, collision_object_id=identity,
+                        collision_object_ids=(identity,)),
+                    update.object_id, impact_rng) for identity in contact_ids]
+                outcomes = [row[0] for row in results]
+                outcome = ('feature_miss_incidental'
+                    if 'feature_miss_incidental' in outcomes else
+                    'simultaneous_contact')
+                direction = None
+                resolved_effects = tuple(effect for row in results for effect in row[2])
+                damage = sum(row[3] for row in results)
+            else:
+                outcome, direction, resolved_effects, damage = resolve_targeted_throw_arrival(
+                    context.snapshot, flight, update.object_id, impact_rng)
             impact_state = replace(update.state, impact_outcome=outcome,
                 miss_direction=direction, impact_damage=damage)
             resolved_flight = replace(flight, impact_outcome=outcome,

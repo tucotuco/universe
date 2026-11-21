@@ -112,6 +112,7 @@ class Action(Event):
             aim_mode = getattr(self, 'aim_mode', 'tracked')
             aim_position = getattr(self, 'aim_position', None)
             aim_radius_m = getattr(self, 'aim_radius_m', 0.05)
+            aim_feature_id = getattr(self, 'aim_feature_id', None)
             launcher_id = getattr(self, 'launcher_id', None)
             launcher = encounter.universe.get_object_by_id(launcher_id)
             missile = encounter.universe.get_object_by_id(self.instrument_id)
@@ -120,6 +121,11 @@ class Action(Event):
             target_is_object = (aim_mode == 'tracked' and type(target) in (ObjectInstance, WeaponInstance)
                 and self.target_id in encounter.non_being_object_list
                 and target.geometry is not None)
+            feature_region = None
+            if aim_feature_id is not None:
+                from archery_features import feature_region_for
+                feature_region = (feature_region_for(target, aim_feature_id)
+                    if target_is_being else None)
             ledger = (None if actor is None else actor.__dict__.get('_arena_perception_ledger'))
             evidence = (None if ledger is None or ledger.observer_id != self.actor_id else
                 next((row for row in ledger.current
@@ -127,7 +133,8 @@ class Action(Event):
                     and row.present_state in ('present', 'ground') and row.position is not None), None))
             target_valid = ((target_is_being or target_is_object)
                     and target is not actor and encounter.is_aware(actor.id, target.id)
-                    and target.get_position() is not None and evidence is not None)
+                    and target.get_position() is not None and evidence is not None
+                    and (aim_feature_id is None or feature_region is not None))
             fixed_valid = (aim_mode == 'fixed' and self.target_id is None
                 and type(aim_position) is tuple and len(aim_position) == 3
                 and all(type(value) in (int, float) and math.isfinite(value)
@@ -140,8 +147,9 @@ class Action(Event):
             held_launcher = (type(actor) is BeingInstance and launcher_id in actor.possessions
                 and launcher_id in actor.weapons
                 and launcher_id in actor.current.body_parts.values())
-            if aim_mode not in ('tracked', 'fixed') or (aim_mode == 'tracked'
-                    and aim_position is not None):
+            if (aim_mode not in ('tracked', 'fixed') or (aim_mode == 'tracked'
+                    and aim_position is not None) or (aim_mode == 'fixed'
+                    and aim_feature_id is not None)):
                 raise ValueError('Shoot aim declaration is malformed')
             if (type(actor) is not BeingInstance or not (target_valid or fixed_valid)
                     or type(launcher) is not WeaponInstance

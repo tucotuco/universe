@@ -821,11 +821,11 @@ def inspect_encounter(encounter, boundary=None, *, receipt=None):
             for object_id, state in meta.projectile_states.items():
                 obj = objects.get(object_id)
                 flight = None if obj is None else object.__getattribute__(obj, '__dict__').get('_projectile_flight')
-                if (state.impact_outcome in ('hit', 'fatal', 'object_contact') and flight is not None
+                if (state.impact_outcome in ('hit', 'feature_miss_incidental', 'simultaneous_contact', 'fatal', 'object_contact') and flight is not None
                         and flight.target_id is not None
                         or state.impact_outcome == 'shield_blocked' and flight is not None
                         and flight.is_missile
-                        or state.impact_outcome == 'object_contact' and flight is not None
+                        or state.impact_outcome in ('object_contact', 'simultaneous_contact') and flight is not None
                         and flight.is_missile):
                     impacting_throw_sources.add(state.source_action_id)
             for eid, row in meta.effects.items():

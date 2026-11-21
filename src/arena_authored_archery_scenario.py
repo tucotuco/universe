@@ -34,6 +34,15 @@ def author_scenario(candidate, scenario_id):
     if len(players) != 1 or type(players[0]) is not BeingInstance:
         raise ArenaArcheryScenarioRefusal("archery loadout requires one player-controlled Being")
     player = players[0]
+    targets = [row.native.being for row in candidate.participants
+               if row.role != "player_controlled"]
+    if len(targets) == 1 and type(targets[0]) is BeingInstance:
+        from archery_features import define_archery_feature
+        target = targets[0]
+        height = target.current.height or target.current.length
+        if type(height) in (int, float) and height > 0:
+            define_archery_feature(target, "practice_marker",
+                offset_m=(0.0, 0.0, height * .0254 * .72), radius_m=.25)
     body = player.current.body_parts
     if (player.current.hit_points <= 0 or player.is_helpless()
             or player.possessions or player.weapons or player.current.armor_id

@@ -230,6 +230,7 @@ class ProjectileFlight:
     collision_time: float | None = None
     collision_position: CartesianPosition | None = None
     collision_object_id: str | None = None
+    collision_object_ids: tuple = ()
     aim_arrival_time: float | None = None
     aim_mode: str = 'tracked'
     aim_position: tuple | None = None
@@ -245,6 +246,7 @@ class ProjectileFlight:
     prediction_velocity: tuple = (0.0, 0.0, 0.0)
     prediction_acceleration: tuple = (0.0, 0.0, 0.0)
     prediction_uncertainty_m: float = 0.0
+    aim_feature_id: str | None = None
 
     def __post_init__(self):
         if not self.source_action_id or self.status not in ('in_flight', 'landed', 'miss_unresolved'):
@@ -258,7 +260,7 @@ class ProjectileFlight:
                 or self.damage_potential is not None and (type(self.damage_potential) is not int
                     or self.damage_potential <= 0)
                 or type(self.damage_penetration) is not str or not self.damage_penetration
-                or self.impact_outcome not in (None, 'hit', 'miss', 'fatal', 'target_moved', 'shield_blocked', 'object_contact', 'location_reached', 'accurate_no_contact')
+                or self.impact_outcome not in (None, 'hit', 'feature_miss_incidental', 'simultaneous_contact', 'miss', 'fatal', 'target_moved', 'shield_blocked', 'object_contact', 'location_reached', 'accurate_no_contact')
                 or type(getattr(self, 'is_missile', False)) is not bool
                 or self.miss_direction is not None and (type(self.miss_direction) is not int
                     or self.miss_direction not in range(1,9))
@@ -275,7 +277,12 @@ class ProjectileFlight:
                      or not math.isfinite(self.collision_time)
                      or not self.release_time < self.collision_time <= self.impact_time)
                 or self.collision_position is not None
-                and type(self.collision_position) is not CartesianPosition):
+                and type(self.collision_position) is not CartesianPosition
+                or type(self.collision_object_ids) is not tuple
+                or any(type(value) is not str or not value
+                       for value in self.collision_object_ids)
+                or len(set(self.collision_object_ids)) != len(self.collision_object_ids)
+                or self.collision_object_ids and self.collision_object_id not in self.collision_object_ids):
             raise ValueError('invalid committed projectile obstacle contact')
         if (type(self.source_effect_identity) is not tuple or len(self.source_effect_identity) != 5
                 or self.source_effect_identity[2] != self.source_action_id):
@@ -289,6 +296,10 @@ class ProjectileFlight:
             raise ValueError('projectile aim-arrival receipt is invalid')
         if self.aim_mode not in ('tracked', 'fixed'):
             raise ValueError('projectile aim mode is invalid')
+        if (self.aim_feature_id is not None and
+                (self.aim_mode != 'tracked' or self.target_id is None
+                 or type(self.aim_feature_id) is not str or not self.aim_feature_id)):
+            raise ValueError('projectile feature aim receipt is invalid')
         if self.aim_mode == 'fixed' and (
                 self.aim_position is None or self.release_aim_position is None
                 or type(self.aim_radius_m) not in (int, float)
