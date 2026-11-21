@@ -126,6 +126,9 @@ class Action(Event):
                 from archery_features import feature_region_for
                 feature_region = (feature_region_for(target, aim_feature_id)
                     if target_is_being else None)
+                if (feature_region is not None
+                        and actor.id not in feature_region['observer_ids']):
+                    feature_region = None
             ledger = (None if actor is None else actor.__dict__.get('_arena_perception_ledger'))
             evidence = (None if ledger is None or ledger.observer_id != self.actor_id else
                 next((row for row in ledger.current

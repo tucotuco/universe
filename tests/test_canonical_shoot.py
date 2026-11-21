@@ -689,6 +689,13 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
 
     def test_authored_feature_contact_and_incidental_body_contact_are_distinct(self):
         from archery_features import define_archery_feature
+        world, encounter, archer, target, bow, missile = self._scene(seed=5)
+        define_archery_feature(target, 'private_eye', offset_m=(-1.2, 0.0, 1.5),
+            radius_m=.5, observer_ids=('different-observer',))
+        hidden_aim = ShootAction(world, archer.id, target.id, bow.id, missile.id,
+            encounter.time, aim_feature_id='private_eye', id='shoot/private-feature')
+        with self.assertRaisesRegex(ValueError, 'perceived target'):
+            hidden_aim.prepare_schedule(encounter)
         outcomes = []
         for label, radius in (('contact', .55), ('incidental', .05)):
             world, encounter, archer, target, bow, missile = self._scene(seed=5)
@@ -704,7 +711,7 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
             ledger._current[target.id] = evidence
             ledger._history.append(evidence)
             define_archery_feature(target, 'right_eye', offset_m=(-1.2, 0.0, 1.5),
-                                   radius_m=radius)
+                                   radius_m=radius, observer_ids=(archer.id,))
             shot = ShootAction(world, archer.id, target.id, bow.id, missile.id,
                 encounter.time, aim_feature_id='right_eye',
                 strategy=Strategy(attack=50), id=f'shoot/feature-{label}')

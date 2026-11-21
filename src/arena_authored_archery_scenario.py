@@ -42,7 +42,8 @@ def author_scenario(candidate, scenario_id):
         height = target.current.height or target.current.length
         if type(height) in (int, float) and height > 0:
             define_archery_feature(target, "practice_marker",
-                offset_m=(0.0, 0.0, height * .0254 * .72), radius_m=.25)
+                offset_m=(0.0, 0.0, height * .0254 * .72), radius_m=.25,
+                observer_ids=(player.id,))
     body = player.current.body_parts
     if (player.current.hit_points <= 0 or player.is_helpless()
             or player.possessions or player.weapons or player.current.armor_id

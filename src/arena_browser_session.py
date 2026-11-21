@@ -4276,6 +4276,9 @@ class GeneratedArenaSession:
                     authored_features = (validate_feature_regions(
                         selected_object.current.tags.get(FEATURE_REGIONS_TAG, {}))
                         if type(selected_object) is BeingInstance else {})
+                    authored_features = {feature_id: region
+                        for feature_id, region in authored_features.items()
+                        if player.id in region['observer_ids']}
                     for launcher, ammo in matching:
                         for feature_id in (None, *authored_features.keys()):
                             try:
@@ -5023,8 +5026,9 @@ class GeneratedArenaSession:
             raise ArenaBrowserRequestError("A precise feature must be a tracked feature of an observed Being.")
         if aim_feature_id is not None:
             from archery_features import feature_region_for
-            if feature_region_for(candidate.universe.get_object_by_id(target_id),
-                    aim_feature_id) is None:
+            feature = feature_region_for(candidate.universe.get_object_by_id(target_id),
+                aim_feature_id)
+            if feature is None or player.id not in feature['observer_ids']:
                 raise ArenaBrowserRequestError("The selected Being has no authored region with that feature ID.")
         if (not fixed_aim and (type(target_id) is not str or target_id == player.id
                 or evidence is None or evidence.entity_id != target_id
