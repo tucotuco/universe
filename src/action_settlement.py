@@ -1071,11 +1071,15 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
                         and (effect.target_id in actor.data.get('held',()) or effect.target_id in body.data.get('held',())))
                 ordinary_object_strike = (action.family == 'object_strike'
                     and proposal.outcome in ('normal','critical','broken') and valid_target)
+                held_break_target = (ordinary_object_strike
+                    and action.data.get('event_type') == 'break weapon'
+                    and recipient.data.get('parent_container_id') in (actor.id, body.id))
                 _require((ordinary_object_strike or missile_contact)
                          and recipient.category in ('object','weapon','armor')
                          and type(recipient.data.get('hardness')) in (int,float)
                          and recipient.data['hardness'] >= 0
-                         and recipient.data.get('parent_container_id') is None
+                         and (recipient.data.get('parent_container_id') is None
+                              or held_break_target)
                          and recipient.data.get('is_magical') is not True,
                          'Object damage lacks supported target hardness and strike provenance')
                 return effect.target_id, ('object_damage', action.id, effect.target_id)
