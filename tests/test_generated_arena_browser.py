@@ -4387,12 +4387,58 @@ print(json.dumps({'encounter_id':e.id,
                         {"handle": weapon_handle, "motion": "span"})
                     self.assertEqual((pending_status,
                         pending["ready_preparation_action"]["status"]), (200, "executing"))
+                    span_action = self.session._player_base_action(
+                        candidate, player, "ready object")
+                    self.assertIsNotNone(span_action)
+                    span_action_id = span_action.id
+                    with tempfile.TemporaryDirectory(prefix="arena-pending-span-") as temp:
+                        pending_path = Path(temp) / "pending-span.arena"
+                        pending_path.write_bytes(self.session.save_encounter_bytes())
+                        child = r'''import json,sys
+from pathlib import Path
+from arena_browser_session import GeneratedArenaSession
+s=GeneratedArenaSession();s.load_encounter_bytes(Path(sys.argv[1]).read_bytes())
+c=s.active_candidate;choice=c.encounter.choice_for_action(sys.argv[2])
+launcher=c.universe.get_object_by_id(sys.argv[3])
+assert choice is not None and sys.argv[2] in choice.action_ids
+assert choice.state in ('accepted','executing')
+print(json.dumps({'time':c.encounter.time,'action_id':sys.argv[2],
+ 'launcher':launcher.current.obj_type,'pending':list(c.encounter.pending_action_list)}))'''
+                        fresh = subprocess.run([sys.executable, "-B", "-c", child,
+                            str(pending_path), span_action_id, launcher.id], cwd=ROOT,
+                            env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1",
+                                PYTHONPATH=os.pathsep.join((str(ROOT / "src"),
+                                    str(ROOT / "examples")))), capture_output=True,
+                            text=True, timeout=45, check=False)
+                    self.assertEqual(fresh.returncode, 0, fresh.stderr)
+                    self.assertEqual(json.loads(fresh.stdout)["action_id"], span_action_id)
                     for _ in range(4):
                         advance_status, advanced = self.request(
                             "/api/generated/advance", {"seconds": 1})
                         self.assertEqual(advance_status, 200, advanced)
                     from weapon import native_ready_preparation
                     self.assertEqual(native_ready_preparation(launcher)["motion"], "span")
+                    with tempfile.TemporaryDirectory(prefix="arena-spanned-crossbow-") as temp:
+                        spanned_path = Path(temp) / "spanned.arena"
+                        spanned_path.write_bytes(self.session.save_encounter_bytes())
+                        child = r'''import json,sys
+from pathlib import Path
+from arena_browser_session import GeneratedArenaSession
+from weapon import native_ready_preparation
+s=GeneratedArenaSession();s.load_encounter_bytes(Path(sys.argv[1]).read_bytes())
+c=s.active_candidate;launcher=c.universe.get_object_by_id(sys.argv[2])
+row=native_ready_preparation(launcher)
+assert row is not None and row['motion']=='span'
+print(json.dumps({'launcher':launcher.current.obj_type,'readiness':row['motion'],
+ 'time':c.encounter.time}))'''
+                        fresh = subprocess.run([sys.executable, "-B", "-c", child,
+                            str(spanned_path), launcher.id], cwd=ROOT,
+                            env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1",
+                                PYTHONPATH=os.pathsep.join((str(ROOT / "src"),
+                                    str(ROOT / "examples")))), capture_output=True,
+                            text=True, timeout=45, check=False)
+                    self.assertEqual(fresh.returncode, 0, fresh.stderr)
+                    self.assertEqual(json.loads(fresh.stdout)["readiness"], "span")
                     inspected_status, inspected = self.request("/api/generated/inspect",
                         {"handle": self.session._view_handles[target.id]})
                     self.assertEqual(inspected_status, 200, inspected)
@@ -4418,6 +4464,35 @@ print(json.dumps({'encounter_id':e.id,
                 action_status, accepted = self.request("/api/generated/action-program", {
                     "components": [component]})
                 self.assertEqual(action_status, 200, accepted)
+                if launcher_type == "Shortbow":
+                    shoot_action = next(member.action
+                        for record in candidate.encounter._choice_book._choices.values()
+                        for member in record.members
+                        if type(member.action).__name__ == "ShootAction")
+                    with tempfile.TemporaryDirectory(prefix="arena-pending-shoot-") as temp:
+                        pending_path = Path(temp) / "pending-shoot.arena"
+                        pending_path.write_bytes(self.session.save_encounter_bytes())
+                        child = r'''import json,sys
+from pathlib import Path
+from arena_browser_session import GeneratedArenaSession
+s=GeneratedArenaSession();s.load_encounter_bytes(Path(sys.argv[1]).read_bytes())
+c=s.active_candidate;view=c.encounter.choice_for_action(sys.argv[2])
+assert view is not None and sys.argv[2] in view.action_ids
+record=c.encounter._choice_book._choices[view.id]
+action=next(m.action for m in record.members if m.action.id==sys.argv[2])
+assert type(action).__name__=='ShootAction' and action.resolution is None
+print(json.dumps({'action_id':action.id,'state':view.state,'time':c.encounter.time,
+ 'missile_id':action.instrument_id}))'''
+                        fresh = subprocess.run([sys.executable, "-B", "-c", child,
+                            str(pending_path), shoot_action.id], cwd=ROOT,
+                            env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1",
+                                PYTHONPATH=os.pathsep.join((str(ROOT / "src"),
+                                    str(ROOT / "examples")))), capture_output=True,
+                            text=True, timeout=45, check=False)
+                    self.assertEqual(fresh.returncode, 0, fresh.stderr)
+                    pending_restored = json.loads(fresh.stdout)
+                    self.assertEqual(pending_restored["action_id"], shoot_action.id)
+                    self.assertEqual(pending_restored["missile_id"], missile_id)
                 from archery_catalog import profile_for
                 shoot_seconds = profile_for(launcher_type).first_shot_seconds
                 for _ in range(shoot_seconds):
@@ -4506,6 +4581,57 @@ print(json.dumps({'scenario':s._authored_scenario_id,'items':len(items),
                 self.assertEqual(restored["scenario"], scenario_id)
                 self.assertEqual(restored["scenario_objects"],
                     13 if launcher_type == "Repeating crossbow" else 7)
+                if launcher_type == "Shortbow":
+                    from activities import ShootAction
+                    from archery_catalog import profile_for
+                    from strategy import Strategy
+                    position = player.get_position()
+                    terminal_missile = next(candidate.universe.get_object_by_id(identity)
+                        for identity in player.possessions if identity != launcher.id)
+                    terminal_profile = profile_for("Shortbow")
+                    terminal_shot = ShootAction(candidate.universe, player.id, None,
+                        launcher.id, terminal_missile.id, candidate.encounter.time
+                            + terminal_profile.between_release_seconds,
+                        aim_mode="fixed", aim_position=(position.x + .01,
+                            position.y + .01, position.z - 1.0), aim_radius_m=10.0,
+                        strategy=Strategy(attack=100), id="arena/terminal-surface-demo")
+                    candidate.encounter.schedule_choice((terminal_shot,))
+                    candidate.encounter.step(terminal_shot.end_time - candidate.encounter.time)
+                    for _ in range(30):
+                        if terminal_missile.__dict__["_projectile_flight"].status != "in_flight":
+                            break
+                        candidate.encounter.step(1)
+                    missile = terminal_missile
+                    terminal_flight = missile.__dict__["_projectile_flight"]
+                    self.assertEqual(terminal_flight.impact_outcome,
+                        "terminal_surface_contact")
+                    self.assertEqual(terminal_flight.status, "landed")
+                    with tempfile.TemporaryDirectory(prefix="arena-archery-terminal-") as temp:
+                        terminal_path = Path(temp) / "terminal.arena"
+                        terminal_path.write_bytes(self.session.save_encounter_bytes())
+                        child = r'''import json,sys
+from pathlib import Path
+from arena_browser_session import GeneratedArenaSession
+s=GeneratedArenaSession();s.load_encounter_bytes(Path(sys.argv[1]).read_bytes())
+c=s.active_candidate;missile=c.universe.get_object_by_id(sys.argv[2])
+flight=missile.__dict__['_projectile_flight']
+assert flight.status=='landed'
+print(json.dumps({'missile_id':missile.id,'status':flight.status,
+ 'impact':flight.impact_outcome,'collision_id':flight.collision_object_id,
+ 'position':missile.get_position().as_tuple(),
+ 'map_surface_ids':[r['surface_id'] for r in c.encounter.map['terminal_surfaces']]}))'''
+                        fresh = subprocess.run([sys.executable, "-B", "-c", child,
+                            str(terminal_path), terminal_missile.id], cwd=ROOT,
+                            env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1",
+                                PYTHONPATH=os.pathsep.join((str(ROOT / "src"),
+                                    str(ROOT / "examples")))), capture_output=True,
+                            text=True, timeout=45, check=False)
+                    self.assertEqual(fresh.returncode, 0, fresh.stderr)
+                    restored_terminal = json.loads(fresh.stdout)
+                    self.assertEqual(restored_terminal["missile_id"], terminal_missile.id)
+                    self.assertEqual(restored_terminal["status"], "landed")
+                    self.assertEqual(tuple(restored_terminal["position"]),
+                        terminal_flight.collision_position.as_tuple())
 
     def test_opt_in_draw_scenario_http_first_choice_and_forged_stale_refusal(self):
         from arena_authored_draw_scenario import validate_scenario
