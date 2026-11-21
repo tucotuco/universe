@@ -84,6 +84,31 @@ class CanonicalShootTests(unittest.TestCase):
                     encounter.schedule_choice((span,)); encounter.step(span_seconds)
                     self.assertEqual(span.resolution.outcome, 'success')
                     wire = export_save(encounter)
+                    child = r'''import json,sys
+from native_persistence import load_save
+from weapon import native_ready_preparation
+world,enc,rng=load_save(open(sys.argv[1],'rb').read())
+weapon=world.get_object_by_id(sys.argv[2])
+record=native_ready_preparation(weapon)
+assert record is not None and record['motion']=='span'
+print(json.dumps({'weapon_id':weapon.id,'owner_id':record['owner_id'],
+ 'motion':record['motion'],'ready_action_id':record['ready_action_id'],
+ 'completed_at':record['completed_at'],'time':enc.time}))'''
+                    with tempfile.TemporaryDirectory(prefix='crossbow-span-fresh-process-') as directory:
+                        save_path=Path(directory)/'spanned.native.json'
+                        save_path.write_bytes(wire)
+                        process=subprocess.run([sys.executable,'-B','-c',child,
+                            str(save_path),launcher.id],cwd=ROOT,
+                            env=dict(os.environ,PYTHONDONTWRITEBYTECODE='1',
+                                PYTHONPATH=os.pathsep.join((str(ROOT/'src'),
+                                    str(ROOT/'examples')))),capture_output=True,
+                            text=True,timeout=30,check=False)
+                    self.assertEqual(process.returncode,0,process.stderr)
+                    restored_span=json.loads(process.stdout)
+                    self.assertEqual(restored_span['weapon_id'],launcher.id)
+                    self.assertEqual(restored_span['owner_id'],archer.id)
+                    self.assertEqual(restored_span['ready_action_id'],span.id)
+                    self.assertEqual(restored_span['completed_at'],span.end_time)
                     world, encounter, _rng = load_save(wire)
                     archer = world.get_object_by_id(archer.id)
                     target = world.get_object_by_id(target.id)
@@ -355,6 +380,82 @@ print(json.dumps({'action':f.source_action_id,'status':f.status,
         self.assertEqual(retried, expected)
         self.assertEqual(retried[0].collision_object_id, blocker.id)
         self.assertEqual(retried[0].impact_outcome, 'object_contact')
+
+    def test_pending_and_post_impact_shoot_restore_in_fresh_processes(self):
+        from spatial.geometry import AxisAlignedBox
+
+        world, encounter, archer, bow, _old_arrow, _tower, _rng, _ = build_scene(seed=307)
+        encounter._choice_book.undo(encounter._choice_book.for_action('archery/plant').id)
+        world.get_object_by_id('archery/cover-bearer').set_position(
+            CartesianPosition(0.0, 10.0, 0.0))
+        archer.weapons.append(bow.id)
+        archer.set_body_part_holds_object('right hand', bow.id)
+        blocker = ObjectInstance(world.library.object_dictionary
+            .get_object_definition('Rock'), 'Fresh process Shoot blocker',
+            id='shoot/fresh-process-blocker')
+        blocker.set_position(CartesianPosition(10.0, 0.0, 1.2))
+        blocker.set_geometry(AxisAlignedBox(1.0, 2.0, 2.0))
+        world.add_object(blocker); encounter.add_object(blocker.id)
+        missile = ObjectInstance(world.library.object_dictionary
+            .get_object_definition('Arrow (war)'), 'Fresh process arrow',
+            id='shoot/fresh-process-arrow')
+        world.add_object(missile); encounter.add_object(missile.id)
+        archer.add_possession(missile.id); missile.parent_container_id = archer.id
+        action = ShootAction(world, archer.id, None, bow.id, missile.id,
+            encounter.time, strategy=Strategy(attack=20), aim_mode='fixed',
+            aim_position=(20.0, 0.0, 1.2), aim_radius_m=1.0,
+            id='shoot/fresh-process-action')
+        encounter.schedule_choice((action,))
+        pending_wire = export_save(encounter)
+        child = r'''import json,sys
+from pathlib import Path
+from native_persistence import load_save,export_save
+world,enc,rng=load_save(Path(sys.argv[1]).read_bytes())
+action_id,missile_id,blocker_id,out_path=sys.argv[2:]
+pending=enc.choice_for_action(action_id)
+assert pending is not None and pending.state in ('accepted','executing')
+enc.step(3)
+action=world.get_event_by_id(action_id)
+assert action is not None and action.resolution is not None
+missile=world.get_object_by_id(missile_id)
+flight=missile.__dict__['_projectile_flight']
+assert flight.impact_outcome=='object_contact' and flight.collision_object_id==blocker_id
+Path(out_path).write_bytes(export_save(enc))
+print(json.dumps({'time':enc.time,'action_outcome':action.resolution.outcome,
+ 'missile_id':missile.id,'status':flight.status,'impact':flight.impact_outcome,
+ 'blocker_id':flight.collision_object_id,'collision_time':flight.collision_time,
+ 'collision_position':flight.collision_position.as_tuple()}))'''
+        restore_child = r'''import json,sys
+from pathlib import Path
+from native_persistence import load_save
+world,enc,rng=load_save(Path(sys.argv[1]).read_bytes())
+missile=world.get_object_by_id(sys.argv[2])
+flight=missile.__dict__['_projectile_flight']
+assert flight.status=='landed' and flight.impact_outcome=='object_contact'
+print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status,
+ 'impact':flight.impact_outcome,'blocker_id':flight.collision_object_id,
+ 'collision_time':flight.collision_time,
+ 'collision_position':flight.collision_position.as_tuple()}))'''
+        with tempfile.TemporaryDirectory(prefix='native-shoot-persistence-') as directory:
+            pending_path=Path(directory)/'pending.native.json'
+            terminal_path=Path(directory)/'terminal.native.json'
+            pending_path.write_bytes(pending_wire)
+            env=dict(os.environ,PYTHONDONTWRITEBYTECODE='1',
+                PYTHONPATH=os.pathsep.join((str(ROOT/'src'),str(ROOT/'examples'))))
+            continued=subprocess.run([sys.executable,'-B','-c',child,
+                str(pending_path),action.id,missile.id,blocker.id,str(terminal_path)],
+                cwd=ROOT,env=env,capture_output=True,text=True,timeout=45,check=False)
+            self.assertEqual(continued.returncode,0,continued.stderr)
+            first=json.loads(continued.stdout)
+            restored=subprocess.run([sys.executable,'-B','-c',restore_child,
+                str(terminal_path),missile.id],cwd=ROOT,env=env,
+                capture_output=True,text=True,timeout=45,check=False)
+        self.assertEqual(restored.returncode,0,restored.stderr)
+        terminal=json.loads(restored.stdout)
+        self.assertEqual(first['missile_id'],missile.id)
+        self.assertEqual(first['status'],'landed')
+        self.assertEqual(first['blocker_id'],blocker.id)
+        self.assertEqual(terminal, {key:first[key] for key in terminal})
 
     def test_fixed_location_shot_has_no_target_identity_and_persists_aim_receipt(self):
         world, encounter, archer, _target, bow, missile = self._scene(seed=8)
