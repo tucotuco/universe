@@ -487,7 +487,7 @@ def query_ballistic_segment_contacts(flight: ProjectileFlight,
             release_position=relative_origin, landing_position=rel_end,
             velocity_m_s=relative_velocity, status='in_flight',
             landing_recorded_at=None, impact_outcome=None, miss_direction=None,
-            collision_time=None, collision_position=None)
+        collision_time=None, collision_position=None, aim_arrival_time=None)
         geometry = row.geometry
         if type(geometry) is AxisAlignedBox:
             intervals = _box_intervals(relative, geometry, origin,

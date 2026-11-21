@@ -18,6 +18,7 @@ from being import BeingInstance
 from native_persistence import export_save, load_save
 from object import ObjectInstance
 from spatial.state import CartesianPosition
+from strategy import Strategy
 from weapon import WeaponInstance
 from experimental_archery_native import build_scene
 
@@ -187,8 +188,9 @@ class CanonicalShootTests(unittest.TestCase):
         self.assertEqual(restored_flight.source_action_id, shot.id)
         self.assertIn(restored_flight.impact_outcome, ('hit', 'miss'))
         self.assertEqual(restored_flight.status,
-            'landed' if restored_flight.impact_outcome == 'hit' else 'in_flight')
-        if restored_flight.impact_outcome == 'miss':
+            'landed' if (restored_flight.impact_outcome == 'hit'
+                or restored_flight.collision_object_id is not None) else 'in_flight')
+        if restored_flight.impact_outcome == 'miss' and restored_flight.status == 'in_flight':
             before = restored_flight.position_at(restored_encounter.time)
             restored_encounter.step(1)
             continued_flight = restored_missile.__dict__['_projectile_flight']
@@ -220,10 +222,94 @@ print(json.dumps({'action':f.source_action_id,'status':f.status,
         self.assertEqual(continued['outcome'], restored_flight.impact_outcome)
         self.assertEqual(continued['target_hp'], restored_target.current.hit_points)
 
+    def test_fixed_location_shot_has_no_target_identity_and_persists_aim_receipt(self):
+        world, encounter, archer, _target, bow, missile = self._scene(seed=8)
+        world.get_object_by_id('archery/cover-bearer').set_position(
+            CartesianPosition(0.0, 10.0, 0.0))
+        shot = ShootAction(world, archer.id, None, bow.id, missile.id,
+            encounter.time, aim_mode='fixed', aim_position=(10.0, 0.0, 1.2),
+            aim_radius_m=.5, id='shoot/fixed-location')
+        shot.prepare_schedule(encounter)
+        encounter.schedule_choice((shot,))
+        encounter.step(2)
+        self.assertEqual(shot.resolution.outcome, 'released')
+        flight = missile.__dict__['_projectile_flight']
+        self.assertEqual(flight.aim_mode, 'fixed')
+        self.assertIsNone(flight.target_id)
+        self.assertEqual(flight.aim_position, (10.0, 0.0, 1.2))
+        self.assertIsNotNone(flight.accuracy_total)
+        self.assertIsNotNone(flight.accuracy_dc)
+        wire = export_save(encounter)
+        restored_world, restored_encounter, _rng = load_save(wire)
+        restored_flight = restored_world.get_object_by_id(missile.id).__dict__[
+            '_projectile_flight']
+        self.assertEqual(restored_flight.aim_mode, 'fixed')
+        self.assertEqual(restored_flight.aim_position, flight.aim_position)
+        self.assertEqual(restored_flight.release_aim_position, flight.release_aim_position)
+        restored_encounter.step(1)
+        continued = restored_world.get_object_by_id(missile.id).__dict__[
+            '_projectile_flight']
+        self.assertIn(continued.impact_outcome, ('miss', 'location_reached'))
+        self.assertEqual(continued.status, 'in_flight')
+
+    def test_fixed_location_aim_is_motion_independent_but_contact_is_physical(self):
+        outcomes = []
+        for label, start_y in (('arrives', 1.0), ('late', 10.0)):
+            world, encounter, archer, target, bow, missile = self._scene(seed=23)
+            world.get_object_by_id('archery/cover-bearer').set_position(
+                CartesianPosition(0.0, 10.0, 0.0))
+            target.set_position(CartesianPosition(10.0, start_y, 0.0))
+            shot = ShootAction(world, archer.id, None, bow.id, missile.id,
+                encounter.time, aim_mode='fixed', aim_position=(10.0, 0.0, 1.2),
+                aim_radius_m=10.0, strategy=Strategy(attack=10),
+                id=f'shoot/fixed-{label}')
+            encounter.schedule_choice((shot,)); encounter.step(2)
+            encounter.step(1, velocities={target.id: (0.0, -5.0, 0.0)})
+            flight = missile.__dict__['_projectile_flight']
+            outcomes.append(flight)
+        early, late = outcomes
+        self.assertEqual(early.accuracy_total, late.accuracy_total)
+        self.assertEqual(early.accuracy_dc, late.accuracy_dc)
+        self.assertEqual(early.release_aim_position, late.release_aim_position)
+        self.assertEqual(early.collision_object_id, 'shoot/target')
+        self.assertIsNone(late.collision_object_id)
+        self.assertEqual(late.impact_outcome, 'location_reached' if late.accuracy_success else 'miss')
+
+    def test_tracked_aim_predicts_only_from_observed_position_history(self):
+        aim_receipts = []
+        for label, velocities in (('accelerating', (1.0, 2.0)),
+                                  ('decelerating', (2.0, 1.0))):
+            world, encounter, archer, target, bow, missile = self._scene(seed=31)
+            world.get_object_by_id('archery/cover-bearer').set_position(
+                CartesianPosition(0.0, 10.0, 0.0))
+            from arena_perception import ArenaPerceptionEvidence, ArenaPerceptionLedger
+            ledger = ArenaPerceptionLedger(archer.id)
+            observation = ArenaPerceptionEvidence(archer.id, target.id, 'being',
+                target.name, 'Human', target.get_position(), 'present', 0, 0.0)
+            ledger._current[target.id] = observation
+            ledger._history.append(observation)
+            archer._arena_perception_ledger = ledger
+            for velocity in velocities:
+                encounter.step(1, velocities={target.id: (velocity, 0.0, 0.0)})
+            shot = ShootAction(world, archer.id, target.id, bow.id, missile.id,
+                encounter.time, id=f'shoot/tracked-{label}')
+            encounter.schedule_choice((shot,)); encounter.step(2)
+            flight = missile.__dict__['_projectile_flight']
+            self.assertEqual(len(flight.prediction_samples), 3)
+            self.assertEqual(flight.prediction_samples[-1][1], 23.0)
+            self.assertTrue(21.0 <= flight.prediction_samples[0][1] <= 22.0)
+            self.assertTrue(all(row[0] <= flight.release_time
+                                for row in flight.prediction_samples))
+            self.assertIsNotNone(flight.release_aim_position)
+            aim_receipts.append((flight.release_aim_position,
+                flight.prediction_velocity, flight.prediction_acceleration))
+        self.assertNotEqual(aim_receipts[0], aim_receipts[1])
+
     def test_continuous_being_capsule_contact_stops_shoot(self):
         world, encounter, archer, target, bow, missile = self._scene(seed=5)
+        from strategy import Strategy
         shot = ShootAction(world, archer.id, target.id, bow.id, missile.id,
-            encounter.time, id='shoot/moving-target')
+            encounter.time, strategy=Strategy(attack=10), id='shoot/moving-target')
         encounter.schedule_choice((shot,))
         encounter.step(2)
         encounter.step(1, velocities={target.id: (1.0, 0.0, 0.0)})
@@ -295,7 +381,8 @@ print(json.dumps({'action':f.source_action_id,'status':f.status,
         blocker.set_geometry(AxisAlignedBox(1.0, 4.0, 2.0))
         world.add_object(blocker); encounter.add_object(blocker.id)
         shot = ShootAction(world, archer.id, target.id, bow.id, missile.id,
-            encounter.time, id='shoot/early-object-contact')
+            encounter.time, strategy=Strategy(attack=10),
+            id='shoot/early-object-contact')
         encounter.schedule_choice((shot,))
         encounter.step(3)
         flight = missile.__dict__['_projectile_flight']

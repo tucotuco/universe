@@ -5127,6 +5127,11 @@ print(json.dumps({'encounter_id':e.id,
         self.assertIsNotNone(flight_rows[0]["position_meters"])
         self.assertNotIn(ammunition.id, json.dumps(released[1]))
         self.assertEqual(flight_rows[0]["status"], "in_flight")
+        tracked_flight = ammunition.__dict__["_projectile_flight"]
+        self.assertEqual(tracked_flight.aim_mode, "tracked")
+        self.assertEqual(len(tracked_flight.prediction_samples), 1)
+        self.assertEqual(tracked_flight.prediction_samples[0][0], 0.0)
+        self.assertIsNotNone(tracked_flight.accuracy_total)
         arena_save = self.session.save_encounter_bytes()
         restored = GeneratedArenaSession(root_seed_factory=lambda: 7)
         loaded = restored.load_encounter_bytes(arena_save)
@@ -5134,6 +5139,12 @@ print(json.dumps({'encounter_id':e.id,
         self.assertEqual(loaded["projectiles"][0]["status"], flight_rows[0]["status"])
         self.assertEqual(loaded["projectiles"][0]["position_meters"],
                          flight_rows[0]["position_meters"])
+        restored_missile = restored.active_candidate.universe.get_object_by_id(ammunition.id)
+        restored_tracked_flight = restored_missile.__dict__["_projectile_flight"]
+        self.assertEqual(restored_tracked_flight.prediction_samples,
+                         tracked_flight.prediction_samples)
+        self.assertEqual(restored_tracked_flight.aim_position,
+                         tracked_flight.aim_position)
         continued, restored_continued = released[1], loaded
         for _ in range(20):
             if continued["projectiles"][0]["status"] != "in_flight":
@@ -5155,6 +5166,33 @@ print(json.dumps({'encounter_id':e.id,
         from examples.arena_web import _GENERATED_PAGE
         self.assertIn("shoot being", _GENERATED_PAGE)
         self.assertIn("shoot_options?.length", _GENERATED_PAGE)
+        self.assertIn("Fixed location", _GENERATED_PAGE)
+        fixed_ammunition = ObjectInstance(candidate.universe.library.object_dictionary
+            .get_object_definition("Arrow (war)"), "Arena fixed-location arrow")
+        candidate.universe.add_object(fixed_ammunition)
+        encounter = candidate.encounter
+        encounter.add_object(fixed_ammunition.id)
+        player.add_possession(fixed_ammunition.id)
+        fixed_ammunition.parent_container_id = player.id
+        fresh_view = self.session.public_view()
+        fixed_row = next(item for item in fresh_view["character"]["inventory"]["items"]
+            if item["name"] == "Arena fixed-location arrow")
+        player_position = player.get_position()
+        status, fixed_action = served("/api/generated/action-program", {
+            "components": [{"kind": "shoot", "handle": None,
+                "aim_mode": "fixed",
+                "aim_position": [player_position.x + 10, player_position.y,
+                                 player_position.z + 1],
+                "aim_radius_m": .5,
+                "launcher_handle": option["launcher_handle"],
+                "ammunition_handle": fixed_row["handle"]}]})
+        self.assertEqual(status, 200, fixed_action)
+        for _ in range(2):
+            status, fixed_advanced = served("/api/generated/advance", {"seconds": 1})
+            self.assertEqual(status, 200, fixed_advanced)
+        fixed_flight = fixed_ammunition.__dict__["_projectile_flight"]
+        self.assertEqual(fixed_flight.aim_mode, "fixed")
+        self.assertIsNone(fixed_flight.target_id)
 
 
 if __name__ == "__main__":

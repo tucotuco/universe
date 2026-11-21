@@ -676,7 +676,19 @@ def _make_plan(encounter,candidate,rng_owner):
             extra_damage=effect.extra_damage,damage_potential=effect.damage_potential,
             damage_penetration=effect.damage_penetration,
             coup_de_grace=effect.coup_de_grace,is_missile=effect.is_missile,
-            aim_arrival_time=effect.impact_time if effect.is_missile else None)
+            aim_arrival_time=effect.impact_time if effect.is_missile else None,
+            aim_mode=effect.aim_mode, aim_position=effect.aim_position,
+            release_aim_position=effect.release_aim_position,
+            aim_radius_m=effect.aim_radius_m,
+            accuracy_total=effect.accuracy_total, accuracy_dc=effect.accuracy_dc,
+            accuracy_success=effect.accuracy_success,
+            accuracy_outcome=effect.accuracy_outcome,
+            failure_margin=effect.failure_margin,
+            aim_miss_direction=effect.miss_direction,
+            prediction_samples=effect.prediction_samples,
+            prediction_velocity=effect.prediction_velocity,
+            prediction_acceleration=effect.prediction_acceleration,
+            prediction_uncertainty_m=effect.prediction_uncertainty_m)
         state=ProjectileBoundaryState(effect.source_action_id,candidate.boundary,
             release_position,'in_flight',effect.impact_time,identity)
         if obj.spatial_state is None:

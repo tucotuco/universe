@@ -584,20 +584,23 @@ _ACTION_ADDITIONS = {
     'activities.ReadyPreparationAction': ('encounter', 'ready_motion', 'readying_seconds', 'pole_set'),
     'activities.ReadyWeaponAction': ('encounter', 'hand'),
     'activities.ShieldEquipmentAction': ('encounter', 'facing', 'hand', 'operation', 'reference_facing'),
-    'activities.ShootAction': ('launcher_id',),
+    'activities.ShootAction': ('launcher_id', 'aim_mode', 'aim_position', 'aim_radius_m'),
     'activities.ThrowAction': ('heavy_load_reference_lb', 'elevation_degrees',
         'azimuth_degrees', 'landing_elevation_m', 'coup_de_grace'),
 }
 for _tag, _additions in _ACTION_ADDITIONS.items():
+    optional_additions = ({'aim_mode', 'aim_position', 'aim_radius_m'}
+        if _tag == 'activities.ShootAction' else set())
     FIELD_ADAPTERS[_tag] = {
         'allowed': sorted(_ACTION_ALLOWED | set(_additions)),
-        'required': sorted(_ACTION_REQUIRED | set(_additions)),
+        'required': sorted(_ACTION_REQUIRED | (set(_additions) - optional_additions)),
     }
+del optional_additions
 
 _ARENA_TYPED_FIELDS = {
     'action_evaluation.DelayDefenseEffect': ('source_action_id target_id defense').split(),
     'action_evaluation.PickupEffect': ('source_action_id target_id object_id').split(),
-    'action_evaluation.ProjectileReleaseEffect': ('source_action_id target_id release_time release_position velocity_m_s impact_time landing_position landing_elevation_m intended_target_id attack_bonus range_dc_adjustment source_moving attacker_id extra_damage damage_potential damage_penetration coup_de_grace is_missile').split(),
+    'action_evaluation.ProjectileReleaseEffect': ('source_action_id target_id release_time release_position velocity_m_s impact_time landing_position landing_elevation_m intended_target_id attack_bonus range_dc_adjustment source_moving attacker_id extra_damage damage_potential damage_penetration coup_de_grace is_missile aim_mode aim_position release_aim_position aim_radius_m accuracy_total accuracy_dc accuracy_success accuracy_outcome failure_margin miss_direction prediction_samples prediction_velocity prediction_acceleration prediction_uncertainty_m').split(),
     'action_evaluation.ReadyConsumptionEffect': ('source_action_id target_id object_id ready_action_id').split(),
     'action_evaluation.ReadyPreparationEffect': ('source_action_id target_id object_id motion readying_seconds pole_set').split(),
     'action_evaluation.ReadyWeaponEffect': ('source_action_id target_id object_id hand').split(),
@@ -607,12 +610,12 @@ _ARENA_TYPED_FIELDS = {
     'experience.SkillExercise': ('skill_name experience').split(),
     'melee_combat.MeleeResult': ('action_id at_time actor_id target_id instrument_id motion outcome distance actor_hp_before actor_hp_after target_hp_before target_hp_after target_armor_damage actor_armor_damage').split(),
     'throwing.ProjectileBoundaryState': ('source_action_id boundary position status impact_time source_effect_identity impact_outcome miss_direction impact_damage collision_object_id').split(),
-    'throwing.ProjectileFlight': ('source_action_id release_time impact_time release_position landing_position velocity_m_s landing_elevation_m source_effect_identity status landing_recorded_at target_id attack_bonus range_dc_adjustment source_moving attacker_id extra_damage damage_potential damage_penetration impact_outcome miss_direction coup_de_grace is_missile collision_time collision_position collision_object_id aim_arrival_time').split(),
+    'throwing.ProjectileFlight': ('source_action_id release_time impact_time release_position landing_position velocity_m_s landing_elevation_m source_effect_identity status landing_recorded_at target_id attack_bonus range_dc_adjustment source_moving attacker_id extra_damage damage_potential damage_penetration impact_outcome miss_direction coup_de_grace is_missile collision_time collision_position collision_object_id aim_arrival_time aim_mode aim_position release_aim_position aim_radius_m accuracy_total accuracy_dc accuracy_success accuracy_outcome failure_margin aim_miss_direction prediction_samples prediction_velocity prediction_acceleration prediction_uncertainty_m').split(),
 }
 for _tag, _fields in _ARENA_TYPED_FIELDS.items():
-    optional_fields = ({'is_missile', 'aim_arrival_time'}
+    optional_fields = ({'is_missile', 'aim_arrival_time', 'aim_mode', 'aim_position', 'release_aim_position', 'aim_radius_m', 'accuracy_total', 'accuracy_dc', 'accuracy_success', 'accuracy_outcome', 'failure_margin', 'aim_miss_direction', 'prediction_samples', 'prediction_velocity', 'prediction_acceleration', 'prediction_uncertainty_m'}
         if _tag == 'throwing.ProjectileFlight' else
-        {'is_missile'} if _tag == 'action_evaluation.ProjectileReleaseEffect' else set())
+        {'is_missile', 'aim_mode', 'aim_position', 'release_aim_position', 'aim_radius_m', 'accuracy_total', 'accuracy_dc', 'accuracy_success', 'accuracy_outcome', 'failure_margin', 'miss_direction', 'prediction_samples', 'prediction_velocity', 'prediction_acceleration', 'prediction_uncertainty_m'} if _tag == 'action_evaluation.ProjectileReleaseEffect' else set())
     FIELD_ADAPTERS[_tag] = {
         'allowed': list(_fields),
         'required': [field for field in _fields

@@ -212,10 +212,25 @@ class ThrowAction(Action):
 
 
 class ShootAction(Action):
-    """Native targeted bow release using a distinct launcher and missile ID."""
+    """Native physical bow release with fixed-location or tracked aim."""
 
     def __init__(self, universe, actor_id, target_id, launcher_id, ammunition_id,
-                 start_time, *, strategy=None, id=None):
+                 start_time, *, strategy=None, aim_mode='tracked',
+                 aim_position=None, aim_radius_m=0.05, id=None):
+        if aim_mode not in ('tracked', 'fixed'):
+            raise ValueError('Shoot aim mode must be tracked or fixed')
+        if aim_mode == 'tracked' and (type(target_id) is not str or not target_id
+                or aim_position is not None):
+            raise ValueError('tracked Shoot requires a target ID and no fixed point')
+        if aim_mode == 'fixed':
+            if target_id is not None or type(aim_position) not in (tuple, list) or len(aim_position) != 3:
+                raise ValueError('fixed Shoot requires a world-space point and no target ID')
+            if any(type(value) not in (int, float) or not math.isfinite(value)
+                   for value in aim_position):
+                raise ValueError('fixed Shoot point must contain finite coordinates')
+            if (type(aim_radius_m) not in (int, float) or not math.isfinite(aim_radius_m)
+                    or aim_radius_m <= 0):
+                raise ValueError('fixed Shoot region radius must be positive and finite')
         from archery_catalog import profile_for
         launcher = universe.get_object_by_id(launcher_id)
         profile = None if launcher is None else profile_for(launcher.current.obj_type)
@@ -228,6 +243,9 @@ class ShootAction(Action):
             target_id, ammunition_id, strategy=strategy, id=id)
         self.end_time = start_time + duration
         self.launcher_id = launcher_id
+        self.aim_mode = aim_mode
+        self.aim_position = None if aim_position is None else tuple(float(value) for value in aim_position)
+        self.aim_radius_m = float(aim_radius_m)
 
     def resolve(self, difficulty_class):
         guard_legacy_action(self, effect=True)

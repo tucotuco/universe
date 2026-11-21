@@ -231,6 +231,20 @@ class ProjectileFlight:
     collision_position: CartesianPosition | None = None
     collision_object_id: str | None = None
     aim_arrival_time: float | None = None
+    aim_mode: str = 'tracked'
+    aim_position: tuple | None = None
+    release_aim_position: tuple | None = None
+    aim_radius_m: float | None = None
+    accuracy_total: int | None = None
+    accuracy_dc: int | None = None
+    accuracy_success: bool | None = None
+    accuracy_outcome: str | None = None
+    failure_margin: int | None = None
+    aim_miss_direction: int | None = None
+    prediction_samples: tuple = ()
+    prediction_velocity: tuple = (0.0, 0.0, 0.0)
+    prediction_acceleration: tuple = (0.0, 0.0, 0.0)
+    prediction_uncertainty_m: float = 0.0
 
     def __post_init__(self):
         if not self.source_action_id or self.status not in ('in_flight', 'landed', 'miss_unresolved'):
@@ -244,7 +258,7 @@ class ProjectileFlight:
                 or self.damage_potential is not None and (type(self.damage_potential) is not int
                     or self.damage_potential <= 0)
                 or type(self.damage_penetration) is not str or not self.damage_penetration
-                or self.impact_outcome not in (None, 'hit', 'miss', 'fatal', 'target_moved', 'shield_blocked', 'object_contact')
+                or self.impact_outcome not in (None, 'hit', 'miss', 'fatal', 'target_moved', 'shield_blocked', 'object_contact', 'location_reached', 'accurate_no_contact')
                 or type(getattr(self, 'is_missile', False)) is not bool
                 or self.miss_direction is not None and (type(self.miss_direction) is not int
                     or self.miss_direction not in range(1,9))
@@ -273,6 +287,62 @@ class ProjectileFlight:
                      or not math.isfinite(self.aim_arrival_time)
                      or not self.release_time < self.aim_arrival_time <= self.impact_time)):
             raise ValueError('projectile aim-arrival receipt is invalid')
+        if self.aim_mode not in ('tracked', 'fixed'):
+            raise ValueError('projectile aim mode is invalid')
+        if self.aim_mode == 'fixed' and (
+                self.aim_position is None or self.release_aim_position is None
+                or type(self.aim_radius_m) not in (int, float)
+                or not math.isfinite(self.aim_radius_m) or self.aim_radius_m <= 0
+                or type(self.accuracy_total) is not int or type(self.accuracy_dc) is not int
+                or type(self.accuracy_success) is not bool
+                or (not self.accuracy_success and (
+                    type(self.failure_margin) is not int or self.failure_margin < 1
+                    or type(self.aim_miss_direction) is not int
+                    or self.aim_miss_direction not in range(1,9)))):
+            raise ValueError('fixed-location aim receipt is incomplete')
+        if self.accuracy_outcome is not None and self.accuracy_outcome not in (
+                'normal', 'critical', 'fatal', 'miss', 'spectacular miss',
+                'drop weapon', 'hit self'):
+            raise ValueError('projectile accuracy outcome is invalid')
+        if self.accuracy_success is not None and (
+                type(self.accuracy_success) is not bool
+                or type(self.accuracy_total) is not int
+                or type(self.accuracy_dc) is not int
+                or self.accuracy_outcome is None
+                or self.accuracy_success != (self.accuracy_outcome in
+                    ('normal', 'critical', 'fatal'))
+                or (not self.accuracy_success and (
+                    type(self.failure_margin) is not int or self.failure_margin < 1
+                    or self.aim_miss_direction not in range(1, 9)))
+                or (self.accuracy_success and
+                    (self.failure_margin is not None or self.aim_miss_direction is not None))):
+            raise ValueError('projectile accuracy receipt is inconsistent')
+        if self.aim_radius_m is not None and (
+                type(self.aim_radius_m) not in (int, float)
+                or not math.isfinite(self.aim_radius_m) or self.aim_radius_m <= 0):
+            raise ValueError('projectile aim radius is invalid')
+        if (self.aim_miss_direction is not None
+                and (type(self.aim_miss_direction) is not int
+                     or self.aim_miss_direction not in range(1, 9))):
+            raise ValueError('projectile aim miss direction is invalid')
+        if (type(self.prediction_samples) is not tuple
+                or len(self.prediction_samples) > 3
+                or any(type(row) is not tuple or len(row) != 4
+                    or any(type(value) not in (int, float) or not math.isfinite(value)
+                           for value in row) for row in self.prediction_samples)
+                or any(type(vector) is not tuple or len(vector) != 3
+                    or any(type(value) not in (int, float) or not math.isfinite(value)
+                           for value in vector) for vector in (
+                        self.prediction_velocity, self.prediction_acceleration))
+                or type(self.prediction_uncertainty_m) not in (int, float)
+                or not math.isfinite(self.prediction_uncertainty_m)
+                or self.prediction_uncertainty_m < 0):
+            raise ValueError('projectile prediction receipt is malformed')
+        for point in (self.aim_position, self.release_aim_position):
+            if point is not None and (type(point) is not tuple or len(point) != 3
+                    or any(type(value) not in (int, float) or not math.isfinite(value)
+                           for value in point)):
+                raise ValueError('projectile aim point is invalid')
         if self.impact_time <= self.release_time:
             raise ValueError('projectile impact must follow release')
         if type(self.velocity_m_s) is not tuple or len(self.velocity_m_s) != 3:
@@ -392,10 +462,19 @@ def aim_drag_free_trajectory_at_point(*, release_velocity_yd_s,
     tangent = min(valid_roots)
     elevation = math.degrees(math.atan(tangent))
     azimuth = math.degrees(math.atan2(dy, dx))
-    projection = project_drag_free_trajectory(
+    elevation_radians = math.radians(elevation)
+    azimuth_radians = math.radians(azimuth)
+    horizontal_speed = velocity * math.cos(elevation_radians)
+    vx = horizontal_speed * math.cos(azimuth_radians)
+    vy = horizontal_speed * math.sin(azimuth_radians)
+    vz = velocity * math.sin(elevation_radians)
+    flight_time = horizontal_range / horizontal_speed
+    projection = DragFreeTrajectoryProjection(
         release_velocity_yd_s=release_velocity_yd_s,
+        velocity_m_s=(vx, vy, vz),
         release_position=release_position,
-        landing_elevation_m=target_position.z,
-        elevation_degrees=elevation,
-        azimuth_degrees=azimuth)
+        landing_position=target_position,
+        flight_time_s=flight_time,
+        horizontal_range_m=horizontal_range,
+        horizontal_range_yd=horizontal_range / 0.9144)
     return elevation, azimuth, projection

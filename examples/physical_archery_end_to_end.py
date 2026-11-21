@@ -2,8 +2,8 @@
 
 Command: PYTHONDONTWRITEBYTECODE=1 python -B examples/physical_archery_end_to_end.py
 
-This integration demo intentionally prints unresolved miss custody: the
-candidate still lacks a continuous post-target miss/terminal-surface contract.
+Misses continue as physical flights until represented geometry is contacted;
+the demo never invents an unrepresented terminal plane.
 """
 from pathlib import Path
 import sys
@@ -15,6 +15,7 @@ sys.path.insert(1, str(ROOT / 'examples'))
 from archery_catalog import PROFILES
 from archery_physics import POUNDS_TO_KILOGRAMS, launch_speed_m_s
 from activities import ShootAction
+from strategy import Strategy
 from being import BeingInstance
 from experimental_archery_native import build_scene
 from object import ObjectInstance
@@ -67,13 +68,19 @@ def shoot_case(label, *, seed, target_kind='being', tower=False, moving=False,
     world.add_object(missile); encounter.add_object(missile.id)
     actor.add_possession(missile.id); missile.parent_container_id = actor.id
     action = ShootAction(world, actor.id, target.id, bow.id, missile.id,
-        encounter.time, id=f'{label}/shoot')
+        encounter.time, strategy=Strategy(attack=10) if label != 'miss' else None,
+        id=f'{label}/shoot')
     encounter.schedule_choice((action,))
     encounter.step(PROFILES[weapon_type].first_shot_seconds)
     flight = missile.__dict__['_projectile_flight']
     released_position = flight.position_at(flight.release_time)
     encounter.step(1, velocities=({target.id: (100.0, 0.0, 0.0)} if moving else None))
     flight = missile.__dict__['_projectile_flight']
+    for _ in range(12):
+        if flight.impact_outcome is not None:
+            break
+        encounter.step(1)
+        flight = missile.__dict__['_projectile_flight']
     print(f'{label}: weapon={weapon_type} arrow_or_bolt={missile.id} '
           f'boundary={encounter.time} release_m={released_position.as_tuple()} '
           f'end_m={flight.position_at(encounter.time).as_tuple()} '
@@ -99,10 +106,10 @@ def main():
     print(f'profile comparison: Longbow/80g arrow={arrow_speed:.3f} m/s; '
           f'Pelletbow/35g pellet={pellet_speed:.3f} m/s')
     if not (hit.impact_outcome == 'hit' and miss.impact_outcome == 'miss'
-            and moved.impact_outcome == 'miss' and tower.impact_outcome == 'shield_blocked'
+            and moved.impact_outcome == 'accurate_no_contact' and tower.impact_outcome == 'shield_blocked'
             and object_hit.impact_outcome == 'object_contact'):
         raise SystemExit('one or more fixed-seed native Shoot outcomes changed')
-    if moved.status != 'in_flight' or moved.impact_outcome != 'miss':
+    if moved.status != 'in_flight' or moved.impact_outcome != 'accurate_no_contact':
         raise SystemExit('missed missile did not continue along its represented physical trajectory')
     print('miss continues physically: no absent terminal surface was fabricated.')
 

@@ -39,6 +39,7 @@ remove shield	weapon	none	False
 reverse	being	none	False
 shoot being	being	none	True
 shoot object	object	none	False
+Shoot fixed location	none	none	False
 stun	being	stun	True
 subdue	being	none	False
 swing at being	being	none	True

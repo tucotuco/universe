@@ -129,7 +129,7 @@ _METADATA = {'combat': ('distance',), 'melee': ('distance','relative_charge_spee
              'pickup': (), 'ready_weapon': (), 'shield_equipment': (), 'ready_preparation': (), 'delay': (), 'grappling': ('contact_kind',)}
 _METADATA['throw'] = ('release_speed_yd_s', 'impact_time')
 _METADATA['experimental_archery'] = ('effective_energy_j', 'projectile_mass_kg', 'launch_speed_m_s', 'impact_time')
-_METADATA['shoot'] = ('effective_energy_j', 'projectile_mass_kg', 'launch_speed_m_s', 'range_dc_adjustment', 'impact_time')
+_METADATA['shoot'] = ('effective_energy_j', 'projectile_mass_kg', 'launch_speed_m_s', 'range_dc_adjustment', 'impact_time', 'accuracy_total', 'accuracy_dc', 'accuracy_success', 'accuracy_outcome', 'failure_margin', 'miss_direction')
 _METADATA['end_run'] = ('rolls','initiator_total','occupant_total','reason','exit_distance_m')
 
 
@@ -782,6 +782,7 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
             bow = entities.get(action.data.get('launcher_id'))
             missile = recipient
             target = entities.get(action.target_id)
+            fixed_aim = effect.aim_mode == 'fixed'
             profile = None if bow is None else profile_for(bow.obj_type)
             try:
                 mass = missile.data['weight'] * POUNDS_TO_KILOGRAMS
@@ -791,26 +792,59 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
                 release_height = actor.data.get('height') or actor.data.get('length')
                 release = ShootPosition(actor.position.x, actor.position.y,
                     actor.position.z + release_height * .0254 * .72)
-                if target.category == 'being':
-                    target_height = target.data.get('height') or target.data.get('length')
-                    aim = ShootPosition(target.position.x, target.position.y,
-                        target.position.z + target_height * .0254 * .55)
-                else:
-                    from spatial.geometry import AxisAlignedBox
-                    if type(target.geometry) is not AxisAlignedBox:
-                        raise ValueError('Object Shoot requires axis-aligned box geometry')
-                    aim = target.position
+                if (type(effect.release_aim_position) is not tuple
+                        or len(effect.release_aim_position) != 3):
+                    raise ValueError('Shoot release lacks a frozen aim solution')
+                aim = ShootPosition(*effect.release_aim_position)
                 _elevation, _azimuth, projection = aim_drag_free_trajectory_at_point(
                     release_velocity_yd_s=speed/.9144, release_position=release,
                     target_position=aim)
             except (TypeError, ValueError, KeyError, AttributeError) as exc:
                 raise SettlementIntegrityError('Shoot release does not match native launcher/ammunition facts') from exc
-            _require(proposal.outcome == 'released' and action.target_id is not None
+            if not fixed_aim:
+                from action_evaluation import _tracked_observation_prediction
+                samples = tuple(action.data.get('observed_target_samples', ()))
+                _predicted, predicted_velocity, predicted_acceleration, uncertainty = (
+                    _tracked_observation_prediction(samples, action.boundary))
+            else:
+                samples = ()
+                predicted_velocity = predicted_acceleration = (0.0, 0.0, 0.0)
+                uncertainty = 0.0
+            _require(proposal.outcome == 'released'
                 and action.instrument_id == effect.target_id and missile.category == 'object'
-                and bow.category == 'weapon' and target.category in ('being', 'object', 'weapon')
+                and bow.category == 'weapon'
+                and ((fixed_aim and action.target_id is None
+                      and effect.intended_target_id is None
+                      and effect.aim_mode == action.data.get('aim_mode') == 'fixed'
+                      and effect.aim_position == tuple(action.data.get('aim_position'))
+                      and effect.aim_radius_m == action.data.get('aim_radius_m')
+                      and effect.accuracy_success in (True, False)
+                      and effect.accuracy_total is not None and effect.accuracy_dc is not None
+                      and effect.accuracy_outcome in ('normal','miss')
+                      and effect.accuracy_success == (effect.accuracy_total >= effect.accuracy_dc)
+                      and (effect.accuracy_success or
+                           (effect.failure_margin == max(1, effect.accuracy_dc-effect.accuracy_total)
+                            and effect.miss_direction in range(1,9))))
+                     or (not fixed_aim and target is not None
+                      and target.category in ('being', 'object', 'weapon')
+                      and effect.aim_mode == 'tracked'
+                      and effect.intended_target_id == target.id
+                      and effect.aim_position is not None
+                      and effect.accuracy_success in (True, False)
+                      and effect.accuracy_total is not None
+                      and effect.accuracy_dc is not None
+                      and effect.accuracy_outcome in ('normal','critical','fatal','miss','spectacular miss','drop weapon','hit self')
+                      and effect.accuracy_success == (effect.accuracy_outcome in ('normal','critical','fatal'))
+                      and (effect.accuracy_success or
+                           (effect.failure_margin == max(1, effect.accuracy_dc-effect.accuracy_total)
+                            and effect.miss_direction in range(1,9)))
+                      and effect.prediction_samples == samples
+                      and effect.prediction_velocity == predicted_velocity
+                      and effect.prediction_acceleration == predicted_acceleration
+                      and effect.prediction_uncertainty_m == uncertainty))
                 and action.data['launcher_id'] in actor.data.get('possessions', ())
                 and action.instrument_id in actor.data.get('possessions', ())
-                and effect.intended_target_id == target.id and effect.is_missile is True
+                and effect.is_missile is True
                 and effect.attacker_id == actor.id and effect.release_time == action.boundary
                 and effect.velocity_m_s == projection.velocity_m_s
                 and effect.release_position == projection.release_position.as_tuple()
@@ -818,7 +852,12 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
                 and math.isclose(effect.impact_time, action.boundary+projection.flight_time_s,
                     rel_tol=1e-13, abs_tol=1e-13),
                 'Shoot release differs from its scheduled launcher, target, or frozen trajectory')
-            return effect.target_id, ('projectile_release', action.id, action.target_id)
+            return effect.target_id, ('projectile_release', action.id,
+                action.target_id, effect.aim_mode, effect.aim_position,
+                effect.release_aim_position, effect.accuracy_total,
+                effect.aim_radius_m, effect.accuracy_dc, effect.accuracy_success,
+                effect.accuracy_outcome,
+                effect.failure_margin, effect.miss_direction)
         if action.family == 'experimental_archery':
             from archery_physics import (launch_speed_m_s, projectile_mass_kg,
                                          validate_profile)

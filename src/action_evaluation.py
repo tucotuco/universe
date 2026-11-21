@@ -355,6 +355,23 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
         selected = {'event_type': ad['event_type'], 'strategy': strategy}
         if type(action) is ShootAction:
             selected['launcher_id'] = freeze(ad['launcher_id'])
+            selected['aim_mode'] = freeze(ad.get('aim_mode', 'tracked'))
+            selected['aim_position'] = (None if ad.get('aim_position') is None
+                else tuple(freeze(value) for value in ad['aim_position']))
+            selected['aim_radius_m'] = freeze(ad.get('aim_radius_m', 0.05))
+            observed_samples = ()
+            if ad.get('target_id') is not None:
+                actor_native = objects.get(ad['actor_id'])
+                ledger = (None if actor_native is None else
+                    object.__getattribute__(actor_native, '__dict__').get('_arena_perception_ledger'))
+                if ledger is not None:
+                    observed_samples = tuple((float(row.time), *row.position.as_tuple())
+                        for row in ledger._history
+                        if row.observer_id == ad['actor_id']
+                        and row.entity_id == ad['target_id']
+                        and row.currently_observable and row.present_state == 'present'
+                        and row.position is not None)[-3:]
+            selected['observed_target_samples'] = freeze(observed_samples)
         if multiple_action_priority is not None:
             selected['multiple_action_priority'] = multiple_action_priority
         for key in ('reach','body_region','two_handed','shield_bash','shield_hand','motion','feint_motion','feint_source_action_id','coup_motion','object_motion','break_motion','break_weapon_id','break_target_action_id','disarm_weapon_id','disarm_motion','disarm_hand','ready_motion','readying_seconds','kind','target_action_id','ready_at','threat_at_schedule','shield_size_points','shield_timing_points',
@@ -954,6 +971,20 @@ class ProjectileReleaseEffect:
     # released fact lets shield-side collision consume explicit geometry
     # without claiming a native Shoot Action exists.
     is_missile: bool = False
+    aim_mode: str = 'tracked'
+    aim_position: tuple | None = None
+    release_aim_position: tuple | None = None
+    aim_radius_m: float | None = None
+    accuracy_total: int | None = None
+    accuracy_dc: int | None = None
+    accuracy_success: bool | None = None
+    accuracy_outcome: str | None = None
+    failure_margin: int | None = None
+    miss_direction: int | None = None
+    prediction_samples: tuple = ()
+    prediction_velocity: tuple = (0.0, 0.0, 0.0)
+    prediction_acceleration: tuple = (0.0, 0.0, 0.0)
+    prediction_uncertainty_m: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -1278,6 +1309,13 @@ def resolve_targeted_throw_arrival(snapshot, flight, projectile_id, rng):
     projectile = snapshot.entities.get(projectile_id)
     if attacker is None or attacker.category != 'being' or projectile is None:
         raise EvaluationIntegrityError('targeted projectile arrival lost its native source facts')
+    if getattr(flight, 'is_missile', False) and collision_id is None:
+        if flight.aim_mode == 'fixed':
+            return ('location_reached' if flight.accuracy_success else 'miss',
+                    flight.aim_miss_direction, (), 0)
+        if target is None:
+            return ('accurate_no_contact' if flight.accuracy_success else 'miss',
+                    flight.aim_miss_direction, (), 0)
     if getattr(flight, 'is_missile', False) and (tower_shield_id is not None or target is None):
         if tower_shield_id is None:
             raise UnsupportedEvaluation(
@@ -1316,12 +1354,21 @@ def resolve_targeted_throw_arrival(snapshot, flight, projectile_id, rng):
                         'Object impact requires an explicitly represented damage potential')
                 rng.action_id = flight.source_action_id
                 from action_calculations import attack_hits, hit_outcome
-                attack = hit_outcome(
-                    snapshot.difficulty + flight.range_dc_adjustment,
-                    rng.roll,
-                    lambda roll, difficulty: attack_hits(
-                        roll, flight.attack_bonus, 0, difficulty),
-                    lambda _difficulty: True, lambda _difficulty: True)
+                if (flight.accuracy_success is not None
+                        and collision_id == flight.target_id):
+                    attack = (flight.accuracy_outcome if flight.accuracy_success
+                              else 'miss')
+                else:
+                    attack = hit_outcome(
+                        snapshot.difficulty + flight.range_dc_adjustment,
+                        rng.roll,
+                        lambda roll, difficulty: attack_hits(
+                            roll, flight.attack_bonus, 0, difficulty),
+                        lambda _difficulty: True, lambda _difficulty: True)
+                if attack == 'miss':
+                    direction = (flight.aim_miss_direction
+                        if flight.aim_miss_direction is not None else rng.roll('1d8'))
+                    return 'miss', direction, (), 0
                 if attack == 'fatal':
                     raise UnsupportedEvaluation(
                         'Object impact cannot use a Being-only fatal consequence')
@@ -1370,6 +1417,10 @@ def resolve_targeted_throw_arrival(snapshot, flight, projectile_id, rng):
         coincident = math.dist(target.position.as_tuple(), landing.as_tuple()) <= 1e-6
     if not coincident:
         if getattr(flight, 'is_missile', False):
+            if flight.accuracy_success is True:
+                return 'accurate_no_contact', None, (), 0
+            if flight.accuracy_success is False:
+                return 'miss', flight.aim_miss_direction, (), 0
             rng.action_id = flight.source_action_id
             return 'miss', rng.roll('1d8'), (), 0
         return 'target_moved', None, (), 0
@@ -1399,6 +1450,11 @@ def resolve_targeted_throw_arrival(snapshot, flight, projectile_id, rng):
         attack = 'critical'
     elif coup_de_grace:
         return 'target_moved', None, (), 0
+    elif (flight.accuracy_success is not None
+            and collision_id == flight.target_id):
+        if not flight.accuracy_success:
+            return 'miss', flight.aim_miss_direction, (), 0
+        attack = flight.accuracy_outcome or 'normal'
     else:
         attack = hit_outcome(dc, rng.roll, hits,
             lambda difficulty: save(target, difficulty),
@@ -3037,6 +3093,41 @@ def _end_run(snapshot, action, rng):
                           metadata=metadata)
 
 
+def _tracked_observation_prediction(samples, at_time):
+    """Predict only from the attacker's ordered, persisted perception samples."""
+    if type(samples) not in (tuple, list) or not samples:
+        return None, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0), 1.0
+    rows = tuple(samples[-3:])
+    if any(type(row) is not tuple or len(row) != 4
+           or any(type(value) not in (int, float) or not math.isfinite(value)
+                  for value in row) for row in rows):
+        raise EvaluationIntegrityError('tracked Shoot observation samples are malformed')
+    if any(rows[index][0] >= rows[index+1][0] for index in range(len(rows)-1)):
+        raise EvaluationIntegrityError('tracked Shoot observations are not time ordered')
+    zero = (0.0, 0.0, 0.0)
+    if len(rows) < 2:
+        position = rows[-1][1:]
+        return tuple(position), zero, zero, 1.0
+    first, last = rows[-2:]
+    dt = last[0]-first[0]
+    v1 = tuple((b-a)/dt for a,b in zip(first[1:],last[1:]))
+    acceleration = zero
+    uncertainty = .5
+    if len(rows) == 3:
+        earlier, middle, latest = rows
+        dt1, dt2 = middle[0]-earlier[0], latest[0]-middle[0]
+        v0 = tuple((b-a)/dt1 for a,b in zip(earlier[1:],middle[1:]))
+        v1 = tuple((b-a)/dt2 for a,b in zip(middle[1:],latest[1:]))
+        average_interval = (dt1+dt2)/2
+        acceleration = tuple((b-a)/average_interval for a,b in zip(v0,v1))
+        expected = tuple(p+v*dt2 for p,v in zip(middle[1:],v0))
+        uncertainty = math.dist(expected, latest[1:])
+    elapsed = max(0.0, float(at_time)-last[0])
+    predicted = tuple(p+v*elapsed+.5*a*elapsed*elapsed
+                      for p,v,a in zip(last[1:],v1,acceleration))
+    return predicted, tuple(v1), tuple(acceleration), uncertainty
+
+
 def _activity(snapshot, action, rng):
     from spatial.state import CartesianPosition
     actor = snapshot.entity(action.actor_id)
@@ -3104,11 +3195,17 @@ def _activity(snapshot, action, rng):
         from archery_physics import POUNDS_TO_KILOGRAMS, launch_speed_m_s
         from throwing import aim_drag_free_trajectory_at_point
         from spatial.state import CartesianPosition
-        target = snapshot.entity(action.target_id)
+        target = (None if action.target_id is None
+            else snapshot.entity(action.target_id))
         bow = snapshot.entity(action.data['launcher_id'])
         missile = snapshot.entity(action.instrument_id)
         profile = profile_for(bow.obj_type)
-        if (target.category not in ('being', 'object', 'weapon') or target.position is None
+        fixed_aim = action.data.get('aim_mode', 'tracked') == 'fixed'
+        if ((not fixed_aim and (target is None
+                or target.category not in ('being', 'object', 'weapon')
+                or target.position is None))
+                or (fixed_aim and (action.data.get('aim_position') is None
+                    or action.data.get('aim_radius_m', 0) <= 0))
                 or actor.position is None or bow.category != 'weapon'
                 or missile.category != 'object' or profile is None
                 or action.data['launcher_id'] not in actor.data.get('possessions', ())
@@ -3131,7 +3228,9 @@ def _activity(snapshot, action, rng):
                     raise ValueError('shooter physical height is unavailable')
                 release = CartesianPosition(actor.position.x, actor.position.y,
                     actor.position.z + actor_inches * .0254 * .72)
-                if target.category == 'being':
+                if fixed_aim:
+                    aim = CartesianPosition(*action.data['aim_position'])
+                elif target.category == 'being':
                     target_inches = target.data.get('height') or target.data.get('length')
                     if not target_inches:
                         raise ValueError('target physical height is unavailable')
@@ -3142,14 +3241,42 @@ def _activity(snapshot, action, rng):
                     if type(target.geometry) is not AxisAlignedBox:
                         raise ValueError('Object Shoot requires represented axis-aligned box geometry')
                     aim = target.position
+                prediction_velocity = (0.0, 0.0, 0.0)
+                prediction_acceleration = (0.0, 0.0, 0.0)
+                prediction_uncertainty = 0.0
+                if not fixed_aim:
+                    predicted, prediction_velocity, prediction_acceleration, prediction_uncertainty = (
+                        _tracked_observation_prediction(
+                            action.data.get('observed_target_samples', ()), snapshot.boundary))
+                    if predicted is not None:
+                        height_offset = (0.0 if target.category != 'being' else
+                            (target.data.get('height') or target.data.get('length') or 0)
+                            * .0254 * .55)
+                        aim = CartesianPosition(predicted[0], predicted[1],
+                            predicted[2] + height_offset)
+                declared_aim = aim
                 _elevation, _azimuth, trajectory = aim_drag_free_trajectory_at_point(
                     release_velocity_yd_s=speed / .9144,
                     release_position=release, target_position=aim)
+                if not fixed_aim and action.data.get('observed_target_samples'):
+                    for _ in range(3):
+                        predicted, prediction_velocity, prediction_acceleration, prediction_uncertainty = (
+                            _tracked_observation_prediction(
+                                action.data['observed_target_samples'],
+                                snapshot.boundary + trajectory.flight_time_s))
+                        height_offset = (0.0 if target.category != 'being' else
+                            (target.data.get('height') or target.data.get('length') or 0)
+                            * .0254 * .55)
+                        aim = CartesianPosition(predicted[0], predicted[1],
+                            predicted[2] + height_offset)
+                        _elevation, _azimuth, trajectory = aim_drag_free_trajectory_at_point(
+                            release_velocity_yd_s=speed / .9144,
+                            release_position=release, target_position=aim)
             except (TypeError, ValueError, KeyError) as exc:
                 outcome = 'unreachable'
             else:
-                distance_yards = math.hypot(target.position.x-actor.position.x,
-                                            target.position.y-actor.position.y) / .9144
+                distance_yards = math.hypot(aim.x-actor.position.x,
+                                            aim.y-actor.position.y) / .9144
                 range_dc = max(0, math.ceil(distance_yards / profile.increment_yards) - 1)
                 weapon_skill = actor.data['weapon_skills'].get(bow.obj_type, 0) or 0
                 attack_bonus = (weapon_skill + action.data.get('strategy', {}).get('attack', 0)
@@ -3157,14 +3284,90 @@ def _activity(snapshot, action, rng):
                         if profile.weapon_type.startswith('Composite') else
                     weapon_skill + action.data.get('strategy', {}).get('attack', 0))
                 attack_bonus -= action.data.get('multiple_action_priority', 0) or 0
+                accuracy_total = accuracy_dc = failure_margin = miss_direction = None
+                accuracy_outcome = None
+                accuracy_success = None
+                if fixed_aim:
+                    accuracy_total = rng.roll('1d20') + attack_bonus
+                    accuracy_dc = snapshot.difficulty + range_dc + max(0,
+                        math.ceil(2 * math.log2(1.0 / (2 * action.data['aim_radius_m']))))
+                    accuracy_success = accuracy_total >= accuracy_dc
+                    accuracy_outcome = 'normal' if accuracy_success else 'miss'
+                else:
+                    target_defense = target.data.get('strategy', {}).get('defense', 0)
+                    posture_adjustment = {'lying': 4, 'prone': 4, 'sitting': 2,
+                        'kneeling': 2}.get(target.data.get('posture'), 0)
+                    size_adjustment = {'diminutive': 12, 'tiny': 8, 'small': 4,
+                        'large': -4, 'huge': -8, 'gargantuan': -12,
+                        'colossal': -16}.get(target.data.get('size_category'), 0)
+                    samples = action.data.get('observed_target_samples', ())
+                    unknown_motion = len(samples) < 2
+                    moving_adjustment = 2 if any(prediction_velocity) else 0
+                    uncertainty_adjustment = math.ceil(prediction_uncertainty/.5)
+                    accuracy_dc = (snapshot.difficulty + range_dc + posture_adjustment
+                        + size_adjustment + moving_adjustment
+                        + (4 if unknown_motion else 0) + uncertainty_adjustment
+                        + (4 if actor.id in snapshot.moving_ids else 0))
+                    from action_calculations import attack_hits, hit_outcome, saving_throw
+                    from utils import experience_level, saving_throw_experience_modifier
+                    attack_rolls = []
+                    def release_roll(dice):
+                        value = rng.roll(dice)
+                        if dice == '1d20' and not attack_rolls:
+                            attack_rolls.append(value)
+                        return value
+                    accuracy_outcome = hit_outcome(accuracy_dc, release_roll,
+                        lambda roll, difficulty: attack_hits(roll, attack_bonus,
+                            target_defense, difficulty),
+                        lambda difficulty: saving_throw(release_roll('1d20'), difficulty,
+                            saving_throw_experience_modifier(
+                                experience_level(target.data['experience']))),
+                        lambda difficulty: saving_throw(release_roll('1d20'), difficulty,
+                            saving_throw_experience_modifier(
+                                experience_level(actor.data['experience']))))
+                    accuracy_total = attack_rolls[0] + attack_bonus - target_defense
+                    accuracy_success = accuracy_outcome in ('normal', 'critical', 'fatal')
+                if not accuracy_success:
+                    failure_margin = max(1, accuracy_dc - accuracy_total)
+                    miss_direction = rng.roll('1d8')
+                    magnitude = .10 + .25 * failure_margin
+                    dx, dy = aim.x-release.x, aim.y-release.y
+                    length = math.hypot(dx, dy)
+                    forward = (dx/length, dy/length) if length else (1.0, 0.0)
+                    left = (-forward[1], forward[0])
+                    directions = {
+                        1: ((-forward[0], -forward[1], -1.0)),
+                        2: ((-left[0], -left[1], -1.0)),
+                        3: ((-left[0], -left[1], 0.0)),
+                        4: ((-left[0], -left[1], 1.0)),
+                        5: ((0.0, 0.0, 1.0)),
+                        6: ((left[0], left[1], 1.0)),
+                        7: ((left[0], left[1], 0.0)),
+                        8: (left[0], left[1], -1.0),
+                    }
+                    vector = directions[miss_direction]
+                    norm = math.sqrt(sum(value*value for value in vector))
+                    aim = CartesianPosition(*(value + magnitude*component/norm
+                        for value, component in zip(aim.as_tuple(), vector)))
+                _elevation, _azimuth, trajectory = aim_drag_free_trajectory_at_point(
+                    release_velocity_yd_s=speed / .9144,
+                    release_position=release, target_position=aim)
                 effects.append(ProjectileReleaseEffect(action.id, missile.id,
                     snapshot.boundary, release.as_tuple(), trajectory.velocity_m_s,
                     snapshot.boundary + trajectory.flight_time_s,
                     trajectory.landing_position.as_tuple(), trajectory.landing_position.z,
-                    target.id, attack_bonus, range_dc,
+                    None if fixed_aim else target.id, attack_bonus, range_dc,
                     actor.id in snapshot.moving_ids, actor.id,
                     action.data.get('strategy', {}).get('extra_damage', 0),
-                    profile.damage, profile.penetration, False, True))
+                    profile.damage, profile.penetration, False, True,
+                    'fixed' if fixed_aim else 'tracked', declared_aim.as_tuple(),
+                    aim.as_tuple(),
+                    action.data['aim_radius_m'] if fixed_aim else None,
+                    accuracy_total, accuracy_dc, accuracy_success,
+                    accuracy_outcome, failure_margin, miss_direction,
+                    tuple(action.data.get('observed_target_samples', ())) if not fixed_aim else (),
+                    prediction_velocity, prediction_acceleration,
+                    prediction_uncertainty if not fixed_aim else 0.0))
                 if profile.mechanism in ('manual-spanning', 'mechanical-spanning'):
                     ready = bow.data['ready_preparation']
                     effects.append(ReadyConsumptionEffect(action.id, actor.id,
@@ -3174,6 +3377,12 @@ def _activity(snapshot, action, rng):
                     ('projectile_mass_kg', mass_kg), ('launch_speed_m_s', speed),
                     ('range_dc_adjustment', range_dc),
                     ('impact_time', snapshot.boundary + trajectory.flight_time_s)))
+                metadata.extend((('accuracy_total', accuracy_total),
+                    ('accuracy_dc', accuracy_dc),
+                    ('accuracy_success', accuracy_success),
+                    ('accuracy_outcome', accuracy_outcome),
+                    ('failure_margin', failure_margin),
+                    ('miss_direction', miss_direction)))
     elif action.family == 'throw':
         from throwing import (release_velocity_yd_s, project_drag_free_trajectory,
                               aim_drag_free_trajectory_at_point)

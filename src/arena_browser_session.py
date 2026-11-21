@@ -2272,14 +2272,17 @@ class GeneratedArenaSession:
                    "shield_handle",
                    "weapon_handle",
                    "launcher_handle", "ammunition_handle",
+                   "aim_mode", "aim_position", "aim_radius_m",
                    "body_region",
                    "projectile_handle",
                    "coup_de_grace",
                    "start_offset_seconds", "priority_penalty", "strategy"}
         normalized = []
         for component in payload["components"]:
-            targetless = (type(component) is dict
-                          and component.get("kind") in ("dodge-prepare", "delay"))
+            targetless = (type(component) is dict and (
+                component.get("kind") in ("dodge-prepare", "delay")
+                or component.get("kind") == "shoot"
+                   and component.get("aim_mode") == "fixed"))
             if (type(component) is not dict or set(component) - allowed
                     or not {"kind"}.issubset(component)
                     or (not targetless and "handle" not in component)
@@ -2317,7 +2320,8 @@ class GeneratedArenaSession:
             members = []
             selected_handles = []
             for index, component in enumerate(normalized):
-                entity_id = (None if component["kind"] in ("dodge-prepare", "delay") else
+                fixed_shoot = component["kind"] == "shoot" and component.get("aim_mode") == "fixed"
+                entity_id = (None if component["kind"] in ("dodge-prepare", "delay") or fixed_shoot else
                     next((key for key, value in self._view_handles.items()
                           if value == component["handle"]), None))
                 evidence = None if entity_id is None else next(
@@ -2380,7 +2384,10 @@ class GeneratedArenaSession:
                 elif kind == "shoot":
                     action, _prepared = self._shoot_preflight(candidate, player,
                         entity_id, evidence, component.get("launcher_handle"),
-                        component.get("ammunition_handle"))
+                        component.get("ammunition_handle"),
+                        aim_mode=component.get("aim_mode", "tracked"),
+                        aim_position=component.get("aim_position"),
+                        aim_radius_m=component.get("aim_radius_m", .05))
                 elif kind == "ready-weapon":
                     from activities import ReadyWeaponAction
                     if evidence is None or evidence.category not in ("object", "weapon"):
@@ -4190,6 +4197,28 @@ class GeneratedArenaSession:
                     "reason": reason, "target": target_view,
                     "projectiles": list(projectiles), "duration_seconds": duration})
                 continue
+            elif name.casefold() == "shoot fixed location":
+                from archery_catalog import PROFILES
+                launchers, ammunition = self._shoot_equipment_options(candidate, player)
+                shoot_options = []
+                for launcher in launchers:
+                    profile = PROFILES[launcher["type"]]
+                    for ammo in ammunition:
+                        if ammo["type"] in profile.ammunition:
+                            shoot_options.append({"launcher_handle": launcher["handle"],
+                                "launcher_name": launcher["name"],
+                                "ammunition_handle": ammo["handle"],
+                                "ammunition_name": ammo["name"],
+                                "duration_seconds": profile.first_shot_seconds})
+                available = bool(shoot_options and supported_actions.get(ShootAction, False))
+                catalog_rows.append({"name": name, "group": "Arena Actions",
+                    "target_type": "none", "required_skill": source_row["required_skill"],
+                    "is_melee": False, "status": "available" if available else "unavailable",
+                    "display_name": "Shoot fixed location",
+                    "reason": ("Choose a fixed world-space point and region; the declared point is not a physical surface."
+                        if available else "No held launcher and compatible carried ammunition are available."),
+                    "target": None, "shoot_options": shoot_options})
+                continue
             elif name.casefold() == "shoot being":
                 target_view = (None if selected is None or selected.get("category") != "being"
                     else {"handle": handle, "name": selected["name"],
@@ -4900,21 +4929,33 @@ class GeneratedArenaSession:
         return tuple(launchers), tuple(ammunition)
 
     def _shoot_preflight(self, candidate, player, target_id, evidence,
-                         launcher_handle, ammunition_handle):
+                         launcher_handle, ammunition_handle, *, aim_mode='tracked',
+                         aim_position=None, aim_radius_m=.05):
         from archery_catalog import ENERGY_TAG, profile_for, validate_pairing
         from archery_physics import POUNDS_TO_KILOGRAMS
         from object import ObjectInstance
         from weapon import WeaponInstance
         from being import BeingInstance
-        target_is_being = (type(target_id) is str and target_id in candidate.encounter.being_list
+        fixed_aim = aim_mode == 'fixed'
+        if aim_mode not in ('fixed', 'tracked'):
+            raise ArenaBrowserRequestError("Shoot aim mode must be fixed or tracked.")
+        if fixed_aim:
+            if (target_id is not None or evidence is not None
+                    or type(aim_position) not in (tuple, list) or len(aim_position) != 3
+                    or any(type(value) not in (int, float) or not math.isfinite(value)
+                           for value in aim_position)
+                    or type(aim_radius_m) not in (int, float)
+                    or not math.isfinite(aim_radius_m) or aim_radius_m <= 0):
+                raise ArenaBrowserRequestError("Fixed aim needs a finite world-space point and positive region radius.")
+        target_is_being = (not fixed_aim and type(target_id) is str and target_id in candidate.encounter.being_list
             and evidence is not None and evidence.category == "being"
             and evidence.present_state == "present")
-        target_is_object = (type(target_id) is str and target_id in candidate.encounter.non_being_object_list
+        target_is_object = (not fixed_aim and type(target_id) is str and target_id in candidate.encounter.non_being_object_list
             and evidence is not None and evidence.category == "object"
             and evidence.present_state in ("present", "ground"))
-        if (type(target_id) is not str or target_id == player.id
+        if (not fixed_aim and (type(target_id) is not str or target_id == player.id
                 or evidence is None or evidence.entity_id != target_id
-                or not (target_is_being or target_is_object)):
+                or not (target_is_being or target_is_object))):
             raise ArenaBrowserRequestError("Shoot needs a currently observed eligible target.")
         launcher_id = next((key for key, value in self._view_handles.items()
                             if value == launcher_handle), None)
@@ -4922,10 +4963,14 @@ class GeneratedArenaSession:
                             if value == ammunition_handle), None)
         launcher = None if launcher_id is None else candidate.universe.get_object_by_id(launcher_id)
         missile = None if ammunition_id is None else candidate.universe.get_object_by_id(ammunition_id)
-        target = candidate.universe.get_object_by_id(target_id)
-        target_geometry_ok = (type(target) is BeingInstance if target_is_being else
-            type(target) in (ObjectInstance, WeaponInstance) and
-            type(target.geometry) is AxisAlignedBox)
+        target = None if fixed_aim else candidate.universe.get_object_by_id(target_id)
+        if fixed_aim:
+            target_geometry_ok = True
+        elif target_is_being:
+            target_geometry_ok = type(target) is BeingInstance
+        else:
+            target_geometry_ok = (type(target) in (ObjectInstance, WeaponInstance)
+                and type(target.geometry) is AxisAlignedBox)
         if (type(launcher) is not WeaponInstance or type(missile) is not ObjectInstance
                 or not target_geometry_ok or launcher_id not in player.possessions
                 or launcher_id not in player.current.body_parts.values()
@@ -4946,7 +4991,10 @@ class GeneratedArenaSession:
                 or not math.isfinite(energy) or energy <= 0):
             raise ArenaBrowserRequestError("Launcher has an invalid realized archery energy.")
         action = ShootAction(candidate.universe, player.id, target_id,
-            launcher_id, ammunition_id, candidate.encounter.time)
+            launcher_id, ammunition_id, candidate.encounter.time,
+            aim_mode=aim_mode,
+            aim_position=None if aim_position is None else tuple(aim_position),
+            aim_radius_m=aim_radius_m)
         try:
             prepared = action.prepare_schedule(candidate.encounter)
         except (TypeError, ValueError) as exc:

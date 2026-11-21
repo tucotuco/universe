@@ -109,16 +109,30 @@ class Action(Event):
                 raise ValueError('Shoot requires native transactional progression')
             actor = encounter.get_being(self.actor_id)
             target = encounter.universe.get_object_by_id(self.target_id)
+            aim_mode = getattr(self, 'aim_mode', 'tracked')
+            aim_position = getattr(self, 'aim_position', None)
+            aim_radius_m = getattr(self, 'aim_radius_m', 0.05)
             launcher_id = getattr(self, 'launcher_id', None)
             launcher = encounter.universe.get_object_by_id(launcher_id)
             missile = encounter.universe.get_object_by_id(self.instrument_id)
-            target_is_being = type(target) is BeingInstance and self.target_id in encounter.being_list
-            target_is_object = (type(target) in (ObjectInstance, WeaponInstance)
+            target_is_being = (aim_mode == 'tracked' and type(target) is BeingInstance
+                and self.target_id in encounter.being_list)
+            target_is_object = (aim_mode == 'tracked' and type(target) in (ObjectInstance, WeaponInstance)
                 and self.target_id in encounter.non_being_object_list
                 and target.geometry is not None)
-            if (type(actor) is not BeingInstance or not (target_is_being or target_is_object)
-                    or target is actor
-                    or not encounter.is_aware(actor.id, target.id)
+            target_valid = ((target_is_being or target_is_object)
+                    and target is not actor and encounter.is_aware(actor.id, target.id)
+                    and target.get_position() is not None)
+            fixed_valid = (aim_mode == 'fixed' and self.target_id is None
+                and type(aim_position) is tuple and len(aim_position) == 3
+                and all(type(value) in (int, float) and math.isfinite(value)
+                        for value in aim_position)
+                and type(aim_radius_m) in (int, float)
+                and math.isfinite(aim_radius_m) and aim_radius_m > 0)
+            if aim_mode not in ('tracked', 'fixed') or (aim_mode == 'tracked'
+                    and aim_position is not None):
+                raise ValueError('Shoot aim declaration is malformed')
+            if (type(actor) is not BeingInstance or not (target_valid or fixed_valid)
                     or type(launcher) is not WeaponInstance
                     or launcher_id not in actor.possessions
                     or launcher_id not in actor.weapons
@@ -126,8 +140,8 @@ class Action(Event):
                     or type(missile) is not ObjectInstance
                     or self.instrument_id not in actor.possessions
                     or missile.parent_container_id != actor.id
-                    or actor.get_position() is None or target.get_position() is None):
-                raise ValueError('Shoot requires a held launcher, carried ammunition and a perceived positioned target with geometry')
+                    or actor.get_position() is None):
+                raise ValueError('Shoot requires a held launcher, carried ammunition, and either a perceived target or fixed world-space aim')
             from archery_catalog import profile_for
             profile = profile_for(launcher.current.obj_type)
             if profile is None:
