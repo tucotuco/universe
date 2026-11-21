@@ -125,9 +125,9 @@ class ProjectileMotionUpdate:
 
 
 def _first_geometry_contact(snapshot, flight, projectile_id, movement):
-    """Return the earliest represented shaped-Object contact in this interval."""
+    """Return the earliest represented Object or Being contact in this interval."""
     from spatial.ballistic_contacts import (BallisticSegmentPlacement,
-        query_ballistic_segment_contacts)
+        _CapsuleGeometry, query_ballistic_segment_contacts)
     contacts = []
     for segment in movement:
         start = max(segment.start, flight.release_time+1e-9)
@@ -136,19 +136,51 @@ def _first_geometry_contact(snapshot, flight, projectile_id, movement):
             continue
         placements = []
         for entity in snapshot.entities.values():
-            if (entity.id == projectile_id or entity.geometry is None
+            if (entity.id in (projectile_id, flight.attacker_id)
                     or entity.position is None):
                 continue
             object_start = segment.before.get(entity.id, entity.position)
             velocity = segment.velocities.get(entity.id, (0.0, 0.0, 0.0))
+            geometry = entity.geometry
+            if geometry is None and entity.category == 'being':
+                height = entity.data.get('height') or entity.data.get('length')
+                weight = entity.data.get('weight')
+                if type(height) not in (int, float) or type(weight) not in (int, float):
+                    raise UnsupportedEvaluation(
+                        'continuous Being contact requires represented height and weight')
+                from archery_geometry import being_hit_envelope
+                try:
+                    envelope = being_hit_envelope(position=object_start,
+                        height_inches=height, weight_lb=weight,
+                        posture=entity.data.get('posture') or 'standing',
+                        facing=entity.data.get('hex_facing'))
+                except (TypeError, ValueError) as exc:
+                    raise UnsupportedEvaluation(
+                        f'continuous Being contact envelope is unavailable: {exc}') from exc
+                geometry = _CapsuleGeometry(CartesianPosition(*(
+                    value-origin for value, origin in zip(
+                        envelope.axis_start.as_tuple(), object_start.as_tuple()))),
+                    CartesianPosition(*(value-origin for value, origin in zip(
+                        envelope.axis_end.as_tuple(), object_start.as_tuple()))),
+                    envelope.radius_m)
+            if geometry is None:
+                continue
             placements.append(BallisticSegmentPlacement(entity.id,
-                entity.geometry, object_start, tuple(velocity)))
+                geometry, object_start, tuple(velocity)))
         if placements:
             contacts.extend(query_ballistic_segment_contacts(flight,
                 tuple(placements), projectile_id=projectile_id,
                 start_time=start, end_time=end))
-    return min(contacts, key=lambda row:(row.entry_time,row.object_id),
-               default=None)
+    if not contacts:
+        return None
+    earliest = min(row.entry_time for row in contacts)
+    tied = tuple(row for row in contacts
+                 if row.entry_time <= earliest + 1e-9)
+    tower_ids = {entity.id for entity in snapshot.entities.values()
+        if entity.category == 'weapon'
+        and entity.data.get('tower_shield_plant') is not None}
+    return min(tied, key=lambda row:(row.object_id not in tower_ids,
+                                     row.object_id, row.exit_time))
 
 
 @dataclass(frozen=True)

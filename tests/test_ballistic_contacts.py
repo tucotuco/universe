@@ -19,6 +19,7 @@ from object import ObjectDefinition, ObjectInstance
 from spatial.ballistic_contacts import (
     BallisticObjectPlacement,
     BallisticSegmentPlacement,
+    _CapsuleGeometry,
     _polynomial_roots_in,
     certify_native_stationary_placements,
     query_ballistic_contacts,
@@ -117,6 +118,24 @@ def _wire_contacts(contacts):
 
 
 class BallisticContactTests(unittest.TestCase):
+    def test_segment_query_intersects_posture_sensitive_being_capsule(self):
+        flight = ProjectileFlight('segment/source', 0.0, 2.0,
+            CartesianPosition(0, 0, 1), CartesianPosition(20, 0, 1),
+            (10.0, 0.0, 4.0), 0.0,
+            ('enc', 1, 'segment/source', 'effect', 0),
+            target_id='target', is_missile=True)
+        capsule = _CapsuleGeometry(CartesianPosition(0, 0, .4),
+                                   CartesianPosition(0, 0, 1.6), .3)
+        target = BallisticSegmentPlacement('being', capsule,
+            CartesianPosition(5, 0, 0))
+        contacts = query_ballistic_segment_contacts(flight, (target,),
+            projectile_id='segment/arrow', start_time=.1, end_time=.9)
+        self.assertEqual(tuple(row.object_id for row in contacts), ('being',))
+        self.assertLess(contacts[0].entry_time, .5)
+        self.assertGreater(contacts[0].exit_time, .5)
+        self.assertAlmostEqual(contacts[0].entry_position.x,
+                               10*contacts[0].entry_time)
+
     def test_segment_query_orders_contacts_with_linear_object_motion(self):
         flight = ProjectileFlight('segment/source', 0.0, 2.0,
             CartesianPosition(0, 0, 1), CartesianPosition(20, 0, 1),

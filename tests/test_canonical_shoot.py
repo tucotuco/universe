@@ -178,7 +178,7 @@ print(json.dumps({'action':f.source_action_id,'status':f.status,
         self.assertEqual(continued['outcome'], restored_flight.impact_outcome)
         self.assertEqual(continued['target_hp'], restored_target.current.hit_points)
 
-    def test_moving_target_avoids_frozen_shoot_aim(self):
+    def test_continuous_being_capsule_contact_stops_shoot(self):
         world, encounter, archer, target, bow, missile = self._scene(seed=5)
         shot = ShootAction(world, archer.id, target.id, bow.id, missile.id,
             encounter.time, id='shoot/moving-target')
@@ -186,9 +186,11 @@ print(json.dumps({'action':f.source_action_id,'status':f.status,
         encounter.step(2)
         encounter.step(1, velocities={target.id: (1.0, 0.0, 0.0)})
         flight = missile.__dict__['_projectile_flight']
-        self.assertEqual(flight.impact_outcome, 'miss')
-        self.assertEqual(flight.status, 'miss_unresolved')
-        self.assertNotEqual(target.get_position().x, flight.landing_position.x)
+        self.assertEqual(flight.impact_outcome, 'hit')
+        self.assertIsNotNone(world.get_object_by_id(flight.collision_object_id))
+        self.assertNotEqual(flight.collision_object_id, target.id)
+        self.assertLess(flight.collision_time, flight.impact_time)
+        self.assertEqual(target.current.hit_points, 10)
 
     def test_planted_tower_intercepts_before_shot_target(self):
         world, encounter, archer, bow, _old_arrow, _tower, _rng, _ = build_scene(seed=5)

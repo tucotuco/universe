@@ -17,6 +17,14 @@ from throwing import ProjectileFlight
 
 
 @dataclass(frozen=True)
+class _CapsuleGeometry:
+    """Interval-local capsule used for the proposed Being hit envelope."""
+    axis_start: CartesianPosition
+    axis_end: CartesianPosition
+    radius: float
+
+
+@dataclass(frozen=True)
 class _NativeStationarityProof:
     object_identity: int
     object_id: str
@@ -65,7 +73,7 @@ class BallisticSegmentPlacement:
     def __post_init__(self):
         if type(self.object_id) is not str or not self.object_id:
             raise ValueError('segment placement requires a stable Object ID')
-        if not isinstance(self.geometry, Geometry3D):
+        if not isinstance(self.geometry, (Geometry3D, _CapsuleGeometry)):
             raise TypeError('segment placement requires explicit Geometry3D')
         if type(self.start_position) is not CartesianPosition:
             raise TypeError('segment placement requires a Cartesian start position')
@@ -256,6 +264,71 @@ def _box_intervals(flight: ProjectileFlight, box: AxisAlignedBox,
     return tuple((a, b) for a, b in merged)
 
 
+def _capsule_intervals(flight, capsule, start, end):
+    """Exact quartic capsule contact, split at segment-axis projection roots."""
+    a, b = capsule.axis_start.as_tuple(), capsule.axis_end.as_tuple()
+    axis = tuple(y-x for x, y in zip(a, b))
+    length2 = sum(value*value for value in axis)
+    if length2 <= 1e-24:
+        return _sphere_intervals(flight, Sphere(capsule.radius),
+            capsule.axis_start, start, end)
+    origin = flight.release_position
+    q = (origin.x-a[0], origin.y-a[1], origin.z-a[2])
+    velocity = flight.velocity_m_s
+    # q(t) coefficients for x/y/z; vertical acceleration is -10 m/s².
+    components = tuple((q[index], velocity[index], -5.0 if index == 2 else 0.0)
+                       for index in range(3))
+    dot_qq = [0.0]*5
+    dot_axis = [0.0]*3
+    for component, direction in zip(components, axis):
+        for i, left in enumerate(component):
+            for j, right in enumerate(component):
+                dot_qq[i+j] += left*right
+            dot_axis[i] += component[i]*direction
+    radial = [dot_qq[i] - capsule.radius*capsule.radius*length2
+              for i in range(5)]
+    for i, left in enumerate(dot_axis):
+        for j, right in enumerate(dot_axis):
+            radial[i+j] -= left*right
+    projection_poly = tuple(value/length2 for value in dot_axis)
+    low, high = start-flight.release_time, end-flight.release_time
+    cuts = {low, high}
+    cuts.update(_polynomial_roots_in(radial, low, high))
+    cuts.update(_real_roots(projection_poly[2], projection_poly[1],
+                            projection_poly[0]))
+    cuts.update(_real_roots(projection_poly[2], projection_poly[1],
+                            projection_poly[0]-1.0))
+    ordered = sorted(value for value in cuts if low <= value <= high)
+    inside = []
+    for left, right in zip(ordered, ordered[1:]):
+        middle = (left+right)/2.0
+        projection = _poly_value(projection_poly, middle)
+        if (0.0 <= projection <= 1.0
+                and _poly_value(radial, middle) <= 1e-9*length2):
+            inside.append((left, right))
+    for point in ordered:
+        projection = _poly_value(projection_poly, point)
+        if (0.0 <= projection <= 1.0
+                and _poly_value(radial, point) <= 1e-9*length2):
+            inside.append((point, point))
+    # The finite cylinder and its two spherical caps are a closed union.
+    inside.extend((left-flight.release_time, right-flight.release_time)
+        for left, right in _sphere_intervals(flight, Sphere(capsule.radius),
+                                             capsule.axis_start, start, end))
+    inside.extend((left-flight.release_time, right-flight.release_time)
+        for left, right in _sphere_intervals(flight, Sphere(capsule.radius),
+                                             capsule.axis_end, start, end))
+    inside.sort()
+    merged = []
+    for left, right in inside:
+        if merged and left <= merged[-1][1]+1e-10:
+            merged[-1][1] = max(merged[-1][1], right)
+        else:
+            merged.append([left, right])
+    return tuple((flight.release_time+left, flight.release_time+right)
+                 for left, right in merged)
+
+
 def certify_native_stationary_placements(encounter, flight: ProjectileFlight,
         objects: tuple[object, ...]) -> tuple[BallisticObjectPlacement, ...]:
     """Build query inputs only after native history proves stationary positions.
@@ -344,6 +417,8 @@ def query_ballistic_contacts(flight: ProjectileFlight,
             intervals = _box_intervals(flight, geometry, placed.position, start, end)
         elif type(geometry) is Sphere:
             intervals = _sphere_intervals(flight, geometry, placed.position, start, end)
+        elif type(geometry) is _CapsuleGeometry:
+            intervals = _capsule_intervals(flight, geometry, start, end)
         elif type(geometry) is OrientedPanel:
             t = geometry.ballistic_intersection_time(
                 flight.release_position, flight.velocity_m_s, end-start,
@@ -420,6 +495,9 @@ def query_ballistic_segment_contacts(flight: ProjectileFlight,
         elif type(geometry) is Sphere:
             intervals = _sphere_intervals(relative, geometry, origin,
                                           start_time, end_time)
+        elif type(geometry) is _CapsuleGeometry:
+            intervals = _capsule_intervals(relative, geometry,
+                                           start_time, end_time)
         elif type(geometry) is OrientedPanel:
             elapsed = geometry.ballistic_intersection_time(
                 relative_origin, relative_velocity, duration, origin,
