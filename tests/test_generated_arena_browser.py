@@ -4332,6 +4332,10 @@ print(json.dumps({'encounter_id':e.id,
                 candidate = self.session.active_candidate
                 player = candidate.participants[0].native.being
                 target = candidate.participants[1].native.being
+                from archery_features import FEATURE_REGIONS_TAG
+                practice_marker = target.current.tags[FEATURE_REGIONS_TAG]["practice_marker"]
+                self.assertEqual(practice_marker["offset_m"], (0.0, 0.0, 1.0))
+                self.assertEqual(practice_marker["observer_ids"], (player.id,))
                 launchers = [candidate.universe.get_object_by_id(identity)
                     for identity in player.weapons]
                 self.assertEqual(len(launchers), 1)

@@ -857,6 +857,39 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
         self.assertIsNotNone(flight.collision_time)
         self.assertEqual(target.current.hit_points, 10)
 
+    def test_shoot_contact_applies_ordinary_shield_durability_and_armor(self):
+        import atomic_publication
+        world, encounter, archer, target, bow, missile = self._scene(seed=116)
+        world.get_object_by_id('archery/cover-bearer').set_position(
+            CartesianPosition(0.0, 10.0, 0.0))
+        shield_id = world.make_weapon_for_being(target.id, 'Small shield', 'Shoot Target Shield')
+        world.arm_being(target.id, shield_id, 'shield hand')
+        armor_id = world.make_armor_for_being(target.id, 'Leather armor', 'Shoot Target Armor')
+        encounter.add_object(shield_id)
+        encounter.add_object(armor_id)
+        shot = ShootAction(world, archer.id, None, bow.id, missile.id,
+            encounter.time, aim_mode='fixed', aim_position=(20.0, 0.0, 1.2),
+            aim_radius_m=1.0, strategy=Strategy(attack=50), id='shoot/protected-target')
+        encounter.schedule_choice((shot,))
+        encounter.step(shot.end_time - encounter.time + 2)
+        flight = missile.__dict__['_projectile_flight']
+        self.assertEqual(flight.impact_outcome, 'hit')
+        shield_effects = atomic_publication.target_effects_from(
+            world.get_object_by_id(shield_id), shot.id)
+        armor_effects = atomic_publication.target_effects_from(
+            world.get_object_by_id(armor_id), shot.id)
+        protections = [row.effect for row in shield_effects
+            if row.effect.__class__.__name__ == 'ProtectionEffect'
+            and row.effect.layer == 'shield']
+        self.assertEqual(len(protections), 1)
+        durability = [row.effect.amount for row in shield_effects
+            if row.effect.__class__.__name__ == 'DamageEffect'
+            and row.effect.component == 'shield']
+        self.assertEqual(durability, [max(0, protections[0].incoming -
+            int(world.get_object_by_id(shield_id).get_weapon_size()))])
+        self.assertTrue(any(row.effect.__class__.__name__ == 'ProtectionEffect'
+            and row.effect.layer == 'armor' for row in armor_effects))
+
     def test_authored_object_box_contact_applies_hardness_damage(self):
         from spatial.geometry import AxisAlignedBox
         world, encounter, archer, bow, _old_arrow, _tower, _rng, _ = build_scene(seed=5)
@@ -911,6 +944,48 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
         restored = restored_world.get_object_by_id(missile.id).__dict__['_projectile_flight']
         self.assertEqual(restored.collision_object_ids, flight.collision_object_ids)
         self.assertEqual(restored.impact_outcome, 'simultaneous_contact')
+
+    def test_simultaneous_being_and_object_contacts_publish_both_consequences(self):
+        from spatial.geometry import Sphere
+        world, encounter, archer, target, bow, missile = self._scene(seed=5)
+        world.get_object_by_id('archery/cover-bearer').set_position(
+            CartesianPosition(0.0, 10.0, 0.0))
+        target.set_position(CartesianPosition(20.0, 0.0, 1.2))
+        target.set_geometry(Sphere(.5))
+        shield_id = world.make_weapon_for_being(target.id, 'Small shield',
+            'Tied-contact shield')
+        world.arm_being(target.id, shield_id, 'shield hand')
+        encounter.add_object(shield_id)
+        blocker = ObjectInstance(world.library.object_dictionary
+            .get_object_definition('Rock'), 'Tied with Being contact',
+            id='shoot/tied-being-object')
+        blocker.set_position(CartesianPosition(20.0, 0.0, 1.2))
+        blocker.set_geometry(Sphere(.5))
+        world.add_object(blocker); encounter.add_object(blocker.id)
+        shot = ShootAction(world, archer.id, None, bow.id, missile.id,
+            encounter.time, aim_mode='fixed', aim_position=(20.0, 0.0, 1.2),
+            aim_radius_m=1.0, strategy=Strategy(attack=50),
+            id='shoot/tied-being-object')
+        encounter.schedule_choice((shot,)); encounter.step(3)
+        flight = missile.__dict__['_projectile_flight']
+        self.assertEqual(flight.collision_object_ids,
+            tuple(sorted((target.id, blocker.id))))
+        self.assertEqual(flight.impact_outcome, 'simultaneous_contact')
+        self.assertLess(target.current.hit_points, 10)
+        self.assertLess(blocker.current.hit_points, 10)
+        import atomic_publication
+        shield_effects = atomic_publication.target_effects_from(
+            world.get_object_by_id(shield_id), shot.id)
+        protections = [row.effect for row in shield_effects
+            if row.effect.__class__.__name__ == 'ProtectionEffect'
+            and row.effect.layer == 'shield']
+        self.assertEqual(len(protections), 1)
+        restored_world, _restored_encounter, _ = load_save(export_save(encounter))
+        restored = restored_world.get_object_by_id(missile.id).__dict__['_projectile_flight']
+        self.assertEqual(restored.collision_object_ids, flight.collision_object_ids)
+        self.assertEqual(restored.impact_outcome, flight.impact_outcome)
+        self.assertEqual(restored_world.get_object_by_id(shield_id).hit_points(),
+            world.get_object_by_id(shield_id).hit_points())
 
     def test_earlier_object_geometry_stops_shoot_before_nominal_target(self):
         from spatial.geometry import AxisAlignedBox
