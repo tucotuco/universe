@@ -101,6 +101,17 @@ class CanonicalShootTests(unittest.TestCase):
                 if profile.mechanism in ('manual-spanning', 'mechanical-spanning'):
                     from weapon import native_ready_preparation
                     self.assertIsNone(native_ready_preparation(launcher))
+                    followup = ObjectInstance(world.library.object_dictionary
+                        .get_object_definition(ammo_type),
+                        f'{weapon_type} follow-up ammunition',
+                        id=f'catalogue/followup/{index}')
+                    world.add_object(followup); encounter.add_object(followup.id)
+                    archer.add_possession(followup.id); followup.parent_container_id = archer.id
+                    second = ShootAction(world, archer.id, target.id, launcher_id,
+                        followup.id, encounter.time + profile.between_release_seconds,
+                        id=f'catalogue/unspanned-followup/{index}')
+                    with self.assertRaisesRegex(ValueError, 'span Action'):
+                        second.prepare_schedule(encounter)
 
     def test_r61_between_release_interval_is_distinct_from_first_preparation(self):
         world, encounter, archer, target, bow, first = self._scene()
