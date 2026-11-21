@@ -18,12 +18,15 @@ from native_throw_arena import build_native_scene, build_projection
 from object import ObjectDefinition, ObjectInstance
 from spatial.ballistic_contacts import (
     BallisticObjectPlacement,
+    BallisticSegmentPlacement,
     _polynomial_roots_in,
     certify_native_stationary_placements,
     query_ballistic_contacts,
+    query_ballistic_segment_contacts,
 )
 from spatial.geometry import AxisAlignedBox, OrientedPanel, Sphere
 from spatial.state import CartesianPosition
+from throwing import ProjectileFlight
 
 
 def _contact_scene(*, include_panel=False, coverage_cases=False,
@@ -114,6 +117,40 @@ def _wire_contacts(contacts):
 
 
 class BallisticContactTests(unittest.TestCase):
+    def test_segment_query_orders_contacts_with_linear_object_motion(self):
+        flight = ProjectileFlight('segment/source', 0.0, 2.0,
+            CartesianPosition(0, 0, 1), CartesianPosition(20, 0, 1),
+            (10.0, 0.0, 4.0), 0.0, ('enc', 1, 'segment/source', 'effect', 0),
+            target_id='target', is_missile=True)
+        stationary = BallisticSegmentPlacement('far', Sphere(.2),
+            CartesianPosition(8, 0, 1), (0.0, 0.0, 0.0))
+        moving = BallisticSegmentPlacement('crossing', Sphere(.2),
+            CartesianPosition(7, 0, 1.75), (-4.0, 0.0, 0.0))
+        contacts = query_ballistic_segment_contacts(flight,
+            (stationary, moving), projectile_id='segment/arrow',
+            start_time=.1, end_time=.8)
+        self.assertEqual(tuple(row.object_id for row in contacts),
+                         ('crossing', 'far'))
+        self.assertLess(contacts[0].entry_time, contacts[1].entry_time)
+        self.assertAlmostEqual(contacts[0].entry_position.x,
+                               10*contacts[0].entry_time)
+        self.assertAlmostEqual(contacts[0].entry_position.z,
+                               1+4*contacts[0].entry_time-5*contacts[0].entry_time**2)
+
+    def test_segment_query_finds_moving_box_and_panel(self):
+        flight = ProjectileFlight('segment/source', 0.0, 2.0,
+            CartesianPosition(0, 0, 1), CartesianPosition(20, 0, 1),
+            (10.0, 0.0, 4.0), 0.0, ('enc', 1, 'segment/source', 'effect', 0),
+            target_id='target', is_missile=True)
+        box = BallisticSegmentPlacement('box', AxisAlignedBox(.2, .4, .4),
+            CartesianPosition(6, 0, 1.75), (-2.0, 0.0, 0.0))
+        panel = BallisticSegmentPlacement('panel', OrientedPanel(1, 3, 0),
+            CartesianPosition(5, 0, 0), (1.0, 0.0, 0.0))
+        contacts = query_ballistic_segment_contacts(flight, (box, panel),
+            projectile_id='segment/arrow', start_time=.1, end_time=.9)
+        self.assertEqual({row.object_id for row in contacts}, {'box', 'panel'})
+        self.assertTrue(all(.1 <= row.entry_time <= .9 for row in contacts))
+
     def test_nonzero_time_native_throw_query_is_pure_and_fresh_process_save_load_equivalent(self):
         world, enc, _actor, projectile, rng, action, flight, objects, placements = _contact_scene()
         self.assertEqual(flight.release_time, 14)

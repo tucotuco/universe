@@ -8,7 +8,7 @@ fact from a current Object position.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import math
 
 from spatial.geometry import AxisAlignedBox, Geometry3D, OrientedPanel, Sphere
@@ -51,6 +51,28 @@ class BallisticObjectPlacement:
                 or type(self.covered_boundaries) is not tuple
                 or not self.covered_boundaries):
             raise ValueError("placement must be certified from native committed history")
+
+
+@dataclass(frozen=True)
+class BallisticSegmentPlacement:
+    """Explicit shape translation over one frozen movement segment."""
+
+    object_id: str
+    geometry: Geometry3D
+    start_position: CartesianPosition
+    velocity_m_s: tuple = (0.0, 0.0, 0.0)
+
+    def __post_init__(self):
+        if type(self.object_id) is not str or not self.object_id:
+            raise ValueError('segment placement requires a stable Object ID')
+        if not isinstance(self.geometry, Geometry3D):
+            raise TypeError('segment placement requires explicit Geometry3D')
+        if type(self.start_position) is not CartesianPosition:
+            raise TypeError('segment placement requires a Cartesian start position')
+        if (type(self.velocity_m_s) is not tuple or len(self.velocity_m_s) != 3
+                or any(type(value) not in (int, float) or not math.isfinite(value)
+                       for value in self.velocity_m_s)):
+            raise ValueError('segment velocity must be a finite 3-vector')
 
 
 @dataclass(frozen=True)
@@ -339,3 +361,77 @@ def query_ballistic_contacts(flight: ProjectileFlight,
                 entry, exit,
                 entry_position, exit_position))
     return tuple(sorted(contacts, key=lambda c: (c.entry_time, c.object_id, c.exit_time)))
+
+
+def query_ballistic_segment_contacts(flight: ProjectileFlight,
+        placements: tuple[BallisticSegmentPlacement, ...], *,
+        projectile_id: str, start_time: float, end_time: float):
+    """Find exact first-contact intervals against shapes translating linearly.
+
+    Each placement is valid for this one movement segment only. Relative motion
+    turns the projectile/shape pair into a drag-free ballistic path against a
+    stationary shape, allowing the existing exact sphere, box and panel roots
+    to be reused. This query is geometry evidence; native interval staging owns
+    the authority to choose and publish a physical consequence.
+    """
+    if not isinstance(flight, ProjectileFlight):
+        raise TypeError('flight must be a native ProjectileFlight')
+    if type(projectile_id) is not str or not projectile_id:
+        raise ValueError('stable projectile Object ID is required')
+    if (type(start_time) not in (int, float) or not math.isfinite(start_time)
+            or type(end_time) not in (int, float) or not math.isfinite(end_time)
+            or start_time < flight.release_time or end_time <= start_time
+            or end_time > flight.impact_time):
+        raise ValueError('query interval must be a positive subinterval of the flight')
+    if (type(placements) is not tuple or any(
+            type(row) is not BallisticSegmentPlacement for row in placements)):
+        raise TypeError('placements must be a tuple of explicit segment placements')
+    ids = tuple(row.object_id for row in placements)
+    if len(set(ids)) != len(ids):
+        raise ValueError('segment placement Object identities must be unique')
+
+    actual_start = flight.position_at(start_time)
+    contacts = []
+    origin = CartesianPosition(0.0, 0.0, 0.0)
+    for row in placements:
+        object_at_start = row.start_position
+        relative_origin = CartesianPosition(*(
+            point-center for point, center in zip(
+                actual_start.as_tuple(), object_at_start.as_tuple())))
+        flight_elapsed = start_time-flight.release_time
+        projectile_velocity_at_start = (flight.velocity_m_s[0],
+            flight.velocity_m_s[1], flight.velocity_m_s[2]-10.0*flight_elapsed)
+        relative_velocity = tuple(a-b for a,b in zip(
+            projectile_velocity_at_start, row.velocity_m_s))
+        duration = end_time-start_time
+        rel_end = CartesianPosition(
+            relative_origin.x+relative_velocity[0]*duration,
+            relative_origin.y+relative_velocity[1]*duration,
+            relative_origin.z+relative_velocity[2]*duration-5.0*duration*duration)
+        relative = replace(flight, release_time=start_time, impact_time=end_time,
+            release_position=relative_origin, landing_position=rel_end,
+            velocity_m_s=relative_velocity, status='in_flight',
+            landing_recorded_at=None, impact_outcome=None, miss_direction=None,
+            collision_time=None, collision_position=None)
+        geometry = row.geometry
+        if type(geometry) is AxisAlignedBox:
+            intervals = _box_intervals(relative, geometry, origin,
+                                       start_time, end_time)
+        elif type(geometry) is Sphere:
+            intervals = _sphere_intervals(relative, geometry, origin,
+                                          start_time, end_time)
+        elif type(geometry) is OrientedPanel:
+            elapsed = geometry.ballistic_intersection_time(
+                relative_origin, relative_velocity, duration, origin,
+                gravity_m_s2=10.0)
+            intervals = (() if elapsed is None else
+                         ((start_time+elapsed, start_time+elapsed),))
+        else:
+            raise NotImplementedError(
+                f'continuous ballistic contact is unsupported for {type(geometry).__name__}')
+        for entry, exit in intervals:
+            contacts.append(BallisticContact(projectile_id,
+                flight.source_action_id, row.object_id, entry, exit,
+                flight.position_at(entry), flight.position_at(exit)))
+    return tuple(sorted(contacts,
+        key=lambda row:(row.entry_time, row.object_id, row.exit_time)))

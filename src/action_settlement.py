@@ -998,15 +998,25 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
             _require(effect.component in ('body', 'critical_bypass', 'shield', 'armor', 'object'), 'unsupported damage component')
             layer = effect.component
             if layer == 'object':
+                projectile = entities.get(action.instrument_id)
+                missile_contact = (action.family == 'shoot'
+                    and proposal.outcome == 'released'
+                    and projectile is not None
+                    and projectile.data.get('projectile_source_action_id') == action.id
+                    and projectile.data.get('projectile_impact_outcome') == 'object_contact'
+                    and projectile.data.get('projectile_collision_object_id') == effect.target_id)
                 valid_target = (effect.target_id == action.target_id if action.data.get('event_type') == 'strike object'
                     else action.data.get('event_type') == 'break weapon' and effect.target_id in
                         (action.instrument_id,action.data.get('break_weapon_id'))
                         and (effect.target_id in actor.data.get('held',()) or effect.target_id in body.data.get('held',())))
-                _require(action.family == 'object_strike' and proposal.outcome in ('normal','critical','broken')
-                         and valid_target
+                ordinary_object_strike = (action.family == 'object_strike'
+                    and proposal.outcome in ('normal','critical','broken') and valid_target)
+                _require((ordinary_object_strike or missile_contact)
                          and recipient.category in ('object','weapon','armor')
                          and type(recipient.data.get('hardness')) in (int,float)
-                         and recipient.data['hardness'] >= 0,
+                         and recipient.data['hardness'] >= 0
+                         and recipient.data.get('parent_container_id') is None
+                         and recipient.data.get('is_magical') is not True,
                          'Object damage lacks supported target hardness and strike provenance')
                 return effect.target_id, ('object_damage', action.id, effect.target_id)
             if layer in ('body', 'critical_bypass'):

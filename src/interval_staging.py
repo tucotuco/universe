@@ -124,6 +124,33 @@ class ProjectileMotionUpdate:
     state: ProjectileBoundaryState
 
 
+def _first_geometry_contact(snapshot, flight, projectile_id, movement):
+    """Return the earliest represented shaped-Object contact in this interval."""
+    from spatial.ballistic_contacts import (BallisticSegmentPlacement,
+        query_ballistic_segment_contacts)
+    contacts = []
+    for segment in movement:
+        start = max(segment.start, flight.release_time+1e-9)
+        end = min(segment.end, flight.impact_time)
+        if end <= start:
+            continue
+        placements = []
+        for entity in snapshot.entities.values():
+            if (entity.id == projectile_id or entity.geometry is None
+                    or entity.position is None):
+                continue
+            object_start = segment.before.get(entity.id, entity.position)
+            velocity = segment.velocities.get(entity.id, (0.0, 0.0, 0.0))
+            placements.append(BallisticSegmentPlacement(entity.id,
+                entity.geometry, object_start, tuple(velocity)))
+        if placements:
+            contacts.extend(query_ballistic_segment_contacts(flight,
+                tuple(placements), projectile_id=projectile_id,
+                start_time=start, end_time=end))
+    return min(contacts, key=lambda row:(row.entry_time,row.object_id),
+               default=None)
+
+
 @dataclass(frozen=True)
 class StartFence:
     time: float
@@ -630,8 +657,16 @@ def _validate_closure(candidate):
             and update.next_flight.damage_penetration==update.prior_flight.damage_penetration
             and getattr(update.next_flight,'is_missile',False)==getattr(update.prior_flight,'is_missile',False)
             and getattr(update.next_flight,'coup_de_grace',False)==getattr(update.prior_flight,'coup_de_grace',False)
+            and update.state.collision_object_id==update.next_flight.collision_object_id
+            and (update.next_flight.collision_time is None
+                 or (update.next_flight.collision_time <= candidate.boundary
+                     and update.next_flight.collision_object_id in snapshot.entities
+                     and update.next_flight.collision_position==update.next_flight.position_at(
+                         update.next_flight.collision_time)))
             and ((update.state.status in ('landed','miss_unresolved'))
-                 == (update.prior_flight.impact_time<=candidate.boundary))
+                 == (update.prior_flight.impact_time<=candidate.boundary
+                     or update.next_flight.collision_time is not None
+                        and update.next_flight.collision_time<=candidate.boundary))
             and (update.next_flight.landing_recorded_at==float(candidate.boundary)
                  if update.state.status=='landed' else update.next_flight.landing_recorded_at is None)
             and (update.state.status!='miss_unresolved'
@@ -966,8 +1001,24 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
         for update in sorted(projectile_updates,
                 key=lambda row:row.prior_flight.source_effect_identity):
             flight = update.next_flight
+            if flight.is_missile and flight.collision_object_id is None:
+                contact = _first_geometry_contact(context.snapshot,
+                    update.prior_flight, update.object_id, movement)
+                if contact is not None:
+                    flight = replace(flight, status='landed',
+                        landing_recorded_at=float(next_boundary),
+                        collision_time=contact.entry_time,
+                        collision_position=contact.entry_position,
+                        collision_object_id=contact.object_id)
+                    update = replace(update, next_flight=flight,
+                        state=replace(update.state, position=contact.entry_position,
+                            status='landed', impact_time=contact.entry_time,
+                            collision_object_id=contact.object_id))
+                    positions[update.object_id] = contact.entry_position
+            collided_now = (flight.collision_time is not None
+                and flight.collision_time <= next_boundary)
             if ((flight.target_id is None and not flight.is_missile)
-                    or flight.impact_time > next_boundary):
+                    or flight.impact_time > next_boundary and not collided_now):
                 updated_projectiles.append(update)
                 continue
             outcome, direction, resolved_effects, damage = resolve_targeted_throw_arrival(
@@ -990,13 +1041,15 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
                 collision_time = flight.release_time + elapsed
                 collision_position = flight.position_at(collision_time)
                 resolved_flight = replace(resolved_flight,
-                    collision_time=collision_time, collision_position=collision_position)
+                    collision_time=collision_time, collision_position=collision_position,
+                    collision_object_id=tower_id)
                 positions[update.object_id] = collision_position
-                impact_state = replace(impact_state, position=collision_position)
+                impact_state = replace(impact_state, position=collision_position,
+                    collision_object_id=tower_id, impact_time=collision_time)
             # A missed trajectory's true destination is not specified by the
             # adopted miss rule. Retain its prior committed position and mark
             # the destination unresolved instead of landing at the target point.
-            if outcome == 'miss':
+            if outcome == 'miss' and resolved_flight.collision_object_id is None:
                 history = object.__getattribute__(objects[update.object_id], '__dict__').get(
                     '_atomic_projectile_history', ())
                 positions[update.object_id] = history[-1].position

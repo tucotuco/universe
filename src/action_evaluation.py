@@ -694,7 +694,9 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
                     'landed' if flight.impact_time <= boundary else 'in_flight'),
                     projectile_target_id=flight.target_id,
                     projectile_impact_time=flight.impact_time,
-                    projectile_source_action_id=flight.source_action_id)
+                    projectile_source_action_id=flight.source_action_id,
+                    projectile_collision_object_id=flight.collision_object_id,
+                    projectile_impact_outcome=flight.impact_outcome)
             attachment=data['locked_gauntlet_attachment']
             if attachment is not None:
                 owner=objects.get(attachment['owner_id']);gauntlet=objects.get(attachment['gauntlet_id'])
@@ -718,6 +720,8 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
             data['projectile_target_id'] = None
             data['projectile_impact_time'] = None
             data['projectile_source_action_id'] = None
+            data['projectile_collision_object_id'] = None
+            data['projectile_impact_outcome'] = None
             flight = object.__getattribute__(obj, '__dict__').get('_projectile_flight')
             if flight is not None:
                 from throwing import ProjectileFlight
@@ -729,6 +733,8 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
                 data['projectile_target_id'] = flight.target_id
                 data['projectile_impact_time'] = flight.impact_time
                 data['projectile_source_action_id'] = flight.source_action_id
+                data['projectile_collision_object_id'] = flight.collision_object_id
+                data['projectile_impact_outcome'] = flight.impact_outcome
         spatial_role = ('aggregate_extent' if type(obj) is StatisticalGroup
                         else 'physical_entity')
         entities[key] = EntityView(key, category, freeze(cd['hit_points']), freeze(cd['obj_type']),
@@ -1256,12 +1262,18 @@ def resolve_targeted_throw_arrival(snapshot, flight, projectile_id, rng):
     inferred. A Throw miss records its adopted d8 direction, but its unadopted
     miss distance remains unresolved and is never converted into a guessed position.
     """
-    target = snapshot.entities.get(flight.target_id)
+    collision_id = getattr(flight, 'collision_object_id', None)
+    target = snapshot.entities.get(collision_id or flight.target_id)
     shield_allocations = tuple(row for row in snapshot.shield_allocations
         if target is not None and type(row) is tuple and len(row) in (4, 6)
         and row[0] == snapshot.boundary and row[1] == target.id)
     shields = tuple(() if target is None else target.data.get('shields', ()))
-    tower_shield_id = _first_tower_shield_path_intersection(snapshot, flight)
+    collision_is_tower = (collision_id is not None and target is not None
+        and target.category == 'weapon'
+        and target.data.get('tower_shield_plant') is not None)
+    tower_shield_id = (collision_id if collision_is_tower else
+        _first_tower_shield_path_intersection(snapshot, flight)
+        if collision_id is None else None)
     attacker = snapshot.entities.get(flight.attacker_id)
     projectile = snapshot.entities.get(projectile_id)
     if attacker is None or attacker.category != 'being' or projectile is None:
@@ -1289,6 +1301,38 @@ def resolve_targeted_throw_arrival(snapshot, flight, projectile_id, rng):
         if getattr(flight, 'is_missile', False):
             from spatial.geometry import AxisAlignedBox
             if (target is not None and target.category in ('object', 'weapon')
+                    and collision_id is not None):
+                if (target.data.get('parent_container_id') is not None
+                        or target.data.get('is_magical') is True
+                        or target.hp <= 0):
+                    raise UnsupportedEvaluation(
+                        'attended, magical, or destroyed Object impact lacks an adopted missile consequence')
+                hardness = target.data.get('hardness')
+                if type(hardness) not in (int, float) or hardness < 0:
+                    raise UnsupportedEvaluation(
+                        'Object impact requires explicit nonnegative hardness')
+                if flight.damage_potential is None:
+                    raise UnsupportedEvaluation(
+                        'Object impact requires an explicitly represented damage potential')
+                rng.action_id = flight.source_action_id
+                from action_calculations import attack_hits, hit_outcome
+                attack = hit_outcome(
+                    snapshot.difficulty + flight.range_dc_adjustment,
+                    rng.roll,
+                    lambda roll, difficulty: attack_hits(
+                        roll, flight.attack_bonus, 0, difficulty),
+                    lambda _difficulty: True, lambda _difficulty: True)
+                if attack == 'fatal':
+                    raise UnsupportedEvaluation(
+                        'Object impact cannot use a Being-only fatal consequence')
+                raw = rng.roll(f'1d{flight.damage_potential}') + flight.extra_damage
+                if attack == 'critical':
+                    raw += rng.roll(f'1d{flight.damage_potential}')
+                amount = max(0, raw - hardness)
+                effects = (() if amount == 0 else
+                    (DamageEffect(flight.source_action_id, target.id, amount, 'object'),))
+                return 'object_contact', None, effects, amount
+            if (target is not None and target.category in ('object', 'weapon')
                     and type(target.geometry) is AxisAlignedBox
                     and target.position is not None
                     and target.geometry.contains(flight.landing_position, target.position)):
@@ -1303,7 +1347,8 @@ def resolve_targeted_throw_arrival(snapshot, flight, projectile_id, rng):
             rng.action_id = flight.source_action_id
             return 'miss', rng.roll('1d8'), (), 0
         return 'target_moved', None, (), 0
-    landing = flight.landing_position
+    landing = (flight.collision_position if collision_id is not None
+               else flight.landing_position)
     if getattr(flight, 'is_missile', False):
         target_height = target.data.get('height') or target.data.get('length')
         target_weight = target.data.get('weight')
@@ -1320,7 +1365,7 @@ def resolve_targeted_throw_arrival(snapshot, flight, projectile_id, rng):
         except (TypeError, ValueError) as exc:
             raise UnsupportedEvaluation(
                 f'Being projectile envelope is unavailable: {exc}') from exc
-        coincident = envelope.contains(landing)
+        coincident = (collision_id is not None or envelope.contains(landing))
     else:
         coincident = math.dist(target.position.as_tuple(), landing.as_tuple()) <= 1e-6
     if not coincident:

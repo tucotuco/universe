@@ -211,7 +211,7 @@ print(json.dumps({'action':f.source_action_id,'status':f.status,
         self.assertIsNotNone(flight.collision_time)
         self.assertEqual(target.current.hit_points, 10)
 
-    def test_authored_object_box_is_a_real_contact_without_invented_damage(self):
+    def test_authored_object_box_contact_applies_hardness_damage(self):
         from spatial.geometry import AxisAlignedBox
         world, encounter, archer, bow, _old_arrow, _tower, _rng, _ = build_scene(seed=5)
         encounter._choice_book.undo(encounter._choice_book.for_action('archery/plant').id)
@@ -232,7 +232,34 @@ print(json.dumps({'action':f.source_action_id,'status':f.status,
         flight = missile.__dict__['_projectile_flight']
         self.assertEqual(flight.impact_outcome, 'object_contact')
         self.assertEqual(flight.status, 'landed')
-        self.assertEqual(target.current.hit_points, 5)
+        self.assertEqual(target.current.hit_points, 4)
+
+    def test_earlier_object_geometry_stops_shoot_before_nominal_target(self):
+        from spatial.geometry import AxisAlignedBox
+        world, encounter, archer, target, bow, missile = self._scene(seed=5)
+        blocker = ObjectInstance(world.library.object_dictionary
+            .get_object_definition('Rock'), 'Unobserved path obstruction',
+            id='shoot/path-obstruction')
+        blocker.set_position(CartesianPosition(10.0, 0.0, 1.0))
+        blocker.set_geometry(AxisAlignedBox(1.0, 4.0, 2.0))
+        world.add_object(blocker); encounter.add_object(blocker.id)
+        shot = ShootAction(world, archer.id, target.id, bow.id, missile.id,
+            encounter.time, id='shoot/early-object-contact')
+        encounter.schedule_choice((shot,))
+        encounter.step(3)
+        flight = missile.__dict__['_projectile_flight']
+        self.assertEqual(flight.impact_outcome, 'object_contact')
+        self.assertEqual(flight.collision_object_id, blocker.id)
+        self.assertLess(flight.collision_time, flight.impact_time)
+        self.assertEqual(missile.get_position(), flight.collision_position)
+        self.assertEqual(target.current.hit_points, 10)
+        restored_world, restored_encounter, _rng = load_save(export_save(encounter))
+        restored_flight = restored_world.get_object_by_id(missile.id).__dict__['_projectile_flight']
+        self.assertEqual(restored_flight.collision_object_id, blocker.id)
+        self.assertEqual(restored_flight.collision_position, flight.collision_position)
+        restored_encounter.step(1)
+        self.assertEqual(restored_world.get_object_by_id(missile.id).get_position(),
+                         flight.collision_position)
 
     def test_pairing_rejects_wrong_family_and_mass(self):
         self.assertEqual(validate_pairing('Longbow', 'Arrow (war)', .08).weapon_type,

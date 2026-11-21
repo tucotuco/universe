@@ -229,6 +229,7 @@ class ProjectileFlight:
     is_missile: bool = False
     collision_time: float | None = None
     collision_position: CartesianPosition | None = None
+    collision_object_id: str | None = None
 
     def __post_init__(self):
         if not self.source_action_id or self.status not in ('in_flight', 'landed', 'miss_unresolved'):
@@ -251,6 +252,9 @@ class ProjectileFlight:
                 or type(getattr(self, 'coup_de_grace', False)) is not bool):
             raise ValueError('invalid targeted projectile impact result')
         if ((self.collision_time is None) != (self.collision_position is None)
+                or (self.collision_time is None) != (self.collision_object_id is None)
+                or self.collision_object_id is not None and
+                    (type(self.collision_object_id) is not str or not self.collision_object_id)
                 or self.collision_time is not None
                 and (type(self.collision_time) not in (int, float)
                      or not math.isfinite(self.collision_time)
@@ -300,6 +304,7 @@ class ProjectileBoundaryState:
     impact_outcome: str | None = None
     miss_direction: int | None = None
     impact_damage: float = 0
+    collision_object_id: str | None = None
 
 
 def project_drag_free_trajectory(*, release_velocity_yd_s, release_position,
