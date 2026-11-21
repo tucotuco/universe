@@ -3203,7 +3203,8 @@ def _activity(snapshot, action, rng):
         fixed_aim = action.data.get('aim_mode', 'tracked') == 'fixed'
         if ((not fixed_aim and (target is None
                 or target.category not in ('being', 'object', 'weapon')
-                or target.position is None))
+                or target.position is None
+                or not action.data.get('observed_target_samples')))
                 or (fixed_aim and (action.data.get('aim_position') is None
                     or action.data.get('aim_radius_m', 0) <= 0))
                 or actor.position is None or bow.category != 'weapon'
@@ -3237,9 +3238,9 @@ def _activity(snapshot, action, rng):
                     aim = CartesianPosition(target.position.x, target.position.y,
                         target.position.z + target_inches * .0254 * .55)
                 else:
-                    from spatial.geometry import AxisAlignedBox
-                    if type(target.geometry) is not AxisAlignedBox:
-                        raise ValueError('Object Shoot requires represented axis-aligned box geometry')
+                    from spatial.geometry import AxisAlignedBox, Sphere
+                    if type(target.geometry) not in (AxisAlignedBox, Sphere):
+                        raise ValueError('Object Shoot requires represented box or sphere geometry')
                     aim = target.position
                 prediction_velocity = (0.0, 0.0, 0.0)
                 prediction_acceleration = (0.0, 0.0, 0.0)
@@ -3300,12 +3301,22 @@ def _activity(snapshot, action, rng):
                     size_adjustment = {'diminutive': 12, 'tiny': 8, 'small': 4,
                         'large': -4, 'huge': -8, 'gargantuan': -12,
                         'colossal': -16}.get(target.data.get('size_category'), 0)
+                    feature_adjustment = 0
+                    if target.category in ('object', 'weapon') and target.geometry is not None:
+                        from spatial.geometry import AxisAlignedBox, Sphere
+                        diameter = (2.0 * target.geometry.radius
+                            if type(target.geometry) is Sphere else
+                            min(target.geometry.size_x, target.geometry.size_y,
+                                target.geometry.size_z)
+                            if type(target.geometry) is AxisAlignedBox else 1.0)
+                        if diameter < 1.0:
+                            feature_adjustment = math.ceil(2 * math.log2(1.0 / diameter))
                     samples = action.data.get('observed_target_samples', ())
                     unknown_motion = len(samples) < 2
                     moving_adjustment = 2 if any(prediction_velocity) else 0
                     uncertainty_adjustment = math.ceil(prediction_uncertainty/.5)
                     accuracy_dc = (snapshot.difficulty + range_dc + posture_adjustment
-                        + size_adjustment + moving_adjustment
+                        + size_adjustment + feature_adjustment + moving_adjustment
                         + (4 if unknown_motion else 0) + uncertainty_adjustment
                         + (4 if actor.id in snapshot.moving_ids else 0))
                     from action_calculations import attack_hits, hit_outcome, saving_throw

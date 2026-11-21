@@ -120,9 +120,14 @@ class Action(Event):
             target_is_object = (aim_mode == 'tracked' and type(target) in (ObjectInstance, WeaponInstance)
                 and self.target_id in encounter.non_being_object_list
                 and target.geometry is not None)
+            ledger = (None if actor is None else actor.__dict__.get('_arena_perception_ledger'))
+            evidence = (None if ledger is None or ledger.observer_id != self.actor_id else
+                next((row for row in ledger.current
+                    if row.entity_id == self.target_id and row.observer_id == self.actor_id
+                    and row.present_state in ('present', 'ground') and row.position is not None), None))
             target_valid = ((target_is_being or target_is_object)
                     and target is not actor and encounter.is_aware(actor.id, target.id)
-                    and target.get_position() is not None)
+                    and target.get_position() is not None and evidence is not None)
             fixed_valid = (aim_mode == 'fixed' and self.target_id is None
                 and type(aim_position) is tuple and len(aim_position) == 3
                 and all(type(value) in (int, float) and math.isfinite(value)

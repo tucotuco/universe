@@ -4936,6 +4936,7 @@ class GeneratedArenaSession:
         from object import ObjectInstance
         from weapon import WeaponInstance
         from being import BeingInstance
+        from spatial.geometry import AxisAlignedBox, Sphere
         fixed_aim = aim_mode == 'fixed'
         if aim_mode not in ('fixed', 'tracked'):
             raise ArenaBrowserRequestError("Shoot aim mode must be fixed or tracked.")
@@ -4970,7 +4971,7 @@ class GeneratedArenaSession:
             target_geometry_ok = type(target) is BeingInstance
         else:
             target_geometry_ok = (type(target) in (ObjectInstance, WeaponInstance)
-                and type(target.geometry) is AxisAlignedBox)
+                and type(target.geometry) in (AxisAlignedBox, Sphere))
         if (type(launcher) is not WeaponInstance or type(missile) is not ObjectInstance
                 or not target_geometry_ok or launcher_id not in player.possessions
                 or launcher_id not in player.current.body_parts.values()

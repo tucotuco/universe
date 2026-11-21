@@ -67,8 +67,11 @@ def shoot_case(label, *, seed, target_kind='being', tower=False, moving=False,
         f'{label} missile', id=f'{label}/missile')
     world.add_object(missile); encounter.add_object(missile.id)
     actor.add_possession(missile.id); missile.parent_container_id = actor.id
-    action = ShootAction(world, actor.id, target.id, bow.id, missile.id,
+    aim_z = target.get_position().z + (69 * .0254 * .55 if target_kind == 'being' else 0.0)
+    action = ShootAction(world, actor.id, None, bow.id, missile.id,
         encounter.time, strategy=Strategy(attack=10) if label != 'miss' else None,
+        aim_mode='fixed', aim_position=(target.get_position().x,
+            target.get_position().y, aim_z), aim_radius_m=.5,
         id=f'{label}/shoot')
     encounter.schedule_choice((action,))
     encounter.step(PROFILES[weapon_type].first_shot_seconds)
@@ -106,10 +109,10 @@ def main():
     print(f'profile comparison: Longbow/80g arrow={arrow_speed:.3f} m/s; '
           f'Pelletbow/35g pellet={pellet_speed:.3f} m/s')
     if not (hit.impact_outcome == 'hit' and miss.impact_outcome == 'miss'
-            and moved.impact_outcome == 'accurate_no_contact' and tower.impact_outcome == 'shield_blocked'
+            and moved.impact_outcome == 'location_reached' and tower.impact_outcome == 'shield_blocked'
             and object_hit.impact_outcome == 'object_contact'):
         raise SystemExit('one or more fixed-seed native Shoot outcomes changed')
-    if moved.status != 'in_flight' or moved.impact_outcome != 'accurate_no_contact':
+    if moved.status != 'in_flight' or moved.impact_outcome != 'location_reached':
         raise SystemExit('missed missile did not continue along its represented physical trajectory')
     print('miss continues physically: no absent terminal surface was fabricated.')
 
