@@ -4308,6 +4308,168 @@ print(json.dumps({'encounter_id':e.id,
                 "scenario": "ordinary-dagger-draw", "time": 2, "draw": "success",
                 "item": "readied in right hand"})
 
+    def test_authored_archery_loadouts_expose_real_native_shoot_and_crossbow_ready(self):
+        from weapon import WeaponInstance
+
+        _, page = self.request("/")
+        self.assertIn("Physical archery · held Shortbow and six war arrows", page)
+        self.assertIn("Physical archery · held Light crossbow and six bolts", page)
+        for scenario_id, launcher_type in (
+                ("physical-archery-shortbow", "Shortbow"),
+                ("physical-archery-light-crossbow", "Light crossbow")):
+            with self.subTest(scenario=scenario_id):
+                status, state = self.request("/api/generated/generate", {
+                    "starting_experience": "10000", "width_cells": "10",
+                    "height_cells": "5", "root_seed": "20261129",
+                    "equipment_mode": "unequipped", "opponent_strategy": "none",
+                    "authored_scenario": scenario_id})
+                self.assertEqual(status, 200, state)
+                self.assertEqual(state["authored_scenario_id"], scenario_id)
+                candidate = self.session.active_candidate
+                player = candidate.participants[0].native.being
+                target = candidate.participants[1].native.being
+                launchers = [candidate.universe.get_object_by_id(identity)
+                    for identity in player.weapons]
+                self.assertEqual(len(launchers), 1)
+                launcher = launchers[0]
+                self.assertIs(type(launcher), WeaponInstance)
+                self.assertEqual(launcher.current.obj_type, launcher_type)
+                self.assertIn(launcher.id, player.current.body_parts.values())
+                missiles = [candidate.universe.get_object_by_id(identity)
+                    for identity in player.possessions if identity != launcher.id]
+                self.assertEqual(len(missiles), 6)
+                from arena_authored_archery_scenario import SCENARIO_IDS
+                self.assertEqual({item.current.obj_type for item in missiles},
+                    {SCENARIO_IDS[scenario_id][1]})
+                run_status, running = self.request("/api/generated/run", {})
+                self.assertEqual(run_status, 200, running)
+                target_handle = self.session._view_handles[target.id]
+                inspected_status, inspected = self.request("/api/generated/inspect",
+                    {"handle": target_handle})
+                self.assertEqual(inspected_status, 200, inspected)
+                shoot = next(row for row in inspected["action_catalog"]["entries"]
+                    if row["name"] == "shoot being")
+                self.assertNotIn(launcher.id, json.dumps(inspected))
+                for item in missiles:
+                    self.assertNotIn(item.id, json.dumps(inspected))
+                if launcher_type == "Shortbow":
+                    self.assertEqual(shoot["status"], "available", shoot["reason"])
+                    self.assertTrue(shoot["shoot_options"])
+                if launcher_type == "Light crossbow":
+                    self.assertEqual(shoot["status"], "unavailable")
+                    self.assertIn("span Action", shoot["reason"])
+                    weapon_handle = self.session._view_handles[launcher.id]
+                    ready_status, ready = self.request("/api/generated/inspect",
+                        {"handle": weapon_handle})
+                    self.assertEqual(ready_status, 200, ready)
+                    span = next(row for row in ready["action_catalog"]["entries"]
+                        if row["name"] == "ready object")
+                    self.assertEqual(span["status"], "available")
+                    self.assertIn({"motion": "span", "duration_seconds": 4},
+                                  span["motions"])
+                    pending_status, pending = self.request(
+                        "/api/generated/ready-preparation",
+                        {"handle": weapon_handle, "motion": "span"})
+                    self.assertEqual((pending_status,
+                        pending["ready_preparation_action"]["status"]), (200, "executing"))
+                    for _ in range(4):
+                        advance_status, advanced = self.request(
+                            "/api/generated/advance", {"seconds": 1})
+                        self.assertEqual(advance_status, 200, advanced)
+                    from weapon import native_ready_preparation
+                    self.assertEqual(native_ready_preparation(launcher)["motion"], "span")
+                    inspected_status, inspected = self.request("/api/generated/inspect",
+                        {"handle": self.session._view_handles[target.id]})
+                    self.assertEqual(inspected_status, 200, inspected)
+                    shoot = next(row for row in inspected["action_catalog"]["entries"]
+                        if row["name"] == "shoot being")
+                    self.assertEqual(shoot["status"], "available", shoot["reason"])
+                    self.assertTrue(shoot["shoot_options"])
+                option = shoot["shoot_options"][0]
+                missile_id = next(identity for identity in player.possessions
+                    if self.session._view_handles[identity] == option["ammunition_handle"])
+                action_status, accepted = self.request("/api/generated/action-program", {
+                    "components": [{"kind": "shoot", "handle":
+                        self.session._view_handles[target.id],
+                        "launcher_handle": option["launcher_handle"],
+                        "ammunition_handle": option["ammunition_handle"]}]})
+                self.assertEqual(action_status, 200, accepted)
+                shoot_seconds = 2 if launcher_type == "Shortbow" else 1
+                for _ in range(shoot_seconds):
+                    advance_status, advanced = self.request(
+                        "/api/generated/advance", {"seconds": 1})
+                    self.assertEqual(advance_status, 200, advanced)
+                missile = candidate.universe.get_object_by_id(missile_id)
+                flight = missile.__dict__.get("_projectile_flight")
+                self.assertIsNotNone(flight)
+                self.assertEqual(flight.aim_mode, "tracked")
+                self.assertEqual(accepted["action_programs"][-1]["components"][0]["name"],
+                                 "Shoot")
+                with tempfile.TemporaryDirectory(prefix="arena-archery-shoot-replay-") as temp:
+                    path = Path(temp) / "released.json"
+                    path.write_bytes(self.session.save_encounter_bytes())
+                    child = r'''import json,sys
+from pathlib import Path
+from arena_browser_session import GeneratedArenaSession
+s=GeneratedArenaSession()
+view=s.load_encounter_bytes(Path(sys.argv[1]).read_bytes())
+candidate=s.active_candidate
+missile=candidate.universe.get_object_by_id(sys.argv[2])
+flight=missile.__dict__['_projectile_flight']
+before=flight.position_at(candidate.encounter.time).as_tuple()
+samples_before=len(flight.prediction_samples)
+s.advance_one_second()
+flight=missile.__dict__['_projectile_flight']
+after=flight.position_at(candidate.encounter.time).as_tuple()
+print(json.dumps({'scenario':s._authored_scenario_id,'time':candidate.encounter.time,
+ 'missile_id':missile.id,'aim_mode':flight.aim_mode,'status':flight.status,
+ 'impact':flight.impact_outcome,'before':before,'after':after,
+ 'samples_before':samples_before,'samples_after':len(flight.prediction_samples)}))'''
+                    replay = subprocess.run([sys.executable, "-B", "-c", child,
+                        str(path), missile_id], cwd=ROOT,
+                        env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1",
+                            PYTHONPATH=os.pathsep.join((str(ROOT / "src"),
+                                str(ROOT / "examples")))), capture_output=True,
+                        text=True, timeout=45, check=False)
+                self.assertEqual(replay.returncode, 0, replay.stderr)
+                replayed = json.loads(replay.stdout)
+                self.assertEqual(replayed["scenario"], scenario_id)
+                self.assertEqual(replayed["missile_id"], missile_id)
+                self.assertEqual(replayed["aim_mode"], "tracked")
+                self.assertEqual(replayed["samples_before"],
+                    len(flight.prediction_samples))
+                self.assertGreaterEqual(replayed["samples_after"],
+                    replayed["samples_before"])
+                self.assertNotEqual(replayed["before"], replayed["after"])
+                with tempfile.TemporaryDirectory(prefix="arena-authored-archery-") as temp:
+                    path = Path(temp) / "loadout.json"
+                    path.write_bytes(self.session.save_encounter_bytes())
+                    child = r'''import json,sys
+from pathlib import Path
+from arena_browser_session import GeneratedArenaSession
+s=GeneratedArenaSession()
+view=s.load_encounter_bytes(Path(sys.argv[1]).read_bytes())
+candidate=s.active_candidate
+player=candidate.participants[0].native.being
+from arena_authored_archery_scenario import scenario_source
+items=[candidate.universe.get_object_by_id(identity) for identity in player.possessions]
+rows=[scenario_source(item) for item in candidate.universe.object_registry.object_instances.values()]
+rows=[row for row in rows if row is not None]
+assert len([row for row in rows if row['role']=='ammunition'])==6
+launcher=candidate.universe.get_object_by_id(player.current.body_parts['right hand'])
+print(json.dumps({'scenario':s._authored_scenario_id,'items':len(items),
+ 'scenario_objects':len(rows),'launcher':launcher.current.obj_type}))'''
+                    result = subprocess.run([sys.executable, "-B", "-c", child,
+                        str(path)], cwd=ROOT,
+                        env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1",
+                            PYTHONPATH=os.pathsep.join((str(ROOT / "src"),
+                                str(ROOT / "examples")))), capture_output=True,
+                        text=True, timeout=45, check=False)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                restored = json.loads(result.stdout)
+                self.assertEqual(restored["scenario"], scenario_id)
+                self.assertEqual(restored["scenario_objects"], 7)
+
     def test_opt_in_draw_scenario_http_first_choice_and_forged_stale_refusal(self):
         from arena_authored_draw_scenario import validate_scenario
 

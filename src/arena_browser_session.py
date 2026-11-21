@@ -485,17 +485,38 @@ class GeneratedArenaSession:
                 layout,0,tuple(meta['ground_loadout_provenance']),
                 tuple(meta['initial_equipment_provenance']),meta['equipment_mode'])
             self._validate_initial_equipment_provenance(candidate)
-            if meta.get('authored_scenario_id') == 'ordinary-dagger-draw':
+            if meta.get('authored_scenario_id') in (
+                    'ordinary-dagger-draw', 'physical-archery-shortbow',
+                    'physical-archery-light-crossbow'):
                 from weapon import WeaponInstance
-                from arena_authored_draw_scenario import native_scenario_source
                 player = universe.get_object_by_id(meta['player_id'])
                 authored = [universe.get_object_by_id(object_id) for object_id in player.possessions]
-                if not any(type(item) is WeaponInstance and item.current.obj_type == 'Dagger'
-                           and native_scenario_source(item) == {'scenario_id': 'ordinary-dagger-draw',
-                                                               'owner_id': player.id}
-                           for item in authored):
-                    raise ArenaBrowserRequestError(
-                        "Saved authored scenario provenance does not match its native Dagger facts")
+                if meta.get('authored_scenario_id') == 'ordinary-dagger-draw':
+                    from arena_authored_draw_scenario import native_scenario_source
+                    valid = any(type(item) is WeaponInstance and item.current.obj_type == 'Dagger'
+                        and native_scenario_source(item) == {'scenario_id': 'ordinary-dagger-draw',
+                                                            'owner_id': player.id}
+                        for item in authored)
+                else:
+                    from arena_authored_archery_scenario import scenario_source
+                    registry_items = tuple(universe.object_registry.object_instances.values())
+                    tagged = [(item, scenario_source(item)) for item in registry_items]
+                    tagged = [(item, row) for item, row in tagged if row is not None]
+                    launchers = [(item, row) for item, row in tagged
+                        if row.get('role') == 'launcher']
+                    ammunition = [(item, row) for item, row in tagged
+                        if row.get('role') == 'ammunition']
+                    valid = (len(launchers) == 1 and len(ammunition) == 6
+                        and launchers[0][1].get('scenario_id') == meta['authored_scenario_id']
+                        and launchers[0][1].get('owner_id') == player.id
+                        and launchers[0][0].id in player.possessions
+                        and launchers[0][0].id in player.current.body_parts.values()
+                        and {row.get('ordinal') for _item, row in ammunition} == set(range(6))
+                        and all(row.get('owner_id') == player.id
+                            and row.get('scenario_id') == meta['authored_scenario_id']
+                            for _item, row in tagged))
+                if not valid:
+                    raise ArenaBrowserRequestError("Saved authored scenario provenance is inconsistent")
             plan_wire=(None if meta['movement_plan_base64'] is None else
                 base64.b64decode(meta['movement_plan_base64'],validate=True))
             plan_data=None if plan_wire is None else decode_plan(plan_wire)
@@ -5564,7 +5585,8 @@ class GeneratedArenaSession:
             raise ArenaBrowserRequestError("equipment_mode must be equipped or unequipped")
         scenario_id = payload.get("authored_scenario", self._authored_draw_scenario.get("scenario_id")
                                   if self._authored_draw_scenario is not None else None)
-        if scenario_id not in (None, "ordinary-dagger-draw", "arena-spot-demo"):
+        if scenario_id not in (None, "ordinary-dagger-draw", "arena-spot-demo",
+                "physical-archery-shortbow", "physical-archery-light-crossbow"):
             raise ArenaBrowserRequestError("authored_scenario is not an available opt-in scenario")
         if scenario_id == "ordinary-dagger-draw" and self._authored_draw_scenario is None:
             raise ArenaBrowserRequestError("the selected authored scenario is unavailable in this Arena server")
@@ -5574,6 +5596,11 @@ class GeneratedArenaSession:
             raise ArenaBrowserRequestError("the authored Dagger Draw scenario requires no autonomous opponent strategy")
         if scenario_id == "ordinary-dagger-draw" and encounter_mode != "player_vs_arena":
             raise ArenaBrowserRequestError("the authored Dagger Draw scenario is available in Player vs Arena mode")
+        if scenario_id in ("physical-archery-shortbow", "physical-archery-light-crossbow"):
+            if (equipment_mode != "unequipped" or opponent_strategy != "none"
+                    or encounter_mode != "player_vs_arena"):
+                raise ArenaBrowserRequestError(
+                    "authored archery loadouts require an unequipped player in Player vs Arena with no autonomous opponent")
         if scenario_id == "arena-spot-demo" and (opponent_strategy != "none"
                 or encounter_mode != "player_vs_arena"):
             raise ArenaBrowserRequestError(
@@ -5601,6 +5628,10 @@ class GeneratedArenaSession:
                     if scenario_id == "ordinary-dagger-draw":
                         from arena_authored_draw_scenario import author_scenario
                         author_scenario(candidate, self._authored_draw_scenario)
+                    elif scenario_id in ("physical-archery-shortbow",
+                                         "physical-archery-light-crossbow"):
+                        from arena_authored_archery_scenario import author_scenario
+                        author_scenario(candidate, scenario_id)
                     else:
                         from arena_authored_spot_scenario import author_scenario
                         author_scenario(candidate)

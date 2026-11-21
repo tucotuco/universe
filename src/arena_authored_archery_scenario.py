@@ -1,0 +1,129 @@
+"""Authored, user-accessible starting equipment for physical-archery Arena.
+
+These scenarios supply native, owned equipment identities before the Arena is
+published. They do not change launcher profiles or imply adopted archery rules.
+"""
+
+from __future__ import annotations
+
+from arena_perception import ArenaPerceptionEvidence, ArenaPerceptionLedger
+
+
+SCENARIO_IDS = {
+    "physical-archery-shortbow": ("Shortbow", "Arrow (war)"),
+    "physical-archery-light-crossbow": ("Light crossbow", "Bolt, light crossbow"),
+}
+SCENARIO_SOURCE_TAG = "universe.arena_authored_archery_source"
+AMMUNITION_COUNT = 6
+
+
+class ArenaArcheryScenarioRefusal(ValueError):
+    """Invalid or inapplicable physical-archery Arena loadout."""
+
+
+def author_scenario(candidate, scenario_id):
+    """Equip one held native launcher and six distinct compatible missiles."""
+    from being import BeingInstance
+    from weapon import WeaponInstance
+
+    if scenario_id not in SCENARIO_IDS:
+        raise ArenaArcheryScenarioRefusal("unsupported authored archery loadout")
+    players = [row.native.being for row in candidate.participants
+               if row.role == "player_controlled"]
+    if len(players) != 1 or type(players[0]) is not BeingInstance:
+        raise ArenaArcheryScenarioRefusal("archery loadout requires one player-controlled Being")
+    player = players[0]
+    body = player.current.body_parts
+    if (player.current.hit_points <= 0 or player.is_helpless()
+            or player.possessions or player.weapons or player.current.armor_id
+            or type(body) is not dict or body.get("right hand") is not None):
+        raise ArenaArcheryScenarioRefusal(
+            "authored archery loadout requires an able unequipped player and a free right hand")
+    ledger = object.__getattribute__(player, "__dict__").get("_arena_perception_ledger")
+    if type(ledger) is not ArenaPerceptionLedger or ledger.observer_id != player.id:
+        raise ArenaArcheryScenarioRefusal("player-owned observer ledger is unavailable")
+
+    launcher_type, ammunition_type = SCENARIO_IDS[scenario_id]
+    launcher_id = candidate.encounter.make_weapon(launcher_type,
+        f"Arena archery · {launcher_type}")
+    launcher = candidate.universe.get_object_by_id(launcher_id)
+    if type(launcher) is not WeaponInstance or launcher.current.obj_type != launcher_type:
+        raise ArenaArcheryScenarioRefusal("native launcher construction returned an unexpected type")
+    if launcher.parent_container_id is not None or launcher.get_position() is not None:
+        raise ArenaArcheryScenarioRefusal("native launcher already has conflicting custody")
+    launcher.current.tags[SCENARIO_SOURCE_TAG] = {
+        "scenario_id": scenario_id, "owner_id": player.id, "role": "launcher"}
+    player.add_possession(launcher_id)
+    launcher.parent_container_id = player.id
+    player.weapons.append(launcher_id)
+    player.set_body_part_holds_object("right hand", launcher_id)
+
+    evidence = [ArenaPerceptionEvidence(player.id, launcher_id, "object",
+        launcher.name, launcher_type, None, "carried", 0,
+        float(candidate.encounter.time), owner_id=player.id,
+        equipment_status="held in right hand")]
+    ammunition_ids = []
+    for index in range(AMMUNITION_COUNT):
+        ammunition_id = candidate.encounter.make_object(ammunition_type,
+            f"Arena archery · {ammunition_type} {index + 1}")
+        ammunition = candidate.universe.get_object_by_id(ammunition_id)
+        if ammunition is None or ammunition.current.obj_type != ammunition_type:
+            raise ArenaArcheryScenarioRefusal("native ammunition construction returned an unexpected type")
+        if ammunition.parent_container_id is not None or ammunition.get_position() is not None:
+            raise ArenaArcheryScenarioRefusal("native ammunition already has conflicting custody")
+        ammunition.current.tags[SCENARIO_SOURCE_TAG] = {
+            "scenario_id": scenario_id, "owner_id": player.id,
+            "role": "ammunition", "ordinal": index}
+        player.add_possession(ammunition_id)
+        ammunition.parent_container_id = player.id
+        ammunition_ids.append(ammunition_id)
+        evidence.append(ArenaPerceptionEvidence(player.id, ammunition_id,
+            "object", ammunition.name, ammunition_type, None, "carried", 0,
+            float(candidate.encounter.time), owner_id=player.id,
+            equipment_status="carried"))
+
+    for row in evidence:
+        ledger._current[row.entity_id] = row
+        ledger._history.append(row)
+        candidate.encounter.awareness[player.id].add(row.entity_id)
+    candidate.encounter.add_object(launcher_id)
+    for ammunition_id in ammunition_ids:
+        candidate.encounter.add_object(ammunition_id)
+
+    if (launcher_id not in player.possessions or launcher_id not in player.weapons
+            or body.get("right hand") != launcher_id
+            or len(set(ammunition_ids)) != AMMUNITION_COUNT
+            or any(candidate.universe.get_object_by_id(identity).parent_container_id != player.id
+                   for identity in ammunition_ids)):
+        raise ArenaArcheryScenarioRefusal("archery loadout identity or custody validation failed")
+    return {"launcher_id": launcher_id,
+            "ammunition_ids": tuple(ammunition_ids),
+            "launcher_type": launcher_type,
+            "ammunition_type": ammunition_type}
+
+
+def scenario_source(item):
+    """Validate and return authored loadout provenance attached to one native Object."""
+    from object import ObjectInstance
+    from weapon import WeaponInstance
+    if type(item) not in (ObjectInstance, WeaponInstance) or type(item.current.tags) is not dict:
+        return None
+    row = item.current.tags.get(SCENARIO_SOURCE_TAG)
+    if row is None:
+        return None
+    if (type(row) is not dict
+            or set(row) not in ({"scenario_id", "owner_id", "role"},
+                                {"scenario_id", "owner_id", "role", "ordinal"})
+            or row.get("scenario_id") not in SCENARIO_IDS
+            or type(row.get("owner_id")) is not str or not row["owner_id"]
+            or row.get("role") not in ("launcher", "ammunition")
+            or (row["role"] == "launcher" and "ordinal" in row)
+            or (row["role"] == "ammunition" and
+                (type(row.get("ordinal")) is not int
+                 or not 0 <= row["ordinal"] < AMMUNITION_COUNT))):
+        raise ArenaArcheryScenarioRefusal("archery scenario source tag is malformed")
+    launcher_type, ammunition_type = SCENARIO_IDS[row["scenario_id"]]
+    expected = launcher_type if row["role"] == "launcher" else ammunition_type
+    if item.current.obj_type != expected:
+        raise ArenaArcheryScenarioRefusal("archery scenario provenance disagrees with native item type")
+    return dict(row)
