@@ -5099,6 +5099,11 @@ print(json.dumps({'encounter_id':e.id,
         ammunition.parent_container_id = player.id
 
         self.assertEqual(served("/api/generated/run", {})[0], 200)
+        # Accumulate legitimate target observations across committed rounds;
+        # the later tracked action must consume only these actor-owned samples.
+        for velocity in ((.5, 0.0, 0.0), (.25, 0.0, 0.0)):
+            candidate.encounter.step(1, velocities={target.id: velocity})
+
         self.assertEqual(served("/api/generated/advance", {"seconds": 1})[0], 200)
 
         view = self.session.public_view()
@@ -5129,10 +5134,40 @@ print(json.dumps({'encounter_id':e.id,
         self.assertEqual(flight_rows[0]["status"], "in_flight")
         tracked_flight = ammunition.__dict__["_projectile_flight"]
         self.assertEqual(tracked_flight.aim_mode, "tracked")
-        self.assertEqual(len(tracked_flight.prediction_samples), 1)
-        self.assertEqual(tracked_flight.prediction_samples[0][0], 0.0)
+        self.assertEqual(len(tracked_flight.prediction_samples), 3)
+        self.assertTrue(all(row[0] <= tracked_flight.release_time
+                            for row in tracked_flight.prediction_samples))
         self.assertIsNotNone(tracked_flight.accuracy_total)
         arena_save = self.session.save_encounter_bytes()
+        child = r'''import json,sys
+from pathlib import Path
+from arena_browser_session import GeneratedArenaSession
+s=GeneratedArenaSession(root_seed_factory=lambda:9001)
+view=s.load_encounter_bytes(Path(sys.argv[1]).read_bytes())
+candidate=s.active_candidate
+projectile=candidate.universe.get_object_by_id(sys.argv[2])
+flight=projectile.__dict__['_projectile_flight']
+before=flight.position_at(candidate.encounter.time).as_tuple()
+view=s.advance_one_second()
+flight=projectile.__dict__['_projectile_flight']
+print(json.dumps({'time':candidate.encounter.time,'aim_mode':flight.aim_mode,
+ 'samples':len(flight.prediction_samples),'before':before,
+ 'after':flight.position_at(candidate.encounter.time).as_tuple(),
+ 'status':view['projectiles'][0]['status']}))'''
+        with tempfile.TemporaryDirectory(prefix="arena-shoot-fresh-process-") as directory:
+            save_path = Path(directory) / "tracked-shoot.native.json"
+            save_path.write_bytes(arena_save)
+            process = subprocess.run([sys.executable, "-B", "-c", child,
+                str(save_path), ammunition.id], cwd=ROOT,
+                env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1",
+                    PYTHONPATH=os.pathsep.join((str(ROOT / "src"),
+                                                str(ROOT / "examples")))),
+                capture_output=True, text=True, timeout=30, check=False)
+        self.assertEqual(process.returncode, 0, process.stderr)
+        fresh = json.loads(process.stdout)
+        self.assertEqual(fresh["aim_mode"], "tracked")
+        self.assertEqual(fresh["samples"], 3)
+        self.assertNotEqual(fresh["before"], fresh["after"])
         restored = GeneratedArenaSession(root_seed_factory=lambda: 7)
         loaded = restored.load_encounter_bytes(arena_save)
         self.assertEqual(len(loaded["projectiles"]), 1)
@@ -5155,7 +5190,9 @@ print(json.dumps({'encounter_id':e.id,
                              restored_continued["projectiles"][0]["status"])
             self.assertEqual(continued["projectiles"][0]["outcome"],
                              restored_continued["projectiles"][0]["outcome"])
-        self.assertNotEqual(continued["projectiles"][0]["status"], "in_flight")
+        self.assertEqual(continued["projectiles"][0]["status"], "in_flight")
+        self.assertEqual(continued["projectiles"][0]["position_meters"],
+                         restored_continued["projectiles"][0]["position_meters"])
         terminal_restore = GeneratedArenaSession(root_seed_factory=lambda: 8)
         terminal_view = terminal_restore.load_encounter_bytes(
             self.session.save_encounter_bytes())

@@ -856,7 +856,7 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
                 next_flight=replace(flight,status='landed' if landed else 'in_flight',
                     landing_recorded_at=float(next_boundary) if landed else None)
             state=ProjectileBoundaryState(flight.source_action_id,next_boundary,target_position,
-                next_flight.status,flight.impact_time,
+                next_flight.status,next_flight.impact_time,
                 flight.source_effect_identity)
             positions[key]=target_position
             projectile_updates.append(ProjectileMotionUpdate(key,flight,next_flight,state))

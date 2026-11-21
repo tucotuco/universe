@@ -117,6 +117,20 @@ class CanonicalShootTests(unittest.TestCase):
                         id=f'catalogue/unspanned-followup/{index}')
                     with self.assertRaisesRegex(ValueError, 'span Action'):
                         second.prepare_schedule(encounter)
+                    respan = ReadyPreparationAction(encounter, archer.id, launcher_id,
+                        'span', encounter.time, id=f'catalogue/respan/{index}')
+                    encounter.schedule_choice((respan,)); encounter.step(span_seconds)
+                    self.assertEqual(respan.resolution.outcome, 'success')
+                    second_start = (action.end_time + profile.between_release_seconds
+                                    - profile.first_shot_seconds)
+                    legal = ShootAction(world, archer.id, None, launcher_id,
+                        followup.id, second_start, aim_mode='fixed',
+                        aim_position=(2.0, 0.0, 1.2), aim_radius_m=1.0,
+                        id=f'catalogue/legal-respanned/{index}')
+                    encounter.schedule_choice((legal,))
+                    encounter.step(second_start - encounter.time + profile.first_shot_seconds)
+                    self.assertEqual(legal.resolution.outcome, 'released')
+                    self.assertIsNone(native_ready_preparation(launcher))
 
     def test_r61_between_release_interval_is_distinct_from_first_preparation(self):
         world, encounter, archer, target, bow, first = self._scene()
@@ -232,6 +246,115 @@ print(json.dumps({'action':f.source_action_id,'status':f.status,
         self.assertEqual(continued['arrow_id'], missile.id)
         self.assertEqual(continued['outcome'], restored_flight.impact_outcome)
         self.assertEqual(continued['target_hp'], restored_target.current.hit_points)
+
+    def test_shoot_release_publication_rolls_back_and_retries_identically(self):
+        from unittest.mock import patch
+        import atomic_publication
+        world, encounter, archer, bow, _old_arrow, _tower, rng, _ = build_scene(seed=13)
+        encounter._choice_book.undo(encounter._choice_book.for_action('archery/plant').id)
+        target_definition = world.library.being_dictionary.get_object_definition('Human')
+        target = BeingInstance(target_definition, 'Rollback target', id='shoot/rollback-target')
+        target.current.height = 69
+        target.set_position(CartesianPosition(20.0, 0.0, 0.0))
+        world.add_object(target); encounter.add_being(target.id)
+        archer.weapons.append(bow.id); archer.set_body_part_holds_object('right hand', bow.id)
+        missile = ObjectInstance(world.library.object_dictionary
+            .get_object_definition('Arrow (war)'), 'Rollback arrow', id='shoot/rollback-arrow')
+        world.add_object(missile); encounter.add_object(missile.id)
+        archer.add_possession(missile.id); missile.parent_container_id = archer.id
+        action = ShootAction(world, archer.id, None, bow.id, missile.id,
+            encounter.time, aim_mode='fixed', aim_position=(20.0, 0.0, 1.2),
+            aim_radius_m=.5, id='shoot/rollback-release')
+        encounter.schedule_choice((action,))
+        encounter.step(1)
+        before = (encounter.time, tuple(archer.possessions),
+            tuple(encounter.pending_action_list), tuple(encounter.finished_action_list),
+            action.resolution, missile.__dict__.get('_projectile_flight'), rng.state,
+            tuple(encounter.__dict__.get('_atomic_interval_history', ())))
+        publisher = atomic_publication.publish_interval_candidate
+        def inject(owner, candidate, **kwargs):
+            if candidate.boundary == 2:
+                kwargs['_fail_after'] = 'targets'
+            return publisher(owner, candidate, **kwargs)
+        with patch.object(atomic_publication, 'publish_interval_candidate', inject):
+            with self.assertRaises(atomic_publication.PublicationFailure) as caught:
+                encounter.step(1)
+        self.assertEqual(caught.exception.phase, 'targets')
+        self.assertFalse(caught.exception.rollback_errors)
+        after = (encounter.time, tuple(archer.possessions),
+            tuple(encounter.pending_action_list), tuple(encounter.finished_action_list),
+            action.resolution, missile.__dict__.get('_projectile_flight'), rng.state,
+            tuple(encounter.__dict__.get('_atomic_interval_history', ())))
+        self.assertEqual(after, before)
+        encounter.recover_transactional_progression(caught.exception.recovery_token)
+        encounter.step(1)
+        flight = missile.__dict__['_projectile_flight']
+        self.assertEqual(action.resolution.outcome, 'released')
+        self.assertEqual(flight.source_action_id, action.id)
+        self.assertNotIn(missile.id, archer.possessions)
+
+    def test_shoot_impact_publication_rolls_back_and_retries_identically(self):
+        from unittest.mock import patch
+        import atomic_publication
+        from spatial.geometry import AxisAlignedBox
+
+        def setup():
+            world, encounter, archer, bow, _old_arrow, _tower, rng, _ = build_scene(seed=29)
+            encounter._choice_book.undo(encounter._choice_book.for_action('archery/plant').id)
+            archer.weapons.append(bow.id)
+            archer.set_body_part_holds_object('right hand', bow.id)
+            world.get_object_by_id('archery/cover-bearer').set_position(
+                CartesianPosition(0.0, 10.0, 0.0))
+            blocker = ObjectInstance(world.library.object_dictionary
+                .get_object_definition('Rock'), 'Rollback impact blocker',
+                id='shoot/impact-blocker')
+            blocker.set_position(CartesianPosition(10.0, 0.0, 1.0))
+            blocker.set_geometry(AxisAlignedBox(1.0, 3.0, 2.0))
+            world.add_object(blocker); encounter.add_object(blocker.id)
+            missile = ObjectInstance(world.library.object_dictionary
+                .get_object_definition('Arrow (war)'), 'Rollback impact arrow',
+                id='shoot/impact-arrow')
+            world.add_object(missile); encounter.add_object(missile.id)
+            archer.add_possession(missile.id); missile.parent_container_id = archer.id
+            shot = ShootAction(world, archer.id, None, bow.id, missile.id,
+                encounter.time, aim_mode='fixed', aim_position=(20.0, 0.0, 1.2),
+                aim_radius_m=1.0, strategy=Strategy(attack=20),
+                id='shoot/rollback-impact')
+            encounter.schedule_choice((shot,)); encounter.step(2)
+            return world, encounter, archer, missile, blocker, rng, shot
+
+        world, encounter, archer, missile, blocker, rng, shot = setup()
+        flight = missile.__dict__['_projectile_flight']
+        before = (encounter.time, missile.get_position(), flight, blocker.current.hit_points,
+            tuple(missile.__dict__['_atomic_projectile_history']), rng.state,
+            tuple(encounter._atomic_interval_history))
+        publisher = atomic_publication.publish_interval_candidate
+        def inject(owner, candidate, **kwargs):
+            if candidate.boundary == 3:
+                kwargs['_fail_after'] = 'targets'
+            return publisher(owner, candidate, **kwargs)
+        with patch.object(atomic_publication, 'publish_interval_candidate', inject):
+            with self.assertRaises(atomic_publication.PublicationFailure) as caught:
+                encounter.step(1)
+        self.assertEqual(caught.exception.phase, 'targets')
+        self.assertFalse(caught.exception.rollback_errors)
+        after = (encounter.time, missile.get_position(),
+            missile.__dict__['_projectile_flight'], blocker.current.hit_points,
+            tuple(missile.__dict__['_atomic_projectile_history']), rng.state,
+            tuple(encounter._atomic_interval_history))
+        self.assertEqual(after, before)
+        encounter.recover_transactional_progression(caught.exception.recovery_token)
+        encounter.step(1)
+        retried = (missile.__dict__['_projectile_flight'], blocker.current.hit_points,
+                   rng.state)
+
+        _base_world, baseline, _base_archer, base_missile, base_blocker, base_rng, _base_shot = setup()
+        baseline.step(1)
+        expected = (base_missile.__dict__['_projectile_flight'],
+                    base_blocker.current.hit_points, base_rng.state)
+        self.assertEqual(retried, expected)
+        self.assertEqual(retried[0].collision_object_id, blocker.id)
+        self.assertEqual(retried[0].impact_outcome, 'object_contact')
 
     def test_fixed_location_shot_has_no_target_identity_and_persists_aim_receipt(self):
         world, encounter, archer, _target, bow, missile = self._scene(seed=8)
