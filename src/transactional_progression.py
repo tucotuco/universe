@@ -583,15 +583,20 @@ def validate_action_contract(encounter,action,*,_force=False):
             if action.ready_motion == 'span' else None)
         span_expected = (None if span_base is None else
             max(1, span_base-action.strategy.timing_adjustment()))
+        from archery_catalog import profile_for
+        repeating = profile_for(getattr(getattr(span_weapon, 'current', None), 'obj_type', None))
+        reload_expected = (30 if repeating is not None
+            and repeating.mechanism == 'six-bolt-magazine' else None)
         if (type(action.start_time) not in (int, float)
                 or type(action.end_time) not in (int, float)
                 or not math.isfinite(action.start_time) or not math.isfinite(action.end_time)
                 or action.event_type != 'ready object'
-                or type(action.ready_motion) is not str or action.ready_motion not in ('swing', 'thrust', 'set pole', 'span')
+                or type(action.ready_motion) is not str or action.ready_motion not in ('swing', 'thrust', 'set pole', 'span', 'reload')
                 or type(action.readying_seconds) is not int or action.readying_seconds < 1
                 or action.end_time - action.start_time != action.readying_seconds
                 or (action.ready_motion == 'set pole' and action.readying_seconds != max(1,4-action.strategy.timing_adjustment()))
-                or (action.ready_motion == 'span' and action.readying_seconds != span_expected)):
+                or (action.ready_motion == 'span' and action.readying_seconds != span_expected)
+                or (action.ready_motion == 'reload' and action.readying_seconds != reload_expected)):
             raise TransactionalProgressionError('weapon Ready must retain its selected motion and one-third timing')
     if type(action) is DelayAction:
         if (action.event_type != 'delay' or action.target_id is not None

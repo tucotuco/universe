@@ -19,6 +19,7 @@ NATIVE_DRAW_LOCATION_TAG = "universe.native_draw_location"
 NATIVE_TOWER_SHIELD_PLANT_TAG = "universe.tower_shield_plant"
 DRAWABLE_WORN_SHEATH = "worn_sheath"
 NATIVE_READY_PREPARATION_TAG = "universe.native_ready_preparation"
+NATIVE_REPEATING_CROSSBOW_MAGAZINE_TAG = "universe.repeating_crossbow_magazine"
 NATIVE_SHIELD_ATTACHMENT_TAG = "universe.native_shield_attachment"
 NATIVE_LOCKED_GAUNTLET_WEAPON_TAG = "universe.native_locked_gauntlet_weapon_attachment"
 NATIVE_PENDING_DISARM_LANDING_TAG = "universe.native_pending_disarm_landing"
@@ -207,6 +208,33 @@ def native_ready_preparation(weapon):
             or ("pole_set" in record and type(record["pole_set"]) is not bool)):
         raise ValueError("native weapon ready-preparation record is malformed")
     return record
+
+
+def native_repeating_crossbow_magazine(weapon):
+    """Return the ordered, identity-bearing repeating-crossbow magazine state."""
+    if type(weapon) is not WeaponInstance:
+        raise TypeError("repeating magazine evidence requires an exact WeaponInstance")
+    tags = weapon.current.tags
+    if type(tags) is not dict:
+        raise ValueError("native weapon tags are malformed")
+    record = tags.get(NATIVE_REPEATING_CROSSBOW_MAGAZINE_TAG)
+    if record is None:
+        return None
+    keys = {"owner_id", "ammunition_ids", "loaded_at", "reload_action_id"}
+    if (weapon.current.obj_type != "Repeating crossbow"
+            or type(record) is not dict or set(record) != keys
+            or type(record.get("owner_id")) is not str or not record["owner_id"]
+            or type(record.get("ammunition_ids")) is not tuple
+            or len(record["ammunition_ids"]) > 6
+            or any(type(identity) is not str or not identity
+                   for identity in record["ammunition_ids"])
+            or len(set(record["ammunition_ids"])) != len(record["ammunition_ids"])
+            or type(record.get("loaded_at")) is not int or record["loaded_at"] < 0
+            or (record.get("reload_action_id") is not None
+                and (type(record["reload_action_id"]) is not str
+                     or not record["reload_action_id"]))):
+        raise ValueError("native repeating-crossbow magazine record is malformed")
+    return dict(record)
 
 
 def weapon_readying_time(weapon, motion):

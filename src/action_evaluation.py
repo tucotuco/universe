@@ -472,6 +472,7 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
         if type(action) is ReadyPreparationAction:
             selected['ready_motion'] = freeze(ad['ready_motion'])
             selected['readying_seconds'] = freeze(ad['readying_seconds'])
+            selected['ammunition_ids'] = freeze(ad.get('ammunition_ids', ()))
         if not cancelled:
             # Reuse Increment 3 ownership and declaration validation, after the
             # exact-type/callback preflight above. No scheduling hook executes.
@@ -673,6 +674,7 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
             category = 'weapon'
             from weapon import (NATIVE_DRAW_LOCATION_TAG, DRAWABLE_WORN_SHEATH,
                                 native_ready_preparation,
+                                native_repeating_crossbow_magazine,
                                 native_locked_gauntlet_weapon_attachment,
                                 native_tower_shield_plant)
             tags = cd.get('tags')
@@ -697,6 +699,7 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
                         two_handed_design=freeze(tags.get('universe.native_two_handed_design') is True),
                         draw_location=freeze(location),
                         ready_preparation=freeze(native_ready_preparation(obj)),
+                        repeating_magazine=freeze(native_repeating_crossbow_magazine(obj)),
                         tower_shield_plant=freeze(native_tower_shield_plant(obj)),
                         archery_profile=freeze(tags.get('universe.experimental_archery_profile')),
                         archery_energy_j=freeze(tags.get('universe.archery_energy_j')),
@@ -2994,6 +2997,23 @@ def ready_preparation_eligibility(snapshot, action):
         return 'unavailable'
     if _helpless(actor):
         return 'unable_to_act'
+    if action.data.get('ready_motion') == 'reload':
+        from archery_catalog import profile_for
+        profile = profile_for(weapon.obj_type)
+        magazine = weapon.data.get('repeating_magazine')
+        ids = action.data.get('ammunition_ids', ())
+        if (profile is None or profile.mechanism != 'six-bolt-magazine'
+                or type(action.data.get('readying_seconds')) is not int
+                or action.data['readying_seconds'] != 30
+                or type(ids) is not tuple or len(ids) != 6 or len(set(ids)) != 6
+                or (magazine is not None and magazine.get('ammunition_ids'))
+                or action.target_id not in actor.data.get('weapons', ())
+                or action.target_id not in actor.data.get('held', ())
+                or any(identity not in actor.data.get('possessions', ())
+                    or snapshot.entity(identity).obj_type not in profile.ammunition
+                    for identity in ids)):
+            return 'reload_unavailable'
+        return None
     pole_set = action.data.get('ready_motion') == 'set pole'
     if action.data.get('ready_motion') == 'span':
         from archery_catalog import profile_for

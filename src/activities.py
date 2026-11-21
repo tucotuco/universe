@@ -302,15 +302,43 @@ class ReadyPreparationAction(Action):
     """Prepare a held Weapon for an attack motion or the adopted pole set."""
 
     def __init__(self, encounter, actor_id, weapon_id, motion, start_time=None, *, strategy=None, id=None):
+        from being import BeingInstance
         from weapon import WeaponInstance, weapon_readying_time
         from strategy import Strategy
-        if type(motion) is not str or motion not in ('swing', 'thrust', 'set pole', 'span'):
-            raise ValueError('weapon Ready requires swing, thrust, set-pole, or crossbow-span preparation')
+        if type(motion) is not str or motion not in ('swing', 'thrust', 'set pole', 'span', 'reload'):
+            raise ValueError('weapon Ready requires swing, thrust, set-pole, crossbow-span, or magazine-reload preparation')
         weapon = encounter.universe.get_object_by_id(weapon_id)
         if type(weapon) is not WeaponInstance:
             raise ValueError('weapon Ready requires an exact native WeaponInstance')
         pole_set = motion == 'set pole'
-        if motion == 'span':
+        ammunition_ids = ()
+        if motion == 'reload':
+            from archery_catalog import profile_for
+            from object import ObjectInstance
+            from weapon import native_repeating_crossbow_magazine
+            profile = profile_for(weapon.current.obj_type)
+            actor = encounter.get_being(actor_id)
+            if profile is None or profile.mechanism != 'six-bolt-magazine':
+                raise ValueError('reload requires a supported repeating crossbow')
+            if (actor is None or type(actor) is not BeingInstance
+                    or weapon_id not in actor.weapons
+                    or weapon_id not in actor.armed_with(encounter.universe).values()):
+                raise ValueError('repeating crossbow reload requires the held launcher')
+            magazine = native_repeating_crossbow_magazine(weapon)
+            if magazine is not None and magazine['ammunition_ids']:
+                raise ValueError('repeating crossbow magazine must be empty before reload')
+            candidates = []
+            for object_id in actor.possessions:
+                ammunition = encounter.universe.get_object_by_id(object_id)
+                if (type(ammunition) is ObjectInstance
+                        and ammunition.current.obj_type in profile.ammunition):
+                    candidates.append(object_id)
+            if len(candidates) < 6:
+                raise ValueError('repeating crossbow reload requires six carried compatible bolts')
+            ammunition_ids = tuple(candidates[:6])
+            seconds = 30
+            ready_motion = 'reload'
+        elif motion == 'span':
             from archery_catalog import profile_for
             profile = profile_for(weapon.current.obj_type)
             span_seconds = {'Hand crossbow': 3, 'Light crossbow': 4,
@@ -345,6 +373,7 @@ class ReadyPreparationAction(Action):
         self.ready_motion = ready_motion
         self.readying_seconds = seconds
         self.pole_set = pole_set
+        self.ammunition_ids = ammunition_ids
         self.end_time = start + seconds
 
     def prepare_schedule(self, encounter):
@@ -362,8 +391,28 @@ class ReadyPreparationAction(Action):
                 or self.target_id not in actor.weapons
                 or self.target_id not in actor.armed_with(encounter.universe).values()):
             raise ValueError('Ready requires a currently held weapon')
-        if native_ready_preparation(weapon) is not None:
+        if self.ready_motion != 'reload' and native_ready_preparation(weapon) is not None:
             raise ValueError('weapon already has completed Ready preparation')
+        if self.ready_motion == 'reload':
+            from archery_catalog import profile_for
+            from object import ObjectInstance
+            from weapon import native_repeating_crossbow_magazine
+            profile = profile_for(weapon.current.obj_type)
+            magazine = native_repeating_crossbow_magazine(weapon)
+            expected_ids = tuple(self.ammunition_ids)
+            if (profile is None or profile.mechanism != 'six-bolt-magazine'
+                    or self.readying_seconds != 30 or self.end_time-self.start_time != 30
+                    or len(expected_ids) != 6 or len(set(expected_ids)) != 6
+                    or (magazine is not None and magazine['ammunition_ids'])
+                    or any(identity not in actor.possessions
+                        or type(encounter.universe.get_object_by_id(identity)) is not ObjectInstance
+                        or encounter.universe.get_object_by_id(identity).current.obj_type not in profile.ammunition
+                        or encounter.universe.get_object_by_id(identity).parent_container_id != actor.id
+                        for identity in expected_ids)):
+                raise ValueError('repeating crossbow reload no longer has an empty magazine and six compatible carried bolts')
+            if self.start_time < encounter.time:
+                raise ValueError('Ready cannot begin before current Encounter time')
+            return PreparedSchedule.from_action(self)
         if self.start_time < encounter.time:
             raise ValueError('Ready cannot begin before current Encounter time')
         if self.pole_set:

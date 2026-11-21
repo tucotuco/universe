@@ -581,7 +581,7 @@ _ACTION_REQUIRED = set(FIELD_ADAPTERS['action.Action']['required'])
 _ACTION_ADDITIONS = {
     'activities.DelayAction': ('encounter',),
     'activities.PickUpAction': ('encounter', 'map_width_cells', 'map_height_cells'),
-    'activities.ReadyPreparationAction': ('encounter', 'ready_motion', 'readying_seconds', 'pole_set'),
+    'activities.ReadyPreparationAction': ('encounter', 'ready_motion', 'readying_seconds', 'pole_set', 'ammunition_ids'),
     'activities.ReadyWeaponAction': ('encounter', 'hand'),
     'activities.ShieldEquipmentAction': ('encounter', 'facing', 'hand', 'operation', 'reference_facing'),
     'activities.ShootAction': ('launcher_id', 'aim_mode', 'aim_position', 'aim_radius_m'),
@@ -590,7 +590,8 @@ _ACTION_ADDITIONS = {
 }
 for _tag, _additions in _ACTION_ADDITIONS.items():
     optional_additions = ({'aim_mode', 'aim_position', 'aim_radius_m'}
-        if _tag == 'activities.ShootAction' else set())
+        if _tag == 'activities.ShootAction' else
+        {'ammunition_ids'} if _tag == 'activities.ReadyPreparationAction' else set())
     FIELD_ADAPTERS[_tag] = {
         'allowed': sorted(_ACTION_ALLOWED | set(_additions)),
         'required': sorted(_ACTION_REQUIRED | (set(_additions) - optional_additions)),

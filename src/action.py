@@ -151,6 +151,12 @@ class Action(Event):
             profile = profile_for(launcher.current.obj_type)
             if profile is None:
                 raise ValueError('unsupported launcher definition')
+            if profile.mechanism == 'six-bolt-magazine':
+                from weapon import native_repeating_crossbow_magazine
+                magazine = native_repeating_crossbow_magazine(launcher)
+                if (magazine is None or magazine['owner_id'] != actor.id
+                        or self.instrument_id not in magazine['ammunition_ids']):
+                    raise ValueError('repeating crossbow must fire a bolt from its loaded six-bolt magazine')
             if profile.mechanism in ('manual-spanning', 'mechanical-spanning'):
                 from weapon import native_ready_preparation
                 prepared = native_ready_preparation(launcher)

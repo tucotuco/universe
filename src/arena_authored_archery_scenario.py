@@ -12,6 +12,7 @@ from arena_perception import ArenaPerceptionEvidence, ArenaPerceptionLedger
 SCENARIO_IDS = {
     "physical-archery-shortbow": ("Shortbow", "Arrow (war)"),
     "physical-archery-light-crossbow": ("Light crossbow", "Bolt, light crossbow"),
+    "physical-archery-repeating-crossbow": ("Repeating crossbow", "Bolt, repeating crossbow"),
 }
 SCENARIO_SOURCE_TAG = "universe.arena_authored_archery_source"
 AMMUNITION_COUNT = 6
@@ -44,6 +45,7 @@ def author_scenario(candidate, scenario_id):
         raise ArenaArcheryScenarioRefusal("player-owned observer ledger is unavailable")
 
     launcher_type, ammunition_type = SCENARIO_IDS[scenario_id]
+    ammunition_count = 12 if scenario_id == "physical-archery-repeating-crossbow" else AMMUNITION_COUNT
     launcher_id = candidate.encounter.make_weapon(launcher_type,
         f"Arena archery · {launcher_type}")
     launcher = candidate.universe.get_object_by_id(launcher_id)
@@ -63,7 +65,7 @@ def author_scenario(candidate, scenario_id):
         float(candidate.encounter.time), owner_id=player.id,
         equipment_status="held in right hand")]
     ammunition_ids = []
-    for index in range(AMMUNITION_COUNT):
+    for index in range(ammunition_count):
         ammunition_id = candidate.encounter.make_object(ammunition_type,
             f"Arena archery · {ammunition_type} {index + 1}")
         ammunition = candidate.universe.get_object_by_id(ammunition_id)
@@ -90,9 +92,14 @@ def author_scenario(candidate, scenario_id):
     for ammunition_id in ammunition_ids:
         candidate.encounter.add_object(ammunition_id)
 
+    if scenario_id == "physical-archery-repeating-crossbow":
+        from weapon import NATIVE_REPEATING_CROSSBOW_MAGAZINE_TAG
+        launcher.current.tags[NATIVE_REPEATING_CROSSBOW_MAGAZINE_TAG] = {
+            "owner_id": player.id, "ammunition_ids": tuple(ammunition_ids[:6]),
+            "loaded_at": int(candidate.encounter.time), "reload_action_id": None}
     if (launcher_id not in player.possessions or launcher_id not in player.weapons
             or body.get("right hand") != launcher_id
-            or len(set(ammunition_ids)) != AMMUNITION_COUNT
+            or len(set(ammunition_ids)) != ammunition_count
             or any(candidate.universe.get_object_by_id(identity).parent_container_id != player.id
                    for identity in ammunition_ids)):
         raise ArenaArcheryScenarioRefusal("archery loadout identity or custody validation failed")
@@ -120,7 +127,9 @@ def scenario_source(item):
             or (row["role"] == "launcher" and "ordinal" in row)
             or (row["role"] == "ammunition" and
                 (type(row.get("ordinal")) is not int
-                 or not 0 <= row["ordinal"] < AMMUNITION_COUNT))):
+                 or not 0 <= row["ordinal"] <
+                    (12 if row.get("scenario_id") == "physical-archery-repeating-crossbow"
+                     else AMMUNITION_COUNT)))):
         raise ArenaArcheryScenarioRefusal("archery scenario source tag is malformed")
     launcher_type, ammunition_type = SCENARIO_IDS[row["scenario_id"]]
     expected = launcher_type if row["role"] == "launcher" else ammunition_type

@@ -24,6 +24,87 @@ from experimental_archery_native import build_scene
 
 
 class CanonicalShootTests(unittest.TestCase):
+    def test_repeating_crossbow_depletes_reloads_for_thirty_seconds_and_persists(self):
+        from archery_catalog import profile_for
+        from activities import ReadyPreparationAction
+        from weapon import (NATIVE_REPEATING_CROSSBOW_MAGAZINE_TAG,
+                            native_repeating_crossbow_magazine)
+        world, encounter, archer, _old_bow, _old_arrow, _tower, _rng, _ = build_scene(88)
+        encounter._choice_book.undo(encounter._choice_book.for_action('archery/plant').id)
+        weapon_id = world.make_weapon_for_being(archer.id, 'Repeating crossbow', 'Six-shot repeater')
+        launcher = world.get_object_by_id(weapon_id)
+        encounter.add_object(weapon_id)
+        archer.add_possession(weapon_id); launcher.parent_container_id = archer.id
+        archer.set_body_part_holds_object('right hand', weapon_id)
+        bolts = []
+        for index in range(12):
+            bolt = ObjectInstance(world.library.object_dictionary
+                .get_object_definition('Bolt, repeating crossbow'), f'Repeater bolt {index}',
+                id=f'repeater/bolt/{index}')
+            world.add_object(bolt); encounter.add_object(bolt.id)
+            archer.add_possession(bolt.id); bolt.parent_container_id = archer.id
+            bolts.append(bolt)
+        launcher.current.tags[NATIVE_REPEATING_CROSSBOW_MAGAZINE_TAG] = {
+            'owner_id': archer.id, 'ammunition_ids': tuple(b.id for b in bolts[:6]),
+            'loaded_at': int(encounter.time), 'reload_action_id': None}
+        profile = profile_for('Repeating crossbow')
+        previous = None
+        for index, bolt in enumerate(bolts[:6]):
+            start = encounter.time
+            if previous is not None:
+                start = max(start, previous.end_time + profile.between_release_seconds)
+            shot = ShootAction(world, archer.id, None, weapon_id, bolt.id, start,
+                aim_mode='fixed', aim_position=(10.0, 0.0, 1.2), aim_radius_m=1.0,
+                id=f'repeater/shot/{index}')
+            encounter.schedule_choice((shot,))
+            encounter.step(shot.end_time-encounter.time)
+            self.assertEqual(shot.resolution.outcome, 'released')
+            self.assertEqual(len(native_repeating_crossbow_magazine(launcher)['ammunition_ids']), 5-index)
+            previous = shot
+        with self.assertRaisesRegex(ValueError, 'loaded six-bolt magazine'):
+            ShootAction(world, archer.id, None, weapon_id, bolts[6].id, encounter.time,
+                aim_mode='fixed', aim_position=(10.0, 0.0, 1.2), aim_radius_m=1.0,
+                id='repeater/empty-refusal').prepare_schedule(encounter)
+        reload = ReadyPreparationAction(encounter, archer.id, weapon_id, 'reload',
+            encounter.time, id='repeater/reload/1')
+        self.assertEqual(reload.readying_seconds, 30)
+        self.assertEqual(reload.ammunition_ids, tuple(b.id for b in bolts[6:]))
+        encounter.schedule_choice((reload,)); encounter.step(30)
+        self.assertEqual(reload.resolution.outcome, 'success')
+        record = native_repeating_crossbow_magazine(launcher)
+        self.assertEqual(record['ammunition_ids'], tuple(b.id for b in bolts[6:]))
+        self.assertEqual(record['loaded_at'], reload.end_time)
+        restored_world, restored_encounter, _ = load_save(export_save(encounter))
+        restored_launcher = restored_world.get_object_by_id(weapon_id)
+        self.assertEqual(native_repeating_crossbow_magazine(restored_launcher)['ammunition_ids'],
+            tuple(b.id for b in bolts[6:]))
+        child = r'''import json,sys
+from native_persistence import load_save
+from weapon import native_repeating_crossbow_magazine
+world,enc,_=load_save(open(sys.argv[1],'rb').read())
+row=native_repeating_crossbow_magazine(world.get_object_by_id(sys.argv[2]))
+assert len(row['ammunition_ids'])==6
+print(json.dumps({'ids':row['ammunition_ids'],'time':enc.time,
+ 'loaded_at':row['loaded_at'],'reload_action_id':row['reload_action_id']}))'''
+        with tempfile.TemporaryDirectory(prefix='repeater-reload-fresh-process-') as directory:
+            save_path = Path(directory) / 'loaded.native.json'
+            save_path.write_bytes(export_save(encounter))
+            process = subprocess.run([sys.executable, '-B', '-c', child,
+                str(save_path), weapon_id], cwd=ROOT,
+                env=dict(os.environ, PYTHONDONTWRITEBYTECODE='1',
+                    PYTHONPATH=os.pathsep.join((str(ROOT/'src'), str(ROOT/'examples')))),
+                capture_output=True, text=True, timeout=30, check=False)
+        self.assertEqual(process.returncode, 0, process.stderr)
+        fresh = json.loads(process.stdout)
+        self.assertEqual(fresh['ids'], list(b.id for b in bolts[6:]))
+        self.assertEqual(fresh['loaded_at'], reload.end_time)
+        self.assertEqual(fresh['reload_action_id'], reload.id)
+        post_load = ShootAction(restored_world, archer.id, None, weapon_id, bolts[6].id,
+            restored_encounter.time, aim_mode='fixed', aim_position=(10.0, 0.0, 1.2),
+            aim_radius_m=1.0, id='repeater/post-reload-shot')
+        self.assertEqual(post_load.prepare_schedule(restored_encounter).end_time,
+            restored_encounter.time + profile.first_shot_seconds)
+
     def test_reproducible_native_end_to_end_demo(self):
         result = subprocess.run([sys.executable, '-B',
             str(ROOT / 'examples/physical_archery_end_to_end.py')], cwd=ROOT,
@@ -70,6 +151,21 @@ class CanonicalShootTests(unittest.TestCase):
                 encounter.add_object(launcher_id)
                 archer.add_possession(launcher_id); launcher.parent_container_id = archer.id
                 archer.set_body_part_holds_object('right hand', launcher_id)
+                repeating_ammunition = []
+                if profile.mechanism == 'six-bolt-magazine':
+                    from weapon import NATIVE_REPEATING_CROSSBOW_MAGAZINE_TAG
+                    for bolt_index in range(6):
+                        bolt = ObjectInstance(world.library.object_dictionary
+                            .get_object_definition(profile.ammunition[0]),
+                            f'{weapon_type} magazine bolt {bolt_index + 1}',
+                            id=f'catalogue/repeater/{index}/{bolt_index}')
+                        world.add_object(bolt); encounter.add_object(bolt.id)
+                        archer.add_possession(bolt.id); bolt.parent_container_id = archer.id
+                        repeating_ammunition.append(bolt)
+                    launcher.current.tags[NATIVE_REPEATING_CROSSBOW_MAGAZINE_TAG] = {
+                        'owner_id': archer.id,
+                        'ammunition_ids': tuple(bolt.id for bolt in repeating_ammunition),
+                        'loaded_at': int(encounter.time), 'reload_action_id': None}
                 if profile.mechanism in ('manual-spanning', 'mechanical-spanning'):
                     unopened = ShootAction(world, archer.id, None,
                         launcher.id, old_arrow.id, encounter.time,
@@ -116,14 +212,21 @@ print(json.dumps({'weapon_id':weapon.id,'owner_id':record['owner_id'],
                     from weapon import native_ready_preparation
                     self.assertEqual(native_ready_preparation(launcher)['motion'], 'span')
                 ammo_type = profile.ammunition[0]
-                missile = ObjectInstance(world.library.object_dictionary.get_object_definition(ammo_type),
-                    f'{weapon_type} test ammunition', id=f'catalogue/ammo/{index}')
-                world.add_object(missile); encounter.add_object(missile.id)
-                archer.add_possession(missile.id); missile.parent_container_id = archer.id
+                if repeating_ammunition:
+                    missile = repeating_ammunition[0]
+                else:
+                    missile = ObjectInstance(world.library.object_dictionary.get_object_definition(ammo_type),
+                        f'{weapon_type} test ammunition', id=f'catalogue/ammo/{index}')
+                    world.add_object(missile); encounter.add_object(missile.id)
+                    archer.add_possession(missile.id); missile.parent_container_id = archer.id
                 action = ShootAction(world, archer.id, None, launcher_id,
                     missile.id, encounter.time, aim_mode='fixed',
                     aim_position=(2.0, 0.0, 1.2), aim_radius_m=1.0,
                     id=f'catalogue/shoot/{index}')
+                if repeating_ammunition:
+                    from weapon import native_repeating_crossbow_magazine
+                    self.assertEqual(native_repeating_crossbow_magazine(launcher)['ammunition_ids'],
+                        tuple(bolt.id for bolt in repeating_ammunition))
                 encounter.schedule_choice((action,)); encounter.step(profile.first_shot_seconds)
                 self.assertEqual(action.resolution.outcome, 'released')
                 self.assertIs(missile.__dict__.get('_projectile_flight') is not None, True)

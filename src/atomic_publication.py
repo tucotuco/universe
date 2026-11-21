@@ -629,6 +629,7 @@ def _make_plan(encounter,candidate,rng_owner):
             raise PublicationRejected('projectile flight dependency changed')
         plan.attr('movement',obj,'_projectile_flight',update.next_flight)
         plan.append('movement',obj,'_atomic_projectile_history',update.state)
+    repeating_magazine_depletions={}
     for row in supported.boundary.effects.values():
         effect=row.effect
         if type(effect) is not ProjectileReleaseEffect:continue
@@ -642,6 +643,26 @@ def _make_plan(encounter,candidate,rng_owner):
                 and not (type(obj) is WeaponInstance and effect.target_id in actor.weapons
                     and effect.target_id in actor.current.body_parts.values()))):
             raise PublicationRejected('projectile release no longer owns its Object')
+        if source.event_type == 'shoot':
+            from archery_catalog import profile_for
+            from activities import ShootAction
+            from weapon import (NATIVE_REPEATING_CROSSBOW_MAGAZINE_TAG,
+                                native_repeating_crossbow_magazine)
+            launcher=objects.get(getattr(source,'launcher_id',None))
+            profile=(None if type(launcher) is not WeaponInstance else
+                     profile_for(launcher.current.obj_type))
+            if profile is not None and profile.mechanism == 'six-bolt-magazine':
+                magazine=(None if type(launcher) is not WeaponInstance else
+                          native_repeating_crossbow_magazine(launcher))
+                if (type(source) is not ShootAction or magazine is None
+                        or magazine['owner_id'] != actor.id
+                        or not magazine['ammunition_ids']
+                        or magazine['ammunition_ids'][0] != effect.target_id
+                        or source.instrument_id != effect.target_id
+                        or launcher.id in repeating_magazine_depletions):
+                    raise PublicationRejected('repeating crossbow release does not consume the next loaded missile exactly once')
+                repeating_magazine_depletions[launcher.id]=(launcher,magazine,
+                    magazine['ammunition_ids'][1:])
         if effect.target_id in actor.possessions:
             plan.contents('targets',actor.possessions,
                 [key for key in actor.possessions if key!=effect.target_id])
@@ -697,6 +718,12 @@ def _make_plan(encounter,candidate,rng_owner):
             plan.attr('targets',obj.spatial_state,'position',release_position,chain=True)
         plan.attr('targets',obj,'_projectile_flight',flight)
         plan.append('targets',obj,'_atomic_projectile_history',state)
+    from weapon import NATIVE_REPEATING_CROSSBOW_MAGAZINE_TAG
+    for launcher,magazine,remaining in repeating_magazine_depletions.values():
+        tags=dict(launcher.current.tags)
+        tags[NATIVE_REPEATING_CROSSBOW_MAGAZINE_TAG]={
+            **magazine,'ammunition_ids':tuple(remaining)}
+        plan.contents('targets',launcher.current.tags,tags)
     pickup_additions={}
     pickup_objects=[]
     for row in supported.boundary.effects.values():
@@ -873,12 +900,40 @@ def _make_plan(encounter,candidate,rng_owner):
         plan.contents('targets',actor.current.body_parts,body)
     from weapon import NATIVE_READY_PREPARATION_TAG, native_ready_preparation
     ready_preparations=[]
+    repeating_magazine_updates=[]
     for row in supported.boundary.effects.values():
         effect=row.effect
         if type(effect) is not ReadyPreparationEffect:continue
         source=events.get(effect.source_action_id)
         actor=objects.get(effect.target_id)
         obj=objects.get(effect.object_id)
+        if effect.motion == 'reload':
+            from archery_catalog import profile_for
+            from activities import ReadyPreparationAction
+            from weapon import native_repeating_crossbow_magazine
+            profile = None if type(obj) is not WeaponInstance else profile_for(obj.current.obj_type)
+            magazine = (None if type(obj) is not WeaponInstance
+                        else native_repeating_crossbow_magazine(obj))
+            ammunition_ids = (None if type(source) is not ReadyPreparationAction
+                              else tuple(getattr(source, 'ammunition_ids', ())))
+            if (source is None or source.event_type != 'ready object'
+                    or source.actor_id != effect.target_id or source.target_id != effect.object_id
+                    or getattr(source, 'ready_motion', None) != 'reload'
+                    or source.readying_seconds != 30 or effect.readying_seconds != 30
+                    or type(actor) is not BeingInstance or type(obj) is not WeaponInstance
+                    or profile is None or profile.mechanism != 'six-bolt-magazine'
+                    or len(ammunition_ids or ()) != 6 or len(set(ammunition_ids or ())) != 6
+                    or (magazine is not None and magazine['ammunition_ids'])
+                    or effect.object_id not in actor.weapons
+                    or effect.object_id not in actor.armed_with(world).values()
+                    or any(identity not in actor.possessions
+                        or type(objects.get(identity)) is not ObjectInstance
+                        or objects[identity].current.obj_type not in profile.ammunition
+                        or objects[identity].parent_container_id != actor.id
+                        for identity in (ammunition_ids or ()))):
+                raise PublicationRejected('repeating crossbow reload identity, timing, or ammunition custody changed')
+            repeating_magazine_updates.append((obj, actor, ammunition_ids, effect.source_action_id))
+            continue
         if (source is None or source.event_type!='ready object'
                 or source.actor_id!=effect.target_id or source.target_id!=effect.object_id
                 or ('thrust' if source.ready_motion=='set pole' else source.ready_motion)!=effect.motion
@@ -901,6 +956,13 @@ def _make_plan(encounter,candidate,rng_owner):
         updated_tags=dict(obj.current.tags)
         updated_tags[NATIVE_READY_PREPARATION_TAG]=record
         plan.contents('targets',obj.current.tags,updated_tags)
+    from weapon import NATIVE_REPEATING_CROSSBOW_MAGAZINE_TAG
+    for obj, actor, ammunition_ids, action_id in repeating_magazine_updates:
+        updated_tags = dict(obj.current.tags)
+        updated_tags[NATIVE_REPEATING_CROSSBOW_MAGAZINE_TAG] = {
+            'owner_id': actor.id, 'ammunition_ids': tuple(ammunition_ids),
+            'loaded_at': candidate.boundary, 'reload_action_id': action_id}
+        plan.contents('targets', obj.current.tags, updated_tags)
     ready_consumptions=[]
     for row in supported.boundary.effects.values():
         effect=row.effect
@@ -1602,7 +1664,16 @@ def _committed_consistency(encounter,candidate,plan):
                     or actor.current.body_parts.get(effect.hand) is not None):
                 raise PublicationRejected('Remove Shield equipment post-write consistency failed')
         elif type(effect) is ReadyPreparationEffect:
-            from weapon import native_ready_preparation
+            from weapon import native_ready_preparation, native_repeating_crossbow_magazine
+            if effect.motion == 'reload':
+                source=encounter.universe.event_history.get(effect.source_action_id)
+                magazine=native_repeating_crossbow_magazine(objects[effect.object_id])
+                if (magazine is None or magazine['owner_id']!=effect.target_id
+                        or magazine['ammunition_ids']!=tuple(getattr(source,'ammunition_ids',()))
+                        or magazine['loaded_at']!=candidate.boundary
+                        or magazine['reload_action_id']!=effect.source_action_id):
+                    raise PublicationRejected('Repeating crossbow reload post-write consistency failed')
+                continue
             preparation=native_ready_preparation(objects[effect.object_id])
             if (preparation is None or preparation['owner_id']!=effect.target_id
                     or preparation['motion']!=effect.motion

@@ -112,7 +112,7 @@ _OUTCOMES = {
         'unsupported_tower_shield', 'unsupported_tower_timing',
         'facing_unavailable', 'position_unknown', 'tower_shield_cannot_be_borne',
         'hand_unavailable', 'already_equipped', 'contested', 'success')),
-    'ready_preparation': frozenset(('unavailable', 'unable_to_act', 'unsupported_motion', 'unsupported_pole_set',
+    'ready_preparation': frozenset(('unavailable', 'unable_to_act', 'unsupported_motion', 'unsupported_pole_set', 'reload_unavailable',
                                     'unsupported_timing', 'already_ready', 'contested', 'success')),
     'delay': frozenset(('success',)),
     'end_run': frozenset(('success','failed','unplaced','dexterity_unknown','facing_unknown','size_unknown','target_moved','mover_displaced','unknown_path','occupied_exit','insufficient_movement','movement_unavailable','contested')),
@@ -190,7 +190,7 @@ def _effect(effect):
     if type(effect) in (ReadyPreparationEffect, ReadyConsumptionEffect):
         _identity(values['object_id'])
     if type(effect) is ReadyPreparationEffect:
-        _require(values['motion'] in ('swing', 'thrust', 'span') and type(values['pole_set']) is bool
+        _require(values['motion'] in ('swing', 'thrust', 'span', 'reload') and type(values['pole_set']) is bool
                  and type(values['readying_seconds']) is int and values['readying_seconds'] >= 1,
                  'unsupported native Ready preparation descriptor')
     if type(effect) is ReadyConsumptionEffect:

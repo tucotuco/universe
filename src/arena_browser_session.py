@@ -487,7 +487,8 @@ class GeneratedArenaSession:
             self._validate_initial_equipment_provenance(candidate)
             if meta.get('authored_scenario_id') in (
                     'ordinary-dagger-draw', 'physical-archery-shortbow',
-                    'physical-archery-light-crossbow'):
+                    'physical-archery-light-crossbow',
+                    'physical-archery-repeating-crossbow'):
                 from weapon import WeaponInstance
                 player = universe.get_object_by_id(meta['player_id'])
                 authored = [universe.get_object_by_id(object_id) for object_id in player.possessions]
@@ -506,12 +507,14 @@ class GeneratedArenaSession:
                         if row.get('role') == 'launcher']
                     ammunition = [(item, row) for item, row in tagged
                         if row.get('role') == 'ammunition']
-                    valid = (len(launchers) == 1 and len(ammunition) == 6
+                    expected_ammunition = (12 if meta['authored_scenario_id'] ==
+                        'physical-archery-repeating-crossbow' else 6)
+                    valid = (len(launchers) == 1 and len(ammunition) == expected_ammunition
                         and launchers[0][1].get('scenario_id') == meta['authored_scenario_id']
                         and launchers[0][1].get('owner_id') == player.id
                         and launchers[0][0].id in player.possessions
                         and launchers[0][0].id in player.current.body_parts.values()
-                        and {row.get('ordinal') for _item, row in ammunition} == set(range(6))
+                        and {row.get('ordinal') for _item, row in ammunition} == set(range(expected_ammunition))
                         and all(row.get('owner_id') == player.id
                             and row.get('scenario_id') == meta['authored_scenario_id']
                             for _item, row in tagged))
@@ -1273,6 +1276,16 @@ class GeneratedArenaSession:
         if (archery is not None and archery.mechanism in
                 ('manual-spanning', 'mechanical-spanning') and span_seconds is not None):
             options.append({"motion": "span", "duration_seconds": span_seconds})
+        if archery is not None and archery.mechanism == 'six-bolt-magazine':
+            from object import ObjectInstance
+            from weapon import native_repeating_crossbow_magazine
+            magazine = native_repeating_crossbow_magazine(weapon)
+            compatible = [identity for identity in player.possessions
+                if type(candidate.universe.get_object_by_id(identity)) is ObjectInstance
+                and candidate.universe.get_object_by_id(identity).current.obj_type in archery.ammunition]
+            if (not (magazine is not None and magazine['ammunition_ids'])
+                    and len(compatible) >= 6):
+                options.append({"motion": "reload", "duration_seconds": 30})
         if not options:
             return (), ("No supported weapon motion can be readied as a positive-duration native Action. "
                         + "; ".join(reasons))
@@ -2422,7 +2435,7 @@ class GeneratedArenaSession:
                     hand = component.get("hand")
                     action = ReadyWeaponAction(encounter, player.id, entity_id,
                         hand, encounter.time)
-                elif kind == "ready-preparation" and motion in ("swing", "thrust", "set pole", "span"):
+                elif kind == "ready-preparation" and motion in ("swing", "thrust", "set pole", "span", "reload"):
                     from activities import ReadyPreparationAction
                     options, reason = self._ready_preparation_options_unlocked(
                         candidate, player, entity_id, evidence)
@@ -4939,7 +4952,15 @@ class GeneratedArenaSession:
     def _shoot_equipment_options(self, candidate, player):
         from archery_catalog import PROFILES
         from object import ObjectInstance
-        from weapon import WeaponInstance
+        from weapon import WeaponInstance, native_repeating_crossbow_magazine
+        loaded_repeating_ids = set()
+        for identity in player.weapons:
+            held = candidate.universe.get_object_by_id(identity)
+            if type(held) is WeaponInstance and held.current.obj_type == 'Repeating crossbow':
+                magazine = native_repeating_crossbow_magazine(held)
+                if magazine is not None and magazine['owner_id'] == player.id:
+                    if magazine['ammunition_ids']:
+                        loaded_repeating_ids.add(magazine['ammunition_ids'][0])
         launchers, ammunition = [], []
         for object_id in sorted(player.possessions):
             obj = candidate.universe.get_object_by_id(object_id)
@@ -4951,6 +4972,9 @@ class GeneratedArenaSession:
                     launchers.append({"handle": handle, "name": obj.name or obj.current.obj_type,
                         "type": obj.current.obj_type})
             elif type(obj) is ObjectInstance:
+                if (obj.current.obj_type == 'Bolt, repeating crossbow'
+                        and object_id not in loaded_repeating_ids):
+                    continue
                 ammunition.append({"handle": handle, "name": obj.name or obj.current.obj_type,
                     "type": obj.current.obj_type, "weight_pounds": float(obj.current.weight)})
         return tuple(launchers), tuple(ammunition)
@@ -5431,6 +5455,17 @@ class GeneratedArenaSession:
                 else:
                     status = ("carried; not readied" if kind in ("weapon", "shield")
                               else "carried")
+                if kind == "object":
+                    from weapon import native_repeating_crossbow_magazine
+                    for launcher_id in weapon_ids:
+                        launcher = registry.get(launcher_id)
+                        if (type(launcher) is WeaponInstance
+                                and launcher.current.obj_type == "Repeating crossbow"):
+                            magazine = native_repeating_crossbow_magazine(launcher)
+                            if (magazine is not None and magazine["owner_id"] == being.id
+                                    and object_id in magazine["ammunition_ids"]):
+                                status = f"loaded in {launcher.name or 'Repeating crossbow'} magazine"
+                                break
                 display_name = self._display_names.get(object_id, native_name or type_key)
                 handle = self._view_handles.get(object_id)
                 if handle is None:
@@ -5592,7 +5627,8 @@ class GeneratedArenaSession:
         scenario_id = payload.get("authored_scenario", self._authored_draw_scenario.get("scenario_id")
                                   if self._authored_draw_scenario is not None else None)
         if scenario_id not in (None, "ordinary-dagger-draw", "arena-spot-demo",
-                "physical-archery-shortbow", "physical-archery-light-crossbow"):
+                "physical-archery-shortbow", "physical-archery-light-crossbow",
+                "physical-archery-repeating-crossbow"):
             raise ArenaBrowserRequestError("authored_scenario is not an available opt-in scenario")
         if scenario_id == "ordinary-dagger-draw" and self._authored_draw_scenario is None:
             raise ArenaBrowserRequestError("the selected authored scenario is unavailable in this Arena server")
@@ -5602,7 +5638,8 @@ class GeneratedArenaSession:
             raise ArenaBrowserRequestError("the authored Dagger Draw scenario requires no autonomous opponent strategy")
         if scenario_id == "ordinary-dagger-draw" and encounter_mode != "player_vs_arena":
             raise ArenaBrowserRequestError("the authored Dagger Draw scenario is available in Player vs Arena mode")
-        if scenario_id in ("physical-archery-shortbow", "physical-archery-light-crossbow"):
+        if scenario_id in ("physical-archery-shortbow", "physical-archery-light-crossbow",
+                "physical-archery-repeating-crossbow"):
             if (equipment_mode != "unequipped" or opponent_strategy != "none"
                     or encounter_mode != "player_vs_arena"):
                 raise ArenaBrowserRequestError(
@@ -5635,7 +5672,8 @@ class GeneratedArenaSession:
                         from arena_authored_draw_scenario import author_scenario
                         author_scenario(candidate, self._authored_draw_scenario)
                     elif scenario_id in ("physical-archery-shortbow",
-                                         "physical-archery-light-crossbow"):
+                                         "physical-archery-light-crossbow",
+                                         "physical-archery-repeating-crossbow"):
                         from arena_authored_archery_scenario import author_scenario
                         author_scenario(candidate, scenario_id)
                     else:

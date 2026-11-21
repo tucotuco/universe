@@ -4315,9 +4315,11 @@ print(json.dumps({'encounter_id':e.id,
         self.assertEqual(self.request("/api/generated/profile", {"profile_id": "none"})[0], 200)
         self.assertIn("Physical archery · held Shortbow and six war arrows", page)
         self.assertIn("Physical archery · held Light crossbow and six bolts", page)
+        self.assertIn("loaded repeating crossbow", page)
         for scenario_id, launcher_type in (
                 ("physical-archery-shortbow", "Shortbow"),
-                ("physical-archery-light-crossbow", "Light crossbow")):
+                ("physical-archery-light-crossbow", "Light crossbow"),
+                ("physical-archery-repeating-crossbow", "Repeating crossbow")):
             with self.subTest(scenario=scenario_id):
                 status, state = self.request("/api/generated/generate", {
                     "starting_experience": "10000", "width_cells": "10",
@@ -4338,7 +4340,7 @@ print(json.dumps({'encounter_id':e.id,
                 self.assertIn(launcher.id, player.current.body_parts.values())
                 missiles = [candidate.universe.get_object_by_id(identity)
                     for identity in player.possessions if identity != launcher.id]
-                self.assertEqual(len(missiles), 6)
+                self.assertEqual(len(missiles), 12 if launcher_type == "Repeating crossbow" else 6)
                 from arena_authored_archery_scenario import SCENARIO_IDS
                 self.assertEqual({item.current.obj_type for item in missiles},
                     {SCENARIO_IDS[scenario_id][1]})
@@ -4353,7 +4355,7 @@ print(json.dumps({'encounter_id':e.id,
                 self.assertNotIn(launcher.id, json.dumps(inspected))
                 for item in missiles:
                     self.assertNotIn(item.id, json.dumps(inspected))
-                if launcher_type == "Shortbow":
+                if launcher_type in ("Shortbow", "Repeating crossbow"):
                     self.assertEqual(shoot["status"], "available", shoot["reason"])
                     self.assertTrue(shoot["shoot_options"])
                 if launcher_type == "Light crossbow":
@@ -4395,7 +4397,8 @@ print(json.dumps({'encounter_id':e.id,
                         "launcher_handle": option["launcher_handle"],
                         "ammunition_handle": option["ammunition_handle"]}]})
                 self.assertEqual(action_status, 200, accepted)
-                shoot_seconds = 2 if launcher_type == "Shortbow" else 1
+                from archery_catalog import profile_for
+                shoot_seconds = profile_for(launcher_type).first_shot_seconds
                 for _ in range(shoot_seconds):
                     advance_status, advanced = self.request(
                         "/api/generated/advance", {"seconds": 1})
@@ -4406,6 +4409,9 @@ print(json.dumps({'encounter_id':e.id,
                 flight = missile.__dict__.get("_projectile_flight")
                 self.assertIsNotNone(flight)
                 self.assertEqual(flight.aim_mode, "tracked")
+                if launcher_type == "Repeating crossbow":
+                    from weapon import native_repeating_crossbow_magazine
+                    self.assertEqual(len(native_repeating_crossbow_magazine(launcher)['ammunition_ids']), 5)
                 self.assertEqual(accepted["action_programs"][-1]["components"][0]["name"],
                                  "Shoot")
                 with tempfile.TemporaryDirectory(prefix="arena-archery-shoot-replay-") as temp:
@@ -4458,7 +4464,8 @@ from arena_authored_archery_scenario import scenario_source
 items=[candidate.universe.get_object_by_id(identity) for identity in player.possessions]
 rows=[scenario_source(item) for item in candidate.universe.object_registry.object_instances.values()]
 rows=[row for row in rows if row is not None]
-assert len([row for row in rows if row['role']=='ammunition'])==6
+expected=12 if s._authored_scenario_id=='physical-archery-repeating-crossbow' else 6
+assert len([row for row in rows if row['role']=='ammunition'])==expected
 launcher=candidate.universe.get_object_by_id(player.current.body_parts['right hand'])
 print(json.dumps({'scenario':s._authored_scenario_id,'items':len(items),
  'scenario_objects':len(rows),'launcher':launcher.current.obj_type}))'''
@@ -4471,7 +4478,8 @@ print(json.dumps({'scenario':s._authored_scenario_id,'items':len(items),
                 self.assertEqual(result.returncode, 0, result.stderr)
                 restored = json.loads(result.stdout)
                 self.assertEqual(restored["scenario"], scenario_id)
-                self.assertEqual(restored["scenario_objects"], 7)
+                self.assertEqual(restored["scenario_objects"],
+                    13 if launcher_type == "Repeating crossbow" else 7)
 
     def test_opt_in_draw_scenario_http_first_choice_and_forged_stale_refusal(self):
         from arena_authored_draw_scenario import validate_scenario
