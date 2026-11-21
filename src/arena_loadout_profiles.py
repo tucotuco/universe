@@ -29,7 +29,7 @@ class ArenaLoadoutProfileError(ValueError):
 
 def bundled_profiles():
     profiles = {}
-    names = ("empty.json", "starter.json", "all-swords.json",
+    names = ("empty.json", "starter.json", "physical-archery.json", "all-swords.json",
              "one-random-per-weapon-group.json")
     for filename in names:
         path = PROFILE_DIR / filename

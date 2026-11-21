@@ -1,0 +1,20 @@
+{
+  "format": "universe-arena-ground-loadout-profile",
+  "schema_version": 1,
+  "profile_id": "universe-arena-physical-archery",
+  "title": "Physical archery: bow, crossbow, repeater",
+  "mode": "explicit_items",
+  "items": [
+    {"category": "weapon", "native_type_key": "Shortbow"},
+    {"category": "object", "native_type_key": "Arrow (war)"},
+    {"category": "weapon", "native_type_key": "Light crossbow"},
+    {"category": "object", "native_type_key": "Bolt, light crossbow"},
+    {"category": "weapon", "native_type_key": "Repeating crossbow"},
+    {"category": "object", "native_type_key": "Bolt, repeating crossbow"},
+    {"category": "object", "native_type_key": "Bolt, repeating crossbow"},
+    {"category": "object", "native_type_key": "Bolt, repeating crossbow"},
+    {"category": "object", "native_type_key": "Bolt, repeating crossbow"},
+    {"category": "object", "native_type_key": "Bolt, repeating crossbow"},
+    {"category": "object", "native_type_key": "Bolt, repeating crossbow"}
+  ]
+}

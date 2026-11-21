@@ -611,8 +611,17 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         status, catalog = self.request("/api/generated/profiles")
         self.assertEqual(status, 200)
         self.assertEqual({row["profile_id"] for row in catalog["profiles"]}, {
-            "none", "empty", "universe-arena-starter-ground-equipment", "all_swords",
+            "none", "empty", "universe-arena-starter-ground-equipment",
+            "universe-arena-physical-archery", "all_swords",
             "one_random_per_weapon_group"})
+        archery_profile = next(row for row in catalog["profiles"]
+            if row["profile_id"] == "universe-arena-physical-archery")
+        self.assertEqual(archery_profile["count_per_encounter"], 11)
+        self.assertEqual(archery_profile["type_counts"]["Shortbow"], 1)
+        self.assertEqual(archery_profile["type_counts"]["Repeating crossbow"], 1)
+        self.assertEqual(archery_profile["type_counts"]["Bolt, repeating crossbow"], 6)
+        self.assertEqual(self.request("/api/generated/profile", {
+            "profile_id": "universe-arena-physical-archery"})[0], 200)
         profile = (ROOT / "tests" / "fixtures" / "arena" / "empty.json").read_bytes()
         status, uploaded = self.raw_request("/api/generated/profile-upload", profile)
         self.assertEqual(status, 200)
@@ -622,6 +631,22 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
             "text/plain")[0], 409)
         invalid = b'{"format":"wrong","schema_version":1}'
         self.assertEqual(self.raw_request("/api/generated/profile-upload", invalid)[0], 409)
+        self.assertEqual(self.request("/api/generated/profile", {
+            "profile_id": "universe-arena-physical-archery"})[0], 200)
+        status, generated = self.request("/api/generated/generate", {
+            "starting_experience": "1000", "width_cells": "8", "height_cells": "8",
+            "ground_equipment": "starter", "equipment_mode": "unequipped",
+            "root_seed": "20261120"})
+        self.assertEqual(status, 200)
+        candidate = self.session.active_candidate
+        self.assertEqual(len(candidate.ground_objects), 11)
+        realized = [candidate.universe.get_object_by_id(row.native_object_id)
+                    for row in candidate.ground_objects]
+        self.assertEqual(sum(obj.current.obj_type == "Repeating crossbow"
+                             for obj in realized), 1)
+        self.assertEqual(sum(obj.current.obj_type == "Bolt, repeating crossbow"
+                             for obj in realized), 6)
+        self.assertEqual(generated["state"], "active")
 
     def test_generate_accepts_reproducible_seed_and_explicit_optional_size_facts(self):
         status, page = self.request("/")
