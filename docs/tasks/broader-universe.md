@@ -7,6 +7,7 @@ The long-term direction is a coherent world that refines detail on demand while 
 ## Geography, world physics and environment
 
 - **U-GEO-001:** multiresolution ISEA TriFold context is derived; continuous 3D positions are authoritative. Global geography, terrain, climate, hydrology, ecology, settlements and local refinement remain planned.
+- **U-GEO-002 (DEFERRED):** integrate Universe with a geological provider for targeted and open-ended product inquiry, consistent on-demand occurrences, and a strict boundary between geological existence and a Being's search/recognition/valuation. This future task depends on the geography, correlated realization, Search, observation, and persistence work listed in the root register. See the [Universe–Geology product inquiry boundary](../design/universe-geology-product-inquiry-interface.md); this note is a constraint, not an API or implementation plan.
 - **U-PHY-001 / U-PHY-002:** live fatigue integration and broad force/combat-rule validation remain deferred. The R4 workbench at [`work-stash/universe-fatigue-r4/STATUS.md`](../../work-stash/universe-fatigue-r4/STATUS.md) is experimental, not runtime authority.
 - Spatial Encounter examples demonstrate local position and simple movement, not planet-wide frame consistency or collision-complete physics.
 

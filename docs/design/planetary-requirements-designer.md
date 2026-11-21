@@ -117,6 +117,10 @@ model should support imperfectly known constraints from inhabitants.
 
 - General dependency discovery and conditional realization across subsystems,
   with domain solvers rather than a single global randomizer.
+- Universe–Geology product inquiry and consistent occurrence realization,
+  preserving the domain boundary with Being Search and Belief; see the
+  [product inquiry boundary](universe-geology-product-inquiry-interface.md)
+  and deferred [U-GEO-002](../../TASKS.md).
 - Couple local solar hour angle, longitude, frame transformations and the
   higher-fidelity `PlanetarySystem` ephemeris.
 - Quantify uncertainty and feasibility of partially specified conditions,
