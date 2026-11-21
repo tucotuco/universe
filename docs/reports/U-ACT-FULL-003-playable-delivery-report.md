@@ -1,0 +1,84 @@
+# U-ACT-FULL-003 — playable delivery and report archive
+
+## Problems first
+
+**The assignment is not ready for acceptance.** Native Shoot, the launcher cycles, contact/damage integration, Arena service controls and checkpoint tests have broad passing evidence, but two acceptance gates remain open and one requires an environment decision before physical terminal custody can be implemented without inventing terrain.
+
+1. **Terminal surface and custody — decision required.** `ArenaHexLayout` is a finite 2-D footprint. Its contract calls addresses presentation-only and `cell_at_position` explicitly ignores z. The persisted Encounter map descriptor stores only schema, width and height. The archery assignment says to use terminal surfaces where objectively present and not invent a ground plane. No native terminal surface or surface elevation is represented, so Shoot misses continue as physical flights and cannot be finalized as ground custody. Decide whether (a) the generated Arena footprint is a finite physical ground surface at `z=0`, or (b) every scenario must explicitly provide terminal-surface geometry. Until then, the resolver correctly does not infer ground from coordinates.
+2. **Arena manual VERIFY — incomplete.** A live local browser session generated the authored Shortbow scenario and exposed fixed-location Shoot options. That inspection did not surface the tracked-feature option and did not select a file in the Load chooser. The authored practice marker is now explicitly placed 1 m above its Being ground reference, independent of stature; service/JavaScript tests pass the tracked-feature route. A human must verify the actual browser controls for fixed aim, tracked feature aim, Light crossbow, repeater, Save and file Open after the marker-placement change.
+3. **Full integration matrix — still open.** Fresh-process Arena continuation is verified for an in-flight tracked Shoot. Native pending-release, in-flight, post-impact, crossbow span/re-span, repeater reload and Ballista crew state have fresh-process tests. Fresh-process Arena pending, post-impact and each launcher-readiness state are not yet one complete matrix. The integrated proposal/runtime demonstration has broad row coverage, but no single demonstration yet reports terminal custody for every profile.
+
+These gaps do not reopen accepted U-PER-SCALE-001 persistence architecture or bounded U-SHIELD-001 scope. No operative Encounter rule was changed. Candidate mechanics remain pending coordinator adoption as required.
+
+## Accepted-report archive audit
+
+The 2026-11-20 archive audit moved **zero** accepted reports because all qualifying seed reports were already archived. The archive index preserves acceptance scope and caveats, including bounded acceptance.
+
+| Original report | Archived report | Acceptance evidence and scope |
+| --- | --- | --- |
+| `docs/reports/U-OBS-001-report.md` | `docs/reports/archive/U-OBS-001-report.md` | DONE (bounded), current `TASKS.md`; remaining perception limits retained. |
+| `docs/reports/U-ACT-FULL-001-report.md` | `docs/reports/archive/U-ACT-FULL-001-report.md` | DONE (bounded), current `TASKS.md`; 52-row coverage and ordinary shield controls only. |
+| `docs/reports/U-ACT-FULL-002-report.md` | `docs/reports/archive/U-ACT-FULL-002-report.md` | DONE (bounded), current `TASKS.md`; single-shield passive protection only. |
+| `docs/reports/U-PER-SCALE-001-report.md` | `docs/reports/archive/U-PER-SCALE-001-report.md` | User accepted DONE under revised full-capability criteria on 2026-11-18; separate manual Chrome Save/Open remains VERIFY. |
+| `docs/reports/U-SHIELD-001-report.md` | `docs/reports/archive/U-SHIELD-001-report.md` | Coordinator accepted DONE within executable shield scope on 2026-11-18; this does not accept native Shoot. |
+| `docs/reports/U-ARENA-001-report.md` | `docs/reports/archive/U-ARENA-001-report.md` | Already archived in the 2026-11-13 sweep; current register groups U-ARENA-001–005 as bounded foundation. |
+
+U-OPS-007 remains OPEN. The grouped U-REPO-001/003/004 register entries have no matching top-level reports; similarly named later archived reports were not misattributed. The eight pre-existing top-level U-ACT-FULL-003 reports document incomplete/experimental slices and have no full-outcome acceptance, so they remain active. No duplicate archive was created. Maintained links were checked against `docs/reports/archive/README.md` and `docs/reports/README.md`.
+
+## Implemented operation matrix
+
+| Launcher | Compatible native ammunition and verified path |
+| --- | --- |
+| Shortbow | Arrow (light), Arrow (war); ordinary release, authored Arena loadout and feature-aim service route. |
+| Pelletbow | Pellet (stone), Pellet (lead); profile pairing and native release. |
+| Longbow | Arrow (light), Arrow (war); native release, physical speed/mass, continued flight and native checkpoint continuation. |
+| Composite shortbow | Arrow (light), Arrow (war); profile pairing and native release. |
+| Composite longbow | Arrow (light), Arrow (war); profile pairing and native release. |
+| Hand crossbow | Hand-crossbow light bolt; native span, release, post-shot reset and refusal before re-span. |
+| Light crossbow | Light-crossbow bolt; Arena authored kit, four-second span and subsequent legal release. |
+| Heavy crossbow | Heavy-crossbow bolt; native span, release, post-shot reset and refusal before re-span. |
+| Repeating crossbow | Six individually identified repeating bolts, two-second release interval, empty refusal, 30-second six-bolt reload and fresh-process magazine restore; Arena next-bolt selector. |
+| Ballista | Distinct ballista bolt and dart; mounted launcher, three reserved able Beings, six-second operation, 18-second release interval and fresh-process crew/emplacement/missile restore. |
+
+`test_all_ten_launcher_variants_release_their_compatible_object` exercises all non-Ballista rows, including crossbow span/refusal/re-span; `test_ballista_is_a_mounted_six_second_three_person_crew_operation` exercises Ballista. `test_all_ten_proposed_bow_rows_match_runtime_profiles_and_ammo` and `test_proposed_ammunition_reference_masses_match_object_catalogue` reconcile the proposal’s catalogue and mass data. The profile suite verifies executable release pairs; it is not a claim that every compatible pair has separately demonstrated terminal damage.
+
+## Aim, contact and consequences
+
+| Gate | Evidence | Status |
+| --- | --- | --- |
+| Fixed world-space point/region has no target identity; arrival motion does not change its release solution | `test_fixed_location_shot_has_no_target_identity_and_persists_aim_receipt`, `test_fixed_location_aim_is_motion_independent_but_contact_is_physical` | Verified |
+| Tracked aim uses actor-owned observations and refuses awareness without position evidence | `test_tracked_shot_refuses_awareness_without_observer_position_evidence`, observed-position and acceleration tests | Verified |
+| Authored feature identity is observer-gated; intended feature hit and incidental Being contact differ | `test_authored_feature_contact_and_incidental_body_contact_are_distinct`, authored Arena feature selector/Save/Load test | Verified in native/service tests; live manual option needs VERIFY |
+| Deterministic d8 dispersion varies by failure margin; projectile continues physically | `test_distinct_accuracy_margins_produce_distinct_seeded_dispersion`, miss-flight tests | Verified |
+| Earliest contact with moving Being capsule, Object sphere/box and tower panel | `test_continuous_being_capsule_contact_stops_shoot`, `test_earlier_object_geometry_stops_shoot_before_nominal_target`, `test_planted_tower_intercepts_before_shot_target` | Verified |
+| Ordinary shield durability and armor follow-through | `test_shoot_contact_applies_ordinary_shield_durability_and_armor` | Verified |
+| Simultaneous same-snapshot contact and persistence | `test_simultaneous_object_contacts_resolve_against_one_snapshot`, `test_simultaneous_being_and_object_contacts_publish_both_consequences` | Verified for Object ties and one Being/Object tie with shield protection |
+| Ground/terminal impact and same-identity terminal custody | No z-aware terrain or terminal surface exists in the current Arena map contract | Blocked on decision above |
+
+Ordinary Object hardness/HP effects, tower durability, critical/Being damage, shield allocation data, stable aim receipts, native persistence and rollback are covered by the cited canonical Shoot, interval, atomic-publication and settlement suites. Missing future observations never enter the tracked predictor; release freezes the aim and prediction receipt.
+
+## Arena workflow and persistence
+
+The shipped page exposes authored held Shortbow, Light-crossbow and loaded-repeater scenarios, Generate, action composition, fixed coordinates/region prompts, opaque equipment handles, Advance, Save Encounter and Load Encounter. HTTP and shipped-JavaScript tests exercise generated feature-aim Shoot, crossbow spanning, repeater ammunition selection, fresh-process tracked-flight continuation, portable file routes and atomic replacement. Manual browser steps remain VERIFY: Generate each authored scenario; inspect the opposing Being; choose tracked practice marker and fixed location in separate shots; for Light crossbow, span then Shoot; fire repeater bolts and inspect depletion/reload; Save; start a fresh Arena and Open that file; confirm the same missile and launcher state continue.
+
+Native persistence tests cover pending Shoot, flight, Object contact/post-impact, crossbow span readiness, repeater reload state and Ballista crew/emplacement. Failure injection at release and impact verifies exact rollback and deterministic retry. The accepted persistence architecture and existing saved Object-mass contract were not changed.
+
+## Rules and reporting reconciliation
+
+`docs/encounters/proposed-archery-revision-2026-11-20.md` remains the single consolidated proposal for two aim modes, accuracy/margin-to-dispersion, physical flight/contact, launcher preparation/cadence, all ten Bows rows, typed ammunition and adoption steps. Its runtime gate was updated with verified evidence and exact remaining limitations. `docs/encounters/README.md` continues to link it as **pending**, not controlling; the current Encounter supplement list and R61 text remain unchanged. The proposal and per-row numerical estimates are not adopted rules.
+
+`TASKS.md` remains the sole current-state register and retains U-ACT-FULL-003 as the only ACTIVE/PARTIAL program. `ACTIVE-PROGRESS.md` is a concise derived summary. The archived assignment cleanup and accepted-report archive audit were already complete; this closeout creates no duplicate archive and does not archive this unaccepted report.
+
+## Verification and checkout state
+
+- Integrated native command: `PYTHONPATH=tests .venv/bin/python -m unittest test_canonical_shoot test_proposed_archery_table_consistency test_ballistic_contacts test_interval_staging test_atomic_publication test_action_settlement -v` — **209 passed**, 167.239 s. The complete focused Shoot+table command after adding the ordinary-shield and mixed Being/Object tie regressions was `PYTHONPATH=tests .venv/bin/python -m unittest test_canonical_shoot test_proposed_archery_table_consistency -v` — **28 passed**, 95.464 s.
+- Arena/service/persistence command: `PYTHONPATH=tests .venv/bin/python -m unittest test_canonical_shoot.CanonicalShootTests.test_simultaneous_being_and_object_contacts_publish_both_consequences test_canonical_shoot.CanonicalShootTests.test_shoot_contact_applies_ordinary_shield_durability_and_armor test_generated_arena_browser.TestGeneratedArenaBrowser.test_authored_archery_loadouts_expose_real_native_shoot_and_crossbow_ready test_generated_arena_browser.TestGeneratedArenaBrowser.test_generated_arena_http_shoot_selector_uses_opaque_equipment_handles test_generated_arena_browser.TestGeneratedArenaBrowser.test_empty_page_and_state_offer_native_load_without_an_active_encounter test_generated_arena_browser.TestGeneratedArenaBrowser.test_http_save_and_load_use_binary_portable_file_and_atomic_replacement -v` — **6 passed**, 48.064 s.
+- Direct shield/body regression: `PYTHONPATH=tests .venv/bin/python -m unittest test_canonical_shoot.CanonicalShootTests.test_shoot_contact_applies_ordinary_shield_durability_and_armor -v` — **1 passed**, 1.033 s.
+- Mixed Being/Object tie regression after adding the shield-bearing snapshot: `PYTHONPATH=tests .venv/bin/python -m unittest test_canonical_shoot.CanonicalShootTests.test_simultaneous_being_and_object_contacts_publish_both_consequences -v` — **1 passed**, 2.088 s.
+- Exact Arena launch command: `PYTHONPATH=src:examples .venv/bin/python -c 'from arena_web import serve_local; from arena_browser_session import GeneratedArenaSession; serve_local(8767, session=GeneratedArenaSession())'`; local page: `http://127.0.0.1:8767/`.
+- Live browser observation: Generate succeeded for “Physical archery · held Shortbow and six war arrows.” The selected target’s inspected action menu showed fixed-location options; the Load control did not produce a selected file path. The practice-marker placement was corrected afterward and service tests passed, but the manual browser route was not rerun.
+- Branch remains `main`. Before this work `HEAD` was `911d2a8541945b8afde8a7c7c9fc8ae8933d10b3`; implementation commit `5ff9168` contains the stature-independent Arena marker and additional Shoot regressions. At final report commit, `origin/main` remains `074bed5c9a7ecdee1d4f77acc87ffa3402adbe71`; no push or history rewrite was performed. Pre-existing staged CAP deletions and THROW archive rename, plus supplied untracked assignment/design/process files, are user data and were preserved.
+
+## Where we stand
+
+The ordinary native and service-level playable archery system is implemented and has broad focused evidence. U-ACT-FULL-003 remains ACTIVE/PARTIAL. The terminal-surface question must be answered before ground impact/custody can be implemented consistently with the no-invented-terrain rule. Manual browser clicks and the complete Arena pending/impact/readiness fresh-process matrix remain VERIFY work; the candidate supplement remains pending adoption.
