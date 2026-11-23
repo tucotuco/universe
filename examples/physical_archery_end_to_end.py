@@ -14,7 +14,7 @@ sys.path.insert(1, str(ROOT / 'examples'))
 
 from archery_catalog import PROFILES
 from archery_physics import POUNDS_TO_KILOGRAMS, launch_speed_m_s
-from activities import ShootAction
+from activities import ReadyPreparationAction, ShootAction
 from strategy import Strategy
 from being import BeingInstance
 from experimental_archery_native import build_scene
@@ -67,6 +67,15 @@ def shoot_case(label, *, seed, target_kind='being', tower=False, moving=False,
         f'{label} missile', id=f'{label}/missile')
     world.add_object(missile); encounter.add_object(missile.id)
     actor.add_possession(missile.id); missile.parent_container_id = actor.id
+    if PROFILES[weapon_type].mechanism == 'hand-drawn':
+        actor.current.tags.setdefault('universe.native_dominant_hand', 'right hand')
+        actor.current.body_parts['right hand'] = bow.id
+        actor.current.body_parts['left hand'] = missile.id
+        bow.current.tags.pop('universe.native_ready_preparation', None)
+        nock = ReadyPreparationAction(encounter, actor.id, bow.id, 'nock',
+            encounter.time, ammunition_id=missile.id)
+        encounter.schedule_choice((nock,))
+        encounter.step(nock.end_time-encounter.time)
     aim_z = target.get_position().z + (69 * .0254 * .55 if target_kind == 'being' else 0.0)
     action = ShootAction(world, actor.id, None, bow.id, missile.id,
         encounter.time, strategy=Strategy(attack=10) if label != 'miss' else None,
@@ -74,7 +83,7 @@ def shoot_case(label, *, seed, target_kind='being', tower=False, moving=False,
             target.get_position().y, aim_z), aim_radius_m=.5,
         id=f'{label}/shoot')
     encounter.schedule_choice((action,))
-    encounter.step(PROFILES[weapon_type].first_shot_seconds)
+    encounter.step(action.end_time-encounter.time)
     flight = missile.__dict__['_projectile_flight']
     released_position = flight.position_at(flight.release_time)
     encounter.step(1, velocities=({target.id: (100.0, 0.0, 0.0)} if moving else None))

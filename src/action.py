@@ -186,6 +186,13 @@ class Action(Event):
                 raise ValueError('Shoot requires a held launcher (or operated mounted Ballista), carried ammunition, and either a perceived target or fixed world-space aim')
             if profile is None:
                 raise ValueError('unsupported launcher definition')
+            if profile.mechanism == 'hand-drawn':
+                from weapon import native_bow_handedness
+                handedness = native_bow_handedness(launcher)
+                dominant = (actor.current.tags.get('universe.native_dominant_hand')
+                    if type(actor.current.tags) is dict else None)
+                if handedness is None or dominant not in ('left hand', 'right hand'):
+                    raise ValueError('Bow handedness or Being hand preference is unknown; Shoot cannot safely resolve the off-hand modifier.')
             if ballista:
                 from spatial.geometry import AxisAlignedBox, OrientedPanel, Sphere
                 crew = tuple(getattr(self, 'crew_ids', ()))
@@ -233,8 +240,8 @@ class Action(Event):
             strength = actor.current.abilities.STR()
             if profile.minimum_strength is not None and strength < profile.minimum_strength:
                 raise ValueError('Being does not meet this bow profile minimum Strength')
-            duration = max(1, profile.first_shot_seconds -
-                self.strategy.timing_adjustment())
+            from archery_catalog import shoot_duration_seconds
+            duration = shoot_duration_seconds(profile, launcher, actor.id, self.strategy)
             if self.end_time - self.start_time != duration:
                 raise ValueError('Shoot preparation time differs from the launcher profile')
             for prior in encounter.universe.event_history.values():

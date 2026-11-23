@@ -72,6 +72,8 @@ def active_object_grip_state(encounter):
                 effect=getattr(identified,'effect',None)
                 if type(effect) is not ObjectGripEffect or effect.target_id!=object_id:
                     continue
+                if effect.operation=='regrip':
+                    continue
                 if effect.operation=='establish':
                     active.setdefault(object_id,{})[effect.state_id]=(object_id,effect.state_id,
                         effect.actor_id,effect.holder_id,effect.actor_hand,effect.holder_hand,

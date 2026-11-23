@@ -24,6 +24,27 @@ from experimental_archery_native import build_scene
 
 
 class CanonicalShootTests(unittest.TestCase):
+    def _nock_bow(self, encounter, archer, bow, arrow):
+        from activities import ReadyPreparationAction
+        from weapon import NATIVE_READY_PREPARATION_TAG
+        archer.current.tags.setdefault('universe.native_dominant_hand', 'right hand')
+        if bow.id not in archer.weapons:
+            archer.weapons.append(bow.id)
+        if bow.id not in archer.possessions:
+            archer.possessions.append(bow.id)
+        bow.parent_container_id = archer.id
+        archer.current.body_parts['right hand'] = bow.id
+        if arrow.id not in archer.possessions:
+            archer.possessions.append(arrow.id)
+        arrow.parent_container_id = archer.id
+        archer.current.body_parts['left hand'] = arrow.id
+        bow.current.tags.pop(NATIVE_READY_PREPARATION_TAG, None)
+        action = ReadyPreparationAction(encounter, archer.id, bow.id, 'nock',
+            encounter.time, ammunition_id=arrow.id)
+        encounter.schedule_choice((action,))
+        encounter.step(action.end_time-encounter.time)
+        return action
+
     def test_ballista_is_a_mounted_six_second_three_person_crew_operation(self):
         from spatial.geometry import AxisAlignedBox
         from activities import DelayAction
@@ -308,6 +329,13 @@ print(json.dumps({'weapon_id':weapon.id,'owner_id':record['owner_id'],
                         f'{weapon_type} test ammunition', id=f'catalogue/ammo/{index}')
                     world.add_object(missile); encounter.add_object(missile.id)
                     archer.add_possession(missile.id); missile.parent_container_id = archer.id
+                if profile.mechanism == 'hand-drawn':
+                    self._nock_bow(encounter, archer, launcher, missile)
+                elif profile.mechanism in ('manual-spanning', 'mechanical-spanning'):
+                    archer.current.body_parts['left hand'] = missile.id
+                    load = ReadyPreparationAction(encounter, archer.id, launcher.id,
+                        'load', encounter.time, ammunition_id=missile.id)
+                    encounter.schedule_choice((load,)); encounter.step(load.end_time-encounter.time)
                 action = ShootAction(world, archer.id, None, launcher_id,
                     missile.id, encounter.time, aim_mode='fixed',
                     aim_position=(2.0, 0.0, 1.2), aim_radius_m=1.0,
@@ -316,7 +344,7 @@ print(json.dumps({'weapon_id':weapon.id,'owner_id':record['owner_id'],
                     from weapon import native_repeating_crossbow_magazine
                     self.assertEqual(native_repeating_crossbow_magazine(launcher)['ammunition_ids'],
                         tuple(bolt.id for bolt in repeating_ammunition))
-                encounter.schedule_choice((action,)); encounter.step(profile.first_shot_seconds)
+                encounter.schedule_choice((action,)); encounter.step(action.end_time-encounter.time)
                 self.assertEqual(action.resolution.outcome, 'released')
                 self.assertIs(missile.__dict__.get('_projectile_flight') is not None, True)
                 if profile.mechanism in ('manual-spanning', 'mechanical-spanning'):
@@ -328,6 +356,7 @@ print(json.dumps({'weapon_id':weapon.id,'owner_id':record['owner_id'],
                         id=f'catalogue/followup/{index}')
                     world.add_object(followup); encounter.add_object(followup.id)
                     archer.add_possession(followup.id); followup.parent_container_id = archer.id
+                    archer.current.body_parts['left hand'] = followup.id
                     second = ShootAction(world, archer.id, None, launcher_id,
                         followup.id, encounter.time + profile.between_release_seconds,
                         aim_mode='fixed', aim_position=(2.0, 0.0, 1.2), aim_radius_m=1.0,
@@ -338,47 +367,74 @@ print(json.dumps({'weapon_id':weapon.id,'owner_id':record['owner_id'],
                         'span', encounter.time, id=f'catalogue/respan/{index}')
                     encounter.schedule_choice((respan,)); encounter.step(span_seconds)
                     self.assertEqual(respan.resolution.outcome, 'success')
-                    second_start = (action.end_time + profile.between_release_seconds
-                                    - profile.first_shot_seconds)
+                    load_again = ReadyPreparationAction(encounter, archer.id, launcher.id,
+                        'load', encounter.time, ammunition_id=followup.id)
+                    encounter.schedule_choice((load_again,)); encounter.step(load_again.end_time-encounter.time)
+                    ready_release = encounter.time + profile.first_shot_seconds
+                    required_release = action.end_time + profile.between_release_seconds
+                    if ready_release < required_release:
+                        encounter.step(required_release-ready_release)
+                    second_start = encounter.time
                     legal = ShootAction(world, archer.id, None, launcher_id,
                         followup.id, second_start, aim_mode='fixed',
                         aim_position=(2.0, 0.0, 1.2), aim_radius_m=1.0,
                         id=f'catalogue/legal-respanned/{index}')
                     encounter.schedule_choice((legal,))
-                    encounter.step(second_start - encounter.time + profile.first_shot_seconds)
+                    encounter.step(legal.end_time-encounter.time)
                     self.assertEqual(legal.resolution.outcome, 'released')
                     self.assertIsNone(native_ready_preparation(launcher))
 
     def test_r61_between_release_interval_is_distinct_from_first_preparation(self):
+        from strategy import Strategy
         world, encounter, archer, target, bow, first = self._scene()
         first_shot = ShootAction(world, archer.id, None, bow.id, first.id,
             encounter.time, aim_mode='fixed', aim_position=(20.0, 0.0, 1.2),
             aim_radius_m=1.0, id='shoot/cadence-first')
         encounter.schedule_choice((first_shot,))
-        encounter.step(PROFILES['Longbow'].first_shot_seconds)
+        encounter.step(first_shot.end_time-encounter.time)
         self.assertEqual(first_shot.resolution.outcome, 'released')
         second = ObjectInstance(world.library.object_dictionary
             .get_object_definition('Arrow (war)'), 'Second war arrow', id='shoot/second-arrow')
         world.add_object(second); encounter.add_object(second.id)
         archer.add_possession(second.id); second.parent_container_id = archer.id
+        self._nock_bow(encounter, archer, bow, second)
         too_soon = ShootAction(world, archer.id, None, bow.id, second.id,
-            first_shot.end_time + 2, aim_mode='fixed', aim_position=(20.0, 0.0, 1.2),
+            encounter.time, strategy=Strategy(timing=2), aim_mode='fixed',
+            aim_position=(20.0, 0.0, 1.2),
             aim_radius_m=1.0, id='shoot/cadence-too-soon')
         with self.assertRaisesRegex(ValueError, 'between-release interval'):
             too_soon.prepare_schedule(encounter)
         at_interval = ShootAction(world, archer.id, None, bow.id, second.id,
-            first_shot.end_time + 4, aim_mode='fixed', aim_position=(20.0, 0.0, 1.2),
+            encounter.time, aim_mode='fixed', aim_position=(20.0, 0.0, 1.2),
             aim_radius_m=1.0, id='shoot/cadence-at-interval')
         prepared = at_interval.prepare_schedule(encounter)
         self.assertEqual(prepared.end_time - prepared.start_time,
-                         PROFILES['Longbow'].first_shot_seconds)
-        from strategy import Strategy
+                         PROFILES['Longbow'].between_release_seconds
+                         - max(1, PROFILES['Longbow'].between_release_seconds // 3))
         timed = ShootAction(world, archer.id, None, bow.id, second.id,
-            first_shot.end_time + 5, strategy=Strategy(timing=2),
+            encounter.time + 1, strategy=Strategy(timing=2),
             aim_mode='fixed', aim_position=(20.0, 0.0, 1.2), aim_radius_m=1.0,
             id='shoot/cadence-timed')
-        self.assertEqual(timed.end_time - timed.start_time, 1)
+        self.assertEqual(timed.end_time - timed.start_time, 3)
         self.assertEqual(timed.prepare_schedule(encounter).end_time, first_shot.end_time + 6)
+
+    def test_offhand_bow_applies_r61_penalty_and_ambidexterity_removes_it(self):
+        from weapon import NATIVE_BOW_HANDEDNESS_TAG
+        bonuses = {}
+        for ambidextrous in (False, True):
+            world, encounter, archer, _target, bow, missile = self._scene(seed=19)
+            world.get_object_by_id('archery/cover-bearer').set_position(
+                CartesianPosition(0.0, 10.0, 0.0))
+            bow.current.tags[NATIVE_BOW_HANDEDNESS_TAG] = 'left'
+            if ambidextrous:
+                archer.current.tags['universe.native_ambidexterity_advantage'] = True
+            shot = ShootAction(world, archer.id, None, bow.id, missile.id,
+                encounter.time, aim_mode='fixed', aim_position=(5.0, 0.0, 1.2),
+                aim_radius_m=1.0, id=f'shoot/offhand-{ambidextrous}')
+            encounter.schedule_choice((shot,))
+            encounter.step(shot.end_time-encounter.time)
+            bonuses[ambidextrous] = missile.__dict__['_projectile_flight'].attack_bonus
+        self.assertEqual(bonuses[False] - bonuses[True], -3)
 
     def _scene(self, seed=5):
         world, encounter, archer, bow, _old_arrow, _tower, _rng, _ = build_scene(seed)
@@ -401,6 +457,7 @@ print(json.dumps({'weapon_id':weapon.id,'owner_id':record['owner_id'],
         encounter.add_object(missile.id)
         archer.add_possession(missile.id)
         missile.parent_container_id = archer.id
+        self._nock_bow(encounter, archer, bow, missile)
         return world, encounter, archer, target, bow, missile
 
     def test_one_native_shot_releases_same_arrow_and_resumes_after_save(self):
@@ -409,7 +466,7 @@ print(json.dumps({'weapon_id':weapon.id,'owner_id':record['owner_id'],
             encounter.time, aim_mode='fixed', aim_position=(20.0, 0.0, 1.2),
             aim_radius_m=1.0, id='shoot/action')
         encounter.schedule_choice((shot,))
-        encounter.step(2)
+        encounter.step(shot.end_time-encounter.time)
         self.assertEqual(shot.resolution.outcome, 'released')
         self.assertNotIn(missile.id, archer.possessions)
         flight = missile.__dict__['_projectile_flight']
@@ -479,18 +536,19 @@ print(json.dumps({'action':f.source_action_id,'status':f.status,
             .get_object_definition('Arrow (war)'), 'Rollback arrow', id='shoot/rollback-arrow')
         world.add_object(missile); encounter.add_object(missile.id)
         archer.add_possession(missile.id); missile.parent_container_id = archer.id
+        self._nock_bow(encounter, archer, bow, missile)
         action = ShootAction(world, archer.id, None, bow.id, missile.id,
             encounter.time, aim_mode='fixed', aim_position=(20.0, 0.0, 1.2),
             aim_radius_m=.5, id='shoot/rollback-release')
         encounter.schedule_choice((action,))
-        encounter.step(1)
+        encounter.step(action.end_time-encounter.time-1)
         before = (encounter.time, tuple(archer.possessions),
             tuple(encounter.pending_action_list), tuple(encounter.finished_action_list),
             action.resolution, missile.__dict__.get('_projectile_flight'), rng.state,
             tuple(encounter.__dict__.get('_atomic_interval_history', ())))
         publisher = atomic_publication.publish_interval_candidate
         def inject(owner, candidate, **kwargs):
-            if candidate.boundary == 2:
+            if candidate.boundary == action.end_time:
                 kwargs['_fail_after'] = 'targets'
             return publisher(owner, candidate, **kwargs)
         with patch.object(atomic_publication, 'publish_interval_candidate', inject):
@@ -533,11 +591,12 @@ print(json.dumps({'action':f.source_action_id,'status':f.status,
                 id='shoot/impact-arrow')
             world.add_object(missile); encounter.add_object(missile.id)
             archer.add_possession(missile.id); missile.parent_container_id = archer.id
+            self._nock_bow(encounter, archer, bow, missile)
             shot = ShootAction(world, archer.id, None, bow.id, missile.id,
                 encounter.time, aim_mode='fixed', aim_position=(20.0, 0.0, 1.2),
                 aim_radius_m=1.0, strategy=Strategy(attack=20),
                 id='shoot/rollback-impact')
-            encounter.schedule_choice((shot,)); encounter.step(2)
+            encounter.schedule_choice((shot,)); encounter.step(shot.end_time-encounter.time)
             return world, encounter, archer, missile, blocker, rng, shot
 
         world, encounter, archer, missile, blocker, rng, shot = setup()
@@ -547,7 +606,7 @@ print(json.dumps({'action':f.source_action_id,'status':f.status,
             tuple(encounter._atomic_interval_history))
         publisher = atomic_publication.publish_interval_candidate
         def inject(owner, candidate, **kwargs):
-            if candidate.boundary == 3:
+            if candidate.boundary == shot.end_time + 1:
                 kwargs['_fail_after'] = 'targets'
             return publisher(owner, candidate, **kwargs)
         with patch.object(atomic_publication, 'publish_interval_candidate', inject):
@@ -593,6 +652,7 @@ print(json.dumps({'action':f.source_action_id,'status':f.status,
             id='shoot/fresh-process-arrow')
         world.add_object(missile); encounter.add_object(missile.id)
         archer.add_possession(missile.id); missile.parent_container_id = archer.id
+        self._nock_bow(encounter, archer, bow, missile)
         action = ShootAction(world, archer.id, None, bow.id, missile.id,
             encounter.time, strategy=Strategy(attack=20), aim_mode='fixed',
             aim_position=(20.0, 0.0, 1.2), aim_radius_m=1.0,
@@ -606,7 +666,7 @@ world,enc,rng=load_save(Path(sys.argv[1]).read_bytes())
 action_id,missile_id,blocker_id,out_path=sys.argv[2:]
 pending=enc.choice_for_action(action_id)
 assert pending is not None and pending.state in ('accepted','executing')
-enc.step(3)
+enc.step(5)
 action=world.get_event_by_id(action_id)
 assert action is not None and action.resolution is not None
 missile=world.get_object_by_id(missile_id)
@@ -658,7 +718,7 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
             aim_radius_m=.5, id='shoot/fixed-location')
         shot.prepare_schedule(encounter)
         encounter.schedule_choice((shot,))
-        encounter.step(2)
+        encounter.step(shot.end_time-encounter.time)
         self.assertEqual(shot.resolution.outcome, 'released')
         flight = missile.__dict__['_projectile_flight']
         self.assertEqual(flight.aim_mode, 'fixed')
@@ -697,7 +757,7 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
         with self.assertRaisesRegex(ValueError, 'perceived target'):
             hidden_aim.prepare_schedule(encounter)
         outcomes = []
-        for label, radius in (('contact', .55), ('incidental', .05)):
+        for label, radius in (('contact', .6), ('incidental', .05)):
             world, encounter, archer, target, bow, missile = self._scene(seed=5)
             target.set_position(CartesianPosition(5.0, 0.0, 0.0))
             world.get_object_by_id('archery/cover-bearer').set_position(
@@ -715,7 +775,7 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
             shot = ShootAction(world, archer.id, target.id, bow.id, missile.id,
                 encounter.time, aim_feature_id='right_eye',
                 strategy=Strategy(attack=50), id=f'shoot/feature-{label}')
-            encounter.schedule_choice((shot,)); encounter.step(3)
+            encounter.schedule_choice((shot,)); encounter.step(shot.end_time-encounter.time+1)
             if '_projectile_flight' not in missile.__dict__:
                 self.fail(f'feature shot did not release: {shot.resolution!r}')
             flight = missile.__dict__['_projectile_flight']
@@ -736,7 +796,7 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
                 encounter.time, aim_mode='fixed', aim_position=(10.0, 0.0, 1.2),
                 aim_radius_m=10.0, strategy=Strategy(attack=10),
                 id=f'shoot/fixed-{label}')
-            encounter.schedule_choice((shot,)); encounter.step(2)
+            encounter.schedule_choice((shot,)); encounter.step(shot.end_time-encounter.time)
             encounter.step(1, velocities={target.id: (0.0, -5.0, 0.0)})
             flight = missile.__dict__['_projectile_flight']
             outcomes.append(flight)
@@ -760,7 +820,7 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
                 encounter.time, aim_mode='fixed', aim_position=declared,
                 aim_radius_m=.05, strategy=Strategy(attack=0),
                 id=f'shoot/dispersion-{seed}')
-            encounter.schedule_choice((shot,)); encounter.step(2)
+            encounter.schedule_choice((shot,)); encounter.step(shot.end_time-encounter.time)
             flight = missile.__dict__['_projectile_flight']
             self.assertFalse(flight.accuracy_success)
             amount = math.dist(declared, flight.release_aim_position)
@@ -806,7 +866,7 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
             ledger._current[target.id] = samples[-1]
             shot = ShootAction(world, archer.id, target.id, bow.id, missile.id,
                 encounter.time, strategy=Strategy(attack=50), id=f'shoot/lead-{label}')
-            encounter.schedule_choice((shot,)); encounter.step(3)
+            encounter.schedule_choice((shot,)); encounter.step(shot.end_time-encounter.time+1)
             flight = missile.__dict__['_projectile_flight']
             results.append(flight)
         self.assertNotEqual(results[0].prediction_acceleration,
@@ -823,7 +883,7 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
             encounter.time, aim_mode='fixed', aim_position=(20.0, 0.0, 1.2),
             aim_radius_m=1.0, strategy=Strategy(attack=10), id='shoot/moving-target')
         encounter.schedule_choice((shot,))
-        encounter.step(2)
+        encounter.step(shot.end_time-encounter.time)
         encounter.step(1, velocities={target.id: (1.0, 0.0, 0.0)})
         flight = missile.__dict__['_projectile_flight']
         self.assertEqual(flight.impact_outcome, 'hit')
@@ -845,13 +905,14 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
             'Intercepted arrow', id='shoot/intercepted-arrow')
         world.add_object(missile); encounter.add_object(missile.id)
         archer.add_possession(missile.id); missile.parent_container_id = archer.id
+        self._nock_bow(encounter, archer, bow, missile)
         encounter.step(2)  # Commit the separate plant Action before the shot.
         bearer = world.get_object_by_id('archery/cover-bearer')
         encounter.step(1, velocities={bearer.id: (0.0, 10.0, 0.0)})
         shot = ShootAction(world, archer.id, None, bow.id, missile.id,
             encounter.time, aim_mode='fixed', aim_position=(20.0, 0.0, 1.2),
             aim_radius_m=1.0, id='shoot/tower-intercept')
-        encounter.schedule_choice((shot,)); encounter.step(3)
+        encounter.schedule_choice((shot,)); encounter.step(shot.end_time-encounter.time+1)
         flight = missile.__dict__['_projectile_flight']
         self.assertEqual(flight.impact_outcome, 'shield_blocked')
         self.assertIsNotNone(flight.collision_time)
@@ -907,11 +968,12 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
             'Object-target arrow', id='shoot/object-arrow')
         world.add_object(missile); encounter.add_object(missile.id)
         archer.add_possession(missile.id); missile.parent_container_id = archer.id
+        self._nock_bow(encounter, archer, bow, missile)
         shot = ShootAction(world, archer.id, None, bow.id, missile.id,
             encounter.time, aim_mode='fixed', aim_position=(20.0, 0.0, 1.0),
             aim_radius_m=1.0, strategy=Strategy(attack=20),
             id='shoot/object-contact')
-        encounter.schedule_choice((shot,)); encounter.step(3)
+        encounter.schedule_choice((shot,)); encounter.step(shot.end_time-encounter.time+1)
         flight = missile.__dict__['_projectile_flight']
         self.assertEqual(flight.impact_outcome, 'object_contact')
         self.assertEqual(flight.status, 'landed')
@@ -934,7 +996,7 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
         shot = ShootAction(world, archer.id, None, bow.id, missile.id,
             encounter.time, aim_mode='fixed', aim_position=(20.0, 0.0, 1.2),
             aim_radius_m=1.0, strategy=Strategy(attack=50), id='shoot/tied-objects')
-        encounter.schedule_choice((shot,)); encounter.step(3)
+        encounter.schedule_choice((shot,)); encounter.step(shot.end_time-encounter.time+1)
         flight = missile.__dict__['_projectile_flight']
         self.assertEqual(flight.collision_object_ids, ('shoot/tie-a', 'shoot/tie-b'))
         self.assertEqual(flight.collision_object_id, 'shoot/tie-a')
@@ -966,7 +1028,7 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
             encounter.time, aim_mode='fixed', aim_position=(20.0, 0.0, 1.2),
             aim_radius_m=1.0, strategy=Strategy(attack=50),
             id='shoot/tied-being-object')
-        encounter.schedule_choice((shot,)); encounter.step(3)
+        encounter.schedule_choice((shot,)); encounter.step(shot.end_time-encounter.time+1)
         flight = missile.__dict__['_projectile_flight']
         self.assertEqual(flight.collision_object_ids,
             tuple(sorted((target.id, blocker.id))))
@@ -1038,7 +1100,7 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
             aim_radius_m=1.0, strategy=Strategy(attack=10),
             id='shoot/early-object-contact')
         encounter.schedule_choice((shot,))
-        encounter.step(3)
+        encounter.step(shot.end_time-encounter.time+1)
         flight = missile.__dict__['_projectile_flight']
         self.assertEqual(flight.impact_outcome, 'object_contact')
         self.assertEqual(flight.collision_object_id, blocker.id)
@@ -1069,7 +1131,7 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
         shot = ShootAction(world, archer.id, None, bow.id, missile.id,
             encounter.time, aim_mode='fixed', aim_position=(20.0, 0.0, 1.0),
             aim_radius_m=.25, strategy=Strategy(attack=10), id='shoot/apple-feature-aim')
-        encounter.schedule_choice((shot,)); encounter.step(2)
+        encounter.schedule_choice((shot,)); encounter.step(shot.end_time-encounter.time)
         flight = missile.__dict__['_projectile_flight']
         self.assertEqual(flight.aim_mode, 'fixed')
         self.assertIsNone(flight.target_id)

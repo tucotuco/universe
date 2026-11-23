@@ -1297,6 +1297,53 @@ def _make_plan(encounter,candidate,rng_owner):
                 and preparation.get('motion') == 'span'):
             tags=dict(obj.current.tags);tags.pop(NATIVE_READY_PREPARATION_TAG,None)
             plan.contents('targets',obj.current.tags,tags)
+    regrips=[row.effect for row in supported.boundary.effects.values()
+        if type(row.effect) is ObjectGripEffect and row.effect.operation=='regrip']
+    if len({effect.target_id for effect in regrips}) != len(regrips):
+        raise PublicationRejected('simultaneous Regrip claims the same native Object')
+    for effect in regrips:
+        source=events.get(effect.source_action_id)
+        owner=objects.get(effect.actor_id);obj=objects.get(effect.target_id)
+        source_hand=effect.holder_hand;target_hand=effect.actor_hand
+        if (type(source) is not Action or source.event_type!='regrip object'
+                or source.actor_id!=effect.actor_id or source.target_id!=effect.target_id
+                or source.holder_hand!=source_hand or source.grab_hand!=target_hand
+                or effect.holder_id!=effect.actor_id or effect.state_id!=source.id
+                or type(owner) is not BeingInstance
+                or type(obj) not in (ObjectInstance,WeaponInstance,ArmorInstance)
+                or owner.current.body_parts.get(source_hand)!=obj.id
+                or owner.current.body_parts.get(target_hand,'missing') is not None
+                or owner.possessions.count(obj.id)!=1
+                or obj.parent_container_id!=owner.id or obj.spatial_state is not None
+                or sum(value==obj.id for value in owner.current.body_parts.values())!=1):
+            raise PublicationRejected('Regrip custody or selected hands changed before atomic transfer')
+        states=getattr(getattr(owner.current,'states',None),'states',{})
+        from hand_resources import functional_hands
+        if source_hand not in functional_hands(owner.current.body_parts,states) or target_hand not in functional_hands(owner.current.body_parts,states):
+            raise PublicationRejected('Regrip requires two functional native hands')
+        parts=dict(owner.current.body_parts);parts[source_hand]=None;parts[target_hand]=obj.id
+        plan.contents('targets',owner.current.body_parts,parts)
+        if type(obj) is WeaponInstance:
+            from weapon import (NATIVE_READY_PREPARATION_TAG,
+                                native_ready_preparation)
+            preparation=native_ready_preparation(obj)
+            tags=None
+            if preparation is not None and preparation.get('motion')=='nock':
+                tags=dict(obj.current.tags);tags.pop(NATIVE_READY_PREPARATION_TAG,None)
+            if tags is not None:
+                plan.contents('targets',obj.current.tags,tags)
+        # A regripped nocked arrow invalidates only its exact Bow's readiness.
+        for possible in objects.values():
+            if type(possible) is not WeaponInstance:
+                continue
+            from weapon import (NATIVE_READY_PREPARATION_TAG,
+                                native_ready_preparation)
+            preparation=native_ready_preparation(possible)
+            if (preparation is not None and preparation.get('owner_id')==owner.id
+                    and preparation.get('motion')=='nock'
+                    and preparation.get('nocked_ammunition_id')==obj.id):
+                tags=dict(possible.current.tags);tags.pop(NATIVE_READY_PREPARATION_TAG,None)
+                plan.contents('targets',possible.current.tags,tags)
     wrests=[row.effect for row in supported.boundary.effects.values()
             if type(row.effect) is ObjectGripEffect and row.effect.operation=='transfer']
     wrest_by_object={}

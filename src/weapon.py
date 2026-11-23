@@ -24,6 +24,24 @@ NATIVE_REPEATING_CROSSBOW_MAGAZINE_TAG = "universe.repeating_crossbow_magazine"
 NATIVE_SHIELD_ATTACHMENT_TAG = "universe.native_shield_attachment"
 NATIVE_LOCKED_GAUNTLET_WEAPON_TAG = "universe.native_locked_gauntlet_weapon_attachment"
 NATIVE_PENDING_DISARM_LANDING_TAG = "universe.native_pending_disarm_landing"
+NATIVE_BOW_HANDEDNESS_TAG = "universe.native_bow_handedness"
+
+
+def native_bow_handedness(weapon):
+    """Return authored left/right bow orientation; None means legacy unknown."""
+    if type(weapon) is not WeaponInstance:
+        raise TypeError('bow handedness requires an exact native WeaponInstance')
+    from archery_catalog import profile_for
+    profile = profile_for(weapon.current.obj_type)
+    if profile is None or profile.mechanism != 'hand-drawn':
+        return None
+    tags = weapon.current.tags
+    if type(tags) is not dict:
+        raise ValueError('native bow tags are malformed')
+    value = tags.get(NATIVE_BOW_HANDEDNESS_TAG)
+    if value is not None and value not in ('left', 'right'):
+        raise ValueError('native bow handedness must be left or right')
+    return value
 
 
 def normalize_magic_bonus(is_magical, magic_bonus=None):
@@ -371,6 +389,10 @@ class WeaponInstance(ObjectInstance):
         ObjectInstance.__init__(self, weapon_definition, name)
         self.original = weapon_definition
         self.current = weapon_definition.copy()
+        from archery_catalog import profile_for
+        profile = profile_for(self.current.obj_type)
+        if profile is not None and profile.mechanism == 'hand-drawn':
+            self.current.tags[NATIVE_BOW_HANDEDNESS_TAG] = 'right'
 
     def reset(self):
         self.current = self.original.copy()

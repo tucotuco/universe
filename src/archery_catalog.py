@@ -59,3 +59,36 @@ def validate_pairing(weapon_type, ammunition_type, mass_kg):
     if not profile.min_mass_kg <= mass_kg <= profile.max_mass_kg:
         raise ValueError('ammunition mass is outside the supported launcher profile')
     return profile
+
+
+def shoot_duration_seconds(profile, launcher, actor_id, strategy=None):
+    """Return release Action time, separating adopted Bow cadence from proposals.
+
+    R61 defines the ordinary bow's T as the interval between shots. R69's
+    one-third weapon Ready preparation is the preceding Nock Action, so a
+    completed two-second Nock reduces the following six-second Bow cadence to
+    four seconds. The two Actions still total the adopted six-second cadence.
+    Other launcher first-shot values remain candidate engineering data.
+    """
+    adjustment = 0 if strategy is None else strategy.timing_adjustment()
+    if profile.mechanism == 'hand-drawn':
+        from weapon import WeaponInstance, native_ready_preparation
+        if type(launcher) is not WeaponInstance:
+            raise ValueError('ordinary Bow Shoot requires its native launcher')
+        prepared = native_ready_preparation(launcher)
+        if (prepared is None or prepared.get('owner_id') != actor_id
+                or prepared.get('motion') != 'nock'
+                or type(prepared.get('readying_seconds')) is not int):
+            raise ValueError('ordinary Bow Shoot requires completed same-Being Nock readiness')
+        return max(1, profile.between_release_seconds
+                   - prepared['readying_seconds'] - adjustment)
+    return max(1, profile.first_shot_seconds-adjustment)
+
+
+def bow_offhand_attack_adjustment(bow_handedness, dominant_hand, ambidextrous=False):
+    """Resolve adopted R61 off-hand modifier from explicit orientation facts."""
+    if bow_handedness not in ('left','right') or dominant_hand not in ('left hand','right hand'):
+        return None
+    if bow_handedness == dominant_hand.removesuffix(' hand') or ambidextrous:
+        return 0
+    return -3

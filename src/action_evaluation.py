@@ -296,7 +296,7 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
             ad = dict(ad, **_stage.initialization.get(aid, {}))
         if type(ad['id']) is not str or ad['id'] != aid:
             raise EvaluationIntegrityError('Action identity mismatch')
-        if ad['event_type'] not in (('swing', 'thrust', 'stun', 'subdue', 'touch', 'feint', 'coup de grace', 'strike object', 'break weapon', 'disarm', 'grab', 'grab object', 'wrest', 'hold', 'break hold', 'release grip', 'grapple', 'grapple escape', 'takedown','reverse','pin','trip','bull rush','overrun','end-run', 'parry', 'dodge', 'block', 'yield', 'run', 'search', 'spot', 'listen', 'throw', 'shoot', 'experimental bow shot', 'pick up', 'drop object', 'ready weapon', 'ready object', 'don shield', 'remove shield', 'plant tower shield', 'orient tower shield', 'delay') + (('observe_group', 'ask_about_past') if _objective else ())):
+        if ad['event_type'] not in (('swing', 'thrust', 'stun', 'subdue', 'touch', 'feint', 'coup de grace', 'strike object', 'break weapon', 'disarm', 'regrip object', 'grab', 'grab object', 'wrest', 'hold', 'break hold', 'release grip', 'grapple', 'grapple escape', 'takedown','reverse','pin','trip','bull rush','overrun','end-run', 'parry', 'dodge', 'block', 'yield', 'run', 'search', 'spot', 'listen', 'throw', 'shoot', 'experimental bow shot', 'pick up', 'drop object', 'ready weapon', 'ready object', 'don shield', 'remove shield', 'plant tower shield', 'orient tower shield', 'delay') + (('observe_group', 'ask_about_past') if _objective else ())):
             raise UnsupportedEvaluation('unsupported base Action activity')
         if aid in ed['cancelled_action_list'] and ad.get('_atomic_acknowledged_boundary') is not None:
             ack = ad['_atomic_acknowledged_boundary']
@@ -339,7 +339,7 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
                   'delay' if type(action) is Action and ad['event_type']=='delay' else
                   'disarm' if type(action) is Action and ad['event_type']=='disarm' else
                   'object_strike' if type(action) is Action and ad['event_type'] in ('strike object','break weapon') else
-                  'grappling' if type(action) is Action and ad['event_type'] in ('grab','grab object','wrest','hold','break hold','release grip','grapple','grapple escape','takedown','reverse','pin','trip','bull rush','overrun') else
+                  'grappling' if type(action) is Action and ad['event_type'] in ('regrip object','grab','grab object','wrest','hold','break hold','release grip','grapple','grapple escape','takedown','reverse','pin','trip','bull rush','overrun') else
                   'experimental_archery' if type(action) is Action and ad['event_type'] == 'experimental bow shot' else
                   'melee' if type(action) is Action and ad['event_type'] in ('stun', 'subdue', 'feint', 'coup de grace')
                   else families[type(action)])
@@ -618,6 +618,7 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
                 posture=freeze(obj.get_posture()),
                 size_category=freeze(being_size), size_code=freeze(size_codes.get(being_size)),
                 dominant_hand=freeze((cd.get('tags') or {}).get('universe.native_dominant_hand')),
+                ambidexterity_advantage=freeze((cd.get('tags') or {}).get('universe.native_ambidexterity_advantage') is True),
                 experience=freeze(cd['experience']), armor_id=freeze(cd['armor_id']),
                 height=freeze(cd.get('height')), length=freeze(cd.get('length')),
                 archery_feature_regions=freeze_named_data(feature_regions),
@@ -689,7 +690,8 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
                                 native_repeating_crossbow_magazine,
                                 native_crossbow_load,
                                 native_locked_gauntlet_weapon_attachment,
-                                native_tower_shield_plant)
+                                native_tower_shield_plant,
+                                native_bow_handedness)
             tags = cd.get('tags')
             if type(tags) is not dict:
                 raise EvaluationIntegrityError('Weapon tags must be a native dictionary')
@@ -712,6 +714,7 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
                         two_handed_design=freeze(tags.get('universe.native_two_handed_design') is True),
                         draw_location=freeze(location),
                         ready_preparation=freeze(native_ready_preparation(obj)),
+                        bow_handedness=freeze(native_bow_handedness(obj)),
                         repeating_magazine=freeze(native_repeating_crossbow_magazine(obj)),
                         crossbow_load=freeze(native_crossbow_load(obj)),
                         tower_shield_plant=freeze(native_tower_shield_plant(obj)),
@@ -2251,6 +2254,22 @@ def _grappling(snapshot, action, rng, dependencies=()):
     event_type = action.data['event_type']
     priority_penalty = action.data.get('multiple_action_priority', 0) or 0
     effects = []
+    if event_type == 'regrip object':
+        source = action.data.get('holder_hand')
+        destination = action.data.get('grab_hand')
+        if (actor.hp <= 0 or target.category not in ('object', 'weapon', 'armor')
+                or action.nominal_end-action.start != 1
+                or source not in ('left hand', 'right hand')
+                or destination not in ('left hand', 'right hand') or source == destination
+                or actor.data.get('body_parts', {}).get(source) != target.id
+                or target.id not in actor.data.get('held', ())
+                or target.data.get('parent_container_id') != actor.id
+                or destination not in actor.data.get('free_hands', ())):
+            return ActionProposal(action.id, actor.id, (target.id,), 'hand_unavailable')
+        effects.append(ObjectGripEffect(action.id, target.id, actor.id, actor.id,
+            action.id, 'regrip', destination, source))
+        return ActionProposal(action.id, actor.id, (target.id,),
+                              'success', tuple(effects))
     if event_type in ('grab object','wrest'):
         holder=snapshot.entity(action.data['holder_id'])
         if actor.hp<=0 or actor.data['fatigue_level']>=5 or holder.hp<=0:
@@ -3106,7 +3125,7 @@ def ready_preparation_eligibility(snapshot, action):
                 or arrow_id not in dict(actor.data.get('body_parts', {})).values()
                 or weapon.data.get('ready_preparation') is not None
                 or type(action.data.get('readying_seconds')) is not int
-                or action.data['readying_seconds'] != 1):
+                or action.data['readying_seconds'] != max(1, profile.between_release_seconds // 3)):
             return 'unavailable'
         try:
             validate_pairing(weapon.obj_type, arrow.obj_type,
@@ -3354,8 +3373,11 @@ def _activity(snapshot, action, rng):
         required_shooting_hands = (0 if ballista else
             1 if bow.obj_type == 'Hand crossbow' else 2)
         launcher_held = action.data.get('launcher_id') in hand_slots.values()
+        handedness_unknown = (profile is not None and profile.mechanism == 'hand-drawn'
+            and (bow.data.get('bow_handedness') not in ('left','right')
+                 or actor.data.get('dominant_hand') not in ('left hand','right hand')))
         hand_refusal = (not ballista and (not launcher_held
-            or len(usable_hands) < required_shooting_hands))
+            or len(usable_hands) < required_shooting_hands or handedness_unknown))
         loaded_crossbow_missile = (profile is not None
             and profile.mechanism in ('manual-spanning', 'mechanical-spanning')
             and bow.data.get('crossbow_load') is not None
@@ -3493,6 +3515,12 @@ def _activity(snapshot, action, rng):
                     + (actor.data['abilities']['STR'] - 10) // 2
                         if profile.weapon_type.startswith('Composite') else
                     weapon_skill + action.data.get('strategy', {}).get('attack', 0))
+                if profile.mechanism == 'hand-drawn':
+                    ambidextrous = (actor.data.get('ambidexterity_advantage') is True
+                        or (actor.data.get('skills', {}).get('ambidexterity', 0) or 0) > 0)
+                    from archery_catalog import bow_offhand_attack_adjustment
+                    attack_bonus += bow_offhand_attack_adjustment(
+                        bow.data['bow_handedness'], actor.data['dominant_hand'], ambidextrous)
                 attack_bonus -= action.data.get('multiple_action_priority', 0) or 0
                 accuracy_total = accuracy_dc = failure_margin = miss_direction = None
                 accuracy_outcome = None

@@ -203,7 +203,7 @@ def _effect(effect):
         _number(values['defense'], nonnegative=True)
     if type(effect) is ObjectGripEffect:
         for name in ('actor_id','holder_id','state_id'):_identity(values[name])
-        _require(values['operation'] in ('establish','transfer')
+        _require(values['operation'] in ('establish','transfer','regrip')
                  and values['actor_hand'] in ('left hand','right hand')
                  and values['holder_hand'] in ('left hand','right hand'),
                  'invalid native Object Grip transition')
@@ -419,7 +419,7 @@ def _copy_proposal(proposal, actions, entities):
             else 2 if event == 'overrun' and action.data.get('charge_continuation') is True
                       and proposal.outcome == 'success'
             else 1 if ((event in ('hold','grapple escape') and proposal.outcome in ('success','failed'))
-                       or (event in ('grab','break hold','release grip','grab object','wrest') and proposal.outcome == 'success')
+                       or (event in ('regrip object','grab','break hold','release grip','grab object','wrest') and proposal.outcome == 'success')
                        or (event == 'grapple' and proposal.outcome == 'failed')
                        or (event in ('trip','overrun') and proposal.outcome == 'success')) else
             2 if event == 'pin' and proposal.outcome == 'success' else
@@ -512,16 +512,17 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
         return effect.target_id, ('subdual_condition', action.id, effect.target_id)
     if type(effect) is ObjectGripEffect:
         _identity(effect.actor_id); _identity(effect.holder_id); _identity(effect.state_id)
-        _require(action.family == 'grappling' and action.data.get('event_type') in ('grab object','wrest')
-                 and recipient.category == 'weapon' and effect.target_id == action.target_id
+        _require(action.family == 'grappling' and action.data.get('event_type') in ('regrip object','grab object','wrest')
+                 and recipient.category in ('object','weapon','armor') and effect.target_id == action.target_id
                  and effect.actor_id == action.actor_id
-                 and effect.holder_id == action.data.get('holder_id')
+                 and effect.holder_id == (action.actor_id if action.data.get('event_type') == 'regrip object' else action.data.get('holder_id'))
                  and effect.actor_hand in ('left hand','right hand')
                  and effect.holder_hand in ('left hand','right hand'),
                  'Object Grip effect differs from its native held-Object Action')
-        expected = 'establish' if action.data.get('event_type') == 'grab object' else 'transfer'
+        expected = ('regrip' if action.data.get('event_type') == 'regrip object' else
+                    'establish' if action.data.get('event_type') == 'grab object' else 'transfer')
         _require(effect.operation == expected and proposal.outcome == 'success'
-                 and effect.state_id == (action.id if expected == 'establish' else action.data.get('object_grip_id')),
+                 and effect.state_id == (action.id if expected in ('establish','regrip') else action.data.get('object_grip_id')),
                  'Object Grip receipt does not match the declared successful transition')
         return effect.target_id, ('object_grip', action.id, effect.target_id, effect.operation)
     if type(effect) is PositionEffect:
@@ -1223,7 +1224,7 @@ def _validate_complete_outcome(proposal, action, entities, snapshot):
     _require(len(pending)==int(action.family=='disarm' and proposal.outcome=='landing_choice_pending'),
              'missing/extra native Disarm landing request')
     object_grips=[e for e in effects if type(e) is ObjectGripEffect]
-    _require(len(object_grips)==int(action.family=='grappling' and action.data.get('event_type') in ('grab object','wrest') and proposal.outcome=='success'),
+    _require(len(object_grips)==int(action.family=='grappling' and action.data.get('event_type') in ('regrip object','grab object','wrest') and proposal.outcome=='success'),
              'missing/extra native Object Grip receipt')
     positions=[e for e in effects if type(e) is PositionEffect]
     _require(len(positions)==int(action.family=='grappling'

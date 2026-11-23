@@ -250,8 +250,8 @@ class ShootAction(Action):
                 raise ValueError('Ballista Shoot requires three distinct crew Beings including its operator')
         elif crew_ids:
             raise ValueError('only a mounted crew-operated launcher accepts declared crew')
-        duration = max(1, profile.first_shot_seconds -
-            (0 if strategy is None else strategy.timing_adjustment()))
+        from archery_catalog import shoot_duration_seconds
+        duration = shoot_duration_seconds(profile, launcher, actor_id, strategy)
         super().__init__(universe, start_time,
             start_time + duration, 'shoot', actor_id,
             target_id, ammunition_id, strategy=strategy, id=id)
@@ -400,7 +400,7 @@ class ReadyPreparationAction(Action):
                 raise ValueError('nock requires a held compatible arrow and a held ordinary bow')
             validate_pairing(weapon.current.obj_type, arrow.current.obj_type,
                              arrow.current.weight * 0.45359237)
-            seconds = 1
+            seconds = max(1, profile.between_release_seconds // 3)
             ready_motion = 'nock'
         elif motion == 'reload':
             from archery_catalog import profile_for
@@ -502,7 +502,8 @@ class ReadyPreparationAction(Action):
                     or type(arrow) is not ObjectInstance
                     or self.nocked_ammunition_id not in actor.possessions
                     or self.nocked_ammunition_id not in actor.current.body_parts.values()
-                    or arrow.parent_container_id != actor.id or self.readying_seconds != 1):
+                    or arrow.parent_container_id != actor.id
+                    or self.readying_seconds != max(1, profile.between_release_seconds // 3)):
                 raise ValueError('nock requires two functional hands and an actual held compatible arrow')
             try:
                 validate_pairing(weapon.current.obj_type, arrow.current.obj_type,

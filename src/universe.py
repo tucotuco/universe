@@ -306,6 +306,13 @@ class Universe(Identifiable):
             print(f"Unable to make weapon {name} with weapon_type {weapon_type}.")        
             return None
         weapon = WeaponInstance(weapon_def, name)
+        from archery_catalog import profile_for
+        from weapon import NATIVE_BOW_HANDEDNESS_TAG
+        profile = profile_for(weapon_type)
+        if profile is not None and profile.mechanism == 'hand-drawn':
+            # New native bows use a deterministic right-handed orientation.
+            # Legacy checkpoint Objects with no tag remain visibly unknown.
+            weapon.current.tags[NATIVE_BOW_HANDEDNESS_TAG] = 'right'
         self.add_object(weapon)
         return weapon.id
 

@@ -587,7 +587,8 @@ def validate_action_contract(encounter,action,*,_force=False):
         repeating = profile_for(getattr(getattr(span_weapon, 'current', None), 'obj_type', None))
         reload_expected = (30 if repeating is not None
             and repeating.mechanism == 'six-bolt-magazine' else None)
-        nock_expected = (1 if repeating is not None
+        nock_expected = (max(1, repeating.between_release_seconds // 3)
+            if repeating is not None and action.ready_motion == 'nock'
             and repeating.mechanism == 'hand-drawn' else None)
         load_expected = (1 if repeating is not None
             and repeating.mechanism in ('manual-spanning', 'mechanical-spanning') else None)
@@ -632,7 +633,7 @@ def validate_action_contract(encounter,action,*,_force=False):
             or 'on_completed' in data or inspect.getattr_static(type(action),'on_completed',None) is not _NATIVE_HOOKS.get(type(action))
             or any(callable(value) for key,value in data.items() if key!='generate')):
         raise UnsupportedEvaluation('transactional Action callback/override requires a reviewed proposal adapter')
-    if type(action) is Action and data['event_type'] not in ('swing','thrust','stun','subdue','touch','feint','coup de grace','strike object','break weapon','disarm','drop object','grab','grab object','wrest','hold','break hold','release grip','grapple','grapple escape','takedown','reverse','pin','trip','bull rush','overrun','end-run','don shield','remove shield','delay','experimental bow shot','shoot'):
+    if type(action) is Action and data['event_type'] not in ('swing','thrust','stun','subdue','touch','feint','coup de grace','strike object','break weapon','disarm','drop object','regrip object','grab','grab object','wrest','hold','break hold','release grip','grapple','grapple escape','takedown','reverse','pin','trip','bull rush','overrun','end-run','don shield','remove shield','delay','experimental bow shot','shoot'):
         raise UnsupportedEvaluation('unsupported transactional base Action activity')
     if type(action) is Action and data['event_type'] == 'touch' and (
             data.get('instrument_id') is not None
