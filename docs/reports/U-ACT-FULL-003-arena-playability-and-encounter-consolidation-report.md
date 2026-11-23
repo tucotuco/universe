@@ -41,9 +41,9 @@ R61 through effective R70 and the adopted 2026-11-15/18 shield decisions are inc
 
 ## Tests and verification
 
-- `python docs/encounters/tools/build_operative_rules.py` — PASS; generated 15 adopted source sections. SHA-256 of output: `7a5b77c367d7488ec3555dbda9be8d7166c0c16561da46e78421720d85421ee4`.
-- `python -m compileall -q docs/encounters/tools/build_operative_rules.py` — PASS.
-- `git diff --check` — PASS at the end of this execution.
+- `python docs/encounters/tools/build_operative_rules.py` — PASS in 0.17 s; generated 15 adopted source sections. SHA-256 of output: `e99e46771f6a17ef768ba324920c1cc71f6ef7b2b6731a09f8a63455b886c399`.
+- `python -m compileall -q docs/encounters/tools/build_operative_rules.py` — PASS in 0.18 s.
+- `git diff --check` — PASS in 0.02 s; isolated staged diff check and `python tools/check_publication_safety.py --staged` — PASS (9 reviewed paths, 0 findings).
 - No native or browser behavior tests were run; this change set is documentation and archival metadata only.
 - Browser evidence: MANUAL VERIFY unavailable. CUA returned running Chrome/Brave apps but no browser control surface and `native pipe path unavailable`.
 
@@ -51,6 +51,6 @@ R61 through effective R70 and the adopted 2026-11-15/18 shield decisions are inc
 
 The relevant program state is **U-ACT-FULL-003: ACTIVE/PARTIAL before → ACTIVE/PARTIAL after**. No new task ID or second task register was introduced. `TASKS.md` and `ACTIVE-PROGRESS.md` now point at the current assignment and describe the verified gaps. The program must continue through native Drop, hand availability/injury resources, hand-aware pickup/wield, bow/crossbow readiness, observer-safe hex interaction, persistence, and integration acceptance.
 
-**Commits:** to be filled after the scoped documentation commit. No push occurred. Local `main` remains ahead of local `origin/main`; the remote-tracking ref is a local snapshot only.
+**Commits:** `df0e8f57e900c03d74a939aa8d8672858842643e` (`Consolidate adopted Encounter rules and hand decisions`), followed by a report-evidence commit. Both use isolated indexes; the pre-existing user index is preserved. No push occurred. Local `main` remains ahead of local `origin/main`; the remote-tracking ref is a local snapshot only.
 
-**Execution interval:** Start was not recorded at assignment entry. First contemporaneous timestamp: `2026-11-22T21:53:54-03:00`. End and elapsed from that recorded point will be added immediately before closeout. This recorded interval is a lower bound on active execution time.
+**Execution interval:** Start was not recorded at assignment entry. First contemporaneous timestamp: `2026-11-22T21:53:54-03:00`. End and elapsed from that recorded point will be recorded after the report-evidence commit immediately before closeout. This recorded interval is a lower bound on active execution time.
