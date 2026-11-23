@@ -1458,7 +1458,7 @@ class GeneratedArenaSession:
                     held_ammunition.append({"handle": handle,
                         "name": ammunition.name or ammunition.current.obj_type})
             if held_ammunition:
-                options.append({"motion": "nock", "duration_seconds": 1,
+                options.append({"motion": "nock", "duration_seconds": max(1, archery.between_release_seconds // 3),
                                 "ammunition": held_ammunition})
         span_seconds = {'Hand crossbow': 3, 'Light crossbow': 4,
                         'Heavy crossbow': 6}.get(weapon.current.obj_type)
@@ -2717,13 +2717,13 @@ class GeneratedArenaSession:
                             base = instrument.St() if motion_name == "swing" else instrument.Tt()
                         action.end_time = action.start_time + max(1, base - adjustment)
                     elif event_type == "shoot":
-                        from archery_catalog import profile_for
+                        from archery_catalog import profile_for, shoot_duration_seconds
                         launcher = candidate.universe.get_object_by_id(action.launcher_id)
                         profile = None if launcher is None else profile_for(launcher.current.obj_type)
                         if profile is None:
                             raise ArenaBrowserRequestError("Shoot lost its profiled launcher during declaration.")
-                        action.end_time = action.start_time + max(1,
-                            profile.first_shot_seconds - adjustment)
+                        action.end_time = action.start_time + shoot_duration_seconds(
+                            profile, launcher, player.id, action.strategy)
                 key = f"component-{index + 1}"
                 members.append(ChoiceMember(key, action,
                     priority_penalty=component.get("priority_penalty")))
@@ -4433,13 +4433,21 @@ class GeneratedArenaSession:
                 shoot_options = []
                 for launcher in launchers:
                     profile = PROFILES[launcher["type"]]
+                    from archery_catalog import shoot_duration_seconds
+                    launcher_id = next((identity for identity, visible in self._view_handles.items()
+                                        if visible == launcher["handle"]), None)
+                    native_launcher = candidate.universe.get_object_by_id(launcher_id) if launcher_id else None
+                    try:
+                        duration_seconds = shoot_duration_seconds(profile, native_launcher, player.id)
+                    except (TypeError, ValueError):
+                        continue
                     for ammo in ammunition:
                         if ammo["type"] in profile.ammunition:
                             shoot_options.append({"launcher_handle": launcher["handle"],
                                 "launcher_name": launcher["name"],
                                 "ammunition_handle": ammo["handle"],
                                 "ammunition_name": ammo["name"],
-                                "duration_seconds": profile.first_shot_seconds})
+                                "duration_seconds": duration_seconds})
                 available = bool(shoot_options and supported_actions.get(ShootAction, False))
                 catalog_rows.append({"name": name, "group": "Arena Actions",
                     "target_type": "none", "required_skill": source_row["required_skill"],
@@ -5264,6 +5272,14 @@ class GeneratedArenaSession:
                 and type(target.geometry) in (AxisAlignedBox, Sphere))
         profile = (None if type(launcher) is not WeaponInstance
                    else profile_for(launcher.current.obj_type))
+        if profile is not None and profile.mechanism == 'hand-drawn':
+            from weapon import native_bow_handedness
+            handedness = native_bow_handedness(launcher)
+            dominant = (player.current.tags.get('universe.native_dominant_hand')
+                if type(player.current.tags) is dict else None)
+            if handedness is None or dominant not in ('left hand','right hand'):
+                raise ArenaBrowserRequestError(
+                    "Bow orientation or your hand preference is unknown; this legacy bow cannot safely resolve the off-hand modifier.")
         loaded_crossbow = False
         loaded_repeater = False
         if profile is not None and profile.mechanism == 'six-bolt-magazine':
@@ -5978,6 +5994,10 @@ class GeneratedArenaSession:
                     equipment_mode=equipment_mode)
                 candidate.participants[0].native.being.size_category=size_categories["player"]
                 candidate.participants[1].native.being.size_category=size_categories["opponent"]
+                for participant in candidate.participants:
+                    being = participant.native.being
+                    if type(being.current.tags) is dict:
+                        being.current.tags.setdefault("universe.native_dominant_hand", "right hand")
                 self._validate_initial_equipment_provenance(candidate)
                 if scenario_id is not None:
                     if scenario_id == "ordinary-dagger-draw":
@@ -6267,6 +6287,43 @@ class GeneratedArenaSession:
             except Exception as exc:
                 raise ArenaBrowserRequestError("native Drop Choice was not accepted; Arena state is unchanged") from exc
             self._selected_entity_handle = payload["handle"]
+            return self._view_unlocked()
+
+    def choose_regrip(self, payload):
+        """Declare the provisional one-second same-Being hand transfer."""
+        from action import Action
+        if type(payload) is not dict or set(payload) != {"handle", "hand"}:
+            raise ArenaBrowserRequestError("Regrip requires a visible held Object and destination hand.")
+        handle, destination = payload["handle"], payload["hand"]
+        with self._lock:
+            if self._active is None or type(handle) is not str or destination not in ("left hand", "right hand"):
+                raise ArenaBrowserRequestError("Regrip Object or destination hand is unavailable.")
+            object_id = next((key for key, value in self._view_handles.items() if value == handle), None)
+            player = self._active.participants[0].native.being
+            obj = self._active.universe.get_object_by_id(object_id) if object_id else None
+            source = next((slot for slot, identity in player.current.body_parts.items()
+                           if slot in ("left hand", "right hand") and identity == object_id), None)
+            from hand_resources import functional_hands
+            states = getattr(getattr(player.current, "states", None), "states", {})
+            if (obj is None or source is None or source == destination
+                    or object_id not in player.possessions or obj.parent_container_id != player.id
+                    or destination not in functional_hands(player.current.body_parts, states)
+                    or player.current.body_parts.get(destination) is not None):
+                raise ArenaBrowserRequestError("Regrip requires a held Object, an empty functional destination hand, and a different source hand.")
+            action = Action(self._active.universe, self._active.encounter.time,
+                self._active.encounter.time + 1, "regrip object", player.id, object_id, None)
+            action.end_time = self._active.encounter.time + 1
+            action.holder_hand = source
+            action.grab_hand = destination
+            try:
+                if not self._active.encounter.initiated:
+                    self._active.encounter.activate_arena_for_player_action(
+                        player.id, action, rng_owner=self._rng_cursor)
+                else:
+                    self._active.encounter.schedule_action(action)
+            except Exception as exc:
+                raise ArenaBrowserRequestError("Native Regrip Choice was not accepted; Arena state is unchanged.") from exc
+            self._selected_entity_handle = handle
             return self._view_unlocked()
 
     def choose_ready_weapon(self, payload):

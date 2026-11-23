@@ -81,6 +81,77 @@ def draw_scenario():
 
 
 class TestArenaReadyWeapon(unittest.TestCase):
+    def test_same_being_regrip_is_native_atomic_and_survives_fresh_process_load(self):
+        session, candidate, player = arena(seed=20261173)
+        weapon_id = candidate.encounter.make_weapon("Dagger", "Regrip test Dagger")
+        weapon = candidate.universe.get_object_by_id(weapon_id)
+        player.possessions.append(weapon_id)
+        player.weapons.append(weapon_id)
+        weapon.parent_container_id = player.id
+        player.current.body_parts["right hand"] = weapon_id
+        player.current.body_parts["left hand"] = None
+        activate(session)
+        session.public_view()
+        handle = session._view_handles[weapon_id]
+        session.choose_regrip({"handle": handle, "hand": "left hand"})
+        import atomic_publication
+        action = next(member.action for choice in candidate.encounter._choice_book._choices.values()
+            for member in choice.members if member.action.event_type == "regrip object")
+        pending = session.save_encounter_bytes()
+        before = (candidate.encounter.time, tuple(player.current.body_parts.items()),
+            tuple(player.possessions), tuple(player.weapons), action.resolution,
+            session._rng_cursor.state)
+        publisher = atomic_publication.publish_interval_candidate
+        def fail_regrip(owner, proposed, **kwargs):
+            if proposed.boundary == action.end_time:
+                kwargs["_fail_after"] = "targets"
+            return publisher(owner, proposed, **kwargs)
+        with patch.object(atomic_publication, "publish_interval_candidate", fail_regrip):
+            with self.assertRaises(PublicationFailure) as caught:
+                candidate.encounter.step(1)
+        after = (candidate.encounter.time, tuple(player.current.body_parts.items()),
+            tuple(player.possessions), tuple(player.weapons), action.resolution,
+            session._rng_cursor.state)
+        self.assertEqual(after, before)
+        self.assertFalse(caught.exception.rollback_errors)
+        candidate.encounter.recover_transactional_progression(caught.exception.recovery_token)
+        candidate.encounter.step(1)
+        self.assertEqual(player.current.body_parts["left hand"], weapon.id)
+        self.assertIsNone(player.current.body_parts["right hand"])
+        restore = """import sys
+from arena_browser_session import GeneratedArenaSession
+s=GeneratedArenaSession();s.load_encounter_bytes(sys.stdin.buffer.read())
+c=s.active_candidate;p=c.participants[0].native.being;w=c.universe.get_object_by_id(sys.argv[1])
+a=next(m.action for r in c.encounter._choice_book._choices.values() for m in r.members if m.action.event_type=='regrip object')
+assert a.holder_hand=='right hand' and a.grab_hand=='left hand'
+s.advance_one_second();p=s.active_candidate.participants[0].native.being
+assert p.current.body_parts['left hand']==w.id and p.current.body_parts['right hand'] is None
+assert w.parent_container_id==p.id and p.possessions.count(w.id)==1 and p.weapons.count(w.id)==1
+print('fresh-process-native-regrip')"""
+        restored = subprocess.run([sys.executable, "-B", "-c", restore, weapon_id],
+            input=pending, cwd=ROOT, capture_output=True, env=CHILD_ENV,
+            check=False, timeout=60)
+        self.assertEqual(restored.returncode, 0, restored.stderr.decode("utf-8", "replace"))
+        self.assertEqual(restored.stdout.decode().strip(), "fresh-process-native-regrip")
+
+    def test_r61_r69_bow_cadence_and_offhand_mapping(self):
+        from archery_catalog import (PROFILES, bow_offhand_attack_adjustment,
+                                     shoot_duration_seconds)
+        session, candidate, player = arena(seed=20261174)
+        bow_id = candidate.encounter.make_weapon("Shortbow", "Cadence test bow")
+        bow = candidate.universe.get_object_by_id(bow_id)
+        player.possessions.append(bow_id); player.weapons.append(bow_id)
+        bow.parent_container_id = player.id
+        player.current.body_parts['left hand'] = bow.id
+        bow.current.tags['universe.native_ready_preparation'] = {
+            'owner_id': player.id, 'motion': 'nock', 'ready_action_id': 'test-ready',
+            'completed_at': 0, 'readying_seconds': 2, 'nocked_ammunition_id': 'test-arrow'}
+        self.assertEqual(shoot_duration_seconds(PROFILES['Shortbow'], bow, player.id), 4)
+        self.assertEqual(bow_offhand_attack_adjustment('right','right hand'), 0)
+        self.assertEqual(bow_offhand_attack_adjustment('left','right hand'), -3)
+        self.assertEqual(bow_offhand_attack_adjustment('left','right hand',True), 0)
+        self.assertIsNone(bow_offhand_attack_adjustment(None,'right hand'))
+
     def test_loaded_hand_crossbow_wrest_transfer_preserves_bolt_for_new_owner(self):
         from object import ObjectInstance
         from activities import ReadyPreparationAction
@@ -324,6 +395,7 @@ print('restored-loaded-bolt-fired')"""
         session.choose_ready_preparation({"handle":bow_handle,"motion":"nock",
             "ammunition_handle":arrow_handle})
         session.advance_one_second()
+        session.advance_one_second()
         self.assertEqual(native_ready_preparation(bow)["nocked_ammunition_id"],arrow.id)
         self.assertEqual(session.active_candidate.universe.get_object_by_id(arrow.id).parent_container_id,player.id)
         target = next(row for row in session.public_view()["entities"]
@@ -375,7 +447,7 @@ print('restored-loaded-bolt-fired')"""
             "ammunition_handle": arrow_handle})
         action = next(member.action for choice in candidate.encounter._choice_book._choices.values()
             for member in choice.members if type(member.action) is ReadyPreparationAction)
-        self.assertEqual(action.end_time-action.start_time, 1)
+        self.assertEqual(action.end_time-action.start_time, 2)
         pending = session.save_encounter_bytes()
         resume = """import sys
 from arena_browser_session import GeneratedArenaSession
@@ -385,7 +457,7 @@ c=s.active_candidate;p=c.participants[0].native.being
 a=next(m.action for r in c.encounter._choice_book._choices.values()
  for m in r.members if m.action.event_type=='ready object' and m.action.ready_motion=='nock')
 assert a.nocked_ammunition_id==sys.argv[1]
-s.advance_one_second();c=s.active_candidate;p=c.participants[0].native.being
+s.advance_one_second();s.advance_one_second();c=s.active_candidate;p=c.participants[0].native.being
 b=c.universe.get_object_by_id(sys.argv[2]);arrow=c.universe.get_object_by_id(sys.argv[1])
 assert native_ready_preparation(b)['nocked_ammunition_id']==arrow.id
 assert arrow.id in p.current.body_parts.values()
@@ -395,6 +467,7 @@ print('resumed-nock-same-arrow')"""
             check=False, timeout=60)
         self.assertEqual(restored.returncode, 0, restored.stderr.decode("utf-8", "replace"))
         self.assertEqual(restored.stdout.decode().strip(), "resumed-nock-same-arrow")
+        session.advance_one_second()
         session.advance_one_second()
         bow = candidate.universe.get_object_by_id(bow_id)
         arrow = candidate.universe.get_object_by_id(arrow.id)
@@ -1721,6 +1794,74 @@ print(json.dumps({'action_id':a.id,'weapon_id':w.id,'time':e.time,
         self.assertIsNone(native_weapon_draw_location(ground))
         self.assertEqual(picked["character"]["inventory"]["items"][0]["status"],
                          f"readied in {held_hand}")
+
+    def test_generated_ground_weapon_families_can_be_prepared_and_attacked(self):
+        from arena_hex_map import HexAddress
+        from hex_facing import nearest_facing
+        from weapon import weapon_readying_time
+        for index, native_type in enumerate(("Dagger", "Longsword", "Greatsword (2-handed)")):
+            with self.subTest(weapon=native_type):
+                description = {"source_item_id": f"attack-family:{index}",
+                    "category": "weapon", "native_type_key": native_type,
+                    "quantity": 1, "ordinary": True, "magical": False,
+                    "mechanics": None, "origin": "arena-attack-family.v1"}
+                session = GeneratedArenaSession(root_seed_factory=lambda: 20261180+index,
+                    ground_item_descriptions=[description], default_equipment_mode="unequipped")
+                session.generate({"starting_experience": "10000", "width_cells": "10",
+                    "height_cells": "5", "equipment_mode": "unequipped",
+                    "opponent_strategy": "none"})
+                candidate = session.active_candidate
+                player, target = (row.native.being for row in candidate.participants)
+                placement = candidate.ground_objects[0]
+                weapon = candidate.universe.get_object_by_id(placement.native_object_id)
+                player.set_position(candidate.arena_map.layout.center_position(
+                    HexAddress(placement.column, placement.row), z=player.get_position().z))
+                activate(session)
+                weapon_handle = session._view_handles[weapon.id]
+                session.choose_pickup({"handle": weapon_handle})
+                session.advance_one_second()
+                self.assertIs(candidate.universe.get_object_by_id(weapon.id), weapon)
+                self.assertEqual(weapon.parent_container_id, player.id)
+                held_hands = [hand for hand, identity in player.current.body_parts.items()
+                              if identity == weapon.id]
+                self.assertTrue(held_hands)
+
+                layout = candidate.arena_map.layout
+                player_cell = layout.cell_at_position(player.get_position())
+                neighbors = [cell for cell in layout.neighbors(player_cell)
+                    if layout.contains(cell)]
+                self.assertTrue(neighbors)
+                destination = min(neighbors, key=lambda cell: (cell.row, cell.column))
+                target.set_position(layout.center_position(destination, z=player.get_position().z))
+                player.set_hex_facing(nearest_facing((target.get_position().x-player.get_position().x,
+                    target.get_position().y-player.get_position().y,
+                    target.get_position().z-player.get_position().z)))
+                weapon_view = next(row for row in session.public_view()["entities"]
+                    if row["handle"] == weapon_handle)
+                target_view = next(row for row in session.public_view()["entities"]
+                    if row["category"] == "being" and row["name"].startswith(target.name))
+                motion = "thrust" if "thrust" in weapon.get_melee_types() else "swing"
+                session.choose_ready_preparation({"handle": weapon_handle, "motion": motion})
+                for _ in range(weapon_readying_time(weapon, motion)):
+                    session.advance_one_second()
+                options = session.inspect_entity({"handle": target_view["handle"]})["action_catalog"]
+                attack = next(row for row in options["entries"]
+                              if row["name"] == f"{motion} at being")
+                option = next(row for row in attack["weapon_options"]
+                              if row["handle"] == weapon_handle)
+                session.choose_melee_strike({"handle": target_view["handle"],
+                    "motion": motion, "weapon_handle": weapon_handle,
+                    "two_handed": option["grip"] == "two-handed"})
+                action = next(member.action for choice in candidate.encounter._choice_book._choices.values()
+                    for member in choice.members if getattr(member.action, "instrument_id", None) == weapon.id
+                    and member.action.actor_id == player.id)
+                for _ in range(12):
+                    if action.resolution is not None:
+                        break
+                    session.advance_one_second()
+                self.assertIsNotNone(action.resolution)
+                self.assertEqual(action.instrument_id, weapon.id)
+                self.assertIs(candidate.universe.get_object_by_id(weapon.id), weapon)
 
     def test_missing_occupied_malformed_or_wrong_owner_evidence_fails_closed(self):
         session, candidate, player = arena(seed=20261111)

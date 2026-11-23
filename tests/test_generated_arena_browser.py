@@ -4435,12 +4435,12 @@ print(json.dumps({'encounter_id':e.id,
                         if row["name"] == "ready object")
                     motion = "nock" if launcher_type == "Shortbow" else "span"
                     self.assertEqual(next(row for row in ready["motions"]
-                        if row["motion"] == motion)["duration_seconds"], 1 if motion == "nock" else 4)
+                        if row["motion"] == motion)["duration_seconds"], 2 if motion == "nock" else 4)
                     status, accepted = self.request("/api/generated/ready-preparation", {
                         "handle":launcher_handle,"motion":motion,
                         "ammunition_handle":self.session._view_handles[missiles[0].id]})
                     self.assertEqual(status,200,accepted)
-                    for _ in range(1 if motion == "nock" else 4):
+                    for _ in range(2 if motion == "nock" else 4):
                         self.assertEqual(self.request("/api/generated/advance",{"seconds":1})[0],200)
                     if launcher_type == "Light crossbow":
                         status, accepted = self.request("/api/generated/ready-preparation", {
@@ -4511,8 +4511,12 @@ print(json.dumps({'action_id':action.id,'state':view.state,'time':c.encounter.ti
                     pending_restored = json.loads(fresh.stdout)
                     self.assertEqual(pending_restored["action_id"], shoot_action.id)
                     self.assertEqual(pending_restored["missile_id"], missile_id)
-                from archery_catalog import profile_for
-                shoot_seconds = profile_for(launcher_type).first_shot_seconds
+                shoot_action = next(member.action
+                    for record in candidate.encounter._choice_book._choices.values()
+                    for member in record.members
+                    if type(member.action).__name__ == "ShootAction"
+                    and member.action.instrument_id == missile_id)
+                shoot_seconds = shoot_action.end_time - candidate.encounter.time
                 for _ in range(shoot_seconds):
                     advance_status, advanced = self.request(
                         "/api/generated/advance", {"seconds": 1})
@@ -4521,7 +4525,9 @@ print(json.dumps({'action_id':action.id,'state':view.state,'time':c.encounter.ti
                         self.assertTrue(advanced["advance_available"])
                 missile = candidate.universe.get_object_by_id(missile_id)
                 flight = missile.__dict__.get("_projectile_flight")
-                self.assertIsNotNone(flight)
+                self.assertIsNotNone(flight,
+                    f"{launcher_type} Shoot has not released at t={candidate.encounter.time}; "
+                    f"Action end={shoot_action.end_time}, resolution={shoot_action.resolution!r}")
                 self.assertEqual(flight.aim_mode, "tracked")
                 if option.get("aim_feature_id"):
                     self.assertEqual(flight.aim_feature_id, "practice_marker")
@@ -4613,6 +4619,7 @@ print(json.dumps({'scenario':s._authored_scenario_id,'items':len(items),
                     self.session.advance_one_second()
                     self.session.choose_ready_preparation({"handle":launcher_handle,
                         "motion":"nock","ammunition_handle":terminal_handle})
+                    self.session.advance_one_second()
                     self.session.advance_one_second()
                     position = player.get_position()
                     terminal_missile = candidate.universe.get_object_by_id(
@@ -5449,8 +5456,9 @@ print(json.dumps({'missile_id':missile.id,'status':flight.status,
             "handle": self.session._view_handles[launcher.id], "motion": "nock",
             "ammunition_handle": self.session._view_handles[ammunition_id]})
         self.assertEqual(status, 200, readied)
-        advanced_nock = served("/api/generated/advance", {"seconds": 1})
-        self.assertEqual(advanced_nock[0], 200, advanced_nock[1])
+        for _ in range(2):
+            advanced_nock = served("/api/generated/advance", {"seconds": 1})
+            self.assertEqual(advanced_nock[0], 200, advanced_nock[1])
         # Accumulate legitimate target observations across committed rounds;
         # the later tracked action must consume only these actor-owned samples.
         for velocity in ((.5, 0.0, 0.0), (.25, 0.0, 0.0)):
@@ -5478,9 +5486,15 @@ print(json.dumps({'missile_id':missile.id,'status':flight.status,
                 "launcher_handle": option["launcher_handle"],
                 "ammunition_handle": option["ammunition_handle"]}]})
         self.assertEqual(status, 200, accepted)
-        self.assertEqual(served("/api/generated/advance", {"seconds": 1})[0], 200)
-        released = served("/api/generated/advance", {"seconds": 1})
-        self.assertEqual(released[0], 200, released[1])
+        shoot_action = next(member.action
+            for record in candidate.encounter._choice_book._choices.values()
+            for member in record.members
+            if type(member.action).__name__ == "ShootAction"
+            and member.action.instrument_id == ammunition_id)
+        released = None
+        for _ in range(shoot_action.end_time-candidate.encounter.time):
+            released = served("/api/generated/advance", {"seconds": 1})
+            self.assertEqual(released[0], 200, released[1])
         flight_rows = released[1]["projectiles"]
         self.assertEqual(len(flight_rows), 1)
         self.assertIsNotNone(flight_rows[0]["position_meters"])
@@ -5589,8 +5603,9 @@ print(json.dumps({'time':candidate.encounter.time,'aim_mode':flight.aim_mode,
             "handle": option["launcher_handle"], "motion": "nock",
             "ammunition_handle": fixed_inventory_row["handle"]})
         self.assertEqual(status, 200, fixed_nock)
-        status, nock_advanced = served("/api/generated/advance", {"seconds": 1})
-        self.assertEqual(status, 200, nock_advanced)
+        for _ in range(2):
+            status, nock_advanced = served("/api/generated/advance", {"seconds": 1})
+            self.assertEqual(status, 200, nock_advanced)
         player_position = player.get_position()
         status, fixed_action = served("/api/generated/action-program", {
             "components": [{"kind": "shoot", "handle": None,
@@ -5601,7 +5616,12 @@ print(json.dumps({'time':candidate.encounter.time,'aim_mode':flight.aim_mode,
                 "launcher_handle": option["launcher_handle"],
                 "ammunition_handle": fixed_inventory_row["handle"]}]})
         self.assertEqual(status, 200, fixed_action)
-        for _ in range(2):
+        fixed_shoot_action = next(member.action
+            for record in candidate.encounter._choice_book._choices.values()
+            for member in record.members
+            if type(member.action).__name__ == "ShootAction"
+            and member.action.instrument_id == fixed_ammunition_id)
+        for _ in range(fixed_shoot_action.end_time-candidate.encounter.time):
             status, fixed_advanced = served("/api/generated/advance", {"seconds": 1})
             self.assertEqual(status, 200, fixed_advanced)
         fixed_flight = fixed_ammunition.__dict__["_projectile_flight"]
