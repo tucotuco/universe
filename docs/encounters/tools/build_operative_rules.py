@@ -1,0 +1,42 @@
+#!/usr/bin/env python3
+"""Build the consolidated, verbatim operative rules read from adopted sources."""
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+ENCOUNTERS = ROOT / "docs" / "encounters"
+SOURCES = (
+    "encounters-working-draft-adopted-r61.md",
+    "encounters-consistency-decisions-r62.md",
+    "encounters-rule-issues-r62.md",
+    "encounters-consistency-decisions-r63.md",
+    "encounters-consistency-decisions-r64.md",
+    "encounters-consistency-decisions-r65.md",
+    "encounters-consistency-decisions-r67.md",
+    "encounters-consistency-decisions-r68.md",
+    "encounters-consistency-decisions-r69.md",
+    "encounters-consistency-decisions-r70.md",
+    "encounters-adopted-supplement-2026-11-15.md",
+    "encounters-adopted-supplement-2026-11-18.md",
+    "adoptions/2026-11-15-multiple-shield-passive-protection.md",
+    "adoptions/2026-11-18-magic-shield-allocation.md",
+    "adoptions/2026-11-18-tower-shield-ground-cover.md",
+)
+OUTPUT = ENCOUNTERS / "operative-encounter-rules-r70.md"
+
+
+def build() -> str:
+    parts = [
+        "# Operative Encounter rules — consolidated adopted read (through Revision 70)\n",
+        "**Authority:** This is a navigable, derived reading copy of adopted rules only. Each source section is included verbatim below, retaining its own provenance and wording. Read the Revision 61 baseline first, then the effective supplements in this listed order; later supplements control only where they expressly amend or supersede earlier text. Revision 66 is historical and omitted from operative text; Revision 69 controls its Draw/Ready/Delay subject. The pending physical-archery proposal is not included and remains non-operative. The source files remain the archival provenance; edit those sources through an adopted decision, then regenerate this copy.\n",
+        "**Known operative precedence:** Revision 63 governs authoritative spatial precision over R61 nearest-0.1 m commitment. Revision 64 adds bounded one-second same-hex ground pickup. Revision 65 adds generated-Arena perception. Revisions 67–70 govern Hold maintenance, Wrest/Touch, Draw/Ready/Delay and the zero-distance Disarm exception respectively. The 2026-11-15 and 2026-11-18 adopted shield supplements govern their respective shield variants. All remaining R61 and R62 mechanics remain controlling unless expressly changed.\n",
+        "## Source contents\n",
+    ]
+    for name in SOURCES:
+        path = ENCOUNTERS / name
+        parts.extend((f"\n---\n\n## Source: `{name}`\n\n", path.read_text(), "\n"))
+    return "".join(parts).rstrip() + "\n"
+
+
+if __name__ == "__main__":
+    OUTPUT.write_text(build())
+    print(f"Wrote {OUTPUT.relative_to(ROOT)} from {len(SOURCES)} adopted sources")
