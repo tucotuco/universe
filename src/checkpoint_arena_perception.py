@@ -152,7 +152,7 @@ def _evidence_data(row):
     _need(owner_id is None or type(owner_id) is str and owner_id,
           "visible Object owner must be a native Being identity or None")
     _need(equipment_status is None or equipment_status in (
-          "carried", "worn", "held in left hand", "held in right hand"),
+          "carried", "worn", "held in left hand", "held in right hand", "loaded"),
           "unsupported visible Object equipment status")
     _need((owner_id is None) == (equipment_status is None),
           "visible Object equipment status requires its owner identity")
@@ -427,13 +427,30 @@ def encode_arena_perception_ledger(ledger, *, observer, encounter, registry):
         if expected_owner is not None:
             from being import BeingInstance
             owner = registry.get(expected_owner)
-            _need(type(owner) is BeingInstance and owner.id in encounter.being_list,
-                  "visible carried Object owner is not a participating native Being")
-            if owner.current.armor_id == entity_id:
-                expected_equipment = "worn"
+            if type(owner) is not BeingInstance:
+                from weapon import (WeaponInstance, native_crossbow_load,
+                                    native_repeating_crossbow_magazine)
+                loaded = (False if type(owner) is not WeaponInstance else
+                    (native_crossbow_load(owner) is not None
+                     and native_crossbow_load(owner).get("ammunition_id") == entity_id))
+                if (not loaded and type(owner) is WeaponInstance
+                        and owner.current.obj_type == "Repeating crossbow"):
+                    magazine = native_repeating_crossbow_magazine(owner)
+                    loaded = magazine is not None and entity_id in magazine["ammunition_ids"]
+                _need(loaded, "visible carried Object owner is not a participating native Being")
+                expected_owner = owner.parent_container_id
+                owner = registry.get(expected_owner)
+                _need(type(owner) is BeingInstance,
+                      "loaded ammunition launcher is not carried by a participating Being")
+                expected_equipment = "loaded"
             else:
-                slots = [slot for slot, held in owner.current.body_parts.items() if held == entity_id]
-                expected_equipment = f"held in {slots[0]}" if slots else "carried"
+                if owner.current.armor_id == entity_id:
+                    expected_equipment = "worn"
+                else:
+                    slots = [slot for slot, held in owner.current.body_parts.items() if held == entity_id]
+                    expected_equipment = f"held in {slots[0]}" if slots else "carried"
+            _need(owner.id in encounter.being_list,
+                  "visible carried Object owner is not a participating native Being")
         if row.currently_observable:
             position_matches = row.position == expected_position
             if (category == 'being' and row.position is None and position is not None):

@@ -26,8 +26,11 @@ def author_scenario(candidate, scenario_id):
     """Equip one held native launcher and six distinct compatible missiles."""
     from being import BeingInstance
     from weapon import WeaponInstance
+    from arena_ground_objects import ArenaGroundObject
     from arena_hex_map import (encounter_map_descriptor,
         layout_from_encounter_map, terminal_surfaces_from_encounter_map)
+    from spatial.state import SpatialState
+    from measured_values import truncate_position
 
     if scenario_id not in SCENARIO_IDS:
         raise ArenaArcheryScenarioRefusal("unsupported authored archery loadout")
@@ -112,13 +115,43 @@ def author_scenario(candidate, scenario_id):
         ammunition.current.tags[SCENARIO_SOURCE_TAG] = {
             "scenario_id": scenario_id, "owner_id": player.id,
             "role": "ammunition", "ordinal": index}
-        player.add_possession(ammunition_id)
-        ammunition.parent_container_id = player.id
         ammunition_ids.append(ammunition_id)
+
+    ground_objects = []
+    occupied_cells = {layout.cell_at_position(row.native.being.get_position())
+        for row in candidate.participants}
+    player_cell = layout.cell_at_position(player.get_position())
+    spare_cell = next((cell for cell in layout.neighbors(player_cell)
+        if layout.contains(cell) and cell not in occupied_cells), None)
+    if spare_cell is None:
+        raise ArenaArcheryScenarioRefusal("Arena footprint has no adjacent cell for spare ammunition")
+    for index, ammunition_id in enumerate(ammunition_ids):
+        ammunition = candidate.universe.get_object_by_id(ammunition_id)
+        magazine_owned = (scenario_id == "physical-archery-repeating-crossbow" and index < 6)
+        in_hand = index == 0 and not magazine_owned
+        if in_hand:
+            player.add_possession(ammunition_id)
+            ammunition.parent_container_id = player.id
+            player.set_body_part_holds_object("left hand", ammunition_id)
+            owner_id, equipment_status = player.id, "held in left hand"
+            present_state, position = "carried", None
+        elif magazine_owned:
+            ammunition.parent_container_id = launcher.id
+            owner_id, equipment_status = player.id, "loaded"
+            present_state, position = "carried", None
+        else:
+            address = spare_cell
+            position = truncate_position(layout.center_position(address, z=0.0))
+            ammunition.set_spatial_state(SpatialState(position))
+            owner_id, equipment_status, present_state = None, None, "ground"
+            ground_objects.append(ArenaGroundObject(
+                f"{scenario_id}:ammunition:{index}", ammunition_id, "object",
+                ammunition_type, "arena-authored-archery.v1", address.column,
+                address.row, position))
         evidence.append(ArenaPerceptionEvidence(player.id, ammunition_id,
-            "object", ammunition.name, ammunition_type, None, "carried", 0,
-            float(candidate.encounter.time), owner_id=player.id,
-            equipment_status="carried"))
+            "object", ammunition.name, ammunition_type, position, present_state, 0,
+            float(candidate.encounter.time), owner_id=owner_id,
+            equipment_status=equipment_status))
 
     for row in evidence:
         ledger._current[row.entity_id] = row
@@ -135,14 +168,20 @@ def author_scenario(candidate, scenario_id):
             "loaded_at": int(candidate.encounter.time), "reload_action_id": None}
     if (launcher_id not in player.possessions or launcher_id not in player.weapons
             or body.get("right hand") != launcher_id
+            or body.get("left hand") != (None if scenario_id == "physical-archery-repeating-crossbow"
+                                          else ammunition_ids[0])
             or len(set(ammunition_ids)) != ammunition_count
-            or any(candidate.universe.get_object_by_id(identity).parent_container_id != player.id
+            or any(candidate.universe.get_object_by_id(identity).parent_container_id not in
+                   (player.id, launcher.id, None) for identity in ammunition_ids)
+            or any(candidate.universe.get_object_by_id(identity).parent_container_id is None
+                   and candidate.universe.get_object_by_id(identity).get_position() is None
                    for identity in ammunition_ids)):
         raise ArenaArcheryScenarioRefusal("archery loadout identity or custody validation failed")
     return {"launcher_id": launcher_id,
             "ammunition_ids": tuple(ammunition_ids),
             "launcher_type": launcher_type,
-            "ammunition_type": ammunition_type}
+            "ammunition_type": ammunition_type,
+            "ground_objects": tuple(ground_objects)}
 
 
 def scenario_source(item):

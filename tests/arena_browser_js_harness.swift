@@ -42,7 +42,7 @@ function __element(id){
   }
   return __elements[id];
 }
-var document={getElementById:__element,createElement(tag){return {tagName:tag,id:'',value:'',maxLength:0,type:'',className:'',textContent:'',dataset:Object.create(null),listeners:Object.create(null),children:[],appendChild(e){this.children.push(e);if(this.tagName==='select'&&this.children.length===1)this.value=e.value},append(...items){this.children.push(...items)},replaceChildren(){this.children=[]},addEventListener(name,fn){this.listeners[name]=fn},setAttribute(name,value){this[name]=value},focus(){this.focused=true}}}};
+var document={getElementById:__element,createElementNS:function(namespace,tag){return this.createElement(tag)},createElement:function(tag){return {tagName:tag,id:'',value:'',maxLength:0,type:'',className:'',textContent:'',dataset:Object.create(null),listeners:Object.create(null),children:[],classList:{add(){},remove(){},toggle(){}},appendChild(e){this.children.push(e);if(this.tagName==='select'&&this.children.length===1)this.value=e.value},append(...items){this.children.push(...items)},replaceChildren(){this.children=[]},addEventListener(name,fn){this.listeners[name]=fn},setAttribute(name,value){this[name]=value},focus(){this.focused=true}}}};
 function __find(root,id){if(root.id===id)return root;for(const child of root.children||[]){const found=__find(child,id);if(found)return found}return null}
 function __findHandle(root,handle){if(root.dataset&&root.dataset.handle===handle)return root;for(const child of root.children||[]){const found=__findHandle(child,handle);if(found)return found}return null}
 function __text(root){return [root.textContent||'',...(root.children||[]).map(__text)].join(' ')}
@@ -64,7 +64,7 @@ function __refreshActionCatalog(){
   if(run&&run.status!=='not_implemented'){run.status=__serverState.run_available?'available':'unavailable';run.reason=__serverState.run_available?'The native target-free Run Choice can activate this Arena.':'Run is only accepted as the first player Action; this Encounter is already activated.'}
   const pickup=entries.find(e=>e.name==='Pick up');
   if(pickup){const target=__serverState.selected_entity;pickup.target=target?{handle:target.handle,name:target.name,type:target.type,present_state:target.present_state}:null;if(__serverState.pickup_action&&__serverState.pickup_action.status==='executing'){pickup.status='unavailable';pickup.reason='A native Pick up Action is already resolving.'}else if(!target||target.category!=='object'||target.present_state!=='ground'){pickup.status='unavailable';pickup.reason='Select a currently perceived ground Object first.'}else if(!__serverState.run_available&&target.pickup_available){pickup.status='available';pickup.reason='Native one-second Pick up is currently available for this Object.'}else{pickup.status='unavailable';pickup.reason=target.pickup_unavailable_reason||'Move into the same hex as this Object before choosing Pick up.'}}
-  const ready=entries.find(e=>e.name.toLowerCase()==='ready weapon');if(ready){const target=__serverState.selected_entity;ready.target=target?{handle:target.handle,name:target.name,type:target.type,present_state:target.present_state}:null;if(__enableDrawableDraw&&target&&target.present_state==='carried'){ready.hands=['right hand'];ready.status='available';ready.display_name='Draw (2 s)';ready.reason='Test-authored worn sheath and free right hand; native ordinary drawing takes 2 seconds.'}else{ready.hands=[];ready.status='unavailable';ready.reason=target&&target.present_state==='carried'?'The carried Dagger has no authored drawable source location. Ground Pick up does not designate a sheath or hand; retrieval time is undetermined. Ordinary drawing is 2 seconds; post-strike re-readying is separate.':'Select a currently perceived, carried Weapon first.'}}
+  const ready=entries.find(e=>e.name.toLowerCase()==='ready weapon');if(ready){const target=__serverState.selected_entity;ready.target=target?{handle:target.handle,name:target.name,type:target.type,present_state:target.present_state}:null;if(__enableDrawableDraw&&target&&target.present_state==='carried'){ready.hands=['right hand'];ready.status='available';ready.display_name='Draw (2 s)';ready.reason='Test-authored worn sheath and free right hand; native ordinary drawing takes 2 seconds.'}else{ready.hands=[];ready.status='unavailable';ready.reason=target&&/held in (left|right) hand/.test(target.equipment_status||'')?'This Weapon is already held/readied.':target&&target.present_state==='carried'?'The carried Dagger has no authored drawable source location. Ground Pick up does not designate a sheath or hand; retrieval time is undetermined. Ordinary drawing is 2 seconds; post-strike re-readying is separate.':'Select a currently perceived, carried Weapon first.'}}
 }
 function __response(){return {ok:true,json:()=>Promise.resolve(JSON.parse(JSON.stringify(__serverState)))}}
 function __clickMap(clientX,clientY){
@@ -111,8 +111,8 @@ function fetch(path,options={}){
     }else if(__serverState.pickup_action&&__serverState.pickup_action.status==='executing'){
       __serverState.pickup_action={name:'Pick up',status:'completed',outcome:'success'};
       const e=__serverState.entities.find(row=>row.handle===__serverState.selected_entity.handle);
-      if(e){e.present_state='carried';e.position_meters=null;e.cell=null;e.pickup_available=false;}
-      if(__serverState.character){__serverState.character.inventory=JSON.parse(JSON.stringify(__pickedUpView.character.inventory));__serverState.character.movement.position_meters=JSON.parse(JSON.stringify(__serverState.player.position_meters));__serverState.character.movement.cell=JSON.parse(JSON.stringify(__serverState.player.cell));}
+      if(e){e.present_state='carried';e.equipment_status='held in left hand';e.position_meters=null;e.cell=null;e.pickup_available=false;}
+      if(__serverState.character){__serverState.character.inventory=JSON.parse(JSON.stringify(__pickedUpView.character.inventory));const selected=__serverState.selected_entity,item=__serverState.character.inventory.items[0];if(selected&&item){item.handle=selected.handle;item.name=selected.name;item.type=selected.type;item.status='readied in left hand';}__serverState.character.movement.position_meters=JSON.parse(JSON.stringify(__serverState.player.position_meters));__serverState.character.movement.cell=JSON.parse(JSON.stringify(__serverState.player.cell));}
     }else if(__serverState.player_action&&__serverState.player_action.status==='executing'){
       __serverState.player_action={name:'Run',status:'completed',outcome:'no_movement'};
     }
@@ -244,10 +244,10 @@ globalThis.__done=false;globalThis.__failure='';globalThis.__result='';
   if(movementCount()!==before||!body.includes(opponent.type)||!body.includes(opponent.present_state)||body.includes('Total native XP')||body.includes('inventory'))throw Error('opponent popup exceeded observer projection or changed movement');
   const targetActions=__find(__element('dialogBody'),'actionSelector');if(!targetActions||!__text(targetActions).includes(`Your Actions targeting ${opponent.name}`)||!__text(targetActions).includes(`${currentView.action_catalog.entries.length} potential`))throw Error('opponent inspection did not expose the player-authorized Action catalog for that target');
   await __element('dialogClose').listeners.click();
-  const shield=currentView.entities.find(e=>e.category==='object'&&e.type.toLowerCase()==='small shield');
-  if(!shield)throw Error('Small Shield evidence missing');
+  const shield=currentView.entities.find(e=>e.category==='object'&&e.type.toLowerCase()==='shield');
+  if(!shield)throw Error('Shield evidence missing');
   const shieldRow=__element('entities').children.find(e=>e.dataset.handle===shield.handle);
-  if(!shieldRow||shieldRow.textContent.includes('Small Shield · Small Shield'))throw Error('default duplicate name/type label remains');
+  if(!shieldRow||__text(shieldRow).includes('Shield · Shield'))throw Error('default duplicate name/type label remains');
   before=movementCount();await __clickMap(mapView.toX(shield.position_meters.x),mapView.toY(shield.position_meters.y));
   if(movementCount()!==before||!__text(__element('dialogBody')).includes('Weight: Unavailable from observer evidence'))throw Error('Object popup did not preserve movement/authority boundary');
   await __element('dialogClose').listeners.click();
@@ -268,26 +268,22 @@ globalThis.__done=false;globalThis.__failure='';globalThis.__result='';
   let input=__find(__element('dialogBody'),'entityName');input.value='Renamed Dagger';
   await __find(__element('dialogBody'),'renameEntity').listeners.click();
   if(!__text(__element('dialogBody')).includes('Renamed Dagger')||!__text(__element('dialogBody')).includes('Type: Dagger'))throw Error('renamed popup lost distinct native type');
+  const renamedEvidence=currentView.entities.find(e=>e.name==='Renamed Dagger');
+  if(!renamedEvidence)throw Error('renamed Object evidence missing before movement');
   before=movementCount();
-  const m=currentView.map,cell=__targetCell;
-  const minX=0,maxX=m.origin_offset_meters[0]+(m.width_cells-1)*m.column_step_meters+m.hex_vertex_offsets_meters[0][0];
-  const minY=0,maxY=m.height_cells*m.row_step_meters+(m.width_cells>1?m.odd_column_offset_meters:0);
-  const scale=Math.min((c.clientWidth-24)/(maxX-minX),(c.clientHeight-24)/(maxY-minY));
-  const ox=(c.clientWidth-(maxX-minX)*scale)/2,oy=(c.clientHeight-(maxY-minY)*scale)/2;
-  const cx=m.origin_offset_meters[0]+cell.column*m.column_step_meters;
-  const cy=m.origin_offset_meters[1]+cell.row*m.row_step_meters+(cell.column%2)*m.odd_column_offset_meters;
-  if(await __clickMap(ox+(cx-minX)*scale+24,c.clientHeight-oy-(cy-minY)*scale))throw Error('Object modal allowed a destination click');
-  if(movementCount()!==before)throw Error('click behind an open Object dialog changed destination');
   await __element('dialogClose').listeners.click();
-  before=movementCount();await __clickMap(ox+(cx-minX)*scale+24,c.clientHeight-oy-(cy-minY)*scale);
-  if(movementCount()!==before+1||!currentView.movement_plan)throw Error('blank hex click did not submit a destination plan');
+  before=movementCount();openHexPopup(renamedEvidence.cell,$('map'));
+  const moveToHex=__find(__element('dialogBody'),'moveToSelectedHex');
+  if(!moveToHex||moveToHex.disabled)throw Error('hex inspector did not offer an actionable destination');
+  await moveToHex.listeners.click();
+  if(movementCount()!==before+1||!currentView.movement_plan)throw Error('hex inspector did not submit a destination plan');
   __element('rate').value='walk';await __element('rate').listeners.change();
   __element('rate').value='sprint';const optionRequest=__element('rate').listeners.change();
   const advanceRequest=__element('advance').onclick();await Promise.all([optionRequest,advanceRequest]);
-  const visibleObject=__element('entities').children.find(e=>e.textContent.includes('Renamed Dagger'));
+  const visibleObject=renamedEvidence&&__findHandle(__element('entities'),renamedEvidence.handle);
   if(!visibleObject)throw Error('renamed object disappeared after movement');
   await visibleObject.listeners.click();
-  if(__find(__element('dialogBody'),'pickup').disabled)throw Error('same-hex object was not pickup-eligible after arrival');
+  if(__find(__element('dialogBody'),'pickup').disabled)throw Error('same-hex object was not pickup-eligible after arrival: player='+JSON.stringify(currentView.player.cell)+' object='+JSON.stringify(renamedEvidence.cell)+' destination='+JSON.stringify(__calls.filter(call=>call.path==='/api/generated/destination').slice(-1)[0]?.body));
   await __element('dialogClose').listeners.click();
   await __clickPlayer();
   if(__find(__element('dialogBody'),'actionPickup').disabled)throw Error('selector disagrees with same-hex Object popup eligibility');
@@ -296,19 +292,24 @@ globalThis.__done=false;globalThis.__failure='';globalThis.__result='';
   await __element('dialogClose').listeners.click();
   await __element('advance').onclick();
   if(!__find(__element('dialogBody'),'actionPickup').disabled)throw Error('Pick up stayed available after acquisition');
-  const carried=__element('entities').children.find(e=>e.textContent.includes('Renamed Dagger'));
+  const carried=__findHandle(__element('entities'),renamedEvidence.handle);
   if(!carried)throw Error('carried display name was not retained');
   await __clickPlayer();
   body=__text(__element('dialogBody'));
-  if(!body.includes('Renamed Dagger')||!body.includes('carried; not readied')||!body.includes('Represented carried weight'))throw Error('committed inventory did not refresh in character popup');
+  if(!body.includes('Renamed Dagger')||!body.includes('readied in left hand')||!body.includes('Represented carried weight'))throw Error('committed inventory did not refresh in character popup');
   const readyButton=__find(__element('dialogBody'),'actionReadyWeapon'),readyHand=__find(__element('dialogBody'),'readyWeaponHand');
   if(!readyButton||!readyButton.disabled||readyHand)throw Error('unsupported Ready weapon Action was not disabled without drawable-location state');
   const readyReason=__find(__element('dialogBody'),'actionReadyWeapon').title;
-  if(!readyReason.includes('drawable source location')||!readyReason.includes('Ground Pick up')||!readyReason.includes('2 seconds')||!readyReason.includes('post-strike re-readying'))throw Error('Ready weapon refusal did not distinguish the native timing rules: '+readyReason);
+  if(!readyReason.includes('already held/readied'))throw Error('Ready weapon refusal did not report the occupied hand: '+readyReason);
   if(__calls.some(call=>call.path==='/api/generated/ready-weapon'))throw Error('disabled Ready weapon submitted a request');
   const playerSummary=body,carriedInventory=currentView.character.inventory.items.map(item=>`${item.name} · ${item.status}`);
   // This is an explicitly test-authored browser fixture: the carried dagger is
   // given an owner-linked drawable sheath record and the Being a free hand.
+  __serverState.character.inventory.items[0].status='carried; not readied';
+  const carriedEvidence=__serverState.entities.find(e=>e.handle===renamedEvidence.handle);
+  if(carriedEvidence)carriedEvidence.equipment_status=null;
+  const leftHand=__serverState.character.anatomy.hands.find(row=>row.name==='left hand');
+  if(leftHand){leftHand.occupancy='empty';delete leftHand.object;}
   __enableDrawableDraw=true;__serverState.selected_entity=__serverState.entities.find(e=>e.handle===initialObject.handle);
   __refreshActionCatalog();show(__serverState);
   const drawEntry=currentView.action_catalog.entries.find(e=>e.name.toLowerCase()==='ready weapon');
@@ -333,13 +334,7 @@ globalThis.__done=false;globalThis.__failure='';globalThis.__result='';
   const runCountBeforeMovement=__calls.filter(call=>call.path==='/api/generated/run').length;
   await __element('generate').onclick();
   const freshPosition=currentView.player.position_meters;
-  const freshMap=currentView.map,destination=__targetCell;
-  const freshMaxX=freshMap.origin_offset_meters[0]+(freshMap.width_cells-1)*freshMap.column_step_meters+freshMap.hex_vertex_offsets_meters[0][0];
-  const freshMaxY=freshMap.height_cells*freshMap.row_step_meters+(freshMap.width_cells>1?freshMap.odd_column_offset_meters:0);
-  const freshScale=Math.min((c.clientWidth-24)/(freshMaxX),(c.clientHeight-24)/(freshMaxY));
-  const freshOx=(c.clientWidth-(freshMaxX*freshScale))/2,freshOy=(c.clientHeight-(freshMaxY*freshScale))/2;
-  const destX=freshMap.origin_offset_meters[0]+destination.column*freshMap.column_step_meters;
-  const destY=freshMap.origin_offset_meters[1]+destination.row*freshMap.row_step_meters+(destination.column%2)*freshMap.odd_column_offset_meters;
+  const destination=__targetCell;
   await __clickPlayer();
   const freshActions=__find(__element('dialogBody'),'actionSelector');
   if(!freshActions)throw Error('Player marker Actions did not reopen after fresh Generate');
@@ -347,7 +342,10 @@ globalThis.__done=false;globalThis.__failure='';globalThis.__result='';
   await __element('dialogClose').listeners.click();
   const freshBefore=movementCount();
   __element('rate').value='walk';
-  await __clickMap(freshOx+destX*freshScale+24,c.clientHeight-freshOy-destY*freshScale);
+  openHexPopup(destination,$('map'));
+  const freshMove=__find(__element('dialogBody'),'moveToSelectedHex');
+  if(!freshMove||freshMove.disabled)throw Error('fresh hex inspection did not offer movement');
+  await freshMove.listeners.click();
   if(movementCount()!==freshBefore+1||currentView.time_seconds!==0||currentView.player_action)throw Error('fresh movement selection scheduled an Action or failed to accept its plan');
   __element('facingPolicy').value='maintain';await __element('facingPolicy').listeners.change();
   __element('facingPolicy').value='turn';const finalFacingUpdate=__element('facingPolicy').listeners.change();
@@ -358,11 +356,10 @@ globalThis.__done=false;globalThis.__failure='';globalThis.__result='';
   if(__calls.filter(call=>call.path==='/api/generated/run').length!==runCountBeforeMovement)throw Error('movement activation submitted Run');
   if(__movementRefusal){
     const current=currentView.player.cell,cell=current.column===0&&current.row===0?{column:1,row:1}:{column:0,row:0};
-    const x=currentView.map.origin_offset_meters[0]+cell.column*currentView.map.column_step_meters;
-    const y=currentView.map.origin_offset_meters[1]+cell.row*currentView.map.row_step_meters+(cell.column%2)*currentView.map.odd_column_offset_meters;
     const beforeTime=currentView.time_seconds;
     __enableMovementRefusal=true;
-    await __clickMap(mapView.toX(x),mapView.toY(y));
+    openHexPopup(cell,$('map'));
+    await __find(__element('dialogBody'),'moveToSelectedHex').listeners.click();
     await __element('advance').onclick();
     if(!__element('error').textContent.includes(__movementRefusal.movement_refusal.message))throw Error('structured movement refusal was not shown in the shipped UI');
     if(__element('error').dataset.refusalCategory!==__movementRefusal.movement_refusal.category||currentView.time_seconds!==beforeTime||!currentView.movement_plan)throw Error('UI refusal lost its category or authoritative plan');
@@ -376,7 +373,7 @@ globalThis.__done=false;globalThis.__failure='';globalThis.__result='';
     refusalCategory:__element('error').dataset.refusalCategory||'',
     entityDetails:body,pickupStatus:'Pick up accepted',renameStatus:'renamed',finalEntity:carriedEntity,
     characterSummary:playerSummary,characterInventory:carriedInventory,
-    entityLabels:__element('entities').children.map(e=>e.textContent),actionCatalog:currentView.action_catalog});
+    entityLabels:__element('entities').children.map(__text),actionCatalog:currentView.action_catalog});
 })().then(()=>globalThis.__done=true).catch(e=>{globalThis.__failure=String(e);globalThis.__done=true});
 """#
 

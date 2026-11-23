@@ -12,7 +12,7 @@ import random
 import secrets
 import threading
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 
@@ -642,6 +642,56 @@ class GeneratedArenaSession:
                            "components": components})
         return result
 
+    @staticmethod
+    def _visible_being_family(being):
+        """Project only a bounded broad physical kind for unobstructed Arena sight."""
+        race = getattr(getattr(being, 'current', None), 'race', None)
+        if type(race) is not str:
+            return 'Being'
+        folded = race.casefold().strip()
+        families = {
+            'human': ('human',), 'elf': ('elf',), 'dwarf': ('dwarf',),
+            'orc': ('orc',), 'halfling': ('halfling', 'hobbit'),
+            'gnome': ('gnome',), 'goblin': ('goblin',), 'troll': ('troll',),
+            'ogre': ('ogre',), 'giant': ('giant',),
+        }
+        return next((label.title() for label, tokens in families.items()
+                     if any(folded == token or folded.startswith(token + ' ')
+                            for token in tokens)), 'Being')
+
+    @staticmethod
+    def _visible_equipment_type(candidate, observer, native_object, type_key):
+        """Map visible gear to observer-supported broad or skill-backed recognition."""
+        from armor import ArmorInstance
+        from weapon import WeaponInstance, native_repeating_crossbow_magazine
+        from being import BeingInstance
+        if type(native_object) is ArmorInstance:
+            return 'Armor'
+        if type(native_object) is not WeaponInstance:
+            folded = str(type_key).casefold()
+            if any(token in folded for token in ('arrow', 'bolt', 'pellet')):
+                return 'Ammunition'
+            return type_key
+        dictionary = candidate.universe.library.weapon_dictionary
+        shields = set(dictionary.get_objects_in_category('Shields'))
+        if type_key in shields:
+            return 'Shield'
+        categories = dictionary.object_categories
+        groups = [name for name, weapons in categories.items() if type_key in weapons]
+        if not groups:
+            return 'Weapon'
+        skills = {}
+        if type(observer) is BeingInstance:
+            skills = getattr(getattr(observer.current, 'skills', None),
+                              'weapon_skills', {})
+        for group in groups:
+            members = categories.get(group, ())
+            if (type(skills) is dict and
+                    (skills.get(group, 0) > 0 or any(skills.get(member, 0) > 0
+                                                     for member in members))):
+                return type_key
+        return groups[0] + ' weapon'
+
     def _view_unlocked(self):
         if self._active is None:
             return {
@@ -854,6 +904,9 @@ class GeneratedArenaSession:
                                 MeleeStrike, MeleeDefense)
         }
         perceived = []
+        evidence_by_id = {row.entity_id: row for row in ledger.current}
+        for evidence in ledger.current:
+            self._view_handles.setdefault(evidence.entity_id, secrets.token_urlsafe(18))
         for evidence in ledger.current:
             handle = self._view_handles.get(evidence.entity_id)
             if handle is None:
@@ -861,6 +914,46 @@ class GeneratedArenaSession:
                 self._view_handles[evidence.entity_id] = handle
             p = evidence.position
             address = None if p is None else candidate.arena_map.layout.cell_at_position(p)
+            owner_evidence = (None if evidence.owner_id is None else
+                              evidence_by_id.get(evidence.owner_id))
+            owner_address = (None if owner_evidence is None or owner_evidence.position is None
+                             or not owner_evidence.currently_observable else
+                             candidate.arena_map.layout.cell_at_position(owner_evidence.position))
+            icon_family = 'being' if evidence.category == 'being' else 'misc'
+            native_object = candidate.universe.get_object_by_id(evidence.entity_id)
+            visible_type = evidence.type_key
+            visible_name = self._display_names.get(evidence.entity_id, evidence.name)
+            if evidence.category == 'being':
+                visible_type = self._visible_being_family(native_object)
+            elif owner_evidence is None or owner_evidence.entity_id != player.native.being.id:
+                visible_type = self._visible_equipment_type(candidate, player.native.being,
+                    native_object, evidence.type_key)
+                if evidence.entity_id not in self._display_names:
+                    visible_name = visible_type
+            if evidence.category == 'object':
+                from armor import ArmorInstance
+                from weapon import WeaponInstance
+                if type(native_object) is ArmorInstance:
+                    icon_family = 'armor'
+                elif type(native_object) is WeaponInstance:
+                    shield_types = set(candidate.universe.library.weapon_dictionary
+                                       .get_objects_in_category('Shields'))
+                    from archery_catalog import PROFILES
+                    ammunition_types = {name for profile in PROFILES.values()
+                                        for name in profile.ammunition}
+                    icon_family = ('shield' if evidence.type_key in shield_types else
+                        'ammunition' if evidence.type_key in ammunition_types
+                        or any(token in evidence.type_key.casefold()
+                               for token in ('arrow', 'bolt', 'dart')) else 'weapon')
+                elif any(child.parent_container_id == evidence.entity_id
+                         for child in candidate.universe.object_registry.object_instances.values()):
+                    icon_family = 'container'
+                elif any(token in evidence.type_key.casefold()
+                         for token in ('ration', 'food', 'bread', 'meat')):
+                    icon_family = 'food'
+                elif any(token in evidence.type_key.casefold()
+                         for token in ('ore', 'wood', 'material', 'stone')):
+                    icon_family = 'material'
             pickup_available, pickup_unavailable_reason = self._pickup_status_unlocked(
                 candidate, player.native.being, evidence.entity_id, evidence)
             projectile_evidence = None
@@ -877,10 +970,17 @@ class GeneratedArenaSession:
                     }
             perceived.append({
                 "handle": handle, "category": evidence.category,
-                "name": self._display_names.get(evidence.entity_id, evidence.name),
-                "type": evidence.type_key,
+                "name": visible_name,
+                "type": visible_type,
                 "present_state": evidence.present_state,
                 "equipment_status": evidence.equipment_status,
+                "icon_family": icon_family,
+                "owner_handle": (None if owner_evidence is None or not owner_evidence.currently_observable
+                                 else self._view_handles.get(owner_evidence.entity_id)),
+                "owner_cell": (None if owner_address is None else
+                    {"column": owner_address.column, "row": owner_address.row}),
+                "custody_label": (None if owner_evidence is None or not owner_evidence.currently_observable
+                    else f"{evidence.equipment_status or 'carried'} by {self._display_names.get(owner_evidence.entity_id, owner_evidence.name)}"),
                 "position_meters": None if p is None else {"x": p.x, "y": p.y, "z": p.z},
                 "observed_motion_interval": (None if evidence.motion_interval is None
                     else list(evidence.motion_interval)),
@@ -905,7 +1005,8 @@ class GeneratedArenaSession:
                 "handle": handle,
                 "category": evidence.category,
                 "name": self._display_names.get(evidence.entity_id, evidence.name),
-                "type": evidence.type_key,
+                "type": (self._visible_being_family(candidate.universe.get_object_by_id(
+                    evidence.entity_id)) if evidence.category == 'being' else evidence.type_key),
                 "present_state": evidence.present_state,
                 "position_meters": None if p is None else
                     {"x": p.x, "y": p.y, "z": p.z},
@@ -929,6 +1030,43 @@ class GeneratedArenaSession:
             if (obj is not None and obj.parent_container_id in (None, player.native.being.id)
                     and object_id not in self._view_handles):
                 self._view_handles[object_id] = secrets.token_urlsafe(18)
+        from armor import ArmorInstance
+        from weapon import WeaponInstance
+        own_known_ids = {key for key, value in self._view_handles.items()
+                         if any(row.get("handle") == value for row in perceived)}
+        player_cell = candidate.arena_map.layout.cell_at_position(position)
+        for object_id in visible_inventory_ids:
+            obj = candidate.universe.get_object_by_id(object_id)
+            if obj is None or object_id in own_known_ids:
+                continue
+            hands = [hand for hand, held_id in player.native.being.current.body_parts.items()
+                     if held_id == object_id]
+            worn = player.native.being.current.armor_id == object_id
+            if not hands and not worn:
+                continue
+            type_key = getattr(obj.current, 'obj_type', type(obj).__name__)
+            if type(obj) is ArmorInstance:
+                icon_family, kind = 'armor', 'worn'
+            elif type(obj) is WeaponInstance:
+                shield_types = set(candidate.universe.library.weapon_dictionary
+                                   .get_objects_in_category('Shields'))
+                icon_family = 'shield' if type_key in shield_types else 'weapon'
+                kind = f"held in {hands[0]}" if hands else 'worn'
+            else:
+                icon_family, kind = 'misc', f"held in {hands[0]}"
+            owner_cell = (None if player_cell is None else
+                {"column": player_cell.column, "row": player_cell.row})
+            perceived.append({
+                "handle": self._view_handles[object_id], "category": "object",
+                "name": self._display_names.get(object_id, obj.name or type_key),
+                "type": type_key, "present_state": "carried", "equipment_status": kind,
+                "icon_family": icon_family, "owner_handle": None,
+                "owner_cell": owner_cell, "custody_label": f"{kind} by {self._player_name}",
+                "position_meters": None, "observed_motion_interval": None,
+                "currently_observable": True, "visibility_boundary": int(candidate.encounter.time),
+                "cell": None, "pickup_available": False,
+                "pickup_unavailable_reason": "This Object is already held by you.",
+                "projectile": None})
         disarm_landing_choice = None
         from weapon import WeaponInstance, native_pending_disarm_landing
         from atomic_publication import disarm_landing_options
@@ -1239,7 +1377,12 @@ class GeneratedArenaSession:
     def _ready_preparation_options_unlocked(self, candidate, player, entity_id, evidence):
         from weapon import (WeaponInstance, native_ready_preparation,
                             weapon_readying_time)
-        if evidence is None or evidence.category != "object":
+        held_object = (entity_id is not None
+            and entity_id in player.possessions
+            and (entity_id in tuple(player.current.body_parts.values())
+                 or player.current.armor_id == entity_id))
+        if ((evidence is None and not held_object)
+                or (evidence is not None and evidence.category != "object")):
             return (), "Select a currently perceived Weapon first."
         weapon = candidate.universe.get_object_by_id(entity_id)
         if type(weapon) is not WeaponInstance:
@@ -1255,6 +1398,32 @@ class GeneratedArenaSession:
         except (TypeError, ValueError):
             return (), "The native Weapon Ready-preparation record is malformed."
         if preparation is not None:
+            if preparation.get('motion') == 'span':
+                from archery_catalog import profile_for, validate_pairing
+                from object import ObjectInstance
+                from weapon import native_crossbow_load
+                profile = profile_for(weapon.current.obj_type)
+                if (profile is not None and profile.mechanism in
+                        ('manual-spanning', 'mechanical-spanning')
+                        and native_crossbow_load(weapon) is None):
+                    held_ammunition = []
+                    for object_id in player.current.body_parts.values():
+                        ammunition = candidate.universe.get_object_by_id(object_id)
+                        ammo_handle = self._view_handles.get(object_id)
+                        if (type(ammunition) is ObjectInstance and ammo_handle is not None
+                                and ammunition.parent_container_id == player.id
+                                and ammunition.current.obj_type in profile.ammunition):
+                            try:
+                                validate_pairing(weapon.current.obj_type,
+                                    ammunition.current.obj_type,
+                                    ammunition.current.weight * 0.45359237)
+                            except (TypeError, ValueError):
+                                continue
+                            held_ammunition.append({"handle": ammo_handle,
+                                "name": ammunition.name or ammunition.current.obj_type})
+                    if held_ammunition:
+                        return ({"motion": "load", "duration_seconds": 1,
+                                 "ammunition": held_ammunition},), "Load this spanned launcher with one exact held bolt."
             return (), "This Weapon already has completed preparation; use it or wait without re-readying."
         options = []
         reasons = []
@@ -1271,6 +1440,26 @@ class GeneratedArenaSession:
             options.append({"motion": "set pole", "duration_seconds": 4})
         from archery_catalog import profile_for
         archery = profile_for(weapon.current.obj_type)
+        if archery is not None and archery.mechanism == 'hand-drawn':
+            from object import ObjectInstance
+            held_ammunition = []
+            for object_id in player.current.body_parts.values():
+                ammunition = candidate.universe.get_object_by_id(object_id)
+                handle = self._view_handles.get(object_id)
+                if (type(ammunition) is ObjectInstance and handle is not None
+                        and ammunition.parent_container_id == player.id
+                        and ammunition.current.obj_type in archery.ammunition):
+                    try:
+                        from archery_catalog import validate_pairing
+                        validate_pairing(weapon.current.obj_type, ammunition.current.obj_type,
+                            ammunition.current.weight * 0.45359237)
+                    except (TypeError, ValueError):
+                        continue
+                    held_ammunition.append({"handle": handle,
+                        "name": ammunition.name or ammunition.current.obj_type})
+            if held_ammunition:
+                options.append({"motion": "nock", "duration_seconds": 1,
+                                "ammunition": held_ammunition})
         span_seconds = {'Hand crossbow': 3, 'Light crossbow': 4,
                         'Heavy crossbow': 6}.get(weapon.current.obj_type)
         if (archery is not None and archery.mechanism in
@@ -4968,13 +5157,14 @@ class GeneratedArenaSession:
     def _shoot_equipment_options(self, candidate, player):
         from archery_catalog import PROFILES
         from object import ObjectInstance
-        from weapon import WeaponInstance, native_repeating_crossbow_magazine
+        from weapon import (WeaponInstance, native_repeating_crossbow_magazine,
+                            native_crossbow_load)
         loaded_repeating_ids = set()
         for identity in player.weapons:
             held = candidate.universe.get_object_by_id(identity)
             if type(held) is WeaponInstance and held.current.obj_type == 'Repeating crossbow':
                 magazine = native_repeating_crossbow_magazine(held)
-                if magazine is not None and magazine['owner_id'] == player.id:
+                if magazine is not None:
                     if magazine['ammunition_ids']:
                         loaded_repeating_ids.add(magazine['ammunition_ids'][0])
         launchers, ammunition = [], []
@@ -4993,6 +5183,30 @@ class GeneratedArenaSession:
                     continue
                 ammunition.append({"handle": handle, "name": obj.name or obj.current.obj_type,
                     "type": obj.current.obj_type, "weight_pounds": float(obj.current.weight)})
+        represented_ammunition = {row['handle'] for row in ammunition}
+        for weapon_id in player.weapons:
+            launcher = candidate.universe.get_object_by_id(weapon_id)
+            if type(launcher) is not WeaponInstance:
+                continue
+            if launcher.current.obj_type == 'Repeating crossbow':
+                magazine = native_repeating_crossbow_magazine(launcher)
+                identity = (None if magazine is None or not magazine['ammunition_ids']
+                            else magazine['ammunition_ids'][0])
+                ammo = (None if identity is None else candidate.universe.get_object_by_id(identity))
+                handle = None if ammo is None else self._view_handles.get(ammo.id)
+                if (handle is not None and ammo.parent_container_id == launcher.id
+                        and handle not in represented_ammunition):
+                    ammunition.append({"handle":handle,"name":ammo.name or ammo.current.obj_type,
+                        "type":ammo.current.obj_type,"weight_pounds":float(ammo.current.weight)})
+                    represented_ammunition.add(handle)
+            loaded = native_crossbow_load(launcher)
+            ammo = (None if loaded is None else
+                candidate.universe.get_object_by_id(loaded['ammunition_id']))
+            handle = None if ammo is None else self._view_handles.get(ammo.id)
+            if (handle is not None and ammo.parent_container_id == launcher.id
+                    and handle not in represented_ammunition):
+                ammunition.append({"handle": handle, "name": ammo.name or ammo.current.obj_type,
+                    "type": ammo.current.obj_type, "weight_pounds": float(ammo.current.weight)})
         return tuple(launchers), tuple(ammunition)
 
     def _shoot_preflight(self, candidate, player, target_id, evidence,
@@ -5001,7 +5215,7 @@ class GeneratedArenaSession:
         from archery_catalog import ENERGY_TAG, profile_for, validate_pairing
         from archery_physics import POUNDS_TO_KILOGRAMS
         from object import ObjectInstance
-        from weapon import WeaponInstance
+        from weapon import WeaponInstance, native_repeating_crossbow_magazine
         from being import BeingInstance
         from spatial.geometry import AxisAlignedBox, Sphere
         fixed_aim = aim_mode == 'fixed'
@@ -5048,13 +5262,49 @@ class GeneratedArenaSession:
         else:
             target_geometry_ok = (type(target) in (ObjectInstance, WeaponInstance)
                 and type(target.geometry) in (AxisAlignedBox, Sphere))
+        profile = (None if type(launcher) is not WeaponInstance
+                   else profile_for(launcher.current.obj_type))
+        loaded_crossbow = False
+        loaded_repeater = False
+        if profile is not None and profile.mechanism == 'six-bolt-magazine':
+            magazine = native_repeating_crossbow_magazine(launcher)
+            loaded_repeater = (magazine is not None and bool(magazine['ammunition_ids'])
+                and magazine['ammunition_ids'][0] == ammunition_id
+                and missile is not None and missile.parent_container_id == launcher_id)
+        if profile is not None and profile.mechanism in (
+                'manual-spanning', 'mechanical-spanning'):
+            from weapon import native_crossbow_load
+            load = native_crossbow_load(launcher)
+            loaded_crossbow = (load is not None
+                and load.get('ammunition_id') == ammunition_id
+                and missile is not None and missile.parent_container_id == launcher_id)
         if (type(launcher) is not WeaponInstance or type(missile) is not ObjectInstance
                 or not target_geometry_ok or launcher_id not in player.possessions
                 or launcher_id not in player.current.body_parts.values()
-                or ammunition_id not in player.possessions or missile.parent_container_id != player.id
+                or (ammunition_id not in player.possessions
+                    and not loaded_crossbow and not loaded_repeater)
+                or (missile.parent_container_id != player.id
+                    and not loaded_crossbow and not loaded_repeater)
                 or launcher.get_position() is not None or missile.get_position() is not None):
             raise ArenaBrowserRequestError("Shoot requires an actually held launcher and carried ammunition.")
-        profile = profile_for(launcher.current.obj_type)
+        if profile.mechanism == 'hand-drawn':
+            from weapon import native_ready_preparation
+            preparation = native_ready_preparation(launcher)
+            if (preparation is None or preparation.get('owner_id') != player.id
+                    or preparation.get('motion') != 'nock'
+                    or preparation.get('nocked_ammunition_id') != ammunition_id):
+                raise ArenaBrowserRequestError(
+                    "Ordinary bow Shoot requires the same arrow to be nocked and visibly held in the other functional hand.")
+        if profile.mechanism in ('manual-spanning', 'mechanical-spanning'):
+            from weapon import native_crossbow_load, native_ready_preparation
+            loaded = native_crossbow_load(launcher)
+            preparation = native_ready_preparation(launcher)
+            if (loaded is None or loaded.get('ammunition_id') != ammunition_id
+                    or preparation is None
+                    or (preparation.get('owner_id') != player.id and not loaded_crossbow)
+                    or preparation.get('motion') != 'span'):
+                raise ArenaBrowserRequestError(
+                    "Crossbow Shoot requires a spanned launcher loaded with this exact held bolt.")
         try:
             validate_pairing(launcher.current.obj_type, missile.current.obj_type,
                 missile.current.weight * POUNDS_TO_KILOGRAMS)
@@ -5176,7 +5426,11 @@ class GeneratedArenaSession:
             managed = {'stunned_until','subdual_damage','subdual_recovery_anchor',
                        'subdual_unconscious','subdual_damage_current'}
             if type(states) is not dict or any(type(key) is not str or
-                    (type(value) is not bool and key not in managed)
+                    (key == 'unavailable_body_parts'
+                     and (type(value) not in (tuple, list)
+                          or any(hand not in ('left hand','right hand') for hand in value)))
+                    or (key != 'unavailable_body_parts'
+                        and type(value) is not bool and key not in managed)
                     for key, value in states.items()):
                 raise ArenaBrowserRequestError("native player condition states cannot be projected safely")
             visible_states = {key:value for key,value in states.items() if type(value) is bool}
@@ -5347,25 +5601,36 @@ class GeneratedArenaSession:
         represented = [name for name in ("left hand", "right hand") if name in body_parts]
         if not represented:
             return {"status": "unrepresented", "hands": []}
+        from hand_resources import unavailable_hands
+        states = getattr(getattr(being.current, 'states', None), 'states', {})
+        disabled = unavailable_hands(states)
         if inventory.get("status") != "available":
             if any(body_parts[name] is not None for name in represented):
                 return {"status": "unavailable", "hands": []}
             return {"status": "available", "hands": [
-                {"name": name, "occupancy": "empty"} for name in represented]}
+                {"name": name, "occupancy": "empty", "functional": name not in disabled}
+                for name in represented]}
 
         hands = []
         for name in represented:
             object_id = body_parts[name]
+            hand_view = {"name": name, "functional": name not in disabled}
             if object_id is None:
-                hands.append({"name": name, "occupancy": "empty"})
+                hand_view["occupancy"] = "empty"
+                hands.append(hand_view)
                 continue
             item = next((row for row in inventory["items"]
                          if row.get("body_part") == name), None)
             if item is None:
                 return {"status": "unavailable", "hands": []}
-            hands.append({"name": name, "occupancy": "occupied",
-                          "object": {"handle": item["handle"], "name": item["name"],
-                                     "type": item["type"]}})
+            object_view = {"handle": item["handle"], "name": item["name"],
+                           "type": item["type"]}
+            if item.get("status") is not None:
+                object_view["status"] = item["status"]
+            if item.get("readiness") is not None:
+                object_view["readiness"] = item["readiness"]
+            hand_view.update({"occupancy": "occupied", "object": object_view})
+            hands.append(hand_view)
         return {"status": "available", "hands": hands}
 
     def _native_inventory_projection(self, candidate, being):
@@ -5481,13 +5746,19 @@ class GeneratedArenaSession:
                     status = ("carried; not readied" if kind in ("weapon", "shield")
                               else "carried")
                 if kind == "object":
-                    from weapon import native_repeating_crossbow_magazine
+                    from weapon import native_repeating_crossbow_magazine, native_crossbow_load
+                    if parent_name is not None:
+                        parent = registry.get(parent_id)
+                        if type(parent) is WeaponInstance:
+                            loaded = native_crossbow_load(parent)
+                            if loaded is not None and loaded["ammunition_id"] == object_id:
+                                status = f"loaded in {parent.name or parent.current.obj_type}"
                     for launcher_id in weapon_ids:
                         launcher = registry.get(launcher_id)
                         if (type(launcher) is WeaponInstance
                                 and launcher.current.obj_type == "Repeating crossbow"):
                             magazine = native_repeating_crossbow_magazine(launcher)
-                            if (magazine is not None and magazine["owner_id"] == being.id
+                            if (magazine is not None
                                     and object_id in magazine["ammunition_ids"]):
                                 status = f"loaded in {launcher.name or 'Repeating crossbow'} magazine"
                                 break
@@ -5497,6 +5768,22 @@ class GeneratedArenaSession:
                     raise ValueError("native inventory Object has no observer-authorized handle")
                 row = {"handle": handle, "name": display_name, "type": type_key,
                        "kind": kind, "weight_pounds": float(weight), "status": status}
+                if type(item) is WeaponInstance:
+                    from weapon import native_ready_preparation, native_crossbow_load
+                    preparation = native_ready_preparation(item)
+                    loaded = native_crossbow_load(item)
+                    if preparation is not None and preparation.get("owner_id") == being.id:
+                        if preparation.get("motion") == "nock":
+                            arrow = registry.get(preparation.get("nocked_ammunition_id"))
+                            row["readiness"] = ("nocked " + (arrow.name or arrow.current.obj_type)
+                                if type(arrow) is ObjectInstance else "nocked ammunition identity unavailable")
+                        elif preparation.get("motion") == "span" and loaded is not None:
+                            bolt = registry.get(loaded["ammunition_id"])
+                            row["readiness"] = ("spanned and loaded " +
+                                (bolt.name or bolt.current.obj_type)
+                                if type(bolt) is ObjectInstance else "spanned; loaded bolt identity unavailable")
+                        else:
+                            row["readiness"] = "ready for " + preparation["motion"]
                 if object_id in body_slots:
                     row["body_part"] = body_slots[object_id]
                 rows.append(row)
@@ -5700,7 +5987,14 @@ class GeneratedArenaSession:
                                          "physical-archery-light-crossbow",
                                          "physical-archery-repeating-crossbow"):
                         from arena_authored_archery_scenario import author_scenario
-                        author_scenario(candidate, scenario_id)
+                        scenario = author_scenario(candidate, scenario_id)
+                        additions = tuple(scenario.get("ground_objects", ()))
+                        if additions:
+                            candidate = replace(candidate,
+                                ground_objects=tuple(candidate.ground_objects) + additions,
+                                ground_item_bindings=tuple(candidate.ground_item_bindings) +
+                                    tuple((row.source_item_id, row.native_object_id)
+                                          for row in additions))
                     else:
                         from arena_authored_spot_scenario import author_scenario
                         author_scenario(candidate)
@@ -5868,10 +6162,16 @@ class GeneratedArenaSession:
             entity_id = next((key for key, value in self._view_handles.items() if value == handle), None)
             ledger = object.__getattribute__(self._active.participants[0].native.being,
                                              "__dict__").get("_arena_perception_ledger")
+            player = self._active.participants[0].native.being
+            own_object = (entity_id is not None
+                and entity_id in player.possessions
+                and (entity_id in tuple(player.current.body_parts.values())
+                     or player.current.armor_id == entity_id))
             if (type(ledger) is not ArenaPerceptionLedger
-                    or ledger.observer_id != self._active.participants[0].native.being.id
+                    or ledger.observer_id != player.id
                     or entity_id is None
-                    or entity_id not in {row.entity_id for row in ledger.current}):
+                    or (entity_id not in {row.entity_id for row in ledger.current}
+                        and not own_object)):
                 raise ArenaBrowserRequestError("entity is not supported by current observer evidence")
             self._selected_entity_handle = handle
             return self._view_unlocked()
@@ -5929,6 +6229,44 @@ class GeneratedArenaSession:
             self._pickup_action_id = action.id
             self._pickup_action_outcome = None
             self._selected_entity_handle = handle
+            return self._view_unlocked()
+
+    def choose_drop(self, payload):
+        """Declare the provisional one-second native voluntary Drop Action."""
+        from action import Action
+        from arena_perception import ArenaPerceptionLedger
+        if type(payload) is not dict or set(payload) != {"handle"}:
+            raise ArenaBrowserRequestError("Drop requires one visible held Object handle")
+        with self._lock:
+            if self._active is None or type(payload["handle"]) is not str:
+                raise ArenaBrowserRequestError("visible Object handle is unavailable")
+            entity_id = next((key for key, value in self._view_handles.items()
+                              if value == payload["handle"]), None)
+            player = self._active.participants[0].native.being
+            ledger = object.__getattribute__(player, "__dict__").get("_arena_perception_ledger")
+            evidence = (None if type(ledger) is not ArenaPerceptionLedger else
+                next((row for row in ledger.current if row.entity_id == entity_id), None))
+            obj = self._active.universe.get_object_by_id(entity_id) if entity_id else None
+            own_held = (entity_id is not None and entity_id in player.possessions
+                        and entity_id in tuple(player.current.body_parts.values())
+                        and obj is not None and obj.parent_container_id == player.id)
+            if (type(ledger) is not ArenaPerceptionLedger or ledger.observer_id != player.id
+                    or (evidence is None and not own_held) or obj is None
+                    or entity_id not in tuple(player.current.body_parts.values())
+                    or entity_id not in player.possessions):
+                raise ArenaBrowserRequestError("Drop requires a currently perceived Object held in your functional equipment state")
+            action = Action(self._active.universe, self._active.encounter.time,
+                self._active.encounter.time + 1, "drop object", player.id, entity_id, None)
+            action.end_time = self._active.encounter.time + 1
+            try:
+                if not self._active.encounter.initiated:
+                    self._active.encounter.activate_arena_for_player_action(
+                        player.id, action, rng_owner=self._rng_cursor)
+                else:
+                    self._active.encounter.schedule_action(action)
+            except Exception as exc:
+                raise ArenaBrowserRequestError("native Drop Choice was not accepted; Arena state is unchanged") from exc
+            self._selected_entity_handle = payload["handle"]
             return self._view_unlocked()
 
     def choose_ready_weapon(self, payload):
@@ -6045,9 +6383,11 @@ class GeneratedArenaSession:
     def choose_ready_preparation(self, payload):
         from activities import ReadyPreparationAction
         from arena_perception import ArenaPerceptionLedger
-        if type(payload) is not dict or set(payload) != {"handle", "motion"}:
+        if (type(payload) is not dict or set(payload) not in
+                ({"handle", "motion"}, {"handle", "motion", "ammunition_handle"})):
             raise ArenaBrowserRequestError("Ready requires a visible Weapon handle and selected motion")
         handle, motion = payload["handle"], payload["motion"]
+        ammunition_handle = payload.get("ammunition_handle")
         with self._lock:
             if self._active is None or type(handle) is not str or type(motion) is not str:
                 raise ArenaBrowserRequestError("Ready target or attack motion is unavailable")
@@ -6066,8 +6406,16 @@ class GeneratedArenaSession:
             option = next((row for row in options if row["motion"] == motion), None)
             if option is None:
                 raise ArenaBrowserRequestError(reason)
+            ammunition_id = None
+            if motion in ('nock', 'load'):
+                ammunition_id = next((key for key, value in self._view_handles.items()
+                    if value == ammunition_handle), None)
+                if (ammunition_id is None or not any(row['handle'] == ammunition_handle
+                        for row in option.get('ammunition', ()) )):
+                    raise ArenaBrowserRequestError('Nock/Load requires a currently visible compatible missile held in a functional hand.')
             action = ReadyPreparationAction(self._active.encounter, player.id,
-                entity_id, motion, self._active.encounter.time)
+                entity_id, motion, self._active.encounter.time,
+                ammunition_id=ammunition_id)
             try:
                 if not self._active.encounter.initiated:
                     self._active.encounter.activate_arena_for_player_action(

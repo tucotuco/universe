@@ -81,7 +81,7 @@ class BoundaryCandidate:
 
 
 _EFFECTS = (DamageEffect, FatalEffect, ProtectionEffect, PracticeEffect, AwarenessEffect, DefenseEffect, DelayDefenseEffect, ProjectileReleaseEffect, PickupEffect, ReadyWeaponEffect, ShieldEquipmentEffect, ReadyPreparationEffect, ReadyConsumptionEffect, DropObjectEffect, DisarmTakeEffect, DisarmLandingPendingEffect, GrappleStateEffect, PositionEffect, ObjectGripEffect, StunEffect, SubdualEffect)
-_FAMILIES = frozenset(('combat', 'melee', 'object_strike', 'disarm', 'grappling', 'end_run', 'defense', 'run', 'spot', 'throw', 'experimental_archery', 'shoot', 'pickup', 'ready_weapon', 'shield_equipment', 'ready_preparation', 'delay', 'observe_group', 'history_request'))
+_FAMILIES = frozenset(('combat', 'melee', 'object_strike', 'disarm', 'drop', 'grappling', 'end_run', 'defense', 'run', 'spot', 'throw', 'experimental_archery', 'shoot', 'pickup', 'ready_weapon', 'shield_equipment', 'ready_preparation', 'delay', 'observe_group', 'history_request'))
 _ATTACK_OUTCOMES = frozenset(('normal', 'critical', 'stunned', 'stunned_critical', 'stun_failed', 'fatal', 'hit self', 'miss', 'spectacular miss', 'drop weapon'))
 _OUTCOMES = {
     'observe_group': frozenset(('unplaced', 'out_of_range', 'success', 'failure')),
@@ -105,7 +105,9 @@ _OUTCOMES = {
     'shoot': frozenset(('unavailable', 'unreachable', 'released')),
     'pickup': frozenset(('unplaced', 'unavailable', 'inaccessible', 'over_capacity',
                          'unknown_weight', 'unknown_capacity', 'unable_to_act',
+                         'hands_unavailable', 'two_hands_required', 'unsupported_bulk',
                          'unsupported_contents', 'contested', 'success')),
+    'drop': frozenset(('unavailable', 'unplaced', 'success')),
     'ready_weapon': frozenset(('unavailable', 'unable_to_act', 'unsupported_weapon',
                                'hand_unavailable', 'already_ready', 'contested', 'success')),
     'shield_equipment': frozenset(('unavailable', 'unable_to_act', 'unsupported_shield_timing',
@@ -113,7 +115,7 @@ _OUTCOMES = {
         'facing_unavailable', 'position_unknown', 'tower_shield_cannot_be_borne',
         'hand_unavailable', 'already_equipped', 'contested', 'success')),
     'ready_preparation': frozenset(('unavailable', 'unable_to_act', 'unsupported_motion', 'unsupported_pole_set', 'reload_unavailable',
-                                    'unsupported_timing', 'already_ready', 'contested', 'success')),
+                                    'unsupported_timing', 'already_ready', 'hand_unavailable', 'contested', 'success')),
     'delay': frozenset(('success',)),
     'end_run': frozenset(('success','failed','unplaced','dexterity_unknown','facing_unknown','size_unknown','target_moved','mover_displaced','unknown_path','occupied_exit','insufficient_movement','movement_unavailable','contested')),
     'grappling': frozenset(('touched_required','touch_required','size_category_unknown','size_limit','wrong_position','out_of_reach','not_facing','blocked','uncertain_path',
@@ -126,7 +128,7 @@ _METADATA = {'combat': ('distance',), 'melee': ('distance','relative_charge_spee
                       'objective_key', 'evidence_kind', 'visible_count'),
              'observe_group': ('skill_level_used', 'roll', 'observation_id', 'objective_key'),
              'history_request': ('account_id', 'objective_key', 'newly_constructed'),
-             'pickup': (), 'ready_weapon': (), 'shield_equipment': (), 'ready_preparation': (), 'delay': (), 'grappling': ('contact_kind',)}
+             'pickup': (), 'drop': (), 'ready_weapon': (), 'shield_equipment': (), 'ready_preparation': (), 'delay': (), 'grappling': ('contact_kind',)}
 _METADATA['throw'] = ('release_speed_yd_s', 'impact_time')
 _METADATA['experimental_archery'] = ('effective_energy_j', 'projectile_mass_kg', 'launch_speed_m_s', 'impact_time')
 _METADATA['shoot'] = ('effective_energy_j', 'projectile_mass_kg', 'launch_speed_m_s', 'range_dc_adjustment', 'impact_time', 'accuracy_total', 'accuracy_dc', 'accuracy_success', 'accuracy_outcome', 'failure_margin', 'miss_direction')
@@ -190,8 +192,10 @@ def _effect(effect):
     if type(effect) in (ReadyPreparationEffect, ReadyConsumptionEffect):
         _identity(values['object_id'])
     if type(effect) is ReadyPreparationEffect:
-        _require(values['motion'] in ('swing', 'thrust', 'span', 'reload') and type(values['pole_set']) is bool
-                 and type(values['readying_seconds']) is int and values['readying_seconds'] >= 1,
+        _require(values['motion'] in ('swing', 'thrust', 'span', 'reload', 'nock', 'load') and type(values['pole_set']) is bool
+                 and type(values['readying_seconds']) is int and values['readying_seconds'] >= 1
+                 and (values.get('nocked_ammunition_id') is None
+                      or type(values.get('nocked_ammunition_id')) is str),
                  'unsupported native Ready preparation descriptor')
     if type(effect) is ReadyConsumptionEffect:
         _identity(values['ready_action_id'])
@@ -393,6 +397,12 @@ def _copy_proposal(proposal, actions, entities):
                      and ((values['margin']>0) if proposal.outcome in ('landing_choice_pending','disarmed_taken') else values['margin']<=0)
                      and (proposal.outcome!='disarmed_taken' or values['margin']>=5),
                      'Disarm outcome contradicts opposed attack-roll margin')
+    if action.family == 'drop':
+        _require(proposal.outcome in ('unavailable','unplaced','success'),
+                 'unsupported voluntary Drop outcome')
+        drops=[e for e in proposal.effects if type(e) is DropObjectEffect]
+        _require(len(drops)==int(proposal.outcome=='success'),
+                 'voluntary Drop custody effect does not match its outcome')
     if action.family == 'grappling':
         state_effects = [e for e in proposal.effects if type(e) in (GrappleStateEffect,PositionEffect,ObjectGripEffect)]
         event = action.data.get('event_type')
@@ -431,12 +441,16 @@ def _copy_proposal(proposal, actions, entities):
     if action.lifecycle == 'cancelled':
         _require(not effects and not defenses, 'interrupted Action may not propose active effects')
     expected_targets = set(() if action.target_id is None else (action.target_id,))
-    if action.family in ('combat', 'melee', 'object_strike', 'disarm', 'grappling', 'throw', 'experimental_archery', 'shoot'):
+    if action.family in ('combat', 'melee', 'object_strike', 'disarm', 'drop', 'grappling', 'throw', 'experimental_archery', 'shoot'):
         expected_targets.update(e.target_id for e in effects)
     if action.family == 'pickup':
         expected_targets.update(e.target_id for e in effects)
+    if action.family == 'drop':
+        expected_targets.update(e.owner_id for e in effects if type(e) is DropObjectEffect)
     if action.family in ('ready_weapon', 'shield_equipment', 'ready_preparation', 'delay'):
         expected_targets.update(e.target_id for e in effects)
+    expected_targets.update(e.nocked_ammunition_id for e in effects
+        if type(e) is ReadyPreparationEffect and e.motion == 'load')
     expected_targets.update(e.target_id for e in effects if type(e) is ReadyConsumptionEffect)
     _require(set(targets) == expected_targets, 'affected Target references do not match causal records')
     return ActionProposal(proposal.action_id, proposal.actor_id, tuple(sorted(targets)),
@@ -661,11 +675,23 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
                  and effect.target_id == action.actor_id
                  and effect.object_id == action.target_id
                  and recipient.category == 'being'
-                 and entities[effect.object_id].category in ('object', 'weapon', 'armor'),
+                 and entities[effect.object_id].category in ('object', 'weapon', 'armor')
+                 and type(effect.hands) is tuple and len(effect.hands) in (1, 2)
+                 and len(set(effect.hands)) == len(effect.hands)
+                 and set(effect.hands) == set(action.data.get('hands', ())),
                  'Pick up effect does not transfer its declared Object to its actor')
         return effect.target_id, ('pickup', action.id, effect.object_id)
     if type(effect) is DropObjectEffect:
         _identity(effect.owner_id)
+        if action.family == 'drop':
+            owner = entities.get(effect.owner_id)
+            _require(proposal.outcome == 'success' and effect.owner_id == action.actor_id
+                and effect.target_id == action.target_id and recipient.category in ('object','weapon','armor')
+                and owner is not None and owner.category == 'being'
+                and effect.target_id in owner.data.get('held',()) and owner.position is not None
+                and effect.position == owner.position.as_tuple(),
+                'voluntary Drop differs from its held Object or committed owner position')
+            return effect.target_id, ('drop', action.id, effect.target_id, effect.owner_id)
         _require(action.family=='disarm' and proposal.outcome=='disarmed'
             and effect.owner_id==action.target_id and effect.target_id==action.data.get('disarm_weapon_id')
             and recipient.category=='weapon' and entities[effect.owner_id].category=='being'
@@ -740,6 +766,7 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
                                        else action.data.get('ready_motion'))
                  and effect.readying_seconds == action.data.get('readying_seconds')
                  and effect.pole_set == (action.data.get('ready_motion') == 'set pole')
+                 and effect.nocked_ammunition_id == action.data.get('nocked_ammunition_id')
                  and recipient.category == 'being'
                  and entities[effect.object_id].category == 'weapon',
                  'Ready preparation effect does not match its declared actor, Weapon, and motion')
@@ -758,12 +785,17 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
         ready_object_id = (action.data.get('launcher_id')
             if action.family == 'shoot' else action.instrument_id)
         preparation = entities.get(effect.object_id)
+        ready = None if preparation is None else preparation.data.get('ready_preparation')
+        load = None if preparation is None else preparation.data.get('crossbow_load')
+        transferred_loaded_crossbow = (action.family == 'shoot' and ready is not None
+            and ready.get('motion') == 'span' and load is not None
+            and load.get('ammunition_id') == action.instrument_id)
         _require(action.lifecycle == 'pending' and ready_object_id == effect.object_id
                  and effect.target_id == action.actor_id and recipient.category == 'being'
                  and preparation is not None and preparation.category == 'weapon'
-                 and preparation.data.get('ready_preparation') is not None
-                 and preparation.data['ready_preparation'].get('owner_id') == action.actor_id
-                 and preparation.data['ready_preparation'].get('ready_action_id') == effect.ready_action_id,
+                 and ready is not None
+                 and (ready.get('owner_id') == action.actor_id or transferred_loaded_crossbow)
+                 and ready.get('ready_action_id') == effect.ready_action_id,
                  'Ready consumption does not match the held weapon used by this Action')
         return effect.target_id, ('ready_consumption', action.id, effect.object_id, effect.ready_action_id)
     if type(effect) is DelayDefenseEffect:
@@ -785,6 +817,20 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
             fixed_aim = effect.aim_mode == 'fixed'
             profile = None if bow is None else profile_for(bow.obj_type)
             ballista = profile is not None and profile.mechanism == 'mounted-crew-operated'
+            load = None if bow is None else bow.data.get('crossbow_load')
+            loaded_crossbow = (profile is not None
+                and profile.mechanism in ('manual-spanning', 'mechanical-spanning')
+                and load is not None
+                and load.get('ammunition_id') == action.instrument_id
+                and missile is not None
+                and missile.data.get('parent_container_id') == action.data.get('launcher_id'))
+            magazine = None if bow is None else bow.data.get('repeating_magazine')
+            loaded_repeating = (profile is not None
+                and profile.mechanism == 'six-bolt-magazine'
+                and magazine is not None and magazine.get('ammunition_ids')
+                and magazine['ammunition_ids'][0] == action.instrument_id
+                and missile is not None
+                and missile.data.get('parent_container_id') == action.data.get('launcher_id'))
             crew_ids = tuple(action.data.get('crew_ids', ()))
             try:
                 mass = missile.data['weight'] * POUNDS_TO_KILOGRAMS
@@ -857,7 +903,8 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
                             and entities[identity].position is not None
                             and math.dist(entities[identity].position.as_tuple(),
                                 bow.position.as_tuple()) <= 1.5 for identity in crew_ids)))
-                and action.instrument_id in actor.data.get('possessions', ())
+                and (action.instrument_id in actor.data.get('possessions', ())
+                    or loaded_crossbow or loaded_repeating)
                 and effect.is_missile is True
                 and effect.attacker_id == actor.id and effect.release_time == action.boundary
                 and effect.velocity_m_s == projection.velocity_m_s
@@ -1166,8 +1213,9 @@ def _validate_complete_outcome(proposal, action, entities, snapshot):
     _require(len(delays) == int(action.family == 'delay' and proposal.outcome == 'success'),
              'missing/extra native Delay defense selection')
     drops=[e for e in effects if type(e) is DropObjectEffect]
-    _require(len(drops)==int(action.family=='disarm' and proposal.outcome=='disarmed'),
-             'missing/extra native Disarm custody release')
+    _require(len(drops)==int((action.family=='disarm' and proposal.outcome=='disarmed')
+                              or (action.family=='drop' and proposal.outcome=='success')),
+             'missing/extra native Object custody release')
     takes=[e for e in effects if type(e) is DisarmTakeEffect]
     _require(len(takes)==int(action.family=='disarm' and proposal.outcome=='disarmed_taken'),
              'missing/extra native Disarm take custody transfer')
@@ -1481,10 +1529,20 @@ def reconcile_boundary(snapshot, result):
             if action.family == 'shoot' else action.instrument_id)
         preparation = (None if ready_object_id is None else
                        snapshot.entity(ready_object_id).data.get('ready_preparation'))
+        crossbow_load = (None if ready_object_id is None else
+                         snapshot.entity(ready_object_id).data.get('crossbow_load'))
+        transferred_loaded_crossbow = (action.family == 'shoot' and preparation is not None
+            and preparation.get('motion') == 'span' and crossbow_load is not None
+            and crossbow_load.get('ammunition_id') == action.instrument_id)
+        ready_shoot = (action.family != 'shoot' or preparation is not None and
+            ((preparation.get('motion') == 'span') or
+             (preparation.get('motion') == 'nock' and
+              preparation.get('nocked_ammunition_id') == action.instrument_id)))
         expected = (preparation is not None and action.lifecycle == 'pending'
                     and action.family not in ('ready_preparation', 'ready_weapon', 'delay')
-                    and preparation.get('owner_id') == action.actor_id
-                    and (action.family != 'shoot' or preparation.get('motion') == 'span'))
+                    and (preparation.get('owner_id') == action.actor_id
+                         or transferred_loaded_crossbow)
+                    and ready_shoot)
         actual = [effect for effect in proposals[aid].effects
                   if type(effect) is ReadyConsumptionEffect]
         _require(len(actual) == int(expected),

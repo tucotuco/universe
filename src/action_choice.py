@@ -180,6 +180,11 @@ def _equipment_hand_resource_keys(encounter, action):
         hand = data.get('shield_hand')
         if hand in represented:
             used.add(hand)
+    elif data.get('event_type') == 'pick up':
+        used.update(hand for hand in data.get('hands', ()) if hand in represented)
+    elif data.get('event_type') == 'drop object':
+        object_id = getattr(action, 'target_id', None)
+        used.update(hand for hand in represented if parts.get(hand) == object_id)
     elif data.get('event_type') in ('ready weapon', 'don shield', 'remove shield'):
         hand = data.get('hand')
         if hand in represented:
@@ -191,6 +196,21 @@ def _equipment_hand_resource_keys(encounter, action):
     elif data.get('event_type') == 'ready object':
         object_id = getattr(action, 'target_id', None)
         used.update(hand for hand in represented if parts.get(hand) == object_id)
+        if data.get('ready_motion') in ('span', 'reload', 'nock', 'load'):
+            from hand_resources import functional_hands
+            states = getattr(getattr(actor.current, 'states', None), 'states', {})
+            used.update(functional_hands(parts, states))
+    elif data.get('event_type') == 'shoot':
+        launcher_id = data.get('launcher_id')
+        held = {hand for hand in represented if parts.get(hand) == launcher_id}
+        used.update(held)
+        launcher = encounter.universe.get_object_by_id(launcher_id)
+        if launcher is not None and getattr(getattr(launcher, 'current', None), 'obj_type', None) != 'Hand crossbow':
+            from hand_resources import functional_hands
+            states = getattr(getattr(actor.current, 'states', None), 'states', {})
+            free = [hand for hand in functional_hands(parts, states) if hand not in held]
+            if free:
+                used.add(free[0])
     else:
         instrument_id = getattr(action, 'instrument_id', None)
         if instrument_id is not None:
@@ -219,7 +239,7 @@ def declaration(action, *, _initialization=None):
     names += ('launcher_id','aim_mode','aim_position','aim_radius_m','aim_feature_id','crew_ids')
     names += ('group_fully_visible', 'location_ledger', 'object_ledger')
     names += ('map_width_cells', 'map_height_cells')
-    names += ('hand', 'operation')
+    names += ('hand', 'operation', 'hands')
     names += ('ready_motion', 'readying_seconds')
     names += ('charge_continuation_source_id',)
     names += ('end_run_exit_position','end_run_movement_conditions',

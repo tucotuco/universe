@@ -580,8 +580,8 @@ _ACTION_ALLOWED = set(FIELD_ADAPTERS['action.Action']['allowed'])
 _ACTION_REQUIRED = set(FIELD_ADAPTERS['action.Action']['required'])
 _ACTION_ADDITIONS = {
     'activities.DelayAction': ('encounter',),
-    'activities.PickUpAction': ('encounter', 'map_width_cells', 'map_height_cells'),
-    'activities.ReadyPreparationAction': ('encounter', 'ready_motion', 'readying_seconds', 'pole_set', 'ammunition_ids'),
+    'activities.PickUpAction': ('encounter', 'map_width_cells', 'map_height_cells', 'hands'),
+    'activities.ReadyPreparationAction': ('encounter', 'ready_motion', 'readying_seconds', 'pole_set', 'ammunition_ids', 'nocked_ammunition_id'),
     'activities.ReadyWeaponAction': ('encounter', 'hand'),
     'activities.ShieldEquipmentAction': ('encounter', 'facing', 'hand', 'operation', 'reference_facing'),
     'activities.ShootAction': ('launcher_id', 'aim_mode', 'aim_position', 'aim_radius_m', 'aim_feature_id', 'crew_ids'),
@@ -591,7 +591,7 @@ _ACTION_ADDITIONS = {
 for _tag, _additions in _ACTION_ADDITIONS.items():
     optional_additions = ({'aim_mode', 'aim_position', 'aim_radius_m', 'aim_feature_id', 'crew_ids'}
         if _tag == 'activities.ShootAction' else
-        {'ammunition_ids'} if _tag == 'activities.ReadyPreparationAction' else set())
+        {'ammunition_ids', 'nocked_ammunition_id'} if _tag == 'activities.ReadyPreparationAction' else set())
     FIELD_ADAPTERS[_tag] = {
         'allowed': sorted(_ACTION_ALLOWED | set(_additions)),
         'required': sorted(_ACTION_REQUIRED | (set(_additions) - optional_additions)),
@@ -600,10 +600,10 @@ del optional_additions
 
 _ARENA_TYPED_FIELDS = {
     'action_evaluation.DelayDefenseEffect': ('source_action_id target_id defense').split(),
-    'action_evaluation.PickupEffect': ('source_action_id target_id object_id').split(),
+    'action_evaluation.PickupEffect': ('source_action_id target_id object_id hands').split(),
     'action_evaluation.ProjectileReleaseEffect': ('source_action_id target_id release_time release_position velocity_m_s impact_time landing_position landing_elevation_m intended_target_id attack_bonus range_dc_adjustment source_moving attacker_id extra_damage damage_potential damage_penetration coup_de_grace is_missile aim_mode aim_position release_aim_position aim_radius_m accuracy_total accuracy_dc accuracy_success accuracy_outcome failure_margin miss_direction prediction_samples prediction_velocity prediction_acceleration prediction_uncertainty_m aim_feature_id').split(),
     'action_evaluation.ReadyConsumptionEffect': ('source_action_id target_id object_id ready_action_id').split(),
-    'action_evaluation.ReadyPreparationEffect': ('source_action_id target_id object_id motion readying_seconds pole_set').split(),
+    'action_evaluation.ReadyPreparationEffect': ('source_action_id target_id object_id motion readying_seconds pole_set nocked_ammunition_id').split(),
     'action_evaluation.ReadyWeaponEffect': ('source_action_id target_id object_id hand').split(),
     'action_evaluation.ShieldEquipmentEffect': ('source_action_id target_id object_id hand operation facing position').split(),
     'encounter_inspection.DisarmLandingReceipt': ('source_action_id target_id owner_id actor_id boundary origin_cell landing_cell margin maximum_landing_hexes position').split(),
@@ -616,7 +616,8 @@ _ARENA_TYPED_FIELDS = {
 for _tag, _fields in _ARENA_TYPED_FIELDS.items():
     optional_fields = ({'is_missile', 'collision_object_ids', 'aim_arrival_time', 'aim_mode', 'aim_position', 'release_aim_position', 'aim_radius_m', 'accuracy_total', 'accuracy_dc', 'accuracy_success', 'accuracy_outcome', 'failure_margin', 'aim_miss_direction', 'prediction_samples', 'prediction_velocity', 'prediction_acceleration', 'prediction_uncertainty_m', 'aim_feature_id'}
         if _tag == 'throwing.ProjectileFlight' else
-        {'is_missile', 'aim_mode', 'aim_position', 'release_aim_position', 'aim_radius_m', 'accuracy_total', 'accuracy_dc', 'accuracy_success', 'accuracy_outcome', 'failure_margin', 'miss_direction', 'prediction_samples', 'prediction_velocity', 'prediction_acceleration', 'prediction_uncertainty_m', 'aim_feature_id'} if _tag == 'action_evaluation.ProjectileReleaseEffect' else set())
+        {'is_missile', 'aim_mode', 'aim_position', 'release_aim_position', 'aim_radius_m', 'accuracy_total', 'accuracy_dc', 'accuracy_success', 'accuracy_outcome', 'failure_margin', 'miss_direction', 'prediction_samples', 'prediction_velocity', 'prediction_acceleration', 'prediction_uncertainty_m', 'aim_feature_id'} if _tag == 'action_evaluation.ProjectileReleaseEffect' else
+        {'nocked_ammunition_id'} if _tag == 'action_evaluation.ReadyPreparationEffect' else set())
     FIELD_ADAPTERS[_tag] = {
         'allowed': list(_fields),
         'required': [field for field in _fields

@@ -195,7 +195,15 @@ def _expected_body_parts(meta, target_id, initial, disarm_landings=()):
     expected = dict(initial)
     for row in meta.effects.values():
         effect = row.effect
-        if type(effect) is ReadyWeaponEffect and effect.target_id == target_id:
+        if type(effect) is PickupEffect and effect.target_id == target_id:
+            for hand in effect.hands:
+                expected[hand] = effect.object_id
+        elif (type(effect) is ReadyPreparationEffect and effect.motion == 'load'
+              and effect.target_id == target_id):
+            for hand, value in tuple(expected.items()):
+                if value == effect.nocked_ammunition_id:
+                    expected[hand] = None
+        elif type(effect) is ReadyWeaponEffect and effect.target_id == target_id:
             expected[effect.hand] = effect.object_id
         elif (type(effect) is ShieldEquipmentEffect and effect.target_id == target_id
               and effect.operation in ('don', 'remove')):
@@ -441,6 +449,25 @@ def _validate_live_latest(encounter, targets, meta, objectives, recipients, acti
                     and actor.current.body_parts.get(row.effect.hand)==key
                     and obj.parent_container_id==actor.id and obj.spatial_state is None,
                     'unreceipted native Disarm take custody transfer')
+            if type(row.effect) is ReadyPreparationEffect and row.effect.motion == 'load':
+                effect = row.effect
+                actor = objects.get(effect.target_id)
+                launcher = objects.get(effect.object_id)
+                if key == effect.nocked_ammunition_id:
+                    from weapon import native_crossbow_load
+                    loaded = native_crossbow_load(launcher)
+                    _require(type(actor) is BeingInstance
+                        and key not in actor.possessions
+                        and key not in tuple(actor.current.body_parts.values())
+                        and obj.parent_container_id == launcher.id and obj.spatial_state is None
+                        and loaded is not None and loaded['ammunition_id'] == key,
+                        'unreceipted exact bolt transfer into crossbow load state')
+                if key == effect.object_id:
+                    from weapon import native_crossbow_load
+                    loaded = native_crossbow_load(obj)
+                    _require(loaded is not None
+                        and loaded['ammunition_id'] == effect.nocked_ammunition_id,
+                        'unreceipted crossbow loaded state')
         if landing is not None:
             owner=objects.get(landing.owner_id);actor=objects.get(landing.actor_id)
             source=encounter.universe.get_event_by_id(landing.source_action_id)

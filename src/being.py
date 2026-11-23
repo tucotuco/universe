@@ -850,6 +850,18 @@ class BeingInstance(ObjectInstance):
         '''
         return self.current.body_parts
 
+    def functional_hands(self):
+        """Return represented hand slots usable for physical manipulation."""
+        from hand_resources import functional_hands
+        states = getattr(getattr(self.current, "states", None), "states", {})
+        return functional_hands(self.current.body_parts, states)
+
+    def available_hands(self):
+        """Return functional, empty hand slots not reserved by an Action."""
+        from hand_resources import available_hands
+        states = getattr(getattr(self.current, "states", None), "states", {})
+        return available_hands(self.current.body_parts, states)
+
     def set_body_part_holds_object(self, body_location, object_id):
         '''
         Set the object "held" by a body part for this BeingInstance.

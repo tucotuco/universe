@@ -39,6 +39,8 @@ class PreparedSchedule:
                             if value is not None and value not in active)
         if data['event_type'] in ('grab object','wrest','don shield','remove shield') and data.get('target_id') is not None:
             active += (data['target_id'],)
+        if data['event_type'] == 'drop object' and data.get('target_id') is not None:
+            active += (data['target_id'],)
         return cls(data['id'], data['start_time'],
                    data['end_time'] if end_time is None else end_time,
                    data['actor_id'], data.get('target_id'), instrument,

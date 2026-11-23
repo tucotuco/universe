@@ -147,6 +147,24 @@ class Action(Event):
             from archery_catalog import profile_for
             profile = None if type(launcher) is not WeaponInstance else profile_for(launcher.current.obj_type)
             ballista = profile is not None and profile.mechanism == 'mounted-crew-operated'
+            loaded_crossbow = False
+            loaded_repeater = False
+            if profile is not None and profile.mechanism == 'six-bolt-magazine':
+                from weapon import native_repeating_crossbow_magazine
+                magazine = native_repeating_crossbow_magazine(launcher)
+                loaded_repeater = (magazine is not None
+                    and bool(magazine['ammunition_ids'])
+                    and magazine['ammunition_ids'][0] == self.instrument_id
+                    and missile is not None and missile.parent_container_id == launcher_id)
+            if (profile is not None and profile.mechanism in
+                    ('manual-spanning', 'mechanical-spanning')
+                    and type(launcher) is WeaponInstance):
+                from weapon import native_crossbow_load
+                load = native_crossbow_load(launcher)
+                loaded_crossbow = (load is not None
+                    and load.get('ammunition_id') == self.instrument_id
+                    and missile is not None
+                    and missile.parent_container_id == launcher_id)
             held_launcher = (type(actor) is BeingInstance and launcher_id in actor.possessions
                 and launcher_id in actor.weapons
                 and launcher_id in actor.current.body_parts.values())
@@ -160,8 +178,10 @@ class Action(Event):
                     or (ballista and (launcher.get_position() is None
                         or self.instrument_id not in actor.possessions))
                     or type(missile) is not ObjectInstance
-                    or self.instrument_id not in actor.possessions
-                    or missile.parent_container_id != actor.id
+                    or (self.instrument_id not in actor.possessions
+                        and not loaded_crossbow and not loaded_repeater)
+                    or (missile.parent_container_id != actor.id
+                        and not loaded_crossbow and not loaded_repeater)
                     or actor.get_position() is None):
                 raise ValueError('Shoot requires a held launcher (or operated mounted Ballista), carried ammunition, and either a perceived target or fixed world-space aim')
             if profile is None:
@@ -189,13 +209,18 @@ class Action(Event):
             if profile.mechanism == 'six-bolt-magazine':
                 from weapon import native_repeating_crossbow_magazine
                 magazine = native_repeating_crossbow_magazine(launcher)
-                if (magazine is None or magazine['owner_id'] != actor.id
+                if (magazine is None
                         or self.instrument_id not in magazine['ammunition_ids']):
                     raise ValueError('repeating crossbow must fire a bolt from its loaded six-bolt magazine')
             if profile.mechanism in ('manual-spanning', 'mechanical-spanning'):
-                from weapon import native_ready_preparation
+                from weapon import native_ready_preparation, native_crossbow_load
                 prepared = native_ready_preparation(launcher)
-                if (prepared is None or prepared.get('owner_id') != actor.id
+                load = native_crossbow_load(launcher)
+                transferred_loaded = (load is not None
+                    and load.get('ammunition_id') == self.instrument_id
+                    and missile.parent_container_id == launcher.id)
+                if (prepared is None or (prepared.get('owner_id') != actor.id
+                        and not transferred_loaded)
                         or prepared.get('motion') != 'span'):
                     raise ValueError('crossbow must complete its span Action before Shoot')
             mass = missile.current.weight * POUNDS_TO_KILOGRAMS

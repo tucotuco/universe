@@ -53,7 +53,7 @@ class ArenaPerceptionEvidence:
         if self.category == "being" and (self.owner_id is not None or self.equipment_status is not None):
             raise ValueError("Being evidence cannot contain Object equipment state")
         if self.equipment_status is not None and self.equipment_status not in (
-                "carried", "worn", "held in left hand", "held in right hand"):
+                "carried", "worn", "held in left hand", "held in right hand", "loaded"):
             raise ValueError("unsupported visible Arena equipment status")
         if (self.equipment_status is not None) != (self.owner_id is not None):
             raise ValueError("visible equipment status requires its owner identity")
@@ -136,14 +136,29 @@ def _initial_evidence(encounter, observer_id, entity_id, *, boundary=0):
     if category == "object" and parent is not None:
         from being import BeingInstance
         owner = encounter.universe.get_object_by_id(parent)
-        if type(owner) is not BeingInstance or owner.id not in encounter.being_list:
+        if type(owner) is not BeingInstance:
+            from weapon import WeaponInstance, native_crossbow_load
+            launcher = owner
+            load = (native_crossbow_load(launcher)
+                    if type(launcher) is WeaponInstance else None)
+            holder = (None if type(launcher) is not WeaponInstance else
+                encounter.universe.get_object_by_id(launcher.parent_container_id))
+            if (load is None or load.get('ammunition_id') != entity_id
+                    or type(holder) is not BeingInstance
+                    or holder.id not in encounter.being_list
+                    or launcher.id not in holder.current.body_parts.values()):
+                raise ValueError("nested visible Object lacks authored loaded-launcher custody")
+            owner = holder
+            equipment_status = "loaded"
+        if owner.id not in encounter.being_list:
             raise ValueError("visible carried Object must belong to a participating native Being")
         owner_id = owner.id
-        if owner.current.armor_id == entity_id:
-            equipment_status = "worn"
-        else:
-            slots = [slot for slot, held in owner.current.body_parts.items() if held == entity_id]
-            equipment_status = f"held in {slots[0]}" if slots else "carried"
+        if equipment_status != "loaded":
+            if owner.current.armor_id == entity_id:
+                equipment_status = "worn"
+            else:
+                slots = [slot for slot, held in owner.current.body_parts.items() if held == entity_id]
+                equipment_status = f"held in {slots[0]}" if slots else "carried"
     return ArenaPerceptionEvidence(observer_id, entity_id, category,
         obj.name or type_key, type_key, position, state,
         boundary, float(encounter.time), owner_id=owner_id,

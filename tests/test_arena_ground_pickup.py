@@ -1,4 +1,4 @@
-"""Revision-64 native ground Pick up integration and custody tests."""
+"""Generated-Arena native hand-aware ground Pick up integration tests."""
 import json
 import math
 from pathlib import Path
@@ -59,9 +59,46 @@ def move_player_to(session, candidate, player, address):
 
 
 class TestArenaGroundPickup(unittest.TestCase):
+    def test_explicit_two_hand_object_uses_both_functional_slots(self):
+        session, _, candidate, player, placement, item = fixture(seed=20261125)
+        player.current.body_parts.update({"left hand": None, "right hand": None})
+        item.current.tags["universe.native_hands_required"] = 2
+        address = HexAddress(placement.column, placement.row)
+        player.set_position(candidate.arena_map.layout.center_position(address))
+        candidate.encounter.activate_arena_for_player_movement(
+            player.id, "pickup-two-hand-test", rng_owner=session._rng_cursor)
+        action = PickUpAction(candidate.encounter, player.id, item.id,
+            candidate.encounter.time, map_width_cells=10, map_height_cells=5)
+        self.assertEqual(set(action.hands), {"left hand", "right hand"})
+        candidate.encounter.schedule_action(action)
+        candidate.encounter.step(1)
+        self.assertEqual(candidate.encounter.inspect_committed(1).action(action.id).facts.outcome,
+                         "success")
+        self.assertEqual(player.current.body_parts["left hand"], item.id)
+        self.assertEqual(player.current.body_parts["right hand"], item.id)
+
+    def test_empty_but_disabled_hand_does_not_satisfy_two_hand_pickup(self):
+        session, _, candidate, player, placement, item = fixture(seed=20261126)
+        player.current.body_parts.update({"left hand": None, "right hand": None})
+        player.current.states.states["unavailable_body_parts"] = ("left hand",)
+        item.current.tags["universe.native_hands_required"] = 2
+        address = HexAddress(placement.column, placement.row)
+        player.set_position(candidate.arena_map.layout.center_position(address))
+        candidate.encounter.activate_arena_for_player_movement(
+            player.id, "pickup-disabled-hand-test", rng_owner=session._rng_cursor)
+        action = PickUpAction(candidate.encounter, player.id, item.id,
+            candidate.encounter.time, map_width_cells=10, map_height_cells=5)
+        candidate.encounter.schedule_action(action)
+        candidate.encounter.step(1)
+        self.assertEqual(candidate.encounter.inspect_committed(1).action(action.id).facts.outcome,
+                         "two_hands_required")
+        self.assertTrue(all(value is None for value in player.current.body_parts.values()))
+        self.assertIsNotNone(item.spatial_state)
+
     def test_visible_remote_dagger_native_browser_pickup_and_carried_projection(self):
         session, initial, candidate, player, placement, item = fixture(seed=20261107)
-        visible = next(row for row in initial["entities"] if row["type"] == "Dagger")
+        visible = next(row for row in initial["entities"]
+            if row["handle"] == session._view_handles[placement.native_object_id])
         self.assertEqual(visible["present_state"], "ground")
         self.assertEqual(visible["cell"], {"column": placement.column, "row": placement.row})
         self.assertNotIn(item.id, json.dumps(initial))
@@ -125,9 +162,10 @@ class TestArenaGroundPickup(unittest.TestCase):
         from movement_intent import derive_native_movement_inputs
         self.assertEqual(derive_native_movement_inputs(player, candidate.universe).encumbrance_lb,
                          float(item.current.weight))
-        self.assertEqual(player.weapons, [])
+        self.assertEqual(player.weapons, [item.id])
+        self.assertIn(item.id, player.current.body_parts.values())
         self.assertIsNone(player.current.armor_id)
-        self.assertTrue(all(value is None for value in player.current.body_parts.values()))
+        self.assertIn(item.id, player.current.body_parts.values())
         self.assertEqual(candidate.encounter.inspect_committed(pickup_boundary).action(pickup.id).facts.outcome,
                          "success")
         self.assertNotIn(item.id, json.dumps(session.public_view(), sort_keys=True))
@@ -188,6 +226,7 @@ class TestArenaGroundPickup(unittest.TestCase):
         # same-hex premise; it does not introduce geometry or perception.
         player.set_position(center)
         other.set_position(center)
+        other.current.body_parts.update({"left hand": None, "right hand": None})
         candidate.encounter.activate_arena_for_player_movement(
             player.id, "pickup-contention-test", rng_owner=session._rng_cursor)
         first = PickUpAction(candidate.encounter, player.id, item.id,
@@ -305,6 +344,7 @@ class TestArenaGroundPickup(unittest.TestCase):
 
     def test_failed_publication_rolls_back_pickup_custody_and_can_recover(self):
         session, _, candidate, player, placement, item = fixture(seed=20261112)
+        player.current.body_parts.update({"left hand": None, "right hand": None})
         address = HexAddress(placement.column, placement.row)
         player.set_position(candidate.arena_map.layout.center_position(address))
         candidate.encounter.activate_arena_for_player_movement(
@@ -356,7 +396,7 @@ class TestArenaGroundPickup(unittest.TestCase):
         candidate = session.active_candidate
         player = candidate.participants[0].native.being
         daggers = [row for row in initial["entities"]
-                   if row["category"] == "object" and row["type"] == "Dagger"]
+                   if row["category"] == "object" and row["present_state"] == "ground"]
         self.assertEqual(len(daggers), 2)
         for dagger in daggers:
             address = HexAddress(dagger["cell"]["column"], dagger["cell"]["row"])
@@ -369,7 +409,7 @@ class TestArenaGroundPickup(unittest.TestCase):
         self.assertEqual({row["type"] for row in inventory["items"]}, {"Dagger"})
         self.assertEqual(len({row["handle"] for row in inventory["items"]}), 2)
         self.assertEqual([row["status"] for row in inventory["items"]],
-                         ["carried; not readied", "carried; not readied"])
+                         ["readied in left hand", "readied in right hand"])
         self.assertEqual(inventory["carried_weight_pounds"],
                          2 * candidate.universe.get_object_by_id(
                              candidate.ground_objects[0].native_object_id).current.weight)

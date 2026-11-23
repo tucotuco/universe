@@ -488,12 +488,16 @@ class TestBeingDictionary(unittest.TestCase):
         self.assertEqual(len(self.object_dict.object_categories), 6)
         self.assertDictEqual(self.object_dict.object_categories, self.expected_categories)
 
-    def test_humanoid_templates_declare_hands_and_instances_copy_the_state(self):
+    def test_hand_bearing_templates_declare_hands_and_instances_copy_the_state(self):
         expected_hands = {'left hand': None, 'right hand': None}
-        self.assertEqual(self.object_dict.objects['Human'].body_parts, expected_hands)
-        self.assertEqual(self.object_dict.objects['High elf'].body_parts, expected_hands)
-        self.assertEqual(self.object_dict.objects['Skeleton'].body_parts, {})
-        for native_type in ('Human', 'High elf'):
+        hand_bearing = ('Drow', 'Grey elf', 'High elf', 'Wood elf', 'Half-elf',
+                        'Human', 'Kobold', 'Skeleton', 'Zombie', 'Ghoul', 'Wight',
+                        'Mummy', 'Mummy Lord', 'Vampire Spawn', 'Vampire', 'Lich')
+        for native_type in hand_bearing:
+            self.assertEqual(self.object_dict.objects[native_type].body_parts,
+                             expected_hands, native_type)
+        self.assertEqual(self.object_dict.objects['Androsphinx'].body_parts, {})
+        for native_type in ('Human', 'Half-elf', 'Skeleton'):
             instance = BeingInstance(self.object_dict.objects[native_type],
                                      native_type + ' instance')
             self.assertEqual(instance.original.body_parts, expected_hands)

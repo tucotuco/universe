@@ -630,6 +630,7 @@ def _make_plan(encounter,candidate,rng_owner):
         plan.attr('movement',obj,'_projectile_flight',update.next_flight)
         plan.append('movement',obj,'_atomic_projectile_history',update.state)
     repeating_magazine_depletions={}
+    crossbow_load_depletions={}
     for row in supported.boundary.effects.values():
         effect=row.effect
         if type(effect) is not ProjectileReleaseEffect:continue
@@ -639,15 +640,31 @@ def _make_plan(encounter,candidate,rng_owner):
                 or (obj.spatial_state is not None and obj.get_position() is None)):
             raise PublicationRejected('projectile release target is unavailable or already in flight')
         actor=objects.get(source.actor_id)
+        crossbow_owned = False
+        if source.event_type == 'shoot':
+            from weapon import (native_crossbow_load, native_repeating_crossbow_magazine)
+            launcher = objects.get(getattr(source, 'launcher_id', None))
+            loaded = (None if type(launcher) is not WeaponInstance
+                      else native_crossbow_load(launcher))
+            magazine = (None if type(launcher) is not WeaponInstance
+                        else native_repeating_crossbow_magazine(launcher))
+            crossbow_owned = (type(launcher) is WeaponInstance
+                and launcher.id in getattr(actor, 'possessions', ())
+                and obj.parent_container_id == launcher.id
+                and ((loaded is not None and loaded['ammunition_id'] == effect.target_id)
+                    or (magazine is not None and magazine['ammunition_ids']
+                        and magazine['ammunition_ids'][0] == effect.target_id)))
         if (actor is None or (effect.target_id not in actor.possessions
                 and not (type(obj) is WeaponInstance and effect.target_id in actor.weapons
-                    and effect.target_id in actor.current.body_parts.values()))):
+                    and effect.target_id in actor.current.body_parts.values())
+                and not crossbow_owned)):
             raise PublicationRejected('projectile release no longer owns its Object')
         if source.event_type == 'shoot':
             from archery_catalog import profile_for
             from activities import ShootAction
             from weapon import (NATIVE_REPEATING_CROSSBOW_MAGAZINE_TAG,
-                                native_repeating_crossbow_magazine)
+                                native_repeating_crossbow_magazine,
+                                native_crossbow_load)
             launcher=objects.get(getattr(source,'launcher_id',None))
             profile=(None if type(launcher) is not WeaponInstance else
                      profile_for(launcher.current.obj_type))
@@ -655,7 +672,6 @@ def _make_plan(encounter,candidate,rng_owner):
                 magazine=(None if type(launcher) is not WeaponInstance else
                           native_repeating_crossbow_magazine(launcher))
                 if (type(source) is not ShootAction or magazine is None
-                        or magazine['owner_id'] != actor.id
                         or not magazine['ammunition_ids']
                         or magazine['ammunition_ids'][0] != effect.target_id
                         or source.instrument_id != effect.target_id
@@ -663,17 +679,28 @@ def _make_plan(encounter,candidate,rng_owner):
                     raise PublicationRejected('repeating crossbow release does not consume the next loaded missile exactly once')
                 repeating_magazine_depletions[launcher.id]=(launcher,magazine,
                     magazine['ammunition_ids'][1:])
+            elif profile is not None and profile.mechanism in (
+                    'manual-spanning', 'mechanical-spanning'):
+                loaded = None if type(launcher) is not WeaponInstance else native_crossbow_load(launcher)
+                if (type(source) is not ShootAction or loaded is None
+                        or loaded['ammunition_id'] != effect.target_id
+                        or source.instrument_id != effect.target_id
+                        or launcher.id in crossbow_load_depletions):
+                    raise PublicationRejected('crossbow release does not consume its exact loaded bolt once')
+                crossbow_load_depletions[launcher.id] = launcher
         if effect.target_id in actor.possessions:
             plan.contents('targets',actor.possessions,
                 [key for key in actor.possessions if key!=effect.target_id])
+        held_hands=[hand for hand,value in actor.current.body_parts.items()
+            if hand in ('left hand','right hand') and value==effect.target_id]
         if type(obj) is WeaponInstance:
-            held_hands=[hand for hand,value in actor.current.body_parts.items()
-                if hand in ('left hand','right hand') and value==effect.target_id]
             if effect.target_id not in actor.weapons or len(held_hands)!=1:
                 raise PublicationRejected('thrown weapon custody or hand changed before release')
             weapons=list(actor.weapons);weapons.remove(effect.target_id)
-            parts=dict(actor.current.body_parts);parts[held_hands[0]]=None
             plan.contents('targets',actor.weapons,weapons)
+        if held_hands:
+            parts=dict(actor.current.body_parts)
+            for hand in held_hands: parts[hand]=None
             plan.contents('targets',actor.current.body_parts,parts)
         if obj.parent_container_id is not None:
             plan.attr('targets',obj,'parent_container_id',None)
@@ -725,7 +752,13 @@ def _make_plan(encounter,candidate,rng_owner):
         tags[NATIVE_REPEATING_CROSSBOW_MAGAZINE_TAG]={
             **magazine,'ammunition_ids':tuple(remaining)}
         plan.contents('targets',launcher.current.tags,tags)
+    from weapon import NATIVE_CROSSBOW_LOAD_TAG
+    for launcher in crossbow_load_depletions.values():
+        # The launcher tag write is combined with readiness changes below.
+        pass
     pickup_additions={}
+    pickup_hand_assignments={}
+    pickup_weapon_additions={}
     pickup_objects=[]
     for row in supported.boundary.effects.values():
         effect=row.effect
@@ -739,16 +772,35 @@ def _make_plan(encounter,candidate,rng_owner):
                 or effect.object_id!=source.target_id
                 or obj.parent_container_id is not None or obj.spatial_state is None
                 or type(actor.possessions) is not list
+                or type(actor.current.body_parts) is not dict
+                or len(effect.hands) not in (1, 2)
+                or any(hand not in actor.current.body_parts
+                       or actor.current.body_parts[hand] is not None
+                       for hand in effect.hands)
                 or effect.object_id in actor.possessions
                 or any(effect.object_id in tuple(getattr(other,name,()) or ())
                        for key,other in objects.items() if type(other) is BeingInstance
                        for name in ('possessions','weapons','body_parts','armor'))):
             raise PublicationRejected('Pick up target custody changed before atomic publication')
         pickup_additions.setdefault(actor.id,[]).append(effect.object_id)
+        for hand in effect.hands:
+            if (actor.id, hand) in pickup_hand_assignments:
+                raise PublicationRejected('simultaneous Pick up claims one hand twice')
+            pickup_hand_assignments[(actor.id, hand)] = effect.object_id
+        if type(obj) is WeaponInstance:
+            pickup_weapon_additions.setdefault(actor.id, []).append(effect.object_id)
         pickup_objects.append((actor,obj,effect.object_id))
     for actor_id,ids in pickup_additions.items():
         actor=objects[actor_id]
         plan.contents('targets',actor.possessions,actor.possessions+ids)
+        body_parts=dict(actor.current.body_parts)
+        for (owner_id, hand), object_id in pickup_hand_assignments.items():
+            if owner_id == actor_id:
+                body_parts[hand] = object_id
+        plan.contents('targets',actor.current.body_parts,body_parts)
+        weapons=pickup_weapon_additions.get(actor_id, ())
+        if weapons:
+            plan.contents('targets',actor.weapons,actor.weapons+list(weapons))
     for actor,obj,object_id in pickup_objects:
         plan.attr('targets',obj,'parent_container_id',actor.id)
         plan.attr('targets',obj,'spatial_state',None)
@@ -899,8 +951,10 @@ def _make_plan(encounter,candidate,rng_owner):
             plan.contents('targets',actor.weapons,weapons)
             body[effect.hand]=None
         plan.contents('targets',actor.current.body_parts,body)
-    from weapon import NATIVE_READY_PREPARATION_TAG, native_ready_preparation
+    from weapon import (NATIVE_READY_PREPARATION_TAG, NATIVE_CROSSBOW_LOAD_TAG,
+                        native_ready_preparation, native_crossbow_load)
     ready_preparations=[]
+    crossbow_load_updates=[]
     repeating_magazine_updates=[]
     for row in supported.boundary.effects.values():
         effect=row.effect
@@ -935,11 +989,44 @@ def _make_plan(encounter,candidate,rng_owner):
                 raise PublicationRejected('repeating crossbow reload identity, timing, or ammunition custody changed')
             repeating_magazine_updates.append((obj, actor, ammunition_ids, effect.source_action_id))
             continue
+        if effect.motion == 'load':
+            from archery_catalog import profile_for, validate_pairing
+            source_ammunition = getattr(source, 'nocked_ammunition_id', None)
+            ammunition = objects.get(source_ammunition)
+            profile = None if type(obj) is not WeaponInstance else profile_for(obj.current.obj_type)
+            span = None if type(obj) is not WeaponInstance else native_ready_preparation(obj)
+            if (source is None or source.event_type != 'ready object'
+                    or source.actor_id != effect.target_id or source.target_id != effect.object_id
+                    or getattr(source, 'ready_motion', None) != 'load'
+                    or source_ammunition != effect.nocked_ammunition_id
+                    or type(actor) is not BeingInstance or type(obj) is not WeaponInstance
+                    or type(ammunition) is not ObjectInstance or profile is None
+                    or profile.mechanism not in ('manual-spanning','mechanical-spanning')
+                    or span is None or span.get('motion') != 'span'
+                    or native_crossbow_load(obj) is not None):
+                raise PublicationRejected('crossbow Load identity or spanned launcher state changed')
+            if (ammunition.id not in actor.possessions
+                    or ammunition.parent_container_id != actor.id
+                    or ammunition.id not in actor.current.body_parts.values()):
+                raise PublicationRejected('crossbow Load requires a same-owner held bolt')
+            held_slots = [name for name, value in actor.current.body_parts.items()
+                          if name in ('left hand', 'right hand') and value == ammunition.id]
+            if len(held_slots) != 1:
+                raise PublicationRejected('crossbow Load bolt must occupy exactly one represented hand')
+            try:
+                validate_pairing(obj.current.obj_type, ammunition.current.obj_type,
+                                 ammunition.current.weight * 0.45359237)
+            except (TypeError, ValueError) as exc:
+                raise PublicationRejected('crossbow Load bolt no longer matches its launcher') from exc
+            crossbow_load_updates.append((obj, actor, ammunition, held_slots[0],
+                effect.source_action_id))
+            continue
         if (source is None or source.event_type!='ready object'
                 or source.actor_id!=effect.target_id or source.target_id!=effect.object_id
                 or ('thrust' if source.ready_motion=='set pole' else source.ready_motion)!=effect.motion
                 or source.readying_seconds!=effect.readying_seconds
                 or effect.pole_set!=(source.ready_motion=='set pole')
+                or effect.nocked_ammunition_id!=getattr(source,'nocked_ammunition_id',None)
                 or type(actor) is not BeingInstance or type(obj) is not WeaponInstance
                 or effect.object_id not in actor.weapons
                 or effect.object_id not in actor.armed_with(world).values()
@@ -952,11 +1039,41 @@ def _make_plan(encounter,candidate,rng_owner):
             'readying_seconds': effect.readying_seconds}
         if effect.pole_set:
             record['pole_set'] = True
+        if effect.motion == 'nock':
+            from archery_catalog import profile_for, validate_pairing
+            arrow_id = effect.nocked_ammunition_id
+            arrow = objects.get(arrow_id)
+            held_slots = ([] if type(actor) is not BeingInstance else
+                [name for name, value in actor.current.body_parts.items()
+                 if name in ('left hand', 'right hand') and value == arrow_id])
+            profile = None if type(obj) is not WeaponInstance else profile_for(obj.current.obj_type)
+            if (profile is None or profile.mechanism != 'hand-drawn'
+                    or type(arrow) is not ObjectInstance or len(held_slots) != 1
+                    or arrow_id not in actor.possessions or arrow.parent_container_id != actor.id
+                    or arrow.spatial_state is not None):
+                raise PublicationRejected('nocked arrow identity or hand custody changed before publication')
+            try:
+                validate_pairing(obj.current.obj_type, arrow.current.obj_type,
+                                 arrow.current.weight * 0.45359237)
+            except (TypeError, ValueError) as exc:
+                raise PublicationRejected('nocked arrow no longer matches its bow') from exc
+            record['nocked_ammunition_id'] = arrow_id
         ready_preparations.append((obj, record))
     for obj, record in ready_preparations:
         updated_tags=dict(obj.current.tags)
         updated_tags[NATIVE_READY_PREPARATION_TAG]=record
         plan.contents('targets',obj.current.tags,updated_tags)
+    crossbow_load_tag_updates = {}
+    for obj, actor, ammunition, hand, action_id in crossbow_load_updates:
+        parts = dict(actor.current.body_parts)
+        parts[hand] = None
+        plan.contents('targets', actor.current.body_parts, parts)
+        plan.contents('targets', actor.possessions,
+            [identity for identity in actor.possessions if identity != ammunition.id])
+        plan.attr('targets', ammunition, 'parent_container_id', obj.id)
+        crossbow_load_tag_updates[obj.id] = {
+            'ammunition_id': ammunition.id, 'loaded_at': candidate.boundary,
+            'load_action_id': action_id}
     from weapon import NATIVE_REPEATING_CROSSBOW_MAGAZINE_TAG
     for obj, actor, ammunition_ids, action_id in repeating_magazine_updates:
         updated_tags = dict(obj.current.tags)
@@ -975,17 +1092,39 @@ def _make_plan(encounter,candidate,rng_owner):
         source_object_id = (getattr(source, 'launcher_id', None)
             if source is not None and source.event_type == 'shoot'
             else None if source is None else source.instrument_id)
+        transferred_loaded_crossbow = False
+        if (source is not None and source.event_type == 'shoot'
+                and type(obj) is WeaponInstance):
+            from weapon import native_crossbow_load
+            load = native_crossbow_load(obj)
+            transferred_loaded_crossbow = (preparation is not None
+                and preparation.get('motion') == 'span'
+                and load is not None
+                and load.get('ammunition_id') == source.instrument_id)
         if (source is None or source_object_id!=effect.object_id
                 or source.actor_id!=effect.target_id
                 or type(actor) is not BeingInstance or type(obj) is not WeaponInstance
-                or preparation is None or preparation['owner_id']!=actor.id
+                or preparation is None
+                or (preparation['owner_id']!=actor.id and not transferred_loaded_crossbow)
                 or preparation['ready_action_id']!=effect.ready_action_id):
             raise PublicationRejected('Ready consumption no longer matches the used Weapon preparation')
         ready_consumptions.append(obj)
-    for obj in ready_consumptions:
-        updated_tags=dict(obj.current.tags)
-        updated_tags.pop(NATIVE_READY_PREPARATION_TAG, None)
-        plan.contents('targets',obj.current.tags,updated_tags)
+    readiness_tag_updates = {identity: (obj, dict(obj.current.tags))
+        for identity, obj in ((row.id, row) for row in ready_consumptions)}
+    for obj, tags in readiness_tag_updates.values():
+        tags.pop(NATIVE_READY_PREPARATION_TAG, None)
+    for identity, load_record in crossbow_load_tag_updates.items():
+        obj, tags = readiness_tag_updates.get(identity,
+            (objects[identity], dict(objects[identity].current.tags)))
+        tags[NATIVE_CROSSBOW_LOAD_TAG] = load_record
+        readiness_tag_updates[identity] = (obj, tags)
+    for identity, launcher in crossbow_load_depletions.items():
+        obj, tags = readiness_tag_updates.get(identity,
+            (launcher, dict(launcher.current.tags)))
+        tags.pop(NATIVE_CROSSBOW_LOAD_TAG, None)
+        readiness_tag_updates[identity] = (obj, tags)
+    for obj, updated_tags in readiness_tag_updates.values():
+        plan.contents('targets', obj.current.tags, updated_tags)
     delay_effects=[row.effect for row in supported.boundary.effects.values()
                    if type(row.effect) is DelayDefenseEffect]
     if len({effect.target_id for effect in delay_effects})!=len(delay_effects):
@@ -1033,7 +1172,8 @@ def _make_plan(encounter,candidate,rng_owner):
             'source_action_id':effect.source_action_id}
         plan.contents('targets',obj.current.tags,tags)
     disarm_drops=[row.effect for row in supported.boundary.effects.values()
-                  if type(row.effect) is DropObjectEffect]
+                  if type(row.effect) is DropObjectEffect
+                  and getattr(events.get(row.effect.source_action_id), 'event_type', None) == 'disarm']
     if len({effect.target_id for effect in disarm_drops})!=len(disarm_drops):
         raise PublicationRejected('simultaneous Disarm claims the same native weapon')
     from spatial.state import SpatialState
@@ -1067,6 +1207,44 @@ def _make_plan(encounter,candidate,rng_owner):
             from weapon import NATIVE_READY_PREPARATION_TAG
             tags=dict(obj.current.tags);tags.pop(NATIVE_READY_PREPARATION_TAG,None)
             plan.contents('targets',obj.current.tags,tags)
+        plan.contents('targets',owner.current.body_parts,body_parts)
+        plan.contents('targets',owner.weapons,weapons)
+        plan.contents('targets',owner.possessions,possessions)
+    voluntary_drops=[row.effect for row in supported.boundary.effects.values()
+        if type(row.effect) is DropObjectEffect
+        and getattr(events.get(row.effect.source_action_id), 'event_type', None) == 'drop object']
+    if len({effect.target_id for effect in voluntary_drops}) != len(voluntary_drops):
+        raise PublicationRejected('simultaneous Drop claims the same native Object')
+    voluntary_by_owner={}
+    for effect in voluntary_drops:
+        owner=objects.get(effect.owner_id);obj=objects.get(effect.target_id)
+        if (type(owner) is not BeingInstance or type(obj) not in (ObjectInstance,WeaponInstance,ArmorInstance)
+                or effect.target_id not in tuple(owner.current.body_parts.values())
+                or owner.possessions.count(effect.target_id)!=1
+                or obj.parent_container_id not in (None,owner.id) or obj.spatial_state is not None):
+            raise PublicationRejected('Drop custody changed before atomic release')
+        slots=[slot for slot,value in owner.current.body_parts.items() if value==effect.target_id]
+        if not slots:
+            raise PublicationRejected('Drop Object has no represented holding hand')
+        if any((owner.id,slot) in pickup_hand_assignments for slot in slots):
+            raise PublicationRejected('simultaneous Drop and Pick up claim one hand')
+        voluntary_by_owner.setdefault(owner.id,[]).append((owner,obj,effect,slots))
+    for owner_id,rows in voluntary_by_owner.items():
+        owner=objects[owner_id]
+        body_parts=dict(owner.current.body_parts);weapons=list(owner.weapons);possessions=list(owner.possessions)
+        for _owner,obj,effect,slots in rows:
+            for slot in slots:body_parts[slot]=None
+            if type(obj) is WeaponInstance:
+                if weapons.count(effect.target_id)!=1:
+                    raise PublicationRejected('Drop Weapon identity is not uniquely wielded')
+                weapons.remove(effect.target_id)
+            possessions.remove(effect.target_id)
+            plan.attr('targets',obj,'parent_container_id',None)
+            plan.attr('targets',obj,'spatial_state',SpatialState(CartesianPosition(*effect.position)))
+            if type(obj) is WeaponInstance:
+                from weapon import NATIVE_READY_PREPARATION_TAG
+                tags=dict(obj.current.tags);tags.pop(NATIVE_READY_PREPARATION_TAG,None)
+                plan.contents('targets',obj.current.tags,tags)
         plan.contents('targets',owner.current.body_parts,body_parts)
         plan.contents('targets',owner.weapons,weapons)
         plan.contents('targets',owner.possessions,possessions)
@@ -1110,9 +1288,15 @@ def _make_plan(encounter,candidate,rng_owner):
         plan.contents('targets',actor.weapons,actor.weapons+[effect.target_id])
         plan.contents('targets',actor.possessions,actor.possessions+[effect.target_id])
         plan.attr('targets',obj,'parent_container_id',actor.id)
-        from weapon import NATIVE_READY_PREPARATION_TAG
-        tags=dict(obj.current.tags);tags.pop(NATIVE_READY_PREPARATION_TAG,None)
-        plan.contents('targets',obj.current.tags,tags)
+        from weapon import (NATIVE_READY_PREPARATION_TAG, native_crossbow_load,
+                            native_ready_preparation)
+        loaded = (None if type(obj) is not WeaponInstance else native_crossbow_load(obj))
+        preparation = (None if type(obj) is not WeaponInstance
+                       else native_ready_preparation(obj))
+        if not (loaded is not None and preparation is not None
+                and preparation.get('motion') == 'span'):
+            tags=dict(obj.current.tags);tags.pop(NATIVE_READY_PREPARATION_TAG,None)
+            plan.contents('targets',obj.current.tags,tags)
     wrests=[row.effect for row in supported.boundary.effects.values()
             if type(row.effect) is ObjectGripEffect and row.effect.operation=='transfer']
     wrest_by_object={}
@@ -1158,9 +1342,17 @@ def _make_plan(encounter,candidate,rng_owner):
             plan.contents('targets',receiver.current.body_parts,receiver_parts)
             plan.contents('targets',receiver.weapons,receiver.weapons+[object_id])
             plan.contents('targets',receiver.possessions,receiver.possessions+[object_id])
-        from weapon import NATIVE_READY_PREPARATION_TAG
-        tags=dict(obj.current.tags);tags.pop(NATIVE_READY_PREPARATION_TAG,None)
-        plan.contents('targets',obj.current.tags,tags)
+        from weapon import (NATIVE_READY_PREPARATION_TAG, native_crossbow_load,
+                            native_ready_preparation)
+        load = native_crossbow_load(obj)
+        preparation = native_ready_preparation(obj)
+        if not (load is not None and preparation is not None
+                and preparation.get('motion') == 'span'):
+            tags=dict(obj.current.tags);tags.pop(NATIVE_READY_PREPARATION_TAG,None)
+            plan.contents('targets',obj.current.tags,tags)
+        # A spanned, loaded crossbow remains physically ready when its exact
+        # Object and nested bolt move to a new holder. Bow nocking remains
+        # owner-bound and is cleared here.
         # parent_container_id is the stable containment anchor for legacy
         # tree readers; every physical co-holder is represented in native
         # hands, weapons and possessions, all referencing this one Object ID.
@@ -1317,6 +1509,10 @@ def _make_plan(encounter,candidate,rng_owner):
     pickup_owners = {row.effect.object_id: row.effect.target_id
                      for row in supported.boundary.effects.values()
                      if type(row.effect) is PickupEffect}
+    voluntary_drop_positions = {row.effect.target_id: CartesianPosition(*row.effect.position)
+        for row in supported.boundary.effects.values()
+        if type(row.effect) is DropObjectEffect
+        and getattr(events.get(row.effect.source_action_id), 'event_type', None) == 'drop object'}
     object_transfers = {}
     for row in supported.boundary.effects.values():
         effect=row.effect
@@ -1367,18 +1563,47 @@ def _make_plan(encounter,candidate,rng_owner):
                 continue
             position = (CartesianPosition(*tower_placements[entity_id].position)
                         if entity_id in tower_placements else
-                        changes['positions'].get(entity_id, view.position))
-            owner_id = (None if entity_id in tower_placements else
+                        voluntary_drop_positions.get(entity_id,
+                            changes['positions'].get(entity_id, view.position)))
+            released = projectile_releases.get(entity_id)
+            loaded_in = None
+            if (released is None and prior.category == 'object'
+                    and view.data.get('parent_container_id') is not None):
+                from weapon import native_crossbow_load
+                container_id = view.data.get('parent_container_id')
+                container = objects.get(container_id)
+                if type(container) is WeaponInstance:
+                    load = native_crossbow_load(container)
+                    if load is not None and load.get('ammunition_id') == entity_id:
+                        loaded_in = container_id
+                    elif container.current.obj_type == 'Repeating crossbow':
+                        from weapon import native_repeating_crossbow_magazine
+                        magazine = native_repeating_crossbow_magazine(container)
+                        if (magazine is not None
+                                and entity_id in magazine['ammunition_ids']):
+                            loaded_in = container_id
+            owner_id = (None if entity_id in tower_placements
+                or entity_id in voluntary_drop_positions or released is not None else
                 pickup_owners.get(entity_id, view.data.get('parent_container_id')))
+            if entity_id in object_transfers:
+                owner_id = min(object_transfers[entity_id])
+            if loaded_in is not None:
+                transfer_receivers = object_transfers.get(loaded_in, {})
+                owner_id = (min(transfer_receivers)
+                    if transfer_receivers else objects[loaded_in].parent_container_id)
             carried = owner_id is not None
             state = ('present' if prior.category == 'being' else
                      'carried' if carried else 'ground' if position is not None else 'unplaced')
+            if released is not None:
+                position = CartesianPosition(*released.release_position)
             equipment_status = None
             if prior.category == 'object' and owner_id is not None:
                 owner_native=objects.get(owner_id)
                 if type(owner_native) is not BeingInstance:
                     raise PublicationRejected('visible carried Object owner is not a participating Being')
-                if owner_native.current.armor_id == entity_id:
+                if loaded_in is not None:
+                    equipment_status = 'loaded'
+                elif owner_native.current.armor_id == entity_id:
                     equipment_status = 'worn'
                 else:
                     slots=dict(owner_native.current.body_parts)
@@ -1610,6 +1835,11 @@ def _committed_consistency(encounter,candidate,plan):
             actor=objects[effect.target_id]
             if (actor.possessions.count(effect.object_id)!=1
                     or obj.parent_container_id!=actor.id or obj.spatial_state is not None
+                    or any(actor.current.body_parts.get(hand)!=effect.object_id
+                           for hand in effect.hands)
+                    or (type(obj) is WeaponInstance
+                        and (actor.weapons.count(effect.object_id)!=1
+                             or effect.object_id not in actor.current.body_parts.values()))
                     or any(effect.object_id in tuple(getattr(other,name,()) or ())
                            for key,other in objects.items() if type(other) is BeingInstance
                            and other is not actor for name in ('possessions','weapons','body_parts','armor'))):
@@ -1665,7 +1895,8 @@ def _committed_consistency(encounter,candidate,plan):
                     or actor.current.body_parts.get(effect.hand) is not None):
                 raise PublicationRejected('Remove Shield equipment post-write consistency failed')
         elif type(effect) is ReadyPreparationEffect:
-            from weapon import native_ready_preparation, native_repeating_crossbow_magazine
+            from weapon import (native_ready_preparation, native_repeating_crossbow_magazine,
+                                native_crossbow_load)
             if effect.motion == 'reload':
                 source=encounter.universe.event_history.get(effect.source_action_id)
                 magazine=native_repeating_crossbow_magazine(objects[effect.object_id])
@@ -1675,6 +1906,13 @@ def _committed_consistency(encounter,candidate,plan):
                         or magazine['reload_action_id']!=effect.source_action_id):
                     raise PublicationRejected('Repeating crossbow reload post-write consistency failed')
                 continue
+            if effect.motion == 'load':
+                loaded = native_crossbow_load(objects[effect.object_id])
+                if (loaded is None or loaded['ammunition_id'] != effect.nocked_ammunition_id
+                        or loaded['loaded_at'] != candidate.boundary
+                        or loaded['load_action_id'] != effect.source_action_id):
+                    raise PublicationRejected('Crossbow Load post-write consistency failed')
+                continue
             preparation=native_ready_preparation(objects[effect.object_id])
             if (preparation is None or preparation['owner_id']!=effect.target_id
                     or preparation['motion']!=effect.motion
@@ -1683,6 +1921,13 @@ def _committed_consistency(encounter,candidate,plan):
                     or preparation['readying_seconds']!=effect.readying_seconds
                     or preparation.get('pole_set', False)!=effect.pole_set):
                 raise PublicationRejected('Ready preparation post-write consistency failed')
+            if effect.motion == 'nock':
+                arrow = objects.get(effect.nocked_ammunition_id)
+                if (preparation.get('nocked_ammunition_id') != effect.nocked_ammunition_id
+                        or type(arrow) is not ObjectInstance
+                        or arrow.parent_container_id != effect.target_id
+                        or effect.nocked_ammunition_id not in objects[effect.target_id].current.body_parts.values()):
+                    raise PublicationRejected('Nock did not retain the same arrow in the operating Being hand')
         elif type(effect) is PositionEffect:
             target=objects.get(effect.target_id)
             if (type(target) is not BeingInstance or target.get_position() is None

@@ -67,10 +67,12 @@ def activate(session):
 
 
 def select_draw(session, weapon):
-    entity = next(row for row in session.public_view()["entities"]
-                  if row["name"] == weapon.name and row["type"] == weapon.current.obj_type)
-    inspected = session.inspect_entity({"handle": entity["handle"]})
-    return entity["handle"], inspected
+    session.public_view()
+    handle = session._view_handles.get(weapon.id)
+    if handle is None:
+        raise AssertionError("owner-visible weapon has no opaque Arena handle")
+    inspected = session.inspect_entity({"handle": handle})
+    return handle, inspected
 
 
 def draw_scenario():
@@ -79,6 +81,381 @@ def draw_scenario():
 
 
 class TestArenaReadyWeapon(unittest.TestCase):
+    def test_loaded_hand_crossbow_wrest_transfer_preserves_bolt_for_new_owner(self):
+        from object import ObjectInstance
+        from activities import ReadyPreparationAction
+        from weapon import native_crossbow_load
+        session = GeneratedArenaSession(root_seed_factory=lambda: 20261107,
+            default_equipment_mode="equipped")
+        session.generate({"starting_experience": "10000", "width_cells": "5",
+            "height_cells": "5", "equipment_mode": "equipped",
+            "opponent_strategy": "none"})
+        candidate = session.active_candidate
+        player, holder = (row.native.being for row in candidate.participants)
+        player.current.abilities.abilities["STR"] = 100
+        player.strategy.attack = 1000
+        holder.current.abilities.abilities["STR"] = 3
+        holder.strategy.defense = 0
+        player_position = player.get_position()
+        old_weapon_id = holder.current.body_parts["right hand"]
+        old_weapon = candidate.universe.get_object_by_id(old_weapon_id)
+        holder.current.body_parts["right hand"] = None
+        holder.weapons.remove(old_weapon_id)
+        holder.possessions.remove(old_weapon_id)
+        old_weapon.parent_container_id = None
+        old_weapon.set_position(type(player_position)(player_position.x - 5.0,
+            player_position.y - 5.0, player_position.z))
+        from spatial.geometry import Sphere
+        old_weapon.set_geometry(Sphere(0.05))
+        from arena_perception import ArenaPerceptionEvidence
+        for observer in (player, holder):
+            ledger = observer.__dict__["_arena_perception_ledger"]
+            prior = ledger._current[old_weapon_id]
+            evidence = ArenaPerceptionEvidence(observer.id, old_weapon_id,
+                "object", prior.name, prior.type_key, old_weapon.get_position(),
+                "ground", 0, 0.0)
+            ledger._current[old_weapon_id] = evidence
+            ledger._history.append(evidence)
+
+        launcher_id = candidate.encounter.make_weapon("Hand crossbow", "Wrested loaded crossbow")
+        launcher = candidate.universe.get_object_by_id(launcher_id)
+        launcher.parent_container_id = holder.id
+        holder.possessions.append(launcher_id); holder.weapons.append(launcher_id)
+        holder.current.body_parts["right hand"] = launcher_id
+        bolt = ObjectInstance(candidate.universe.library.object_dictionary
+            .get_object_definition("Bolt, hand crossbow (light)"), "Wrested exact bolt")
+        candidate.universe.add_object(bolt); candidate.encounter.add_object(bolt.id)
+        bolt.parent_container_id = holder.id
+        holder.possessions.append(bolt.id); holder.current.body_parts["left hand"] = bolt.id
+        for observer in (player, holder):
+            ledger = observer.__dict__["_arena_perception_ledger"]
+            for obj, type_key, hand in ((launcher, "Hand crossbow", "right hand"),
+                    (bolt, "Bolt, hand crossbow (light)", "left hand")):
+                evidence = ArenaPerceptionEvidence(observer.id, obj.id, "object",
+                    obj.name, type_key, None, "carried", 0, 0.0,
+                    owner_id=holder.id, equipment_status=f"held in {hand}")
+                ledger._current[obj.id] = evidence; ledger._history.append(evidence)
+
+        activate(session)
+        span = ReadyPreparationAction(candidate.encounter, holder.id,
+            launcher_id, "span", candidate.encounter.time)
+        candidate.encounter.schedule_action(span)
+        for _ in range(span.readying_seconds): candidate.encounter.step(1)
+        load = ReadyPreparationAction(candidate.encounter, holder.id, launcher_id,
+            "load", candidate.encounter.time, ammunition_id=bolt.id)
+        candidate.encounter.schedule_action(load)
+        candidate.encounter.step(1)
+        self.assertEqual(native_crossbow_load(launcher)["ammunition_id"], bolt.id)
+        launcher_handle = session._view_handles[launcher_id]
+        visible = session.inspect_entity({"handle": launcher_handle})
+        grab = next(row for row in visible["action_catalog"]["entries"]
+                    if row["name"] == "grab object")
+        self.assertEqual(grab["status"], "available", grab["reason"])
+        session.choose_grappling({"handle": launcher_handle,
+            "action": "grab object", "hand": "left hand"})
+        session.advance_one_second()
+        session.choose_grappling({"handle": launcher_handle, "action": "wrest"})
+        session.advance_one_second()
+        candidate = session.active_candidate
+        player, holder = (row.native.being for row in candidate.participants)
+        launcher = candidate.universe.get_object_by_id(launcher_id)
+        bolt = candidate.universe.get_object_by_id(bolt.id)
+        self.assertEqual(launcher.parent_container_id, player.id)
+        self.assertEqual(player.current.body_parts["left hand"], launcher_id)
+        self.assertEqual(bolt.parent_container_id, launcher_id)
+        self.assertEqual(native_crossbow_load(launcher)["ammunition_id"], bolt.id)
+        self.assertEqual(native_ready_preparation(launcher)["motion"], "span")
+        self.assertNotIn(launcher_id, holder.possessions)
+        self.assertIn(launcher_id, player.possessions)
+        state = session.public_view()
+        target = next(row for row in state["entities"] if row["category"] == "being"
+            and row["name"] != state["player"]["name"])
+        shoot = next(row for row in session.inspect_entity({"handle": target["handle"]})
+            ["action_catalog"]["entries"] if row["name"] == "shoot being")
+        self.assertEqual(shoot["status"], "available", shoot["reason"])
+        launcher_handle = session._view_handles[launcher_id]
+        bolt_handle = session._view_handles[bolt.id]
+        option = next(row for row in shoot["shoot_options"]
+            if row["launcher_handle"] == launcher_handle
+            and row["ammunition_handle"] == bolt_handle)
+        session.choose_action_program({"components":[{"kind":"shoot",
+            "handle":target["handle"],"launcher_handle":launcher_handle,
+            "ammunition_handle":bolt_handle}]})
+        for _ in range(option["duration_seconds"]): session.advance_one_second()
+        candidate = session.active_candidate
+        bolt = candidate.universe.get_object_by_id(bolt.id)
+        self.assertIsNotNone(bolt.__dict__.get("_projectile_flight"))
+        self.assertIsNone(native_crossbow_load(
+            candidate.universe.get_object_by_id(launcher_id)))
+
+    def test_hand_crossbow_spans_loads_exact_bolt_and_fires_after_other_hand_releases_it(self):
+        from object import ObjectInstance
+        from arena_perception import ArenaPerceptionEvidence
+        from weapon import native_crossbow_load
+        session, candidate, player = arena(seed=20261130)
+        launcher_id = candidate.encounter.make_weapon("Hand crossbow", "One-hand firing test")
+        launcher = candidate.universe.get_object_by_id(launcher_id)
+        player.possessions.append(launcher_id); player.weapons.append(launcher_id)
+        launcher.parent_container_id = player.id
+        player.current.body_parts["right hand"] = launcher_id
+        bolt = ObjectInstance(candidate.universe.library.object_dictionary
+            .get_object_definition("Bolt, hand crossbow (light)"), "Exact loaded bolt")
+        candidate.universe.add_object(bolt); candidate.encounter.add_object(bolt.id)
+        player.possessions.append(bolt.id); bolt.parent_container_id = player.id
+        player.current.body_parts["left hand"] = bolt.id
+        for obj, type_key in ((launcher, "Hand crossbow"),
+                              (bolt, "Bolt, hand crossbow (light)")):
+            evidence = ArenaPerceptionEvidence(player.id, obj.id, "object", obj.name,
+                type_key, None, "carried", 0, 0.0)
+            player.__dict__["_arena_perception_ledger"]._current[obj.id] = evidence
+            player.__dict__["_arena_perception_ledger"]._history.append(evidence)
+        activate(session)
+        launcher_handle = session._view_handles[launcher_id]
+        bolt_handle = session._view_handles[bolt.id]
+        session.choose_ready_preparation({"handle": launcher_handle, "motion": "span"})
+        span = next(member.action for choice in candidate.encounter._choice_book._choices.values()
+            for member in choice.members if type(member.action) is ReadyPreparationAction)
+        for _ in range(span.readying_seconds):
+            session.advance_one_second()
+        choices = session.inspect_entity({"handle": launcher_handle})["action_catalog"]
+        ready = next(row for row in choices["entries"] if row["name"].casefold()=="ready object")
+        self.assertIn("load", [row["motion"] for row in ready["motions"]])
+        session.choose_ready_preparation({"handle": launcher_handle, "motion": "load",
+            "ammunition_handle": bolt_handle})
+        session.advance_one_second()
+        candidate = session.active_candidate; player = candidate.participants[0].native.being
+        launcher = candidate.universe.get_object_by_id(launcher_id)
+        bolt = candidate.universe.get_object_by_id(bolt.id)
+        self.assertEqual(native_crossbow_load(launcher)["ammunition_id"], bolt.id)
+        self.assertEqual(bolt.parent_container_id, launcher.id)
+        self.assertNotIn(bolt.id, player.possessions)
+        self.assertIsNone(player.current.body_parts["left hand"])
+        loaded_save = session.save_encounter_bytes()
+        continue_loaded = """import sys
+from arena_browser_session import GeneratedArenaSession
+from weapon import native_crossbow_load
+s=GeneratedArenaSession();s.load_encounter_bytes(sys.stdin.buffer.read())
+c=s.active_candidate;p=c.participants[0].native.being
+launcher=c.universe.get_object_by_id(sys.argv[1]);bolt=c.universe.get_object_by_id(sys.argv[2])
+assert native_crossbow_load(launcher)['ammunition_id']==bolt.id
+assert bolt.parent_container_id==launcher.id and bolt.id not in p.possessions
+view=s.public_view();player_name=p.name
+target=next(row for row in view['entities'] if row['category']=='being'
+    and row['name']!=player_name)
+shoot=next(row for row in s.inspect_entity({'handle':target['handle']})['action_catalog']['entries']
+    if row['name']=='shoot being')
+assert shoot['status']=='available', shoot['reason']
+launcher_handle=s._view_handles[launcher.id];bolt_handle=s._view_handles[bolt.id]
+option=next(row for row in shoot['shoot_options'] if row['ammunition_handle']==bolt_handle)
+s.choose_action_program({'components':[{'kind':'shoot','handle':target['handle'],
+    'launcher_handle':launcher_handle,'ammunition_handle':bolt_handle}]})
+for _ in range(option['duration_seconds']):s.advance_one_second()
+c=s.active_candidate;bolt=c.universe.get_object_by_id(sys.argv[2])
+assert bolt.__dict__.get('_projectile_flight') is not None
+assert native_crossbow_load(c.universe.get_object_by_id(sys.argv[1])) is None
+print('restored-loaded-bolt-fired')"""
+        restored_load = subprocess.run([sys.executable, "-B", "-c", continue_loaded,
+            launcher_id, bolt.id], input=loaded_save, cwd=ROOT, capture_output=True,
+            env=CHILD_ENV, check=False, timeout=60)
+        self.assertEqual(restored_load.returncode, 0,
+            restored_load.stderr.decode("utf-8", "replace"))
+        self.assertEqual(restored_load.stdout.decode().strip(), "restored-loaded-bolt-fired")
+        target = next(row for row in session.public_view()["entities"]
+            if row["category"] == "being" and row["name"] != player.name)
+        shooting = session.inspect_entity({"handle": target["handle"]})["action_catalog"]
+        shoot = next(row for row in shooting["entries"] if row["name"] == "shoot being")
+        self.assertEqual(shoot["status"], "available", shoot["reason"])
+        option = next(row for row in shoot["shoot_options"]
+            if row["ammunition_handle"] == bolt_handle)
+        session.choose_action_program({"components": [{"kind": "shoot",
+            "handle": target["handle"], "launcher_handle": launcher_handle,
+            "ammunition_handle": bolt_handle}]})
+        for _ in range(option["duration_seconds"]):
+            session.advance_one_second()
+        candidate = session.active_candidate
+        bolt = candidate.universe.get_object_by_id(bolt.id)
+        self.assertIsNotNone(bolt.__dict__.get("_projectile_flight"))
+        self.assertIsNone(native_crossbow_load(candidate.universe.get_object_by_id(launcher_id)))
+
+    def test_generated_ground_bow_and_arrow_drop_pickup_nock_and_shoot_workflow(self):
+        from arena_hex_map import HexAddress
+        from test_arena_ground_pickup import move_player_to
+        from weapon import native_ready_preparation
+        ground = [
+            {"source_item_id":"ordinary-workflow:bow", "category":"weapon",
+             "native_type_key":"Shortbow", "quantity":1, "ordinary":True,
+             "magical":False, "mechanics":None, "origin":"arena-ordinary-workflow.v1"},
+            {"source_item_id":"ordinary-workflow:arrow", "category":"object",
+             "native_type_key":"Arrow (light)", "quantity":1, "ordinary":True,
+             "magical":False, "mechanics":None, "origin":"arena-ordinary-workflow.v1"}]
+        session = GeneratedArenaSession(root_seed_factory=lambda:20261191,
+            ground_item_descriptions=ground, default_equipment_mode="equipped")
+        session.generate({"starting_experience":"10000", "width_cells":"10",
+            "height_cells":"5", "equipment_mode":"equipped", "opponent_strategy":"none"})
+        candidate = session.active_candidate
+        player = candidate.participants[0].native.being
+        placements = {row.source_item_id:row for row in candidate.ground_objects}
+        bow_row = placements["ordinary-workflow:bow"]
+        arrow_row = placements["ordinary-workflow:arrow"]
+        bow = candidate.universe.get_object_by_id(bow_row.native_object_id)
+        arrow = candidate.universe.get_object_by_id(arrow_row.native_object_id)
+        dagger_id = next(identity for identity in player.weapons
+            if candidate.universe.get_object_by_id(identity).current.obj_type == "Dagger")
+        dagger_handle = session._view_handles[dagger_id]
+        move_player_to(session,candidate,player,HexAddress(bow_row.column,bow_row.row))
+        session.choose_drop({"handle":dagger_handle})
+        session.advance_one_second()
+        self.assertIsNone(candidate.universe.get_object_by_id(dagger_id).parent_container_id)
+        self.assertIsNotNone(candidate.universe.get_object_by_id(dagger_id).spatial_state)
+        bow_handle = session._view_handles[bow.id]
+        session.choose_pickup({"handle":bow_handle})
+        session.advance_one_second()
+        self.assertEqual(bow.parent_container_id,player.id)
+        self.assertIn(bow.id,player.current.body_parts.values())
+        move_player_to(session,candidate,player,HexAddress(arrow_row.column,arrow_row.row))
+        arrow_handle = session._view_handles[arrow.id]
+        session.choose_pickup({"handle":arrow_handle})
+        session.advance_one_second()
+        self.assertEqual(arrow.parent_container_id,player.id)
+        self.assertIn(arrow.id,player.current.body_parts.values())
+        ready = session.inspect_entity({"handle":bow_handle})["action_catalog"]
+        nock = next(row for row in next(row for row in ready["entries"]
+            if row["name"]=="ready object")["motions"] if row["motion"]=="nock")
+        session.choose_ready_preparation({"handle":bow_handle,"motion":"nock",
+            "ammunition_handle":arrow_handle})
+        session.advance_one_second()
+        self.assertEqual(native_ready_preparation(bow)["nocked_ammunition_id"],arrow.id)
+        self.assertEqual(session.active_candidate.universe.get_object_by_id(arrow.id).parent_container_id,player.id)
+        target = next(row for row in session.public_view()["entities"]
+            if row["category"]=="being" and row["name"]!=player.name)
+        shoot = next(row for row in session.inspect_entity({"handle":target["handle"]})
+            ["action_catalog"]["entries"] if row["name"]=="shoot being")
+        self.assertEqual(shoot["status"],"available",shoot["reason"])
+        option = next(row for row in shoot["shoot_options"]
+            if row["launcher_handle"]==bow_handle and row["ammunition_handle"]==arrow_handle)
+        session.choose_action_program({"components":[{"kind":"shoot",
+            "handle":target["handle"],"launcher_handle":bow_handle,
+            "ammunition_handle":arrow_handle}]})
+        for _ in range(option["duration_seconds"]): session.advance_one_second()
+        arrow = session.active_candidate.universe.get_object_by_id(arrow.id)
+        self.assertIsNotNone(arrow.__dict__.get("_projectile_flight"))
+        self.assertNotIn(arrow.id,player.current.body_parts.values())
+        self.assertNotIn(arrow.id,player.possessions)
+
+    def test_ordinary_bow_nock_commits_the_same_arrow_as_launcher_state(self):
+        from object import ObjectInstance
+        session, candidate, player = arena(seed=20261129)
+        bow_id = candidate.encounter.make_weapon("Shortbow", "Nocking test bow")
+        bow = candidate.universe.get_object_by_id(bow_id)
+        player.possessions.append(bow_id); player.weapons.append(bow_id)
+        bow.parent_container_id = player.id
+        player.current.body_parts["right hand"] = bow_id
+        arrow = ObjectInstance(candidate.universe.library.object_dictionary
+            .get_object_definition("Arrow (light)"), "Nocking test arrow")
+        candidate.universe.add_object(arrow); candidate.encounter.add_object(arrow.id)
+        player.possessions.append(arrow.id); arrow.parent_container_id = player.id
+        player.current.body_parts["left hand"] = arrow.id
+        from arena_perception import ArenaPerceptionEvidence
+        ledger = object.__getattribute__(player, "__dict__")["_arena_perception_ledger"]
+        for obj, type_key in ((bow, "Shortbow"), (arrow, "Arrow (light)")):
+            evidence = ArenaPerceptionEvidence(player.id, obj.id, "object", obj.name,
+                type_key, None, "carried", 0, 0.0)
+            ledger._current[obj.id] = evidence
+            ledger._history.append(evidence)
+        activate(session)
+        bow_handle = next(row["handle"] for row in session.public_view()["entities"]
+            if row["handle"] == session._view_handles[bow.id])
+        arrow_handle = next(row["handle"] for row in session.public_view()["entities"]
+            if row["handle"] == session._view_handles[arrow.id])
+        ready = session.inspect_entity({"handle": bow_handle})["action_catalog"]
+        motion_row = next(row for row in ready["entries"] if row["name"].casefold() == "ready object")
+        nock = next(row for row in motion_row["motions"] if row["motion"] == "nock")
+        self.assertIn(arrow_handle, [row["handle"] for row in nock["ammunition"]])
+        session.choose_ready_preparation({"handle": bow_handle, "motion": "nock",
+            "ammunition_handle": arrow_handle})
+        action = next(member.action for choice in candidate.encounter._choice_book._choices.values()
+            for member in choice.members if type(member.action) is ReadyPreparationAction)
+        self.assertEqual(action.end_time-action.start_time, 1)
+        pending = session.save_encounter_bytes()
+        resume = """import sys
+from arena_browser_session import GeneratedArenaSession
+from weapon import native_ready_preparation
+s=GeneratedArenaSession();s.load_encounter_bytes(sys.stdin.buffer.read())
+c=s.active_candidate;p=c.participants[0].native.being
+a=next(m.action for r in c.encounter._choice_book._choices.values()
+ for m in r.members if m.action.event_type=='ready object' and m.action.ready_motion=='nock')
+assert a.nocked_ammunition_id==sys.argv[1]
+s.advance_one_second();c=s.active_candidate;p=c.participants[0].native.being
+b=c.universe.get_object_by_id(sys.argv[2]);arrow=c.universe.get_object_by_id(sys.argv[1])
+assert native_ready_preparation(b)['nocked_ammunition_id']==arrow.id
+assert arrow.id in p.current.body_parts.values()
+print('resumed-nock-same-arrow')"""
+        restored = subprocess.run([sys.executable, "-B", "-c", resume, arrow.id, bow_id],
+            input=pending, cwd=ROOT, capture_output=True, env=CHILD_ENV,
+            check=False, timeout=60)
+        self.assertEqual(restored.returncode, 0, restored.stderr.decode("utf-8", "replace"))
+        self.assertEqual(restored.stdout.decode().strip(), "resumed-nock-same-arrow")
+        session.advance_one_second()
+        bow = candidate.universe.get_object_by_id(bow_id)
+        arrow = candidate.universe.get_object_by_id(arrow.id)
+        self.assertEqual(native_ready_preparation(bow)["nocked_ammunition_id"], arrow.id)
+        self.assertEqual(arrow.parent_container_id, player.id)
+        self.assertEqual(player.current.body_parts["left hand"], arrow.id)
+        self.assertIn(arrow.id, player.possessions)
+        target_row = next(row for row in session.public_view()["entities"]
+            if row["category"] == "being" and row["name"] != player.name)
+        shooting = session.inspect_entity({"handle": target_row["handle"]})["action_catalog"]
+        shoot = next(row for row in shooting["entries"] if row["name"] == "shoot being")
+        self.assertEqual(shoot["status"], "available", shoot["reason"])
+        option = next(row for row in shoot["shoot_options"]
+            if row["ammunition_handle"] == arrow_handle)
+        session.choose_action_program({"components": [{"kind": "shoot",
+            "handle": target_row["handle"], "launcher_handle": bow_handle,
+            "ammunition_handle": arrow_handle}]})
+        for _ in range(option["duration_seconds"]):
+            session.advance_one_second()
+        candidate = session.active_candidate
+        player = candidate.participants[0].native.being
+        arrow = candidate.universe.get_object_by_id(arrow.id)
+        self.assertIsNotNone(arrow.__dict__.get("_projectile_flight"))
+        self.assertNotIn(arrow.id, player.current.body_parts.values())
+        self.assertNotIn(arrow.id, player.possessions)
+        self.assertIsNone(native_ready_preparation(
+            candidate.universe.get_object_by_id(bow_id)))
+
+    def test_crossbow_span_requires_two_functional_hands(self):
+        session, candidate, player = arena(seed=20261127)
+        weapon_id = candidate.encounter.make_weapon("Hand crossbow", "Two-hand span test")
+        weapon = candidate.universe.get_object_by_id(weapon_id)
+        player.possessions.append(weapon_id)
+        player.weapons.append(weapon_id)
+        weapon.parent_container_id = player.id
+        player.current.body_parts["right hand"] = weapon_id
+        player.current.body_parts["left hand"] = None
+        activate(session)
+        action = ReadyPreparationAction(candidate.encounter, player.id, weapon_id, "span")
+        candidate.encounter.schedule_action(action)
+        for _ in range(action.readying_seconds):
+            session.advance_one_second()
+        self.assertIsNotNone(native_ready_preparation(
+            candidate.universe.get_object_by_id(weapon_id)))
+
+        restored_session, restored_candidate, restored_player = arena(seed=20261128)
+        disabled_id = restored_candidate.encounter.make_weapon(
+            "Hand crossbow", "One-hand span refusal")
+        disabled_weapon = restored_candidate.universe.get_object_by_id(disabled_id)
+        restored_player.possessions.append(disabled_id)
+        restored_player.weapons.append(disabled_id)
+        disabled_weapon.parent_container_id = restored_player.id
+        restored_player.current.body_parts["right hand"] = disabled_id
+        restored_player.current.body_parts["left hand"] = None
+        restored_player.current.states.states["unavailable_body_parts"] = ("left hand",)
+        activate(restored_session)
+        blocked = ReadyPreparationAction(restored_candidate.encounter,
+            restored_player.id, disabled_id, "span")
+        with self.assertRaisesRegex(ValueError, "two functional hands"):
+            restored_candidate.encounter.schedule_action(blocked)
+
     def test_shield_don_remove_native_browser_choices_and_pending_fresh_process_restore(self):
         session, candidate, player = arena(seed=20261159)
         shield_id = candidate.encounter.make_weapon("Medium shield", "Authored carried shield")
@@ -93,8 +470,7 @@ class TestArenaReadyWeapon(unittest.TestCase):
         ledger._history.append(evidence)
         activate(session)
         entity = next(row for row in session.public_view()["entities"]
-                      if row["name"] == shield.name
-                      and row["type"] == shield.current.obj_type)
+                      if row["handle"] == session._view_handles[shield.id])
         catalog = session.inspect_entity({"handle": entity["handle"]})["action_catalog"]
         don = next(row for row in catalog["entries"] if row["name"] == "don shield")
         self.assertEqual(don["status"], "available", don["reason"])
@@ -152,7 +528,7 @@ print('fresh-completed-don-same-shield')"""
             cwd=ROOT, capture_output=True, env=CHILD_ENV, check=False, timeout=60)
         self.assertEqual(completed.returncode, 0, completed.stderr.decode("utf-8", "replace"))
         self.assertEqual(completed.stdout.decode().strip(), "fresh-completed-don-same-shield")
-        entity = next(row for row in view["entities"] if row["name"] == shield.name)
+        entity = next(row for row in view["entities"] if row["handle"] == session._view_handles[shield.id])
         catalog = session.inspect_entity({"handle": entity["handle"]})["action_catalog"]
         remove = next(row for row in catalog["entries"] if row["name"] == "remove shield")
         self.assertEqual(remove["status"], "available", remove["reason"])
@@ -214,7 +590,7 @@ print('fresh-pending-remove-same-shield-carried')"""
         ledger._history.append(evidence)
         activate(session)
         entity = next(row for row in session.public_view()["entities"]
-                      if row["name"] == shield.name)
+                      if row["handle"] == session._view_handles[shield.id])
         catalog = session.inspect_entity({"handle": entity["handle"]})["action_catalog"]
         don = next(row for row in catalog["entries"] if row["name"] == "don shield")
         self.assertEqual(don["status"], "unavailable")
@@ -240,7 +616,7 @@ print('fresh-pending-remove-same-shield-carried')"""
         player = candidate.participants[0].native.being
         shield = candidate.universe.get_object_by_id(shield_id)
         entity = next(row for row in session.public_view()["entities"]
-                      if row["name"] == shield.name)
+                      if row["handle"] == session._view_handles[shield.id])
         catalog = session.inspect_entity({"handle": entity["handle"]})["action_catalog"]
         plant = next(row for row in catalog["entries"] if row["name"] == "Plant Tower Shield")
         self.assertEqual(plant["status"], "available", plant["reason"])
@@ -291,7 +667,7 @@ print('restored-ground-panel-and-continued')"""
         self.assertEqual(restored.stdout.decode().strip(), "restored-ground-panel-and-continued")
         planted_position = shield.get_position()
         entity = next(row for row in session.public_view()["entities"]
-                      if row["name"] == shield.name)
+                      if row["handle"] == session._view_handles[shield.id])
         catalog = session.inspect_entity({"handle": entity["handle"]})["action_catalog"]
         orient = next(row for row in catalog["entries"] if row["name"] == "Orient Tower Shield")
         self.assertEqual(orient["status"], "available", orient["reason"])
@@ -312,7 +688,7 @@ print('restored-ground-panel-and-continued')"""
         self.assertEqual(session.active_candidate.encounter.inspect_committed(5)
             .action(orient_action.id).facts.outcome, "success")
         entity = next(row for row in session.public_view()["entities"]
-                      if row["name"] == shield.name)
+                      if row["handle"] == session._view_handles[shield.id])
         self.assertEqual(entity["present_state"], "ground")
         session.choose_pickup({"handle": entity["handle"]})
         pickup_action_id = session._pickup_action_id
@@ -342,7 +718,7 @@ print('restored-ground-panel-and-continued')"""
         ledger._history.append(evidence)
         activate(session)
         entity = next(row for row in session.public_view()["entities"]
-                      if row["name"] == shield.name)
+                      if row["handle"] == session._view_handles[shield.id])
         session.choose_shield_equipment({"handle": entity["handle"], "hand": None,
             "operation": "plant", "facing": 0})
         session.advance_one_second()
@@ -561,7 +937,7 @@ print(json.dumps({'outcome':a.resolution.outcome,'time':c.encounter.time,
         self.assertEqual(bash["status"], "available")
         self.assertTrue(any(row["type"] == "Medium shield" for row in bash["weapon_options"]))
         shield_view = next(row for row in session.public_view()["entities"]
-                           if row["name"] == shield.name)
+                          if row["handle"] == session._view_handles[shield.id])
         session.choose_melee_strike({"handle": target_view["handle"],
             "motion": "swing", "weapon_handle": shield_view["handle"],
             "shield_bash": True})
@@ -617,7 +993,7 @@ print(json.dumps({'outcome':a.resolution.outcome,'time':c.encounter.time,
         target_row = next(row for row in session.public_view()["entities"]
             if row.get("category") == "being" and row["name"].startswith(target.name))
         shield_row = next(row for row in session.public_view()["entities"]
-            if row["name"] == shield.name)
+            if row["handle"] == session._view_handles[shield.id])
         session.choose_melee_strike({"handle": target_row["handle"], "motion": "swing",
             "weapon_handle": shield_row["handle"], "shield_bash": True})
         choice = next(member.action for row in candidate.encounter._choice_book._choices.values()
@@ -687,7 +1063,7 @@ print(json.dumps({'outcome':a.resolution.outcome,'time':c.encounter.time,
                            if row.get("category") == "being"
                            and row["name"].startswith(target.name))
         selected_weapon = next(row for row in session.public_view()["entities"]
-                               if row["name"] == weapon.name)
+                               if row["handle"] == session._view_handles[weapon.id])
         catalog = session.inspect_entity({"handle": target_view["handle"]})["action_catalog"]
         melee_row = next(row for row in catalog["entries"] if row["name"] == "swing at being")
         self.assertTrue(any(row["type"] == "Longsword" and row["grip"] == "two-handed"
@@ -752,7 +1128,7 @@ print(json.dumps({'outcome':a.resolution.outcome,'time':c.encounter.time,
             session.advance_one_second()
 
         weapon_row = next(row for row in session.public_view()["entities"]
-            if row.get("category") == "object" and row["name"] == weapon.name)
+            if row.get("category") == "object" and row["handle"] == session._view_handles[weapon.id])
         hand = "right hand"
         session.choose_ready_weapon({"handle": weapon_row["handle"], "hand": hand})
         session.advance_one_second()
@@ -760,7 +1136,7 @@ print(json.dumps({'outcome':a.resolution.outcome,'time':c.encounter.time,
         self.assertEqual(player.current.body_parts[hand], weapon_id)
         self.assertIsNone(player.current.body_parts["left hand"])
         weapon_row = next(row for row in session.public_view()["entities"]
-            if row.get("category") == "object" and row["name"] == weapon.name)
+            if row.get("category") == "object" and row["handle"] == session._view_handles[weapon.id])
         session.choose_ready_preparation({"handle": weapon_row["handle"], "motion": "swing"})
         for _ in range(weapon_readying_time(weapon, "swing")):
             session.advance_one_second()
@@ -769,7 +1145,7 @@ print(json.dumps({'outcome':a.resolution.outcome,'time':c.encounter.time,
         target_row = next(row for row in session.public_view()["entities"]
             if row.get("category") == "being" and row["name"].startswith(target.name))
         weapon_row = next(row for row in session.public_view()["entities"]
-            if row.get("category") == "object" and row["name"] == weapon.name)
+            if row.get("category") == "object" and row["handle"] == session._view_handles[weapon.id])
         options = session.inspect_entity({"handle": target_row["handle"]})["action_catalog"]
         strike = next(row for row in options["entries"] if row["name"] == "swing at being")
         self.assertTrue(any(row["handle"] == weapon_row["handle"]
@@ -1040,7 +1416,7 @@ print(json.dumps({'weapon_id':w.id,'outcome':actions[0].resolution.outcome,
                              for event in candidate.universe.event_history.values()))
 
         entity = next(row for row in first_view["entities"]
-                      if row["name"] == "Drawable Dagger")
+                      if row["handle"] == session._view_handles[weapon.id])
         inspected = session.inspect_entity({"handle": entity["handle"]})
         catalog = next(row for row in inspected["action_catalog"]["entries"]
                        if row["name"] == "ready weapon")
@@ -1136,8 +1512,8 @@ print(json.dumps({'weapon_id':w.id,'outcome':actions[0].resolution.outcome,
                 self.assertEqual(player.current.body_parts, player.original.body_parts)
                 self.assertEqual(view["character"]["anatomy"], {
                     "status": "available", "hands": [
-                        {"name": "left hand", "occupancy": "empty"},
-                        {"name": "right hand", "occupancy": "empty"}]})
+                        {"name": "left hand", "occupancy": "empty", "functional": True},
+                        {"name": "right hand", "occupancy": "empty", "functional": True}]})
                 # Arena presentation adds a session-only label to the opponent;
                 # it remains the sole other Being in the observer's entity view.
                 opponent_projection, = (row for row in view["entities"]
@@ -1161,17 +1537,20 @@ print(json.dumps({'weapon_id':w.id,'outcome':actions[0].resolution.outcome,
                 self.assertEqual(player.weapons, [])
                 self.assertEqual(opponent.possessions, [])
 
-    def test_native_hand_projection_marks_unsupported_template_unrepresented(self):
+    def test_native_hand_projection_uses_authored_skeleton_hands(self):
         from arena_browser_session import GeneratedArenaSession
         from being import BeingInstance
         from library import Library
 
         library = Library(config_dir=str(ROOT / "src" / "config"))
         skeleton = BeingInstance(library.get_being_definition("Skeleton"), "Skeleton")
-        self.assertEqual(skeleton.current.body_parts, {})
+        self.assertEqual(skeleton.current.body_parts,
+                         {"left hand": None, "right hand": None})
         self.assertEqual(GeneratedArenaSession._native_hand_projection(
             skeleton, {"status": "available", "items": []}),
-            {"status": "unrepresented", "hands": []})
+            {"status": "available", "hands": [
+                {"name": "left hand", "occupancy": "empty", "functional": True},
+                {"name": "right hand", "occupancy": "empty", "functional": True}]})
 
     def test_revision_61_re_ready_timing_uses_weapon_and_motion_table_values(self):
         _, candidate, _ = arena()
@@ -1223,10 +1602,11 @@ print(json.dumps({'weapon_id':w.id,'outcome':actions[0].resolution.outcome,
         self.assertEqual(second["character"]["inventory"]["items"][0]["status"],
                          "readied in right hand")
         self.assertEqual(second["character"]["anatomy"]["hands"], [
-            {"name": "left hand", "occupancy": "empty"},
-            {"name": "right hand", "occupancy": "occupied",
+            {"name": "left hand", "occupancy": "empty", "functional": True},
+            {"name": "right hand", "occupancy": "occupied", "functional": True,
              "object": {"handle": second["character"]["inventory"]["items"][0]["handle"],
-                        "name": "Test Dagger", "type": "Dagger"}}])
+                    "name": "Test Dagger", "type": "Dagger",
+                    "status": "readied in right hand"}}])
         self.assertEqual(second["character"]["inventory"]["carried_weight_pounds"], weight)
         self.assertEqual(player.possessions, [weapon.id])
         self.assertEqual(weapon.parent_container_id, player.id)
@@ -1311,7 +1691,7 @@ print(json.dumps({'action_id':a.id,'weapon_id':w.id,'time':e.time,
         self.assertEqual(result, {"action_id": action_id, "weapon_id": weapon.id,
             "time": 2, "cancelled": True, "hand": None})
 
-    def test_ground_pickup_remains_carried_unreadied_and_does_not_create_draw_location(self):
+    def test_ground_pickup_wields_same_object_without_creating_draw_location(self):
         session, candidate, player = arena(seed=20261110, ground_dagger=True)
         placement = candidate.ground_objects[0]
         ground = candidate.universe.get_object_by_id(placement.native_object_id)
@@ -1324,27 +1704,23 @@ print(json.dumps({'action_id':a.id,'weapon_id':w.id,'time':e.time,
             while session.public_view()["movement_plan"] is not None:
                 session.advance_one_second()
         visible = next(row for row in session.public_view()["entities"]
-                       if row["handle"] in session._view_handles.values()
-                       and row["type"] == "Dagger")
+                       if row["handle"] == session._view_handles[ground.id])
         session.inspect_entity({"handle": visible["handle"]})
         session.choose_pickup({"handle": visible["handle"]})
         picked = session.advance_one_second()
         self.assertEqual(picked["pickup_action"]["outcome"], "success")
         self.assertEqual(ground.parent_container_id, player.id)
         self.assertIn(ground.id, player.possessions)
-        self.assertEqual(player.current.body_parts["right hand"], None)
+        held_hand = next(hand for hand, object_id in player.current.body_parts.items()
+                         if object_id == ground.id)
         self.assertEqual(
-            [(row["name"], row["occupancy"]) for row in picked["character"]["anatomy"]["hands"]],
-            [(name, "empty") for name in ("left hand", "right hand")
-             if name in player.current.body_parts])
-        self.assertEqual(player.weapons, [])
+            [(row["name"], row["occupancy"]) for row in picked["character"]["anatomy"]["hands"]
+             if row["name"] == held_hand],
+            [(held_hand, "occupied")])
+        self.assertEqual(player.weapons, [ground.id])
         self.assertIsNone(native_weapon_draw_location(ground))
-        draw = next(row for row in picked["action_catalog"]["entries"]
-                    if row["name"] == "ready weapon")
-        self.assertEqual(draw["status"], "unavailable")
-        self.assertIn("no authored drawable source location", draw["reason"])
         self.assertEqual(picked["character"]["inventory"]["items"][0]["status"],
-                         "carried; not readied")
+                         f"readied in {held_hand}")
 
     def test_missing_occupied_malformed_or_wrong_owner_evidence_fails_closed(self):
         session, candidate, player = arena(seed=20261111)

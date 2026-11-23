@@ -19,6 +19,7 @@ NATIVE_DRAW_LOCATION_TAG = "universe.native_draw_location"
 NATIVE_TOWER_SHIELD_PLANT_TAG = "universe.tower_shield_plant"
 DRAWABLE_WORN_SHEATH = "worn_sheath"
 NATIVE_READY_PREPARATION_TAG = "universe.native_ready_preparation"
+NATIVE_CROSSBOW_LOAD_TAG = "universe.native_crossbow_load"
 NATIVE_REPEATING_CROSSBOW_MAGAZINE_TAG = "universe.repeating_crossbow_magazine"
 NATIVE_SHIELD_ATTACHMENT_TAG = "universe.native_shield_attachment"
 NATIVE_LOCKED_GAUNTLET_WEAPON_TAG = "universe.native_locked_gauntlet_weapon_attachment"
@@ -199,14 +200,34 @@ def native_ready_preparation(weapon):
         return None
     if (type(record) is not dict
             or set(record) not in ({"owner_id", "motion", "ready_action_id", "completed_at", "readying_seconds"},
-                                   {"owner_id", "motion", "ready_action_id", "completed_at", "readying_seconds", "pole_set"})
+                                   {"owner_id", "motion", "ready_action_id", "completed_at", "readying_seconds", "pole_set"},
+                                   {"owner_id", "motion", "ready_action_id", "completed_at", "readying_seconds", "nocked_ammunition_id"})
             or type(record.get("owner_id")) is not str or not record["owner_id"]
-            or record.get("motion") not in ("swing", "thrust", "span")
+            or record.get("motion") not in ("swing", "thrust", "span", "nock")
             or type(record.get("ready_action_id")) is not str or not record["ready_action_id"]
             or type(record.get("completed_at")) is not int or record["completed_at"] < 0
             or type(record.get("readying_seconds")) is not int or record["readying_seconds"] < 1
-            or ("pole_set" in record and type(record["pole_set"]) is not bool)):
+            or ("pole_set" in record and type(record["pole_set"]) is not bool)
+            or ("nocked_ammunition_id" in record and
+                (record.get("motion") != "nock" or type(record["nocked_ammunition_id"]) is not str
+                 or not record["nocked_ammunition_id"]))):
         raise ValueError("native weapon ready-preparation record is malformed")
+    return record
+
+
+def native_crossbow_load(weapon):
+    """Return identity-bearing bolt readiness on a supported hand crossbow."""
+    if type(weapon) is not WeaponInstance:
+        raise TypeError("crossbow load evidence requires an exact WeaponInstance")
+    record = weapon.current.tags.get(NATIVE_CROSSBOW_LOAD_TAG)
+    if record is None:
+        return None
+    required = {"ammunition_id", "loaded_at", "load_action_id"}
+    if (type(record) is not dict or set(record) != required
+            or type(record["ammunition_id"]) is not str or not record["ammunition_id"]
+            or type(record["loaded_at"]) is not int or record["loaded_at"] < 0
+            or type(record["load_action_id"]) is not str or not record["load_action_id"]):
+        raise ValueError("native crossbow load record is malformed")
     return record
 
 

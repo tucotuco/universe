@@ -269,10 +269,15 @@ class ShootAction(Action):
 
 
 class PickUpAction(Action):
-    """Revision-64 one-second acquisition of a free ground Object in Arena."""
+    """Revision-64 one-second Arena pickup into an explicitly represented hand.
+
+    The one-second same-hex timing remains revision 64. The hand placement is
+    the 2026-11-22 owner-directed extension; new Objects do not enter an
+    unlocated generic inventory.
+    """
 
     def __init__(self, encounter, actor_id, object_id, start_time, *,
-                 map_width_cells, map_height_cells, id=None):
+                 map_width_cells, map_height_cells, hands=None, id=None):
         if (type(actor_id) is not str or not actor_id or type(object_id) is not str or not object_id
                 or actor_id == object_id):
             raise ValueError('Pick up requires distinct native Being and Object identities')
@@ -287,12 +292,32 @@ class PickUpAction(Action):
                 or type(map_height_cells) is not int or map_height_cells < 5
                 or map_width_cells * map_height_cells > 1_000_000):
             raise ValueError('Pick up requires the bounded generated-Arena hex dimensions')
+        from hand_resources import available_hands, pickup_hands_required
+        actor = encounter.get_being(actor_id)
+        target = encounter.universe.get_object_by_id(object_id)
+        if actor is None or target is None:
+            raise ValueError('Pick up requires a represented Being and Object')
+        state = getattr(getattr(actor.current, 'states', None), 'states', {})
+        free = available_hands(actor.current.body_parts, state)
+        category = 'weapon' if isinstance(target, WeaponInstance) else 'object'
+        object_size = (target.current.weapon_size if isinstance(target, WeaponInstance)
+                       else None)
+        required = pickup_hands_required(category, actor.size_category,
+            object_size, getattr(target.current, 'tags', {}))
+        if hands is None:
+            hands = tuple(free[:required]) if required is not None and len(free) >= required else ()
+        if (type(hands) not in (tuple, list) or len(hands) not in (0, 1, 2)
+                or any(type(hand) is not str or hand not in ('left hand', 'right hand')
+                       for hand in hands)
+                or len(set(hands)) != len(hands)):
+            raise ValueError('Pick up requires one or two distinct represented hands')
         super().__init__(encounter.universe, start_time, start_time + 1, 'pick up',
                          actor_id, object_id, instrument_id=None, id=id)
         self.encounter = encounter
         self.end_time = start_time + 1
         self.map_width_cells = map_width_cells
         self.map_height_cells = map_height_cells
+        self.hands = tuple(hands)
 
     def prepare_schedule(self, encounter):
         from being import BeingInstance
@@ -305,6 +330,17 @@ class PickUpAction(Action):
             raise ValueError('Pick up requires a participating Being and registered physical Object')
         if self.end_time - self.start_time != 1:
             raise ValueError('revision-64 Pick up lasts exactly one second')
+        from hand_resources import available_hands, pickup_hands_required
+        state = getattr(getattr(actor.current, 'states', None), 'states', {})
+        free = set(available_hands(actor.current.body_parts, state))
+        category = 'weapon' if isinstance(target, WeaponInstance) else 'object'
+        object_size = (target.current.weapon_size if isinstance(target, WeaponInstance)
+                       else None)
+        required = pickup_hands_required(category, actor.size_category,
+            object_size, getattr(target.current, 'tags', {}))
+        if self.hands and (required is None or len(self.hands) != required
+                           or not set(self.hands).issubset(free)):
+            raise ValueError('Pick up requires suitable functional, available hand(s)')
         # The target is intentionally not an active-object reservation: native
         # boundary evaluation resolves simultaneous pickup contention together.
         return PreparedSchedule.from_action(self)
@@ -317,18 +353,56 @@ class PickUpAction(Action):
 class ReadyPreparationAction(Action):
     """Prepare a held Weapon for an attack motion or the adopted pole set."""
 
-    def __init__(self, encounter, actor_id, weapon_id, motion, start_time=None, *, strategy=None, id=None):
+    def __init__(self, encounter, actor_id, weapon_id, motion, start_time=None, *, strategy=None, ammunition_id=None, id=None):
         from being import BeingInstance
         from weapon import WeaponInstance, weapon_readying_time
         from strategy import Strategy
-        if type(motion) is not str or motion not in ('swing', 'thrust', 'set pole', 'span', 'reload'):
+        if type(motion) is not str or motion not in ('swing', 'thrust', 'set pole', 'span', 'reload', 'nock', 'load'):
             raise ValueError('weapon Ready requires swing, thrust, set-pole, crossbow-span, or magazine-reload preparation')
         weapon = encounter.universe.get_object_by_id(weapon_id)
         if type(weapon) is not WeaponInstance:
             raise ValueError('weapon Ready requires an exact native WeaponInstance')
         pole_set = motion == 'set pole'
         ammunition_ids = ()
-        if motion == 'reload':
+        if motion == 'load':
+            from archery_catalog import profile_for, validate_pairing
+            from object import ObjectInstance
+            from weapon import native_ready_preparation, native_crossbow_load
+            actor = encounter.get_being(actor_id)
+            profile = profile_for(weapon.current.obj_type)
+            arrow = encounter.universe.get_object_by_id(ammunition_id)
+            span = native_ready_preparation(weapon)
+            if (profile is None or profile.mechanism not in
+                    ('manual-spanning', 'mechanical-spanning')
+                    or type(actor) is not BeingInstance or type(arrow) is not ObjectInstance
+                    or span is None or span.get('motion') != 'span'
+                    or native_crossbow_load(weapon) is not None
+                    or ammunition_id not in actor.possessions
+                    or arrow.parent_container_id != actor.id
+                    or ammunition_id not in actor.current.body_parts.values()):
+                raise ValueError('load requires a spanned crossbow and an actual held compatible bolt')
+            validate_pairing(weapon.current.obj_type, arrow.current.obj_type,
+                             arrow.current.weight * 0.45359237)
+            seconds = 1
+            ready_motion = 'load'
+        elif motion == 'nock':
+            from archery_catalog import profile_for, validate_pairing
+            from object import ObjectInstance
+            actor = encounter.get_being(actor_id)
+            profile = profile_for(weapon.current.obj_type)
+            arrow = encounter.universe.get_object_by_id(ammunition_id)
+            if (profile is None or profile.mechanism != 'hand-drawn'
+                    or type(actor) is not BeingInstance
+                    or type(arrow) is not ObjectInstance
+                    or ammunition_id not in actor.possessions
+                    or arrow.parent_container_id != actor.id
+                    or ammunition_id not in actor.current.body_parts.values()):
+                raise ValueError('nock requires a held compatible arrow and a held ordinary bow')
+            validate_pairing(weapon.current.obj_type, arrow.current.obj_type,
+                             arrow.current.weight * 0.45359237)
+            seconds = 1
+            ready_motion = 'nock'
+        elif motion == 'reload':
             from archery_catalog import profile_for
             from object import ObjectInstance
             from weapon import native_repeating_crossbow_magazine
@@ -390,6 +464,7 @@ class ReadyPreparationAction(Action):
         self.readying_seconds = seconds
         self.pole_set = pole_set
         self.ammunition_ids = ammunition_ids
+        self.nocked_ammunition_id = ammunition_id if motion in ('nock', 'load') else None
         self.end_time = start + seconds
 
     def prepare_schedule(self, encounter):
@@ -407,8 +482,57 @@ class ReadyPreparationAction(Action):
                 or self.target_id not in actor.weapons
                 or self.target_id not in actor.armed_with(encounter.universe).values()):
             raise ValueError('Ready requires a currently held weapon')
-        if self.ready_motion != 'reload' and native_ready_preparation(weapon) is not None:
+        if (self.ready_motion not in ('reload', 'load')
+                and native_ready_preparation(weapon) is not None):
             raise ValueError('weapon already has completed Ready preparation')
+        if self.ready_motion in ('span', 'reload'):
+            from hand_resources import functional_hands
+            states = getattr(getattr(actor.current, 'states', None), 'states', {})
+            if len(functional_hands(actor.current.body_parts, states)) < 2:
+                raise ValueError('crossbow spanning/loading requires two functional hands')
+        if self.ready_motion == 'nock':
+            from archery_catalog import profile_for, validate_pairing
+            from hand_resources import functional_hands
+            from object import ObjectInstance
+            arrow = encounter.universe.get_object_by_id(self.nocked_ammunition_id)
+            profile = profile_for(weapon.current.obj_type)
+            if (profile is None or profile.mechanism != 'hand-drawn'
+                    or len(functional_hands(actor.current.body_parts,
+                        getattr(getattr(actor.current, 'states', None), 'states', {}))) < 2
+                    or type(arrow) is not ObjectInstance
+                    or self.nocked_ammunition_id not in actor.possessions
+                    or self.nocked_ammunition_id not in actor.current.body_parts.values()
+                    or arrow.parent_container_id != actor.id or self.readying_seconds != 1):
+                raise ValueError('nock requires two functional hands and an actual held compatible arrow')
+            try:
+                validate_pairing(weapon.current.obj_type, arrow.current.obj_type,
+                                 arrow.current.weight * 0.45359237)
+            except ValueError as exc:
+                raise ValueError('nock requires compatible launcher ammunition') from exc
+        if self.ready_motion == 'load':
+            from archery_catalog import profile_for, validate_pairing
+            from hand_resources import functional_hands
+            from object import ObjectInstance
+            from weapon import native_crossbow_load
+            arrow = encounter.universe.get_object_by_id(self.nocked_ammunition_id)
+            span = native_ready_preparation(weapon)
+            profile = profile_for(weapon.current.obj_type)
+            if (profile is None or profile.mechanism not in
+                    ('manual-spanning', 'mechanical-spanning')
+                    or span is None or span.get('motion') != 'span'
+                    or native_crossbow_load(weapon) is not None
+                    or len(functional_hands(actor.current.body_parts,
+                        getattr(getattr(actor.current, 'states', None), 'states', {}))) < 2
+                    or type(arrow) is not ObjectInstance
+                    or self.nocked_ammunition_id not in actor.possessions
+                    or self.nocked_ammunition_id not in actor.current.body_parts.values()
+                    or arrow.parent_container_id != actor.id or self.readying_seconds != 1):
+                raise ValueError('load requires two functional hands, a spanned launcher, and one held bolt')
+            try:
+                validate_pairing(weapon.current.obj_type, arrow.current.obj_type,
+                                 arrow.current.weight * 0.45359237)
+            except (TypeError, ValueError) as exc:
+                raise ValueError('load requires compatible launcher ammunition') from exc
         if self.ready_motion == 'reload':
             from archery_catalog import profile_for
             from object import ObjectInstance

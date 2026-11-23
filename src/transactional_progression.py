@@ -587,16 +587,22 @@ def validate_action_contract(encounter,action,*,_force=False):
         repeating = profile_for(getattr(getattr(span_weapon, 'current', None), 'obj_type', None))
         reload_expected = (30 if repeating is not None
             and repeating.mechanism == 'six-bolt-magazine' else None)
+        nock_expected = (1 if repeating is not None
+            and repeating.mechanism == 'hand-drawn' else None)
+        load_expected = (1 if repeating is not None
+            and repeating.mechanism in ('manual-spanning', 'mechanical-spanning') else None)
         if (type(action.start_time) not in (int, float)
                 or type(action.end_time) not in (int, float)
                 or not math.isfinite(action.start_time) or not math.isfinite(action.end_time)
                 or action.event_type != 'ready object'
-                or type(action.ready_motion) is not str or action.ready_motion not in ('swing', 'thrust', 'set pole', 'span', 'reload')
+                or type(action.ready_motion) is not str or action.ready_motion not in ('swing', 'thrust', 'set pole', 'span', 'reload', 'nock', 'load')
                 or type(action.readying_seconds) is not int or action.readying_seconds < 1
                 or action.end_time - action.start_time != action.readying_seconds
                 or (action.ready_motion == 'set pole' and action.readying_seconds != max(1,4-action.strategy.timing_adjustment()))
                 or (action.ready_motion == 'span' and action.readying_seconds != span_expected)
-                or (action.ready_motion == 'reload' and action.readying_seconds != reload_expected)):
+                or (action.ready_motion == 'reload' and action.readying_seconds != reload_expected)
+                or (action.ready_motion == 'nock' and action.readying_seconds != nock_expected)
+                or (action.ready_motion == 'load' and action.readying_seconds != load_expected)):
             raise TransactionalProgressionError('weapon Ready must retain its selected motion and one-third timing')
     if type(action) is DelayAction:
         if (action.event_type != 'delay' or action.target_id is not None
@@ -626,7 +632,7 @@ def validate_action_contract(encounter,action,*,_force=False):
             or 'on_completed' in data or inspect.getattr_static(type(action),'on_completed',None) is not _NATIVE_HOOKS.get(type(action))
             or any(callable(value) for key,value in data.items() if key!='generate')):
         raise UnsupportedEvaluation('transactional Action callback/override requires a reviewed proposal adapter')
-    if type(action) is Action and data['event_type'] not in ('swing','thrust','stun','subdue','touch','feint','coup de grace','strike object','break weapon','disarm','grab','grab object','wrest','hold','break hold','release grip','grapple','grapple escape','takedown','reverse','pin','trip','bull rush','overrun','end-run','don shield','remove shield','delay','experimental bow shot','shoot'):
+    if type(action) is Action and data['event_type'] not in ('swing','thrust','stun','subdue','touch','feint','coup de grace','strike object','break weapon','disarm','drop object','grab','grab object','wrest','hold','break hold','release grip','grapple','grapple escape','takedown','reverse','pin','trip','bull rush','overrun','end-run','don shield','remove shield','delay','experimental bow shot','shoot'):
         raise UnsupportedEvaluation('unsupported transactional base Action activity')
     if type(action) is Action and data['event_type'] == 'touch' and (
             data.get('instrument_id') is not None
