@@ -2,48 +2,56 @@
 
 ## Problems first
 
-The earlier implementation had no native same-Being Regrip, no deterministic Bow orientation/preference, and the R61/R69 Bow timing was charged as a six-second Shoot after a separate Nock. Test fixtures also sometimes shot an arrow other than the Bow's recorded Nock Object. Those gaps are corrected here: Regrip is a native same-Being Action, new Bow/Being handedness is deterministic, Nock binds the exact missile, and a normal six-second Bow cadence is split into two seconds Nock plus four seconds Shoot. Strategy can shorten preparation, while release-time checks preserve R61's between-release interval.
+Before R71 integration, native pickup used a fixed time, and ordinary Bow Nock/Shoot did not expose the adopted independently reducible timing. Those rules are now integrated as adopted Revision 71 language and implemented across native Actions, Arena HTTP controls, and shipped JavaScript. Focused native, HTTP/JavaScript, and fresh-process persistence checks pass. A human browser click-through remains **MANUAL VERIFY** because CUA could not access the locked Mac/browser; service-level tests are not reported as browser acceptance.
 
-`U-ACT-FULL-003` remains ACTIVE/PARTIAL and is not accepted. The hand-aware R64 pickup extension, one-second Drop/Regrip timing and explicit Nock/Shoot split still need owner adoption as Encounter text. Physical archery values remain in their separate proposal. CUA could not control a browser: native app access reports the Mac locked and browser access reports the native pipe unavailable. Browser status is **MANUAL VERIFY**.
+The program remains the sole ACTIVE U-ACT-FULL-003 entry and is still PARTIAL. The numeric physical-archery profile proposal remains separate and non-operative. No push was performed.
 
-## Completed implementation
+## Adopted rules and implementation
 
-- Native exact-identity Pick up, Drop, wield and Regrip use common-snapshot Actions, hand availability/reservations, atomic publication and rollback. Regrip moves one held Object between two available functional hands on the same Being; it does not duplicate or replace identity/custody. It preserves loaded Crossbow state and clears ordinary Bow Nock when the hand configuration changes. Same-Being Regrip has pending/completed fresh-process persistence coverage.
-- Ordinary generated-Arena ground pickup-to-attack now covers Dagger, Longsword and two-handed Greatsword through native pickup, motion-specific preparation and a real native strike. Hand state, observer evidence and the selected weapon's Object ID are used throughout.
-- New Bow instances have deterministic right-handed orientation; generated Arena Beings have deterministic right-hand preference. Off-hand Bow use applies the adopted R61 off-hand modifier unless Ambidexterity applies. Legacy Bow orientation without the field is unknown and refuses safely instead of being randomized.
-- Ordinary Bow Nock uses two functional hands and the exact held compatible arrow; no extra generic Ready Action is required before Shoot. Shoot releases that same Object once. Six-second R61 Bow cadence is represented as two-second Nock plus four-second Shoot, consistent with R69's one-third ready interval; cadence validation constrains successive release times. Other profile timings remain candidate engineering data.
-- Crossbow behavior remains: Span/Load require two functional hands, including a Hand crossbow; Hand-crossbow Shoot needs only the one launcher hand. Loaded identity and readiness through lawful Wrest transfer, repeater magazine identity, shields, observer privacy, Arena projection and native persistence are preserved.
-- Physical-archery mechanics and estimates remain in the distinct 2026-11-20 proposal. The adopted shield architecture and 2026-11-15/18 supplements were reused without reopening them.
+- **R71 Pick up:** for individual Object weight `w` and current effective lifting maximum `W`, duration is `max(1, ceil(6*w/W))` seconds; `w>W` refuses. Effective lifting capacity uses the native Strength/carrying-capacity table and represented fatigue/effective Strength. Cumulative carried load is validated separately. Same-hex access, exact Object identity, legal functional hands, contention, cancellation and no-transfer failure remain enforced. The declared duration/capacity basis is persisted and revalidated at scheduling.
+- **R71 Drop/Regrip:** each is an adopted one-second Action. Drop preserves the same Object at the committed ground position. Regrip atomically moves an exact held Object between available functional hands on the same Being; crossbow loaded state persists, and a changed Bow hand configuration invalidates its Nock.
+- **R71 ordinary Bow cadence:** Nock is 2 seconds and Shoot is 4 seconds before independent legal R61 Strategy timing reductions. Each has a one-second minimum. The legal pool is weapon skill plus Dexterity modifier, with triangular timing point cost; the two Actions cannot double-count points. Nock binds the exact compatible arrow held in the other functional hand. A new Nock after release is required; earliest repeated release is 2 seconds after the prior release, with no separate six-second cooldown. Other launcher profiles keep their own timing rules.
+- Adopted R61 off-hand and Ambidexterity treatment, deterministic new-instance handedness, crossbow hand constraints, opaque observer-owned evidence, native persistence and accepted shield behavior remain intact. Existing legacy records lacking required facts refuse safely.
 
 ## Decision matrix
 
-| Status | Rules/mechanics | Current treatment |
+| Status | Rules/mechanics | Treatment |
 |---|---|---|
-| **Adopted** | R61 Bow between-release cadence; R61 off-hand −3 Dexterity; R61 Ambidexterity; R69 one-third weapon readying; existing shield supplements | Preserved. The Bow attack check applies the adopted off-hand modifier; Ambidexterity suppresses it. The native cadence compares release boundaries. |
-| **Implemented provisionally** | Hand-aware R64 Pickup; voluntary Drop; same-Being Regrip; explicit Nock/Shoot split | Native and tested. Drop and Regrip take one second provisionally. Nock is two seconds and Shoot four seconds for a six-second Bow cadence; the explicit split is consistent with R61/R69 but needs direct owner adoption. Hand-aware pickup also needs formal R64 source adoption. |
-| **Deferred / still proposed** | Injury-to-disabled-hand transition; consensual cross-Being Give/Trade; physical launcher/arrow energies, reach and trajectory assumptions; other unsupported siege operations; general containers, quivers and Stow | No unsupported action or hidden storage is inferred. The physical-archery proposal remains separate and non-operative. Existing lawful Wrest transfer remains supported. |
-| **Manual verification** | Human click-through in a real browser, including Save/Load | **MANUAL VERIFY**; click-through steps below. No browser PASS is claimed. |
+| **Adopted and implemented** | R71 effective-capacity-scaled pickup, one-second Drop/Regrip, independent ordinary-Bow Nock/Shoot timing and two-second minimum repeat cycle; R61 off-hand/Ambidexterity; R69 timing authority | Native and served HTTP/JavaScript paths are exercised. Exact identity, hands, observer-safe controls and Save/Load are preserved. |
+| **Implemented, with manual acceptance remaining** | Human-visible Arena click-through of pickup, Drop, Bow/arrow preparation, Nock/Shoot, inspection and file Save/Load | **MANUAL VERIFY** only; no browser PASS is claimed. |
+| **Separate and deferred** | Physical launcher/ammunition energies, mass/precision/reach profile changes; unsupported injury hand transitions, Give/Trade, containers/quivers/Stow and other unsupported operations | Existing physical-archery numerical proposal remains non-operative. No new rule is inferred. |
 
 ## Verification evidence
 
-Verification results:
+Commands use the repository virtual environment and the independent `npc-generator` dependency:
 
-- Native hand/equipment suite — `PYTHONPATH=src:examples:tests:../npc-generator python -m unittest tests.test_arena_ground_pickup tests.test_arena_voluntary_drop tests.test_arena_ready_weapon`: **51 passed / 104.574s**.
-- Native Shoot, R61/R69 cadence, exact missile identity and rollback suite — `PYTHONPATH=src:examples:tests:../npc-generator python -m unittest tests.test_canonical_shoot`: **27 passed / 146.783s**. The added actual Shoot bonus regression `test_offhand_bow_applies_r61_penalty_and_ambidexterity_removes_it` also passes (**1 / 3.224s**).
-- HTTP and shipped-JavaScript integration — `PYTHONPATH=src:examples:tests:../npc-generator python -m unittest tests.test_generated_arena_browser`: **84 passed / 206.339s**. The three initially affected feature/HTTP timing cases also passed when rerun together (**3 / 70.671s**).
-- The Regrip regression independently restores the pending transition in a fresh OS process, verifies exact hand/Object identity, and injects publication failure before a deterministic retry. The Shoot suite covers fresh-process pending/post-impact continuation and injected release/impact publication rollback with deterministic retry.
-- Changed Python files compile and `git diff --check` passes. No broad unrelated suite is claimed.
+- `PYTHONPATH=src:examples:tests:../npc-generator .venv/bin/python -B -m unittest tests.test_pickup_timing_r71 tests.test_arena_ground_pickup -v` — **14 passed** (8.628 s).
+- `PYTHONPATH=src:examples:tests:../npc-generator .venv/bin/python -B -m unittest tests.test_native_draw_persistence.NativeDrawPersistenceTests.test_r71_long_pickup_round_trips_mid_action_in_fresh_process tests.test_native_draw_persistence.NativeDrawPersistenceTests.test_headless_pickup_contention_restores_without_duplicate_custody -v` — **2 passed** (4.076 s).
+- `PYTHONPATH=src:examples:tests:../npc-generator .venv/bin/python -B -m unittest tests.test_canonical_shoot -v` — **28 passed** (176.812 s), including ordinary-Bow cadence, exact nocked ammunition, launcher variants, fresh-process continuation and rollback/retry regressions.
+- `PYTHONPATH=../npc-generator:src:examples:tests .venv/bin/python -B -m unittest tests.test_generated_arena_browser.TestGeneratedArenaBrowser.test_generated_ready_delay_http_controls_and_visible_motion_timing tests.test_generated_arena_browser.TestGeneratedArenaBrowser.test_generated_arena_http_shoot_selector_uses_opaque_equipment_handles tests.test_generated_arena_browser.TestGeneratedArenaBrowser.test_actual_shipped_javascript_runs_fresh_authored_draw_scenario -v` — **3 passed** (43.756 s).
+- `PYTHONPATH=../npc-generator:src:examples:tests .venv/bin/python -B -m unittest tests.test_generated_arena_browser.TestGeneratedArenaBrowser.test_http_visible_object_selection_pickup_and_custody_use_native_action -v` — **1 passed** (0.902 s).
+- Additional selected rollback, fresh-process, R71 cadence and geometry regressions — **4 passed** (15.530 s).
+
+An initial browser-test invocation used an outdated unittest class name and did not run the tests; the corrected command above is green. The earlier full HTTP/JavaScript suite's historical count is not used as current R71 evidence.
 
 ### Manual browser click-through
 
-From `/Users/johnwieczorek/Projects/universe`, run:
+Start the generated Arena from the repository root:
 
 ```sh
-PYTHONPATH=../npc-generator:src:examples python -c 'from arena_web import serve_local; from arena_browser_session import GeneratedArenaSession; serve_local(8769, session=GeneratedArenaSession())'
+PYTHONPATH=../npc-generator:src:examples .venv/bin/python -c 'from arena_web import serve_local; from arena_browser_session import GeneratedArenaSession; serve_local(8769, session=GeneratedArenaSession())'
 ```
 
-Open `http://127.0.0.1:8769/` in a browser, generate the normal Arena, click a hex background and inspect the observer-visible contents, select a reachable ground weapon and Pick up, Drop it, pick up a Bow and a compatible arrow into separate hands, inspect the own Being and a perceived opponent, Nock and Shoot, then Save and Load the `.uarena`. Record MANUAL PASS/FAIL after observing those controls and restored state in the browser.
+Open `http://127.0.0.1:8769/` and:
 
-## Disposition
+1. Generate the ordinary equipped Arena; inspect a hex and the own Being/perceived opponent and equipment.
+2. Select the carried Dagger and Drop it; confirm the same Object appears at the current ground position.
+3. Pick up a same-hex ground Object and observe the reported 1–6 second duration. Advance through its completion boundary; separately confirm an overweight choice refuses.
+4. Acquire a compatible Bow and arrow into separate functional hands. Nock the exact arrow, observing the base 2-second timing or any valid selected timing reduction, then Shoot and confirm the selected arrow identity is consumed.
+5. Save a `.uarena`, reload it through the browser, and inspect hand custody and ongoing projectile state.
 
-No new assignment ID was created; the existing U-ACT-FULL-003 remains the sole ACTIVE program. The assignment has not been accepted or marked DONE. No GitHub push or history rewrite occurred. Pre-existing staged CAP deletions/THROW archive rename and unrelated untracked install/design/assignment files are preserved.
+Record the human result as MANUAL PASS/FAIL; native or HTTP checks do not substitute for this click-through.
+
+## Disposition and audit
+
+R71 is an effective adopted source indexed by the Encounter README and operative-rules generator; the consolidated read is generated as Revision 71. `TASKS.md` remains the sole program status register; `ACTIVE-PROGRESS.md` is derived and concise. U-ACT-FULL-003 remains ACTIVE/PARTIAL pending its broader acceptance and human browser gate. Existing staged CAP deletions/THROW archive rename and unrelated untracked user data were preserved. No push or history rewrite occurred.
