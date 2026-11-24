@@ -251,7 +251,7 @@ class ShootAction(Action):
         elif crew_ids:
             raise ValueError('only a mounted crew-operated launcher accepts declared crew')
         from archery_catalog import shoot_duration_seconds
-        duration = shoot_duration_seconds(profile, launcher, actor_id, strategy)
+        duration = shoot_duration_seconds(profile, launcher, actor_id, strategy, ammunition_id)
         super().__init__(universe, start_time,
             start_time + duration, 'shoot', actor_id,
             target_id, ammunition_id, strategy=strategy, id=id)
@@ -269,12 +269,7 @@ class ShootAction(Action):
 
 
 class PickUpAction(Action):
-    """Revision-64 one-second Arena pickup into an explicitly represented hand.
-
-    The one-second same-hex timing remains revision 64. The hand placement is
-    the 2026-11-22 owner-directed extension; new Objects do not enter an
-    unlocated generic inventory.
-    """
+    """R71 strength-scaled pickup into explicitly represented hand(s)."""
 
     def __init__(self, encounter, actor_id, object_id, start_time, *,
                  map_width_cells, map_height_cells, hands=None, id=None):
@@ -297,6 +292,23 @@ class PickUpAction(Action):
         target = encounter.universe.get_object_by_id(object_id)
         if actor is None or target is None:
             raise ValueError('Pick up requires a represented Being and Object')
+        from movement_intent import effective_lift_limit_lb, pickup_duration_seconds
+        strength = actor.current.abilities.STR()
+        fatigue = actor.get_fatigue_level()
+        fatigue_adjustment = actor.exertion.fatigue_levels.get(fatigue, {}).get(
+            'ability_adjustment')
+        effective_strength = (strength + fatigue_adjustment
+                              if type(fatigue_adjustment) is int else None)
+        lift_limit = effective_lift_limit_lb(effective_strength)
+        duration = pickup_duration_seconds(target.current.weight, lift_limit)
+        if duration is None:
+            # An attempted impossible lift still has a bounded six-second
+            # declaration; common-snapshot eligibility refuses custody.
+            weight = target.current.weight
+            if (lift_limit is None or type(weight) not in (int, float)
+                    or not math.isfinite(weight) or weight < 0):
+                raise ValueError('Object has invalid weight or effective lifting capacity is unknown')
+            duration = 6
         state = getattr(getattr(actor.current, 'states', None), 'states', {})
         free = available_hands(actor.current.body_parts, state)
         category = 'weapon' if isinstance(target, WeaponInstance) else 'object'
@@ -311,10 +323,12 @@ class PickUpAction(Action):
                        for hand in hands)
                 or len(set(hands)) != len(hands)):
             raise ValueError('Pick up requires one or two distinct represented hands')
-        super().__init__(encounter.universe, start_time, start_time + 1, 'pick up',
+        super().__init__(encounter.universe, start_time, start_time + duration, 'pick up',
                          actor_id, object_id, instrument_id=None, id=id)
         self.encounter = encounter
-        self.end_time = start_time + 1
+        self.end_time = start_time + duration
+        self.duration_seconds = duration
+        self.effective_lift_limit_lb = lift_limit
         self.map_width_cells = map_width_cells
         self.map_height_cells = map_height_cells
         self.hands = tuple(hands)
@@ -328,8 +342,24 @@ class PickUpAction(Action):
         target = encounter.universe.get_object_by_id(self.target_id)
         if actor is None or not isinstance(target, ObjectInstance) or isinstance(target, BeingInstance):
             raise ValueError('Pick up requires a participating Being and registered physical Object')
-        if self.end_time - self.start_time != 1:
-            raise ValueError('revision-64 Pick up lasts exactly one second')
+        if self.end_time - self.start_time != self.duration_seconds:
+            raise ValueError('Pick up duration must match the adopted load calculation')
+        from movement_intent import effective_lift_limit_lb, pickup_duration_seconds
+        strength = actor.current.abilities.STR()
+        fatigue = actor.get_fatigue_level()
+        adjustment = actor.exertion.fatigue_levels.get(fatigue, {}).get('ability_adjustment')
+        current_limit = (effective_lift_limit_lb(strength + adjustment)
+                         if type(adjustment) is int else None)
+        expected = pickup_duration_seconds(target.current.weight,
+                                           self.effective_lift_limit_lb)
+        weight = target.current.weight
+        if (current_limit != self.effective_lift_limit_lb
+                or type(weight) not in (int, float) or not math.isfinite(weight)
+                or weight < 0
+                or (weight <= self.effective_lift_limit_lb
+                    and expected != self.duration_seconds)
+                or (weight > self.effective_lift_limit_lb and self.duration_seconds != 6)):
+            raise ValueError('Pick up capacity changed before its native declaration was scheduled')
         from hand_resources import available_hands, pickup_hands_required
         state = getattr(getattr(actor.current, 'states', None), 'states', {})
         free = set(available_hands(actor.current.body_parts, state))
@@ -400,7 +430,8 @@ class ReadyPreparationAction(Action):
                 raise ValueError('nock requires a held compatible arrow and a held ordinary bow')
             validate_pairing(weapon.current.obj_type, arrow.current.obj_type,
                              arrow.current.weight * 0.45359237)
-            seconds = max(1, profile.between_release_seconds // 3)
+            selected_strategy = strategy or Strategy()
+            seconds = max(1, 2 - selected_strategy.timing_adjustment())
             ready_motion = 'nock'
         elif motion == 'reload':
             from archery_catalog import profile_for
@@ -458,7 +489,8 @@ class ReadyPreparationAction(Action):
             raise ValueError('Ready must begin at an integer Encounter second')
         super().__init__(encounter.universe, start, start + seconds, 'ready object',
                          actor_id, weapon_id, instrument_id=None,
-                         strategy=strategy, parent_event_id=encounter.id, id=id)
+                         strategy=(selected_strategy if motion == 'nock' else strategy),
+                         parent_event_id=encounter.id, id=id)
         self.encounter = encounter
         self.ready_motion = ready_motion
         self.readying_seconds = seconds
@@ -503,13 +535,21 @@ class ReadyPreparationAction(Action):
                     or self.nocked_ammunition_id not in actor.possessions
                     or self.nocked_ammunition_id not in actor.current.body_parts.values()
                     or arrow.parent_container_id != actor.id
-                    or self.readying_seconds != max(1, profile.between_release_seconds // 3)):
+                    or self.readying_seconds != max(1, 2 - self.strategy.timing_adjustment())):
                 raise ValueError('nock requires two functional hands and an actual held compatible arrow')
+            for prior in encounter.universe.event_history.values():
+                if (type(prior) is ShootAction and prior.launcher_id == weapon.id
+                        and prior.id not in encounter.cancelled_action_list
+                        and (prior.resolution is None or prior.resolution.outcome == 'released')
+                        and self.start_time < prior.end_time):
+                    raise ValueError('a repeat Bow Nock must begin after the prior release')
             try:
                 validate_pairing(weapon.current.obj_type, arrow.current.obj_type,
                                  arrow.current.weight * 0.45359237)
             except ValueError as exc:
                 raise ValueError('nock requires compatible launcher ammunition') from exc
+            from archery_catalog import validate_archery_strategy
+            validate_archery_strategy(actor, weapon, self.strategy)
         if self.ready_motion == 'load':
             from archery_catalog import profile_for, validate_pairing
             from hand_resources import functional_hands

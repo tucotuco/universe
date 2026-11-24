@@ -32,6 +32,57 @@ from spatial.geometry import Sphere
 
 
 class NativeDrawPersistenceTests(unittest.TestCase):
+    def test_r71_long_pickup_round_trips_mid_action_in_fresh_process(self):
+        layout = ArenaHexLayout.rectangle(10, 5)
+        position = layout.center_position(HexAddress(4, 2))
+        builder = NativeScenarioBuilder(
+            "r71-long-pickup", Library(config_dir=str(ROOT / "src/config")),
+            seed=8111, encounter_id="r71-long-pickup-encounter")
+        actor = builder.add_being("Human", "Long Pickup", position=position.as_tuple())
+        object_id = builder.world.make_weapon("Dagger", "Heavy but liftable Dagger")
+        obj = builder.world.get_object_by_id(object_id)
+        from movement_intent import effective_lift_limit_lb
+        limit = effective_lift_limit_lb(actor.STR())
+        obj.current.weight = limit * 5 / 6
+        obj.set_position(position)
+        builder.add_object(obj.id)
+        builder.enable()
+        action = PickUpAction(builder.encounter, actor.id, obj.id, 0,
+            map_width_cells=10, map_height_cells=5, id="r71-long-pickup-action")
+        self.assertEqual(action.duration_seconds, 5)
+        builder.schedule(action)
+        wire = export_save(builder.encounter)
+        child = r'''import json,sys
+from native_persistence import load_save
+world,enc,rng=load_save(open(sys.argv[1],'rb').read())
+action_id,actor_id,object_id=sys.argv[2:5]
+choice=enc.choice_for_action(action_id)
+action=next(m.action for m in enc._choice_book._choices[choice.id].members
+            if m.action.id==action_id)
+assert choice.state=='accepted' and action.duration_seconds==5 and enc.time==0
+enc.step(4)
+assert enc.time==4 and action.id in enc.pending_action_list
+enc.step(1)
+assert action.id in enc.finished_action_list
+actor=world.get_object_by_id(actor_id); obj=world.get_object_by_id(object_id)
+assert obj.parent_container_id==actor_id and obj.id in actor.current.body_parts.values()
+print(json.dumps({'time':enc.time,'duration':action.duration_seconds,
+                  'outcome':action.resolution.outcome,'same_object':obj.id==object_id}))'''
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "r71-pickup.json"
+            path.write_bytes(wire)
+            env = dict(os.environ)
+            env["PYTHONPATH"] = ":".join((str(ROOT / "src"), str(ROOT / "examples"),
+                                          str(ROOT.parent / "npc-generator")))
+            restored = subprocess.run([sys.executable, "-B", "-c", child, str(path),
+                action.id, actor.id, object_id], cwd=ROOT, capture_output=True,
+                env=env, check=False, timeout=60)
+        self.assertEqual(restored.returncode, 0,
+            restored.stderr.decode("utf-8", "replace"))
+        result = json.loads(restored.stdout)
+        self.assertEqual(result, {"time": 5, "duration": 5,
+                                  "outcome": "success", "same_object": True})
+
     def _assert_history_matches_receipts(self, encounter):
         """Compare native historical projections with every source receipt."""
         log = capture(encounter)

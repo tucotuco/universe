@@ -103,7 +103,7 @@ _OUTCOMES = {
     'throw': frozenset(('unplaced', 'unavailable', 'released')),
     'experimental_archery': frozenset(('unavailable', 'unsupported_pairing', 'unsupported_trajectory', 'released')),
     'shoot': frozenset(('unavailable', 'unreachable', 'released')),
-    'pickup': frozenset(('unplaced', 'unavailable', 'inaccessible', 'over_capacity',
+    'pickup': frozenset(('unplaced', 'unavailable', 'inaccessible', 'over_capacity', 'too_heavy', 'timing_mismatch',
                          'unknown_weight', 'unknown_capacity', 'unable_to_act',
                          'hands_unavailable', 'two_hands_required', 'unsupported_bulk',
                          'unsupported_contents', 'contested', 'success')),

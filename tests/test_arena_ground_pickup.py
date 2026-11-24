@@ -316,9 +316,9 @@ class TestArenaGroundPickup(unittest.TestCase):
         too_heavy = PickUpAction(candidate.encounter, player.id, item.id, 0,
                                   map_width_cells=10, map_height_cells=5)
         candidate.encounter.schedule_action(too_heavy)
-        candidate.encounter.step(1)
-        self.assertEqual(candidate.encounter.inspect_committed(1).action(too_heavy.id).facts.outcome,
-                         "over_capacity")
+        candidate.encounter.step(6)
+        self.assertEqual(candidate.encounter.inspect_committed(6).action(too_heavy.id).facts.outcome,
+                         "too_heavy")
         self.assertEqual(player.possessions, [])
         self.assertIsNone(item.parent_container_id)
         self.assertIsNotNone(item.spatial_state)
@@ -328,7 +328,7 @@ class TestArenaGroundPickup(unittest.TestCase):
         item.current.weight = 1.0
         next_cell = next(cell for cell in candidate.arena_map.layout.neighbors(address)
                          if candidate.arena_map.layout.contains(cell))
-        action = PickUpAction(candidate.encounter, player.id, item.id, 1,
+        action = PickUpAction(candidate.encounter, player.id, item.id, 6,
                               map_width_cells=10, map_height_cells=5)
         candidate.encounter.schedule_action(action)
         destination = candidate.arena_map.layout.center_position(next_cell)
@@ -336,7 +336,7 @@ class TestArenaGroundPickup(unittest.TestCase):
         velocity = (destination.x-origin.x, destination.y-origin.y,
                     destination.z-origin.z)
         candidate.encounter.step(1, velocities={player.id: velocity})
-        self.assertEqual(candidate.encounter.inspect_committed(2).action(action.id).facts.outcome,
+        self.assertEqual(candidate.encounter.inspect_committed(7).action(action.id).facts.outcome,
                          "inaccessible")
         self.assertEqual(player.possessions, [])
         self.assertIsNone(item.parent_container_id)

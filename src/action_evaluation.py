@@ -466,6 +466,7 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
             selected['map_width_cells'] = freeze(ad['map_width_cells'])
             selected['map_height_cells'] = freeze(ad['map_height_cells'])
             selected['hands'] = freeze(ad['hands'])
+            selected['pickup_lift_limit_lb'] = freeze(ad['effective_lift_limit_lb'])
         if type(action) is ReadyWeaponAction:
             selected['hand'] = freeze(ad['hand'])
         if type(action) is ShieldEquipmentAction:
@@ -2914,9 +2915,9 @@ def pickup_eligibility(snapshot, action):
         return 'hands_unavailable' if required == 1 else 'two_hands_required'
 
     weight = target.data.get('weight')
-    if (type(weight) not in (int, float) or not math.isfinite(weight) or weight <= 0):
+    if (type(weight) not in (int, float) or not math.isfinite(weight) or weight < 0):
         return 'unknown_weight'
-    from movement_intent import _HEAVY_LOAD_UPPER_LB
+    from movement_intent import effective_lift_limit_lb, pickup_duration_seconds
     abilities, adjustments = actor.data.get('abilities'), actor.data.get('fatigue_adjustments')
     fatigue = actor.data.get('fatigue_level')
     fatigue_row = adjustments.get(fatigue) if hasattr(adjustments, 'get') else None
@@ -2926,8 +2927,21 @@ def pickup_eligibility(snapshot, action):
             or type(adjustment) is not int):
         return 'unknown_capacity'
     effective_strength = strength + adjustment
-    if type(effective_strength) is not int or effective_strength not in _HEAVY_LOAD_UPPER_LB:
+    limit = effective_lift_limit_lb(effective_strength)
+    if limit is None:
         return 'unknown_capacity'
+    if weight > limit:
+        return 'too_heavy'
+    declared_limit = action.data.get('pickup_lift_limit_lb')
+    duration = pickup_duration_seconds(weight, declared_limit)
+    if duration is None and (type(declared_limit) not in (int, float)
+                             or not math.isfinite(declared_limit)
+                             or declared_limit <= 0 or weight < 0):
+        return 'unknown_capacity'
+    if duration is None:
+        return 'too_heavy'
+    if action.nominal_end - action.start != duration:
+        return 'timing_mismatch'
 
     inventory = (tuple(actor.data.get('possessions', ()))
                  + tuple(actor.data.get('weapons', ()))
@@ -2952,7 +2966,6 @@ def pickup_eligibility(snapshot, action):
         total += float(item_weight)
         pending.extend(entity.id for entity in snapshot.entities.values()
                        if entity.data.get('parent_container_id') == object_id)
-    limit = _HEAVY_LOAD_UPPER_LB[effective_strength]
     if total + float(weight) > limit:
         return 'over_capacity'
     return None
@@ -3119,13 +3132,16 @@ def ready_preparation_eligibility(snapshot, action):
         profile = profile_for(weapon.obj_type)
         hands = functional_hands(dict(actor.data.get('body_parts', {})),
                                  dict(actor.data.get('states', {})))
+        from strategy import Strategy
+        nock_expected = max(1, 2-Strategy(
+            timing=action.data.get('strategy', {}).get('timing', 0)).timing_adjustment())
         if (profile is None or profile.mechanism != 'hand-drawn'
                 or len(hands) < 2 or arrow is None or arrow.category != 'object'
                 or arrow_id not in actor.data.get('possessions', ())
                 or arrow_id not in dict(actor.data.get('body_parts', {})).values()
                 or weapon.data.get('ready_preparation') is not None
                 or type(action.data.get('readying_seconds')) is not int
-                or action.data['readying_seconds'] != max(1, profile.between_release_seconds // 3)):
+                or action.data['readying_seconds'] != nock_expected):
             return 'unavailable'
         try:
             validate_pairing(weapon.obj_type, arrow.obj_type,

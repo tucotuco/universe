@@ -5,6 +5,7 @@ Each launched Object keeps its own configured mass; realized energy may be
 overridden on an individual launcher with ``universe.archery_energy_j``.
 """
 from dataclasses import dataclass
+import math
 
 
 ENERGY_TAG = 'universe.archery_energy_j'
@@ -61,27 +62,22 @@ def validate_pairing(weapon_type, ammunition_type, mass_kg):
     return profile
 
 
-def shoot_duration_seconds(profile, launcher, actor_id, strategy=None):
-    """Return release Action time, separating adopted Bow cadence from proposals.
-
-    R61 defines the ordinary bow's T as the interval between shots. R69's
-    one-third weapon Ready preparation is the preceding Nock Action, so a
-    completed two-second Nock reduces the following six-second Bow cadence to
-    four seconds. The two Actions still total the adopted six-second cadence.
-    Other launcher first-shot values remain candidate engineering data.
-    """
+def shoot_duration_seconds(profile, launcher, actor_id, strategy=None,
+                           ammunition_id=None):
+    """Return the independently timed release Action under adopted rules."""
     adjustment = 0 if strategy is None else strategy.timing_adjustment()
     if profile.mechanism == 'hand-drawn':
         from weapon import WeaponInstance, native_ready_preparation
         if type(launcher) is not WeaponInstance:
             raise ValueError('ordinary Bow Shoot requires its native launcher')
         prepared = native_ready_preparation(launcher)
-        if (prepared is None or prepared.get('owner_id') != actor_id
+        if ammunition_id is not None and (prepared is None
+                or prepared.get('owner_id') != actor_id
                 or prepared.get('motion') != 'nock'
+                or prepared.get('nocked_ammunition_id') != ammunition_id
                 or type(prepared.get('readying_seconds')) is not int):
-            raise ValueError('ordinary Bow Shoot requires completed same-Being Nock readiness')
-        return max(1, profile.between_release_seconds
-                   - prepared['readying_seconds'] - adjustment)
+            raise ValueError('ordinary Bow Shoot requires completed same-Being Nock of this arrow')
+        return max(1, 4 - adjustment)
     return max(1, profile.first_shot_seconds-adjustment)
 
 
@@ -92,3 +88,30 @@ def bow_offhand_attack_adjustment(bow_handedness, dominant_hand, ambidextrous=Fa
     if bow_handedness == dominant_hand.removesuffix(' hand') or ambidextrous:
         return 0
     return -3
+
+
+def archery_strategy_pool(actor, launcher):
+    """R61 archery pool: weapon skill plus DEX modifier, floored at zero."""
+    try:
+        skill = actor.get_weapon_skill_level(launcher.current.obj_type)
+        from melee_defense import MeleeDefense
+        dexterity = actor.current.abilities.DEX()
+        modifier = MeleeDefense.dexterity_modifier(dexterity)
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+    if (type(skill) not in (int, float) or not math.isfinite(skill)
+            or skill < 0 or not float(skill).is_integer()):
+        return None
+    return max(0, int(skill) + modifier)
+
+
+def validate_archery_strategy(actor, launcher, strategy):
+    """Reject timing/other allocations that exceed this Action's R61 pool."""
+    pool = archery_strategy_pool(actor, launcher)
+    allocations = (strategy.attack, strategy.defense, strategy.timing,
+                   strategy.extra_damage)
+    if pool is None or any(type(value) is not int or value < 0 for value in allocations):
+        raise ValueError('archery Action strategy pool is unavailable or malformed')
+    if sum(allocations) > pool:
+        raise ValueError(f'archery Action strategy exceeds its {pool}-point weapon-skill/Dexterity pool')
+    return pool

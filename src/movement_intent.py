@@ -32,6 +32,32 @@ _HEAVY_LOAD_UPPER_LB = {
     10: 100, 11: 115, 12: 130, 13: 150, 14: 175, 15: 200, 16: 230,
     17: 260, 18: 300, 19: 350, 20: 400, 21: 460, 22: 520, 23: 600,
 }
+
+
+def effective_lift_limit_lb(effective_strength):
+    """Return the adopted heavy-load maximum for an integral effective STR.
+
+    R61 tabulates Strength 1–23 and doubles capacity for each further +5.
+    Unsupported fractional/intermediate values fail closed.
+    """
+    if type(effective_strength) is not int or effective_strength < 1:
+        return None
+    if effective_strength in _HEAVY_LOAD_UPPER_LB:
+        return _HEAVY_LOAD_UPPER_LB[effective_strength]
+    if effective_strength > 23 and (effective_strength - 23) % 5 == 0:
+        return 600 * (2 ** ((effective_strength - 23) // 5))
+    return None
+
+
+def pickup_duration_seconds(weight_lb, lift_limit_lb):
+    """R71 individual-Object pickup duration; return None for invalid/ineligible."""
+    import math
+    if (type(weight_lb) not in (int, float) or not math.isfinite(weight_lb)
+            or weight_lb < 0 or type(lift_limit_lb) not in (int, float)
+            or not math.isfinite(lift_limit_lb) or lift_limit_lb <= 0
+            or weight_lb > lift_limit_lb):
+        return None
+    return max(1, math.ceil(6 * weight_lb / lift_limit_lb))
 _RACE_DIVISOR = {
     "human": 2.0,
     "elf": 2.0,

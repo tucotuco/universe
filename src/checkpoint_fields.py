@@ -580,7 +580,7 @@ _ACTION_ALLOWED = set(FIELD_ADAPTERS['action.Action']['allowed'])
 _ACTION_REQUIRED = set(FIELD_ADAPTERS['action.Action']['required'])
 _ACTION_ADDITIONS = {
     'activities.DelayAction': ('encounter',),
-    'activities.PickUpAction': ('encounter', 'map_width_cells', 'map_height_cells', 'hands'),
+    'activities.PickUpAction': ('encounter', 'map_width_cells', 'map_height_cells', 'hands', 'duration_seconds', 'effective_lift_limit_lb'),
     'activities.ReadyPreparationAction': ('encounter', 'ready_motion', 'readying_seconds', 'pole_set', 'ammunition_ids', 'nocked_ammunition_id'),
     'activities.ReadyWeaponAction': ('encounter', 'hand'),
     'activities.ShieldEquipmentAction': ('encounter', 'facing', 'hand', 'operation', 'reference_facing'),

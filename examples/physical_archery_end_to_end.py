@@ -72,6 +72,8 @@ def shoot_case(label, *, seed, target_kind='being', tower=False, moving=False,
         actor.current.body_parts['right hand'] = bow.id
         actor.current.body_parts['left hand'] = missile.id
         bow.current.tags.pop('universe.native_ready_preparation', None)
+        if label != 'miss':
+            actor.current.skills.weapon_skills[bow.current.obj_type] = 10
         nock = ReadyPreparationAction(encounter, actor.id, bow.id, 'nock',
             encounter.time, ammunition_id=missile.id)
         encounter.schedule_choice((nock,))

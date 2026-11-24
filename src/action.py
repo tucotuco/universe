@@ -241,16 +241,34 @@ class Action(Event):
             if profile.minimum_strength is not None and strength < profile.minimum_strength:
                 raise ValueError('Being does not meet this bow profile minimum Strength')
             from archery_catalog import shoot_duration_seconds
-            duration = shoot_duration_seconds(profile, launcher, actor.id, self.strategy)
+            if profile.mechanism == 'hand-drawn':
+                from archery_catalog import validate_archery_strategy
+                validate_archery_strategy(actor, launcher, self.strategy)
+            duration = shoot_duration_seconds(profile, launcher, actor.id, self.strategy,
+                                              self.instrument_id)
             if self.end_time - self.start_time != duration:
                 raise ValueError('Shoot preparation time differs from the launcher profile')
+            prior_releases = []
             for prior in encounter.universe.event_history.values():
                 if (type(prior) is ShootAction and prior.event_type == 'shoot'
                         and getattr(prior, 'launcher_id', None) == launcher_id
                         and prior.id not in encounter.cancelled_action_list
-                        and (prior.resolution is None or prior.resolution.outcome == 'released')
-                        and abs(self.end_time - prior.end_time) < profile.between_release_seconds):
-                    raise ValueError('Shoot violates the launcher between-release interval')
+                        and (prior.resolution is None or prior.resolution.outcome == 'released')):
+                    prior_releases.append(prior)
+                    if (profile.mechanism != 'hand-drawn'
+                            and abs(self.end_time - prior.end_time) < profile.between_release_seconds):
+                        raise ValueError('Shoot violates the launcher between-release interval')
+            if profile.mechanism == 'hand-drawn' and prior_releases:
+                from weapon import native_ready_preparation
+                latest = max(prior_releases, key=lambda row: row.end_time)
+                prepared = native_ready_preparation(launcher)
+                nock = (None if prepared is None else
+                        encounter.universe.event_history.get(prepared.get('ready_action_id')))
+                if (self.end_time - latest.end_time < 2 or nock is None
+                        or getattr(nock, 'ready_motion', None) != 'nock'
+                        or nock.start_time < latest.end_time
+                        or nock.end_time > self.start_time):
+                    raise ValueError('repeat Bow release requires a new completed Nock after the prior shot and at least two seconds per cycle')
             return PreparedSchedule.from_action(self)
         if self.event_type in ('stun', 'subdue'):
             from encounter import Encounter

@@ -755,8 +755,13 @@ class GeneratedArenaSession:
             spot_action = discovery_actions.get('spot')
         pickup_action = None
         if self._pickup_action_id is not None:
+            native_pickup = candidate.universe.get_event_by_id(self._pickup_action_id)
             pickup_action = {"name": "Pick up", "status": "completed" if self._pickup_action_outcome else "executing",
-                             "outcome": self._pickup_action_outcome}
+                             "outcome": self._pickup_action_outcome,
+                             "duration_seconds": (native_pickup.duration_seconds
+                                 if native_pickup is not None else None),
+                             "seconds_remaining": (0 if native_pickup is None else max(0,
+                                 math.ceil(native_pickup.end_time-candidate.encounter.time)))}
         ready_weapon_action = None
         if self._ready_weapon_action_id is not None:
             native_event = candidate.universe.get_event_by_id(self._ready_weapon_action_id)
@@ -1323,10 +1328,19 @@ class GeneratedArenaSession:
         if self._pickup_action_id is not None and self._pickup_action_outcome is None:
             return False, "A native Pick up Action is already resolving."
         try:
-            self._pickup_target_unlocked(candidate, player, entity_id, evidence)
+            target = self._pickup_target_unlocked(candidate, player, entity_id, evidence)
         except ArenaBrowserRequestError as exc:
             return False, str(exc)
-        return True, "Native one-second Pick up is currently available for this Object."
+        from movement_intent import effective_lift_limit_lb, pickup_duration_seconds
+        strength = player.current.abilities.STR()
+        fatigue = player.get_fatigue_level()
+        adjustment = player.exertion.fatigue_levels.get(fatigue, {}).get('ability_adjustment')
+        lift_limit = (effective_lift_limit_lb(strength + adjustment)
+                      if type(adjustment) is int else None)
+        duration = pickup_duration_seconds(target.current.weight, lift_limit)
+        if duration is None:
+            return False, "This Object exceeds known effective lifting capacity or its weight/capacity is unsupported."
+        return True, f"Native Pick up is available; this Object requires {duration} second{'s' if duration != 1 else ''}."
 
     def _ready_weapon_target_unlocked(self, candidate, player, entity_id, evidence):
         from weapon import WeaponInstance, native_weapon_draw_location
@@ -1442,6 +1456,8 @@ class GeneratedArenaSession:
         archery = profile_for(weapon.current.obj_type)
         if archery is not None and archery.mechanism == 'hand-drawn':
             from object import ObjectInstance
+            from archery_catalog import archery_strategy_pool
+            timing_pool = archery_strategy_pool(player, weapon)
             held_ammunition = []
             for object_id in player.current.body_parts.values():
                 ammunition = candidate.universe.get_object_by_id(object_id)
@@ -1458,7 +1474,8 @@ class GeneratedArenaSession:
                     held_ammunition.append({"handle": handle,
                         "name": ammunition.name or ammunition.current.obj_type})
             if held_ammunition:
-                options.append({"motion": "nock", "duration_seconds": max(1, archery.between_release_seconds // 3),
+                options.append({"motion": "nock", "duration_seconds": 2,
+                                "timing_strategy_pool": max(0, timing_pool or 0),
                                 "ammunition": held_ammunition})
         span_seconds = {'Hand crossbow': 3, 'Light crossbow': 4,
                         'Heavy crossbow': 6}.get(weapon.current.obj_type)
@@ -2625,14 +2642,18 @@ class GeneratedArenaSession:
                     hand = component.get("hand")
                     action = ReadyWeaponAction(encounter, player.id, entity_id,
                         hand, encounter.time)
-                elif kind == "ready-preparation" and motion in ("swing", "thrust", "set pole", "span", "reload"):
+                elif kind == "ready-preparation" and motion in ("swing", "thrust", "set pole", "span", "reload", "nock"):
                     from activities import ReadyPreparationAction
                     options, reason = self._ready_preparation_options_unlocked(
                         candidate, player, entity_id, evidence)
                     if not any(row["motion"] == motion for row in options):
                         raise ArenaBrowserRequestError(reason)
                     action = ReadyPreparationAction(encounter, player.id,
-                        entity_id, motion, encounter.time)
+                        entity_id, motion, encounter.time,
+                        strategy=Strategy(**component.get("strategy", {})),
+                        ammunition_id=(next((key for key, value in self._view_handles.items()
+                            if value == component.get("ammunition_handle")), None)
+                            if motion == "nock" else None))
                 elif kind == "delay":
                     from activities import DelayAction
                     action = DelayAction(encounter, player.id,
@@ -4433,7 +4454,7 @@ class GeneratedArenaSession:
                 shoot_options = []
                 for launcher in launchers:
                     profile = PROFILES[launcher["type"]]
-                    from archery_catalog import shoot_duration_seconds
+                    from archery_catalog import shoot_duration_seconds, archery_strategy_pool
                     launcher_id = next((identity for identity, visible in self._view_handles.items()
                                         if visible == launcher["handle"]), None)
                     native_launcher = candidate.universe.get_object_by_id(launcher_id) if launcher_id else None
@@ -4447,7 +4468,9 @@ class GeneratedArenaSession:
                                 "launcher_name": launcher["name"],
                                 "ammunition_handle": ammo["handle"],
                                 "ammunition_name": ammo["name"],
-                                "duration_seconds": duration_seconds})
+                                "duration_seconds": duration_seconds,
+                                "timing_strategy_pool": (None if native_launcher is None else
+                                    archery_strategy_pool(player, native_launcher))})
                 available = bool(shoot_options and supported_actions.get(ShootAction, False))
                 catalog_rows.append({"name": name, "group": "Arena Actions",
                     "target_type": "none", "required_skill": source_row["required_skill"],
@@ -6440,11 +6463,18 @@ class GeneratedArenaSession:
     def choose_ready_preparation(self, payload):
         from activities import ReadyPreparationAction
         from arena_perception import ArenaPerceptionLedger
+        from strategy import Strategy
         if (type(payload) is not dict or set(payload) not in
-                ({"handle", "motion"}, {"handle", "motion", "ammunition_handle"})):
+                ({"handle", "motion"}, {"handle", "motion", "ammunition_handle"},
+                 {"handle", "motion", "strategy"},
+                 {"handle", "motion", "ammunition_handle", "strategy"})):
             raise ArenaBrowserRequestError("Ready requires a visible Weapon handle and selected motion")
         handle, motion = payload["handle"], payload["motion"]
         ammunition_handle = payload.get("ammunition_handle")
+        strategy_data = payload.get("strategy", {})
+        if (type(strategy_data) is not dict or set(strategy_data) - {"timing"}
+                or any(type(value) is not int or value < 0 for value in strategy_data.values())):
+            raise ArenaBrowserRequestError("Ready timing allocation must be a nonnegative integer")
         with self._lock:
             if self._active is None or type(handle) is not str or type(motion) is not str:
                 raise ArenaBrowserRequestError("Ready target or attack motion is unavailable")
@@ -6472,7 +6502,8 @@ class GeneratedArenaSession:
                     raise ArenaBrowserRequestError('Nock/Load requires a currently visible compatible missile held in a functional hand.')
             action = ReadyPreparationAction(self._active.encounter, player.id,
                 entity_id, motion, self._active.encounter.time,
-                ammunition_id=ammunition_id)
+                ammunition_id=ammunition_id,
+                strategy=Strategy(timing=strategy_data.get("timing", 0)))
             try:
                 if not self._active.encounter.initiated:
                     self._active.encounter.activate_arena_for_player_action(

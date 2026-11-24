@@ -531,12 +531,13 @@ def validate_action_contract(encounter,action,*,_force=False):
                 or type(action.end_time) not in (int, float)
                 or not math.isfinite(action.start_time) or not math.isfinite(action.end_time)
                 or action.event_type != 'pick up'
-                or action.end_time - action.start_time != 1
+                or type(action.duration_seconds) is not int
+                or action.end_time - action.start_time != action.duration_seconds
                 or type(action.map_width_cells) is not int
                 or type(action.map_height_cells) is not int
                 or action.map_width_cells < 5 or action.map_height_cells < 5
                 or action.map_width_cells * action.map_height_cells > 1_000_000):
-            raise TransactionalProgressionError('Pick up must retain the approved one-second Arena declaration')
+            raise TransactionalProgressionError('Pick up must retain its adopted R71 duration and same-hex declaration')
     if type(action) is ReadyWeaponAction:
         if (type(action.start_time) not in (int, float)
                 or type(action.end_time) not in (int, float)
@@ -587,7 +588,7 @@ def validate_action_contract(encounter,action,*,_force=False):
         repeating = profile_for(getattr(getattr(span_weapon, 'current', None), 'obj_type', None))
         reload_expected = (30 if repeating is not None
             and repeating.mechanism == 'six-bolt-magazine' else None)
-        nock_expected = (max(1, repeating.between_release_seconds // 3)
+        nock_expected = (max(1, 2-action.strategy.timing_adjustment())
             if repeating is not None and action.ready_motion == 'nock'
             and repeating.mechanism == 'hand-drawn' else None)
         load_expected = (1 if repeating is not None
