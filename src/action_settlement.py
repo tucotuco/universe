@@ -485,15 +485,27 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
     if type(effect) is DefenseEffect:
         _identity(effect.strike_id)
         _require(action.family == 'defense' and effect.strike_id == action.data['target_action_id'], 'invalid designated defense source')
-        _require(effect.strike_id in actions, 'missing designated strike')
-        strike = actions[effect.strike_id]
-        bull_rush_yield = (effect.kind == 'yield' and strike.family == 'grappling'
+        projectile_block = (effect.kind == 'block'
+            and effect.strike_id in entities
+            and entities[effect.strike_id].data.get('projectile_source_action_id') is not None)
+        if projectile_block:
+            strike = entities[effect.strike_id]
+            _require(strike.data.get('projectile_target_id') == action.actor_id
+                and strike.data.get('projectile_attacker_id') == action.target_id
+                and strike.data.get('projectile_impact_time') <= snapshot.boundary
+                and action.nominal_end == snapshot.boundary
+                and effect.eligible and effect.success,
+                'projectile Block does not match the arriving observer-known missile')
+        else:
+            _require(effect.strike_id in actions, 'missing designated strike')
+            strike = actions[effect.strike_id]
+        bull_rush_yield = (not projectile_block and effect.kind == 'yield' and strike.family == 'grappling'
             and strike.data.get('event_type') == 'bull rush'
             and strike.actor_id == action.target_id and strike.target_id == action.actor_id)
-        ordinary_melee_defense = (strike.family == 'melee'
+        ordinary_melee_defense = (not projectile_block and strike.family == 'melee'
             and strike.actor_id == action.target_id and strike.target_id == action.actor_id)
-        _require((bull_rush_yield or ordinary_melee_defense)
-            and strike.nominal_end == action.nominal_end,
+        _require(projectile_block or ((bull_rush_yield or ordinary_melee_defense)
+            and strike.nominal_end == action.nominal_end),
             'contradictory designated defense relationship')
         _require(effect.kind == action.data['kind'] and effect.kind in ('parry', 'dodge', 'block', 'yield'), 'invalid defense kind')
         _require(type(effect.eligible) is bool and type(effect.success) is bool and (effect.eligible or not effect.success), 'invalid defense eligibility/success')
@@ -513,7 +525,7 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
                      and current_distance is not None
                      and current_distance > math.dist(start.as_tuple(), attacker_start.as_tuple()),
                      'Yield is unsupported unless committed movement opens distance from the attacker')
-        if effect.eligible:
+        if effect.eligible and not projectile_block:
             _require(strike.lifecycle == 'pending', 'eligible defense designates interrupted strike')
         return action.actor_id, ('defense', action.id, effect.strike_id)
     _identity(effect.target_id)

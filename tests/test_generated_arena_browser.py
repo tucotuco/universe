@@ -178,6 +178,77 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         restored_player = restored.active_candidate.participants[0].native.being
         self.assertIsNotNone(scenario_source(restored_player))
 
+    def test_served_action_program_readies_native_block_against_observed_throw(self):
+        from melee_defense import MeleeDefense
+        from arena_authored_deflect_scenario import weapon_source
+        from arena_perception import initialize_arena_perception
+        from activities import ThrowAction
+        from spatial.state import CartesianPosition
+        from throwing import heavy_load_throw_reference_lb
+        self.session.generate({"starting_experience": "10000",
+            "width_cells": "30", "height_cells": "5",
+            "root_seed": "20262009", "equipment_mode": "unequipped",
+            "opponent_strategy": "none", "encounter_mode": "player_vs_arena",
+            "authored_scenario": "physical-projectile-deflect-demo",
+            "size_categories": {"player": "colossal", "opponent": "medium"}})
+        candidate = self.session.active_candidate
+        player = candidate.participants[0].native.being
+        opponent = candidate.participants[1].native.being
+        player.set_position(CartesianPosition(22.7, 1.37, 0.0))
+        opponent.set_position(CartesianPosition(0.0, 1.37, 0.0))
+        shield_id = candidate.universe.make_weapon_for_being(player.id,
+            "Buckler", "Arena projectile Block buckler")
+        candidate.universe.arm_being(player.id, shield_id, "shield hand")
+        initialize_arena_perception(candidate.encounter)
+        projectile = next(candidate.universe.get_object_by_id(identity)
+            for identity in opponent.weapons
+            if weapon_source(candidate.universe.get_object_by_id(identity)) is not None)
+        throw = ThrowAction(candidate.universe, opponent.id, projectile.id,
+            candidate.encounter.time,
+            heavy_load_reference_lb=heavy_load_throw_reference_lb(opponent.STR()),
+            elevation_degrees=45, target_id=player.id,
+            id="arena-projectile-block-throw")
+        self.session.public_view()
+
+        self.session.choose_run()
+        candidate.encounter.schedule_choice((throw,))
+        for _ in range(5):
+            self.session.advance_one_second()
+        projectile = next(candidate.universe.get_object_by_id(identity)
+            for identity in candidate.encounter.non_being_object_list
+            if weapon_source(candidate.universe.get_object_by_id(identity)) is not None)
+        flight = projectile.__dict__["_projectile_flight"]
+        self.assertEqual(flight.status, "in_flight", repr(flight))
+        self.assertEqual(candidate.encounter.time, 5)
+        opponent_handle = self.session._view_handles[opponent.id]
+        inspect_status, inspected = self.request("/api/generated/inspect", {
+            "handle": opponent_handle})
+        self.assertEqual(inspect_status, 200, inspected)
+        block_row = next(row for row in inspected["action_catalog"]["entries"]
+                         if row["name"] == "Block")
+        self.assertEqual(block_row["status"], "available", block_row["reason"])
+        self.assertIn("projectile boundary", block_row["reason"])
+        status, result = self.request("/api/generated/action-program", {
+            "components": [{"kind": "block",
+                "handle": opponent_handle,
+                "shield_handle": self.session._view_handles[shield_id]}]})
+        self.assertEqual(status, 200, result)
+        block = next(member.action
+            for record in candidate.encounter._choice_book._choices.values()
+            for member in record.members
+            if type(member.action) is MeleeDefense and member.action.kind == "block")
+        self.assertEqual(block.target_action_id, projectile.id)
+        self.session.advance_one_second()
+        self.assertEqual(block.resolution.outcome, "blocked")
+        self.assertEqual(projectile.__dict__["_projectile_flight"].impact_outcome,
+                         "hit")
+        from action_evaluation import ProtectionEffect
+        protection = next(row.effect for row in
+            __import__("atomic_publication").target_effects_from(
+                candidate.universe.get_object_by_id(shield_id), throw.id)
+            if isinstance(row.effect, ProtectionEffect) and row.effect.layer == "shield")
+        self.assertTrue(protection.intercepted)
+
     def test_hex_inspector_and_consistent_accessible_equipment_icon_contract(self):
         status, page = self.request("/")
         self.assertEqual(status, 200)

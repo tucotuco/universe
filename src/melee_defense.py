@@ -215,6 +215,47 @@ class MeleeDefense(Action):
         target_action_id = self.target_action_id if target_action_id is None else target_action_id
         proposed_actions = proposed_actions or {}
         strike = proposed_actions.get(target_action_id) or encounter.universe.get_event_by_id(target_action_id)
+        if self.kind == 'block' and not isinstance(strike, MeleeStrike):
+            from throwing import ProjectileFlight
+            projectile_rows = []
+            for projectile_id in encounter.non_being_object_list:
+                projectile = encounter.universe.get_object_by_id(projectile_id)
+                flight = (None if projectile is None else object.__getattribute__(
+                    projectile, '__dict__').get('_projectile_flight'))
+                if (type(flight) is ProjectileFlight
+                        and (flight.source_action_id == target_action_id
+                             or projectile_id == target_action_id)
+                        and flight.attacker_id == attacker.id
+                        and flight.target_id == actor.id
+                        and flight.status == 'in_flight'
+                        and flight.impact_time > encounter.time):
+                    projectile_rows.append((projectile_id, flight))
+            if len(projectile_rows) != 1:
+                raise ValueError('Block projectile target must identify one observed incoming flight')
+            projectile_id, flight = projectile_rows[0]
+            source_action = encounter.universe.get_event_by_id(flight.source_action_id)
+            if source_action is None or source_action.actor_id != attacker.id:
+                raise ValueError('Block projectile target has no matching native source Action')
+            ledger = object.__getattribute__(actor, '__dict__').get(
+                '_arena_perception_ledger')
+            history = (() if ledger is None or ledger.observer_id != actor.id
+                       else ledger.history)
+            if not any(row.entity_id == projectile_id
+                       and flight.release_time <= row.time < encounter.time
+                       and row.currently_observable for row in history):
+                raise ValueError('Block projectile target requires prior observer evidence')
+            shield = self.get_instrument()
+            raw_size = int(shield.get_weapon_size())
+            effective_size = max(1, raw_size - self.shield_size_points)
+            preparation = max(1, effective_size - self.shield_timing_points)
+            ready_at = self.start_time + preparation
+            impact_boundary = math.ceil(flight.impact_time)
+            if ready_at != impact_boundary:
+                raise ValueError('Block must complete its shield-size timing at the projectile arrival boundary')
+            return PreparedSchedule.from_action(self, end_time=impact_boundary,
+                initialization=(('ready_at', impact_boundary),
+                    ('threat_at_schedule', ((projectile_id, True),)),
+                    ('target_action_id', projectile_id)))
         # Adopted Bull Rush rule: a one-second Yield can nullify a Bull Rush
         # resolving at the same boundary. Keep this explicit and identity-
         # linked; it is not a general-purpose defense against grappling Actions.

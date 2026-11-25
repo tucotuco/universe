@@ -777,6 +777,7 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
                     projectile_target_id=flight.target_id,
                     projectile_impact_time=flight.impact_time,
                     projectile_source_action_id=flight.source_action_id,
+                    projectile_attacker_id=flight.attacker_id,
                     projectile_collision_object_id=flight.collision_object_id,
                     projectile_collision_object_ids=flight.collision_object_ids,
                     projectile_impact_outcome=flight.impact_outcome)
@@ -803,6 +804,7 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
             data['projectile_target_id'] = None
             data['projectile_impact_time'] = None
             data['projectile_source_action_id'] = None
+            data['projectile_attacker_id'] = None
             data['projectile_collision_object_id'] = None
             data['projectile_impact_outcome'] = None
             tags = cd.get('tags')
@@ -829,6 +831,7 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
                 data['projectile_target_id'] = flight.target_id
                 data['projectile_impact_time'] = flight.impact_time
                 data['projectile_source_action_id'] = flight.source_action_id
+                data['projectile_attacker_id'] = flight.attacker_id
                 data['projectile_collision_object_id'] = flight.collision_object_id
                 data['projectile_impact_outcome'] = flight.impact_outcome
         spatial_role = ('aggregate_extent' if type(obj) is StatisticalGroup
@@ -941,7 +944,12 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
                 snapshot.entity(key)
         if (a.family == 'defense' and a.data['target_action_id'] is not None
                 and a.data['target_action_id'] not in actions):
-            raise EvaluationIntegrityError('missing designated strike')
+            target = entities.get(a.data['target_action_id'])
+            if (a.data.get('kind') != 'block' or target is None
+                    or target.category not in ('object', 'weapon')
+                    or target.data.get('projectile_source_action_id') is None
+                    or target.data.get('projectile_target_id') != a.actor_id):
+                raise EvaluationIntegrityError('missing designated strike or projectile')
     return snapshot
 
 
@@ -1613,10 +1621,29 @@ def resolve_targeted_throw_arrival(snapshot, flight, projectile_id, rng):
     critical = rng.roll(f'1d{potential}') if attack == 'critical' else 0
     protected = ordinary
     if shields or tower_shield_id is not None:
+        projectile_blocks = tuple(row for row in snapshot.actions.values()
+            if row.family == 'defense' and row.lifecycle == 'pending'
+            and row.boundary == snapshot.boundary
+            and row.data.get('kind') == 'block'
+            and row.data.get('target_action_id') == projectile_id
+            and row.actor_id == target.id)
+        if len(projectile_blocks) > 1:
+            raise EvaluationIntegrityError(
+                'one projectile cannot be assigned to multiple active Block Actions')
+        block_action = projectile_blocks[0] if projectile_blocks else None
         assigned_row = next((row for row in shield_allocations
             if projectile_id in tuple(item[0] for item in _shield_allocation_entries(row))), None)
         assigned = None if assigned_row is None else assigned_row[2]
-        if assigned is not None:
+        block_shield_id = None if block_action is None else block_action.instrument_id
+        if (block_shield_id is not None and block_shield_id not in shields):
+            raise EvaluationIntegrityError('projectile Block names a shield not borne by its defender')
+        if (assigned is not None and block_shield_id is not None
+                and assigned != block_shield_id):
+            raise EvaluationIntegrityError(
+                'passive shield allocation and active Block cannot select different shields')
+        if block_shield_id is not None:
+            shield_id = block_shield_id
+        elif assigned is not None:
             shield_id = assigned
         elif tower_shield_id is not None:
             shield_id = tower_shield_id
@@ -1631,11 +1658,20 @@ def resolve_targeted_throw_arrival(snapshot, flight, projectile_id, rng):
             allocation = next(((size_points, timing_points)
                 for identity, size_points, timing_points in _shield_allocation_entries(assigned_row)
                 if identity == projectile_id), (0, 0)) if assigned_row is not None else (0, 0)
+            if block_action is not None:
+                allocation = (block_action.data.get('shield_size_points', 0),
+                              block_action.data.get('shield_timing_points', 0))
             effective_size = max(1, int(shield.data['size']) - allocation[0])
-            intercepted, through = shield_impact(protected, effective_size, rng.roll('1d10+0'))
+            interception_size = effective_size + (1 if block_action is not None else 0)
+            intercepted, through = shield_impact(
+                protected, interception_size, rng.roll('1d10+0'))
             effects.append(ProtectionEffect(flight.source_action_id, shield_id, 'shield',
                 protected, through, intercepted))
             if intercepted:
+                if block_action is not None:
+                    through = max(0, protected - interception_size - 2)
+                    effects[-1] = ProtectionEffect(flight.source_action_id,
+                        shield_id, 'shield', protected, through, intercepted)
                 shield_hp_loss = max(0, protected - effective_size)
                 throw_profile = (flight.accuracy_model
                     == 'estimated-throw-rayleigh-d100-v1')
@@ -1684,7 +1720,44 @@ def _defense(snapshot, action, rng):
                 return ActionProposal(action.id, actor.id, (), 'unable_to_defend')
         return ActionProposal(action.id, actor.id, (), 'ready')
     attacker = snapshot.entity(action.target_id)
-    strike = snapshot.actions[action.data['target_action_id']]
+    target_identity = action.data['target_action_id']
+    projectile_target = snapshot.entities.get(target_identity)
+    if (kind == 'block' and projectile_target is not None
+            and projectile_target.category in ('object', 'weapon')
+            and projectile_target.data.get('projectile_source_action_id') is not None):
+        projectile = projectile_target
+        if (_helpless(actor) or action.instrument_id not in actor.data['shields']):
+            return ActionProposal(action.id, actor.id, (attacker.id,), 'unable_to_defend')
+        if (projectile is None or action.data.get('ready_at') is None
+                or action.data['ready_at'] != snapshot.boundary
+                or projectile.data.get('projectile_target_id') != actor.id
+                or projectile.data.get('projectile_status') not in ('in_flight', 'landed')
+                or projectile.data.get('projectile_impact_time') > snapshot.boundary):
+            return ActionProposal(action.id, actor.id, (attacker.id,), 'no_threat')
+        if projectile.id not in snapshot.awareness.get(actor.id, ()):
+            return ActionProposal(action.id, actor.id, (attacker.id,), 'no_threat')
+        dependency = DefenseEffect(action.id, projectile.id, kind, True, True)
+        return ActionProposal(action.id, actor.id, (attacker.id,), 'blocked', (),
+                              (dependency,))
+    strike = snapshot.actions[target_identity]
+    if kind == 'block' and strike.family in ('throw', 'shoot'):
+        projectile = next((entity for entity in snapshot.entities.values()
+            if entity.category in ('object', 'weapon')
+            and entity.data.get('projectile_source_action_id') == strike.id
+            and entity.data.get('projectile_target_id') == actor.id
+            and entity.data.get('projectile_status') in ('in_flight', 'landed')
+            and entity.data.get('projectile_impact_time') <= snapshot.boundary), None)
+        if (_helpless(actor) or action.instrument_id not in actor.data['shields']):
+            return ActionProposal(action.id, actor.id, (attacker.id,), 'unable_to_defend')
+        if (projectile is None or action.data.get('ready_at') is None
+                or action.data['ready_at'] != snapshot.boundary
+                or strike.actor_id != attacker.id):
+            return ActionProposal(action.id, actor.id, (attacker.id,), 'no_threat')
+        if projectile.id not in snapshot.awareness.get(actor.id, ()):
+            return ActionProposal(action.id, actor.id, (attacker.id,), 'no_threat')
+        dependency = DefenseEffect(action.id, strike.id, kind, True, True)
+        return ActionProposal(action.id, actor.id, (attacker.id,), 'blocked', (),
+                              (dependency,))
     if kind == 'yield' and strike.family == 'grappling' and strike.data.get('event_type') == 'bull rush':
         if (strike.lifecycle != 'pending' or strike.actor_id != attacker.id
                 or strike.target_id != actor.id or strike.nominal_end != action.nominal_end):

@@ -52,6 +52,77 @@ class NativeThrowTests(unittest.TestCase):
         self.assertEqual(flight.target_id, target.id)
         self.assertEqual(projectile.id, 'throw-demo/projectile')
 
+    def test_native_projectile_block_uses_interception_bonus_without_extra_durability(self):
+        from action_evaluation import DamageEffect, ProtectionEffect
+        from arena_perception import initialize_arena_perception
+        from activities import DelayAction
+        from melee_defense import MeleeDefense
+        world, enc, actor, _projectile, rng, original = build_native_scene(seed=113)
+        enc._choice_book.undo(enc._choice_book.for_action(original.id).id)
+        definition = world.library.being_dictionary.get_object_definition('Human')
+        defender = BeingInstance(definition, 'Projectile blocker',
+            id='throw-demo/projectile-blocker')
+        defender.set_position(CartesianPosition(16.0, 0.0, 0.0))
+        world.add_object(defender); enc.add_being(defender.id)
+        shield_id = world.make_weapon_for_being(defender.id, 'Buckler',
+            'Projectile Block buckler')
+        world.arm_being(defender.id, shield_id, 'shield hand')
+        enc.add_object(shield_id)
+        armor_id = world.make_armor_for_being(defender.id, 'Leather armor',
+            'Projectile Block armor')
+        enc.add_object(armor_id)
+        dagger_id = world.make_weapon_for_being(actor.id, 'Dagger',
+            'Projectile Block incoming Dagger')
+        actor.set_body_part_holds_object('right hand', dagger_id)
+        enc.add_object(dagger_id)
+        initialize_arena_perception(enc)
+        enc.initiated = False
+        enc.arena_activation_enabled = True
+        enc.activate_arena_for_player_action(defender.id,
+            DelayAction(enc, defender.id, defense=0, start_time=enc.time),
+            rng_owner=rng)
+        throw = ThrowAction(world, actor.id, dagger_id, enc.time,
+            heavy_load_reference_lb=100.0, elevation_degrees=45,
+            target_id=defender.id, id='throw-demo/projectile-block-throw')
+        enc.schedule_choice((throw,))
+        enc.step(4)
+        enc.step(1)
+        flight = world.get_object_by_id(dagger_id).__dict__['_projectile_flight']
+        self.assertEqual(enc.time, 5)
+        self.assertEqual(math.ceil(flight.impact_time), 6)
+        self.assertTrue(any(row.entity_id == dagger_id and row.time == 5
+            and row.currently_observable for row in defender._arena_perception_ledger.history))
+
+        block = MeleeDefense(enc, defender.id, actor.id, kind='block',
+            target_action_id=dagger_id, weapon_id=shield_id,
+            id='throw-demo/projectile-block')
+        enc.schedule_choice((block,))
+        enc.step(1)
+
+        self.assertEqual(block.resolution.outcome, 'blocked')
+        flight = world.get_object_by_id(dagger_id).__dict__['_projectile_flight']
+        protections = [row.effect for row in atomic_publication.target_effects_from(
+            world.get_object_by_id(shield_id), throw.id)
+            if isinstance(row.effect, ProtectionEffect) and row.effect.layer == 'shield']
+        self.assertEqual(len(protections), 1, repr(flight))
+        protection = protections[0]
+        self.assertTrue(protection.intercepted)
+        if protection.intercepted:
+            self.assertEqual(protection.passed,
+                max(0, protection.incoming - int(world.get_object_by_id(shield_id).get_weapon_size()) - 1 - 2))
+            shield_losses = [row.effect.amount for row in
+                atomic_publication.target_effects_from(world.get_object_by_id(shield_id), throw.id)
+                if isinstance(row.effect, DamageEffect) and row.effect.component == 'shield']
+            self.assertEqual(shield_losses, [max(0, protection.incoming -
+                int(world.get_object_by_id(shield_id).get_weapon_size()))]
+                if protection.incoming > int(world.get_object_by_id(shield_id).get_weapon_size())
+                else [])
+        armor_protections = [row.effect for row in atomic_publication.target_effects_from(
+            world.get_object_by_id(armor_id), throw.id)
+            if isinstance(row.effect, ProtectionEffect) and row.effect.layer == 'armor']
+        self.assertEqual(len(armor_protections), 1)
+        self.assertEqual(flight.impact_outcome, 'hit')
+
     def test_five_second_generic_throw_releases_on_adopted_weight_boundary(self):
         world, enc, actor, projectile, _rng, original = build_native_scene(seed=916)
         enc._choice_book.undo(enc._choice_book.for_action(original.id).id)

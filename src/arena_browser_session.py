@@ -3922,8 +3922,41 @@ class GeneratedArenaSession:
             raise ArenaBrowserRequestError("Block requires an actually equipped native shield.")
         ledger = object.__getattribute__(player, "__dict__").get("_arena_perception_ledger")
         strike = self._visible_incoming_strike(candidate, player, attacker, ledger)
+        if strike is None and ledger is not None and ledger.observer_id == player.id:
+            from throwing import ProjectileFlight
+            shield = candidate.universe.get_object_by_id(shield_id)
+            raw_size = int(shield.get_weapon_size())
+            effective_size = max(1, raw_size - size_points)
+            preparation = max(1, effective_size - timing_points)
+            incoming = []
+            for projectile_id in candidate.encounter.non_being_object_list:
+                projectile = candidate.universe.get_object_by_id(projectile_id)
+                flight = (None if projectile is None else object.__getattribute__(
+                    projectile, "__dict__").get("_projectile_flight"))
+                observed = any(row.entity_id == projectile_id
+                    and flight is not None and flight.release_time <= row.time < encounter.time
+                    and row.currently_observable for row in ledger.history)
+                if (type(flight) is ProjectileFlight
+                        and flight.attacker_id == attacker.id
+                        and flight.target_id == player.id
+                        and flight.status == "in_flight"
+                        and flight.impact_time > encounter.time
+                        and math.ceil(flight.impact_time) == encounter.time + preparation
+                        and observed):
+                    incoming.append((projectile_id, flight))
+            if len(incoming) == 1:
+                projectile_id, flight = incoming[0]
+                action = MeleeDefense(encounter, player.id, attacker.id,
+                    kind="block", target_action_id=projectile_id,
+                    weapon_id=shield_id, shield_size_points=size_points,
+                    shield_timing_points=timing_points)
+                try:
+                    prepared = encounter.prepare_action(action)
+                except Exception as exc:
+                    raise ArenaBrowserRequestError(str(exc)) from exc
+                return action, prepared, flight
         if strike is None:
-            raise ArenaBrowserRequestError("No currently perceived, pending native strike is available to Block.")
+            raise ArenaBrowserRequestError("No currently perceived native strike or incoming projectile is available to Block.")
         action = MeleeDefense(encounter, player.id, attacker.id, kind="block",
                               target_action_id=strike.id, weapon_id=shield_id,
                               shield_size_points=size_points,
@@ -3967,9 +4000,10 @@ class GeneratedArenaSession:
                 raise ArenaBrowserRequestError(
                     "native Block Choice was not accepted; Arena state is unchanged") from exc
             self._selected_entity_handle = payload["handle"]
+            impact_boundary = getattr(strike, "end_time", prepared.end_time)
             self._trace.native_advance(None, None,
                 f"action=player_defense kind=block shield_size={action.get_instrument().get_weapon_size()} "
-                f"impact={strike.end_time:g}s")
+                f"impact={impact_boundary:g}s")
             return self._view_unlocked()
 
     def choose_shield_allocation(self, payload):
@@ -5103,7 +5137,7 @@ class GeneratedArenaSession:
                                 evidence, shield_id, size_points, timing_points)
                             block_status = "available"
                             block_reason = (f"Native Block with {shield.name}; choose a legal magic split whose "
-                                "shield-size timing completes at the observed strike boundary.")
+                                "shield-size timing completes at the observed attack or projectile boundary.")
                             break
                         except ArenaBrowserRequestError as exc:
                             block_reason = str(exc)
