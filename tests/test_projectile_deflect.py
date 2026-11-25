@@ -109,6 +109,38 @@ class ProjectileDeflectTests(unittest.TestCase):
         self.assertTrue(updated.trajectory_segments)
         self.assertEqual(updated.status, 'in_flight')
 
+        # Save the committed redirect, restore it in a fresh interpreter, and
+        # compare the next physical boundary and RNG-dependent continuation.
+        import json, os, subprocess, sys, tempfile
+        from dataclasses import asdict
+        from pathlib import Path
+        from native_persistence import export_save
+        wire = export_save(encounter)
+        with tempfile.TemporaryDirectory(prefix='native-deflect-save-') as folder:
+            save_path = Path(folder) / 'deflected.json'
+            save_path.write_bytes(wire)
+            child = r'''import json,sys
+from dataclasses import asdict
+from pathlib import Path
+from native_persistence import load_save
+world,enc,_rng=load_save(Path(sys.argv[1]).read_bytes())
+enc.step(1)
+obj=world.get_object_by_id(sys.argv[2])
+print(json.dumps({'flight':asdict(obj.__dict__['_projectile_flight']),
+ 'position':obj.get_position().as_tuple()},sort_keys=True))'''
+            env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1',
+                PYTHONNOUSERSITE='1', PYTHONPATH=str(
+                    Path(__file__).resolve().parents[1] / 'src'))
+            restored = subprocess.run([sys.executable, '-B', '-c', child,
+                str(save_path), projectile.id], cwd=Path(__file__).resolve().parents[1],
+                env=env, check=False, capture_output=True, text=True, timeout=60)
+        self.assertEqual(restored.returncode, 0, restored.stderr)
+        encounter.step(1)
+        expected = json.loads(json.dumps({
+            'flight': asdict(projectile.__dict__['_projectile_flight']),
+            'position': projectile.get_position().as_tuple()}))
+        self.assertEqual(json.loads(restored.stdout), expected)
+
 
 if __name__ == '__main__':
     unittest.main()
