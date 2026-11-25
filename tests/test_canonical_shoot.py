@@ -979,6 +979,9 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
         target.set_position(CartesianPosition(20.0, 0.0, 0.0))
         target.current.height = 69
         shield_id = world.make_weapon_for_being(target.id, 'Buckler', 'Shoot Block buckler')
+        from projectile_physics import COLLISION_PROFILE_TAG
+        world.get_object_by_id(shield_id).current.tags[COLLISION_PROFILE_TAG] = (
+            'arrow_leather_limewood_9mm')
         world.arm_being(target.id, shield_id, 'shield hand')
         armor_id = world.make_armor_for_being(target.id, 'Leather armor', 'Shoot Block armor')
         encounter.add_object(shield_id); encounter.add_object(armor_id)
@@ -1021,6 +1024,11 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
             and row.effect.layer == 'shield']
         self.assertEqual(len(protections), 1)
         self.assertTrue(protections[0].intercepted)
+        physical_flight = missile.__dict__['_projectile_flight']
+        self.assertEqual(physical_flight.collision_receipts[-1][0],
+            'arrow_leather_limewood_9mm')
+        self.assertEqual(physical_flight.collision_receipts[-1][2], shield_id)
+        self.assertEqual(physical_flight.embedded_in_target_id, shield_id)
         self.assertTrue(any(row.effect.__class__.__name__ == 'ProtectionEffect'
             and row.effect.layer == 'armor' for row in armor_effects))
 

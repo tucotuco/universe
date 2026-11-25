@@ -132,6 +132,8 @@ class NativeThrowTests(unittest.TestCase):
         from arena_perception import initialize_arena_perception
         from activities import DelayAction
         from melee_defense import MeleeDefense
+        from object import ObjectInstance
+        from projectile_physics import COLLISION_PROFILE_TAG
         world, enc, actor, _projectile, rng, original = build_native_scene(seed=113)
         enc._choice_book.undo(enc._choice_book.for_action(original.id).id)
         definition = world.library.being_dictionary.get_object_definition('Human')
@@ -141,35 +143,42 @@ class NativeThrowTests(unittest.TestCase):
         world.add_object(defender); enc.add_being(defender.id)
         shield_id = world.make_weapon_for_being(defender.id, 'Buckler',
             'Projectile Block buckler')
+        # This Arena fixture explicitly authors a leather-faced 9 mm wood
+        # shield surface matching the provisional profile geometry.
+        world.get_object_by_id(shield_id).current.tags[COLLISION_PROFILE_TAG] = (
+            'arrow_leather_limewood_9mm')
         world.arm_being(defender.id, shield_id, 'shield hand')
         enc.add_object(shield_id)
         armor_id = world.make_armor_for_being(defender.id, 'Leather armor',
             'Projectile Block armor')
         enc.add_object(armor_id)
-        dagger_id = world.make_weapon_for_being(actor.id, 'Dagger',
-            'Projectile Block incoming Dagger')
-        actor.set_body_part_holds_object('right hand', dagger_id)
-        enc.add_object(dagger_id)
+        arrow = ObjectInstance(world.library.object_dictionary
+            .get_object_definition('Arrow (war)'), 'Projectile Block incoming Arrow',
+            id='throw-demo/projectile-block-arrow')
+        arrow.current.weight = 1.0
+        world.add_object(arrow); enc.add_object(arrow.id)
+        actor.add_possession(arrow.id); arrow.parent_container_id = actor.id
+        actor.set_body_part_holds_object('right hand', arrow.id)
         initialize_arena_perception(enc)
         enc.initiated = False
         enc.arena_activation_enabled = True
         enc.activate_arena_for_player_action(defender.id,
             DelayAction(enc, defender.id, defense=0, start_time=enc.time),
             rng_owner=rng)
-        throw = ThrowAction(world, actor.id, dagger_id, enc.time,
+        throw = ThrowAction(world, actor.id, arrow.id, enc.time,
             heavy_load_reference_lb=100.0, elevation_degrees=45,
             target_id=defender.id, id='throw-demo/projectile-block-throw')
         enc.schedule_choice((throw,))
         enc.step(4)
         enc.step(1)
-        flight = world.get_object_by_id(dagger_id).__dict__['_projectile_flight']
+        flight = world.get_object_by_id(arrow.id).__dict__['_projectile_flight']
         self.assertEqual(enc.time, 5)
-        self.assertEqual(math.ceil(flight.impact_time), 6)
-        self.assertTrue(any(row.entity_id == dagger_id and row.time == 5
+        self.assertLessEqual(math.ceil(flight.impact_time), 6)
+        self.assertTrue(any(row.entity_id == arrow.id and row.time == 5
             and row.currently_observable for row in defender._arena_perception_ledger.history))
 
         block = MeleeDefense(enc, defender.id, actor.id, kind='block',
-            target_action_id=dagger_id, weapon_id=shield_id,
+            target_action_id=arrow.id, weapon_id=shield_id,
             id='throw-demo/projectile-block')
         enc.schedule_choice((block,))
 
@@ -184,8 +193,9 @@ from dataclasses import asdict
 from pathlib import Path
 from native_persistence import load_save
 world,enc,rng=load_save(Path(sys.argv[1]).read_bytes())
-projectile_id,shield_id,armor_id,block_id=sys.argv[2:]
+projectile_id,shield_id,armor_id,block_id,defender_id=sys.argv[2:]
 enc.step(1)
+enc.step(1,velocities={defender_id:(.25,0.,0.)})
 projectile=world.get_object_by_id(projectile_id)
 print(json.dumps({'time':enc.time,'block':world.get_event_by_id(block_id).resolution.outcome,
  'flight':asdict(projectile.__dict__['_projectile_flight']),
@@ -195,16 +205,18 @@ print(json.dumps({'time':enc.time,'block':world.get_event_by_id(block_id).resolu
             env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1', PYTHONNOUSERSITE='1',
                 PYTHONPATH=str(Path(__file__).resolve().parents[1] / 'src'))
             restored = subprocess.run([sys.executable, '-B', '-c', child,
-                str(save_path), dagger_id, shield_id, armor_id, block.id],
+                str(save_path), arrow.id, shield_id, armor_id, block.id,
+                defender.id],
                 cwd=Path(__file__).resolve().parents[1], env=env,
                 check=False, capture_output=True, text=True, timeout=60)
         self.assertEqual(restored.returncode, 0, restored.stderr)
         fresh_process_result = json.loads(restored.stdout)
 
         enc.step(1)
+        enc.step(1, velocities={defender.id: (.25, 0.0, 0.0)})
 
         self.assertEqual(block.resolution.outcome, 'blocked')
-        flight = world.get_object_by_id(dagger_id).__dict__['_projectile_flight']
+        flight = world.get_object_by_id(arrow.id).__dict__['_projectile_flight']
         self.assertEqual(fresh_process_result['time'], enc.time)
         self.assertEqual(fresh_process_result['block'], block.resolution.outcome)
         self.assertEqual(fresh_process_result['flight'], json.loads(json.dumps(asdict(flight))))
@@ -213,6 +225,8 @@ print(json.dumps({'time':enc.time,'block':world.get_event_by_id(block_id).resolu
         self.assertEqual(fresh_process_result['armor_hp'],
                          world.get_object_by_id(armor_id).hit_points())
         self.assertEqual(fresh_process_result['rng'], json.loads(json.dumps(rng.state)))
+        self.assertEqual(world.get_object_by_id(arrow.id).get_position(),
+                         defender.get_position())
         protections = [row.effect for row in atomic_publication.target_effects_from(
             world.get_object_by_id(shield_id), throw.id)
             if isinstance(row.effect, ProtectionEffect) and row.effect.layer == 'shield']
@@ -234,6 +248,11 @@ print(json.dumps({'time':enc.time,'block':world.get_event_by_id(block_id).resolu
             if isinstance(row.effect, ProtectionEffect) and row.effect.layer == 'armor']
         self.assertEqual(len(armor_protections), 1)
         self.assertEqual(flight.impact_outcome, 'hit')
+        self.assertEqual(flight.collision_receipts[-1][0],
+            'arrow_leather_limewood_9mm')
+        self.assertEqual(flight.collision_receipts[-1][2], shield_id)
+        self.assertEqual(flight.collision_receipts[-1][1], 'embedded')
+        self.assertEqual(flight.embedded_in_target_id, shield_id)
 
     def test_native_throw_embeds_same_arrow_in_profiled_object_contact(self):
         from object import ObjectDefinition, ObjectInstance

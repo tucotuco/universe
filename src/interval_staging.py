@@ -1603,9 +1603,30 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
             if target_id is None:
                 continue
             if target_id not in positions or positions[target_id] is None:
-                raise UnsupportedEvaluation(
-                    'embedded projectile cannot follow an unavailable containing Object')
-            positions[key] = positions[target_id]
+                target = objects.get(target_id)
+                owners = set()
+                if target is not None:
+                    container_id = getattr(target, 'parent_container_id', None)
+                    if container_id in positions and positions[container_id] is not None:
+                        owners.add(container_id)
+                    for candidate in objects.values():
+                        if not isinstance(candidate, BeingInstance):
+                            continue
+                        carried = (tuple(candidate.possessions)
+                            + tuple(candidate.weapons)
+                            + tuple(value for value in
+                                candidate.current.body_parts.values()
+                                if value is not None)
+                            + ((candidate.armor.id,)
+                               if getattr(candidate, 'armor', None) is not None else ()))
+                        if target_id in carried and positions.get(candidate.id) is not None:
+                            owners.add(candidate.id)
+                if len(owners) != 1:
+                    raise UnsupportedEvaluation(
+                        'embedded projectile cannot follow an unavailable or ambiguous containing Object')
+                positions[key] = positions[next(iter(owners))]
+            else:
+                positions[key] = positions[target_id]
         # Preserve the adopted full precision of each projectile boundary.
         # Other spatial positions keep the established hundredth-unit commit
         # representation.
@@ -1618,7 +1639,7 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
             if (type(flight) is ProjectileFlight
                     and flight.embedded_in_target_id is not None):
                 exact_projectile_positions[key] = truncate_position(
-                    positions[flight.embedded_in_target_id])
+                    positions[key])
         exact_projectile_positions.update({update.object_id:update.state.position
             for update in projectile_updates
             if (update.next_flight.embedded_in_target_id is None
@@ -1789,7 +1810,8 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
         # Actions use this same postmovement/preaction snapshot; the following
         # changes stay inside the interval's single atomic publication.
         from action_evaluation import (resolve_targeted_throw_arrival,
-            _ProvisionalRandom, EffectIdentity, IdentifiedEffect)
+            _ProvisionalRandom, EffectIdentity, IdentifiedEffect,
+            ProtectionEffect)
         from action_settlement import _project_hp
         impact_rng = _ProvisionalRandom(supported.boundary.provisional_rng_state)
         impact_effects = dict(supported.boundary.effects)
@@ -1860,17 +1882,6 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
             physical_result = None
             physical_receipt = None
             physical_reaction = None
-            if geometry_contact is not None:
-                physical = _profile_supported_collision(context.snapshot,
-                    flight, update.object_id, geometry_contact, movement)
-                if physical is not None:
-                    (physical_result, physical_receipt,
-                     physical_continuation, physical_reaction) = physical
-                    if physical_reaction is not None:
-                        target_id, direction, before_speed, after_speed, target_position = physical_reaction
-                        _apply_profile_target_reaction(movement, positions,
-                            target_id, geometry_contact.entry_time, next_boundary,
-                            target_position, direction, before_speed, after_speed)
             contact_ids = flight.collision_object_ids or (
                 (flight.collision_object_id,) if flight.collision_object_id else ())
             if len(contact_ids) > 1:
@@ -1888,6 +1899,32 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
             else:
                 outcome, direction, resolved_effects, damage = resolve_targeted_throw_arrival(
                     context.snapshot, flight, update.object_id, impact_rng)
+            physical_contact = geometry_contact
+            if geometry_contact is not None and len(contact_ids) == 1:
+                body = context.snapshot.entities.get(geometry_contact.object_id)
+                intercepted_shield = next((effect for effect in resolved_effects
+                    if type(effect) is ProtectionEffect
+                    and effect.layer == 'shield' and effect.intercepted
+                    and body is not None
+                    and effect.target_id in body.data.get('shields', ())), None)
+                if intercepted_shield is not None:
+                    shield = context.snapshot.entities.get(
+                        intercepted_shield.target_id)
+                    if (shield is not None
+                            and shield.data.get('collision_profile_id') is not None):
+                        physical_contact = replace(geometry_contact,
+                            object_id=shield.id)
+            if physical_contact is not None and len(contact_ids) == 1:
+                physical = _profile_supported_collision(context.snapshot,
+                    flight, update.object_id, physical_contact, movement)
+                if physical is not None:
+                    (physical_result, physical_receipt,
+                     physical_continuation, physical_reaction) = physical
+                    if physical_reaction is not None:
+                        target_id, contact_axis, before_speed, after_speed, target_position = physical_reaction
+                        _apply_profile_target_reaction(movement, positions,
+                            target_id, physical_contact.entry_time, next_boundary,
+                            target_position, contact_axis, before_speed, after_speed)
             impact_state = replace(update.state, impact_outcome=outcome,
                 miss_direction=direction, impact_damage=damage)
             resolved_flight = replace(flight, impact_outcome=outcome,
@@ -1902,14 +1939,23 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
                     impact_damage=damage, collision_object_id=None)
                 positions[update.object_id] = continued_position
             elif physical_result is not None:
+                collision_identity = physical_receipt[2]
                 resolved_flight = replace(resolved_flight,
+                    landing_position=geometry_contact.entry_position,
+                    collision_time=geometry_contact.entry_time,
+                    collision_position=geometry_contact.entry_position,
+                    collision_object_id=collision_identity,
+                    collision_object_ids=(collision_identity,), status='landed',
+                    landing_recorded_at=float(next_boundary),
                     collision_receipts=flight.collision_receipts+
                         (physical_receipt,),
-                    embedded_in_target_id=(flight.collision_object_id
+                    embedded_in_target_id=(collision_identity
                         if physical_result.mode == 'embedded' else None))
-                if physical_result.mode == 'embedded':
-                    impact_state = replace(impact_state,
-                        collision_object_id=flight.collision_object_id)
+                impact_state = replace(impact_state,
+                    position=geometry_contact.entry_position, status='landed',
+                    impact_time=geometry_contact.entry_time,
+                    collision_object_id=collision_identity)
+                positions[update.object_id] = geometry_contact.entry_position
             if physical_continuation is not None:
                 all_resolved_effects = list(resolved_effects)
                 total_impact_damage = damage
