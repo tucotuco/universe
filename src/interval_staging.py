@@ -318,6 +318,31 @@ def _first_deflect_interception(snapshot, flight, projectile_id, movement,
         it does not infer an observation from another Being or future state.
         """
         rows = actor.data.get('target_awareness_history', ())
+        arena_observations = actor.data.get('arena_projectile_observations')
+        if arena_observations is not None:
+            if type(arena_observations) is not tuple:
+                return False
+            # A native Arena ledger is authoritative for passive visual
+            # evidence. Require a visible in-flight observation at every
+            # committed boundary from the first whole boundary after release
+            # through the latest committed boundary before this interval. A carried sighting before
+            # release does not substitute for flight observation, and a
+            # blocked/lost boundary cannot be bridged by stale Awareness.
+            by_boundary = {}
+            for row in arena_observations:
+                if (type(row) is not tuple or len(row) != 4
+                        or row[0] != projectile_id
+                        or type(row[1]) is not int
+                        or type(row[2]) is not str
+                        or type(row[3]) is not bool):
+                    continue
+                by_boundary.setdefault(row[1], []).append(row)
+            first_boundary = max(1, math.ceil(flight.release_time - 1e-12))
+            for boundary in range(first_boundary, snapshot.boundary):
+                if not any(row[2] == 'in_flight' and row[3]
+                        for row in by_boundary.get(boundary, ())):
+                    return False
+            return True
         if type(rows) is not tuple:
             return False
         by_boundary = {}
@@ -1620,7 +1645,12 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
                 key=lambda row:row.prior_flight.source_effect_identity):
             flight = update.next_flight
             geometry_contact = None
-            if flight.collision_object_id is None and flight.status == 'in_flight':
+            # The provisional endpoint projection may already say "landed"
+            # when impact falls inside this one-second interval. Deflect is an
+            # earlier subsecond event, so search the committed incoming flight
+            # before accepting that endpoint status as final.
+            if (flight.collision_object_id is None
+                    and update.prior_flight.status == 'in_flight'):
                 interception = _first_deflect_interception(context.snapshot,
                     flight, update.object_id, movement, impact_rng,
                     spent_deflects)

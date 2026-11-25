@@ -138,12 +138,24 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         self.assertIn(flight.status, ("in_flight", "landed"))
         self.assertEqual(flight.attacker_id, opponent.id)
         self.assertEqual(flight.release_time, 4)
+        # This seed deliberately produces the failed native roll. Its
+        # unchanged incoming trajectory then reaches the player's Being;
+        # the successful branch is exercised by the native continuation test.
+        receipt = next(row for row in flight.collision_receipts
+                       if row[0] == "deflect")
+        self.assertEqual(receipt[1], "deflect_failed")
+        self.assertEqual(flight.impact_outcome, "hit")
+        self.assertEqual(flight.collision_object_id, player.id)
         player_ledger = object.__getattribute__(player, "__dict__")[
             "_arena_perception_ledger"]
         self.assertTrue(any(row.entity_id == practice_weapon.id
             and row.category == "object" and row.time == 4
             and row.present_state == "in_flight"
             for row in player_ledger.history))
+        self.assertTrue(all(any(row.entity_id == practice_weapon.id
+            and row.boundary == boundary and row.present_state == "in_flight"
+            and row.currently_observable for row in player_ledger.history)
+            for boundary in (4, 5)))
         practice_view = self.session.public_view()
         observed_projectile = next(row for row in practice_view["entities"]
             if row["handle"] == self.session._view_handles[practice_weapon.id])

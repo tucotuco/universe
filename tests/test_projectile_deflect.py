@@ -167,6 +167,35 @@ class ProjectileDeflectTests(unittest.TestCase):
             movement, rng, set())
         self.assertIsNotNone(result)
 
+    def test_arena_deflect_requires_observer_owned_flight_evidence_each_boundary(self):
+        snapshot, flight, movement = self.scene()
+        snapshot.boundary = 4
+        actor = snapshot.entities['defender']
+        actor.data['arena_projectile_observations'] = (
+            ('projectile', 1, 'in_flight', True),
+            ('projectile', 2, 'in_flight', True),
+            ('projectile', 3, 'in_flight', True),
+        )
+        # The Arena ledger is this observer's evidence authority, even when
+        # retained Encounter Awareness has not imported a newly seen Object.
+        snapshot.awareness = {'defender': ()}
+        result = _first_deflect_interception(snapshot, flight, 'projectile',
+            movement, _ProvisionalRandom(random.Random(3).getstate()), set())
+        self.assertIsNotNone(result)
+
+        for evidence in (
+                (('projectile', 1, 'in_flight', True),
+                 ('projectile', 3, 'in_flight', True)),
+                (('projectile', 1, 'in_flight', True),
+                 ('projectile', 2, 'in_flight', False),
+                 ('projectile', 3, 'in_flight', True))):
+            actor.data['arena_projectile_observations'] = evidence
+            rng = _ProvisionalRandom(random.Random(3).getstate())
+            before = (rng.rng.getstate(), tuple(rng.trace))
+            self.assertIsNone(_first_deflect_interception(snapshot, flight,
+                'projectile', movement, rng, set()))
+            self.assertEqual((rng.rng.getstate(), tuple(rng.trace)), before)
+
     def test_within_interval_opaque_sightline_gap_prevents_deflect(self):
         from spatial.geometry import Sphere
         from spatial.occlusion import VisualOcclusion

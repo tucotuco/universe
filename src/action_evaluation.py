@@ -648,6 +648,19 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
             data['target_awareness_history'] = tuple(
                 (record.boundary, tuple(sorted(record.state.aware_of)))
                 for record in target_history)
+            # Arena passive perception is observer-owned evidence, distinct
+            # from retained Awareness. Preserve only this Being's committed
+            # sighting boundaries in the detached snapshot so projectile
+            # Deflect can require an uninterrupted observation of the same
+            # Object across its actual flight.
+            ledger = object.__getattribute__(obj, '__dict__').get(
+                '_arena_perception_ledger')
+            if ledger is not None:
+                data['arena_projectile_observations'] = tuple(
+                    (row.entity_id, row.boundary, row.present_state,
+                     row.currently_observable)
+                    for row in ledger._history
+                    if row.category == 'object')
             data['unarmed_profiles'] = freeze({name:
                 native_data(weapon_dictionary['objects'][name], (WeaponDefinition,))['attacks']
                 for name in ('Arm','Leg') if name in weapon_dictionary['objects']})
