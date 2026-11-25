@@ -308,6 +308,34 @@ def _first_deflect_interception(snapshot, flight, projectile_id, movement,
     from throwing import project_trajectory_from_velocity
     from hand_resources import functional_hands
     from throwing import _LIGHT_LOAD_UPPER_LB
+
+    def full_path_awareness(actor):
+        """Require awareness at the last committed boundary before release,
+        at every subsequent boundary, and in the current pre-action snapshot.
+
+        This rejects a stale current awareness set after a clear/reacquire gap;
+        it does not infer an observation from another Being or future state.
+        """
+        rows = actor.data.get('target_awareness_history', ())
+        if type(rows) is not tuple:
+            return False
+        by_boundary = {}
+        for row in rows:
+            if (type(row) is not tuple or len(row) != 2
+                    or type(row[0]) is not int or row[0] in by_boundary
+                    or type(row[1]) is not tuple):
+                return False
+            by_boundary[row[0]] = row[1]
+        # Include the last committed boundary at or before release: awareness
+        # acquired after launch cannot be used retroactively to justify an
+        # earlier part of the observed trajectory.
+        first_full_boundary = max(1, math.floor(flight.release_time))
+        for boundary in range(first_full_boundary, snapshot.boundary):
+            if (boundary not in by_boundary
+                    or projectile_id not in by_boundary[boundary]):
+                return False
+        return projectile_id in snapshot.awareness.get(actor.id, ())
+
     candidates = []
     missile = snapshot.entities.get(projectile_id)
     missile_weight = None if missile is None else missile.data.get('weight')
@@ -325,7 +353,7 @@ def _first_deflect_interception(snapshot, flight, projectile_id, movement,
             continue
         actor = snapshot.entities.get(action.actor_id)
         if (actor is None or actor.category != 'being' or actor.position is None
-                or projectile_id not in snapshot.awareness.get(actor.id, ())
+                or not full_path_awareness(actor)
                 or actor.data.get('skills', {}).get('unarmed combat', 0) <= 0
                 or actor.data.get('posture') in ('helpless', 'unconscious', 'dead')
                 or not any(hand in ('left hand', 'right hand') for hand in
@@ -462,7 +490,12 @@ def _first_deflect_interception(snapshot, flight, projectile_id, movement,
         collision_receipts=flight.collision_receipts+(receipt,),
         collision_time=None, collision_position=None,
         collision_object_id=None, collision_object_ids=(), status='in_flight',
-        landing_recorded_at=None)
+        landing_recorded_at=None,
+        # Deflection changes a targeted Throw into a freely flying physical
+        # projectile. Keeping its old intended target would let the legacy
+        # targeted-arrival path override the chosen outgoing trajectory, and
+        # keeping is_missile=False would skip subsequent geometry contacts.
+        target_id=None, is_missile=True, aim_feature_id=None)
     return continued, action.id
 
 

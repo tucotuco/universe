@@ -4,7 +4,8 @@ from types import SimpleNamespace
 import unittest
 
 from action_evaluation import _ProvisionalRandom
-from interval_staging import MovementSegment, _first_deflect_interception
+from interval_staging import (MovementSegment, _first_deflect_interception,
+    _first_geometry_contact)
 from spatial.state import CartesianPosition
 from throwing import ProjectileFlight
 
@@ -23,7 +24,8 @@ class ProjectileDeflectTests(unittest.TestCase):
                     'length': 72, 'armor_id': armor_id,
                 'abilities': {'DEX': dexterity, 'STR': 10},
                     'body_parts': hands,
-                    'states': {}}),
+                    'states': {},
+                    'target_awareness_history': ((1, ('projectile',)),)}),
         }
         if armor_id:
             entities[armor_id] = SimpleNamespace(id=armor_id,
@@ -45,7 +47,7 @@ class ProjectileDeflectTests(unittest.TestCase):
             (10, 0, 0), -100,
             source_effect_identity=('test', 'projectile',
                 'shoot/release', 0, 1), attacker_id='shooter',
-            is_missile=True)
+            target_id='intended-target', is_missile=False)
         movement = (MovementSegment(1, 2, {}, {}, {}),)
         return snapshot, flight, movement
 
@@ -57,7 +59,10 @@ class ProjectileDeflectTests(unittest.TestCase):
         return flight, result
 
     def test_ready_deflect_physically_redirects_same_projectile_at_reach(self):
-        original, (redirected, action_id) = self.resolve()
+        snapshot, original, movement = self.scene()
+        result = _first_deflect_interception(snapshot, original, 'projectile',
+            movement, _ProvisionalRandom(random.Random(3).getstate()), set())
+        redirected, action_id = result
         receipt = redirected.collision_receipts[-1]
         self.assertEqual(action_id, 'deflect/ready')
         self.assertEqual(receipt[:2], ('deflect', 'deflected'))
@@ -67,6 +72,30 @@ class ProjectileDeflectTests(unittest.TestCase):
             receipt[18] ** 2, places=8)
         self.assertGreater(redirected.impact_time, 1)
         self.assertIsNone(redirected.collision_object_id)
+        self.assertTrue(redirected.is_missile)
+        self.assertIsNone(redirected.target_id)
+        self.assertIsNone(redirected.aim_feature_id)
+        # A Throw redirected away from its original target must remain eligible
+        # for actual later geometry contacts under its existing Object ID.
+        from spatial.geometry import Sphere
+        contact_time = receipt[4] + .4
+        target_position = redirected.position_at(contact_time)
+        for entity in snapshot.entities.values():
+            if not hasattr(entity, 'geometry'):
+                entity.geometry = None
+        snapshot.entities['defender'].data.update({'height': 68,
+            'weight': 150, 'posture': 'standing'})
+        snapshot.encounter_map = None
+        snapshot.entities['later-target'] = SimpleNamespace(
+            id='later-target', category='object', position=target_position,
+            geometry=Sphere(.15), data={})
+        segment = MovementSegment(receipt[4], 2, {},
+            {'later-target': target_position},
+            {'later-target': target_position})
+        contact = _first_geometry_contact(snapshot, redirected,
+            'projectile', (segment,))
+        self.assertIsNotNone(contact)
+        self.assertEqual(contact[0].object_id, 'later-target')
 
     def test_failed_roll_records_attempt_without_changing_physical_flight(self):
         original, (failed, action_id) = self.resolve(
@@ -95,6 +124,26 @@ class ProjectileDeflectTests(unittest.TestCase):
                 self.assertIsNone(_first_deflect_interception(snapshot, flight,
                     'projectile', movement, rng, set()))
                 self.assertEqual((rng.rng.getstate(), tuple(rng.trace)), before)
+
+    def test_deflect_requires_uninterrupted_boundary_awareness_of_full_flight(self):
+        snapshot, flight, movement = self.scene()
+        snapshot.boundary = 4
+        actor = snapshot.entities['defender']
+        actor.data['target_awareness_history'] = (
+            (1, ('projectile',)), (2, ('projectile',)),
+            (3, ()))  # cleared, then reacquired currently
+        rng = _ProvisionalRandom(random.Random(3).getstate())
+        before = (rng.rng.getstate(), tuple(rng.trace))
+        self.assertIsNone(_first_deflect_interception(snapshot, flight,
+            'projectile', movement, rng, set()))
+        self.assertEqual((rng.rng.getstate(), tuple(rng.trace)), before)
+
+        actor.data['target_awareness_history'] = (
+            (1, ('projectile',)), (2, ('projectile',)),
+            (3, ('projectile',)))
+        result = _first_deflect_interception(snapshot, flight, 'projectile',
+            movement, rng, set())
+        self.assertIsNotNone(result)
 
     def test_overweight_projectile_is_ineligible_without_rng_use(self):
         snapshot, flight, movement = self.scene(projectile_weight=34)

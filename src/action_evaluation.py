@@ -638,6 +638,16 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
                 fatigue_level=freeze(od['fatigue_level']),
                 exertion=freeze_named_data(native_data(od['exertion'], (Exertion,))),
                 fatigue_adjustments=freeze(od['exertion'].fatigue_levels))
+            # Deflect needs observer-owned, boundary-complete evidence rather
+            # than only the mutable current Encounter awareness set. Target
+            # records are already committed and checkpointed by the native
+            # transaction layer; expose only this observer's own awareness
+            # history in the detached combat snapshot.
+            target_history = object.__getattribute__(obj, '__dict__').get(
+                '_atomic_target_history', ())
+            data['target_awareness_history'] = tuple(
+                (record.boundary, tuple(sorted(record.state.aware_of)))
+                for record in target_history)
             data['unarmed_profiles'] = freeze({name:
                 native_data(weapon_dictionary['objects'][name], (WeaponDefinition,))['attacks']
                 for name in ('Arm','Leg') if name in weapon_dictionary['objects']})
