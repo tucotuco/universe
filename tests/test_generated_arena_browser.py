@@ -273,15 +273,13 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         self.assertEqual(flight.release_time, 6)
         self.assertEqual(action.resolution.outcome, "released")
         self.assertEqual(flight.target_id, target.id)
-        self.assertLess(math.dist(flight.landing_position.as_tuple(),
-                                  target.get_position().as_tuple()), 1e-6)
-        self.assertAlmostEqual(flight.landing_position.x, target.get_position().x)
-        self.assertAlmostEqual(flight.landing_position.y, target.get_position().y)
+        self.assertGreater(math.dist(flight.landing_position.as_tuple(),
+                                     target.get_position().as_tuple()), 0)
+        self.assertEqual(flight.accuracy_model, "estimated-throw-rayleigh-d100-v1")
         hp_before_impact = target.current.hit_points
         encounter.step(1)
         flight = universe.get_object_by_id(projectile_id).__dict__["_projectile_flight"]
-        self.assertIn(flight.impact_outcome, ("hit", "miss"))
-        self.assertEqual(flight.impact_outcome, "hit")
+        self.assertIn(flight.impact_outcome, ("hit", "accurate_no_contact"))
         if flight.impact_outcome == "hit":
             self.assertLess(target.current.hit_points, hp_before_impact)
         else:
@@ -322,15 +320,16 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         object_data = universe.get_object_by_id(projectile_id).__dict__
         flight = object_data["_projectile_flight"]
         state = object_data["_atomic_projectile_history"][-1]
-        self.assertEqual(flight.impact_outcome, "miss")
-        self.assertIn(flight.miss_direction, range(1, 9))
-        self.assertEqual(state.miss_direction, flight.miss_direction)
+        self.assertEqual(flight.impact_outcome, "accurate_no_contact")
+        self.assertIsNone(flight.miss_direction)
+        self.assertIsNone(state.miss_direction)
         self.assertEqual(state.impact_damage, 0)
-        self.assertNotEqual(state.position, flight.landing_position)
+        self.assertEqual(state.position.as_tuple(),
+            flight.position_at(encounter.time).as_tuple())
         player_projectile = next(row for row in self.session.public_view()["projectiles"]
             if row["handle"] == projectile_row["handle"])
-        self.assertEqual(player_projectile["status"], "miss_unresolved")
-        self.assertEqual(player_projectile["miss_direction"], flight.miss_direction)
+        self.assertIn(player_projectile["status"], ("landed", "in_flight"))
+        self.assertIsNone(player_projectile["miss_direction"])
 
     def test_generated_arena_declares_a_held_dagger_throw_by_opaque_handles(self):
         self.session = GeneratedArenaSession(root_seed_factory=lambda: 5051)
@@ -4624,13 +4623,12 @@ print(json.dumps({'scenario':s._authored_scenario_id,'items':len(items),
                     position = player.get_position()
                     terminal_missile = candidate.universe.get_object_by_id(
                         ground_missile.native_object_id)
-                    terminal_profile = profile_for("Shortbow")
                     terminal_shot = ShootAction(candidate.universe, player.id, None,
                         launcher.id, terminal_missile.id, candidate.encounter.time
-                            + terminal_profile.between_release_seconds,
+                            + profile_for("Shortbow").between_release_seconds,
                         aim_mode="fixed", aim_position=(position.x + .01,
                             position.y + .01, position.z - 1.0), aim_radius_m=10.0,
-                        strategy=Strategy(attack=100), id="arena/terminal-surface-demo")
+                        strategy=Strategy(attack=1), id="arena/terminal-surface-demo")
                     candidate.encounter.schedule_choice((terminal_shot,))
                     candidate.encounter.step(terminal_shot.end_time - candidate.encounter.time)
                     for _ in range(30):
@@ -4639,9 +4637,9 @@ print(json.dumps({'scenario':s._authored_scenario_id,'items':len(items),
                         candidate.encounter.step(1)
                     missile = terminal_missile
                     terminal_flight = missile.__dict__["_projectile_flight"]
-                    self.assertEqual(terminal_flight.impact_outcome,
-                        "terminal_surface_contact")
-                    self.assertEqual(terminal_flight.status, "landed")
+                    self.assertEqual(terminal_flight.status, "in_flight")
+                    self.assertEqual(terminal_flight.impact_outcome, "location_reached")
+                    self.assertIsNone(terminal_flight.collision_object_id)
                     with tempfile.TemporaryDirectory(prefix="arena-archery-terminal-") as temp:
                         terminal_path = Path(temp) / "terminal.arena"
                         terminal_path.write_bytes(self.session.save_encounter_bytes())
@@ -4651,7 +4649,6 @@ from arena_browser_session import GeneratedArenaSession
 s=GeneratedArenaSession();s.load_encounter_bytes(Path(sys.argv[1]).read_bytes())
 c=s.active_candidate;missile=c.universe.get_object_by_id(sys.argv[2])
 flight=missile.__dict__['_projectile_flight']
-assert flight.status=='landed'
 print(json.dumps({'missile_id':missile.id,'status':flight.status,
  'impact':flight.impact_outcome,'collision_id':flight.collision_object_id,
  'position':missile.get_position().as_tuple(),
@@ -4665,9 +4662,14 @@ print(json.dumps({'missile_id':missile.id,'status':flight.status,
                     self.assertEqual(fresh.returncode, 0, fresh.stderr)
                     restored_terminal = json.loads(fresh.stdout)
                     self.assertEqual(restored_terminal["missile_id"], terminal_missile.id)
-                    self.assertEqual(restored_terminal["status"], "landed")
+                    self.assertEqual(restored_terminal["status"], "in_flight")
+                    self.assertEqual(restored_terminal["impact"], "location_reached")
                     self.assertEqual(tuple(restored_terminal["position"]),
-                        terminal_flight.collision_position.as_tuple())
+                        terminal_missile.get_position().as_tuple())
+                    self.assertIsNone(restored_terminal["collision_id"])
+                    self.assertEqual(restored_terminal["map_surface_ids"],
+                        ["terminal-surface/arena-floor"])
+                    self.assertIsNone(terminal_flight.collision_position)
 
     def test_opt_in_draw_scenario_http_first_choice_and_forged_stale_refusal(self):
         from arena_authored_draw_scenario import validate_scenario
@@ -5505,7 +5507,9 @@ print(json.dumps({'missile_id':missile.id,'status':flight.status,
         self.assertEqual(len(tracked_flight.prediction_samples), 3)
         self.assertTrue(all(row[0] <= tracked_flight.release_time
                             for row in tracked_flight.prediction_samples))
-        self.assertIsNotNone(tracked_flight.accuracy_total)
+        self.assertIsNone(tracked_flight.accuracy_total)
+        self.assertIsNone(tracked_flight.accuracy_success)
+        self.assertEqual(tracked_flight.accuracy_model, "rayleigh-d100-v1")
         arena_save = self.session.save_encounter_bytes()
         child = r'''import json,sys
 from pathlib import Path

@@ -1,5 +1,6 @@
 import math
 import unittest
+from pathlib import Path
 
 from projectile_physics import (
     COLLISION_PROFILES,
@@ -133,6 +134,37 @@ class ProjectilePhysicsTests(unittest.TestCase):
         self.assertEqual(half.status, base.status)
         self.assertAlmostEqual(half.restitution, .25)
         self.assertAlmostEqual(double.restitution, 0)
+
+    def test_r72_profile_table_matches_versioned_runtime_registry(self):
+        expected = {
+            'wood_wood': (.50, math.inf, math.inf),
+            'metal_metal': (.65, math.inf, math.inf),
+            'stone_stone': (.40, math.inf, math.inf),
+            'blunt_stone_wood': (.30, math.inf, math.inf),
+            'arrow_wood_nonpenetrating': (.10, math.inf, math.inf),
+            'arrow_metal_nonpenetrating': (.15, math.inf, math.inf),
+            'elastic_ball_rigid': (.75, math.inf, math.inf),
+            'arrow_soft_tissue_030m': (.05, 4, 80),
+            'arrow_bare_limewood_9mm': (.10, 10, 100),
+            'arrow_leather_limewood_9mm': (.10, 15, 160),
+            'arrow_supported_steel_1mm': (.15, 130, 400),
+            'arrow_masonry_no_penetration': (.10, math.inf, math.inf),
+            'blunt_stone_wood_no_penetration': (.30, math.inf, math.inf),
+            'blunt_stone_stone_no_penetration': (.40, math.inf, math.inf),
+        }
+        self.assertEqual(set(COLLISION_PROFILES), set(expected))
+        for profile_id, (restitution, entry, traverse) in expected.items():
+            profile = COLLISION_PROFILES[profile_id]
+            self.assertEqual((profile.restitution, profile.entry_j,
+                              profile.traverse_j), (restitution, entry, traverse))
+            self.assertEqual(profile.status, 'provisional engineering estimates')
+        adopted = Path('docs/encounters/encounters-consistency-decisions-r72.md').read_text()
+        operative = Path('docs/encounters/operative-encounter-rules-r72.md').read_text()
+        for profile_id in expected:
+            self.assertIn(f'`{profile_id}`', adopted)
+            self.assertIn(f'`{profile_id}`', operative)
+        self.assertIn('THROW_SIGMA_DEGREES = 1.0', adopted)
+        self.assertIn('0.43°', adopted)
 
 
 if __name__ == '__main__':

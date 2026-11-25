@@ -236,7 +236,7 @@ print(json.dumps({'ids':row['ammunition_ids'],'time':enc.time,
         self.assertEqual(result.returncode, 0, result.stderr)
         for expected in ('outcome=hit',
                 'outcome=shield_blocked', 'outcome=object_contact',
-                'outcome=miss status=in_flight', 'profile comparison:',
+                'outcome=location_reached status=in_flight', 'profile comparison:',
                 'miss continues physically'):
             self.assertIn(expected, result.stdout)
 
