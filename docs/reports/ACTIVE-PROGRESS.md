@@ -1,11 +1,13 @@
 # Active program progress
 
-## U-ACT-FULL-003 — active
+## U-ACT-FULL-003 — ACTIVE / PARTIAL
 
-**VERIFIED:** R71 is adopted and indexed; native hand-aware pickup follows effective-capacity timing and exact Object identity. Drop/Regrip are adopted one-second Actions. Bow Nock/Shoot are independently strategized at 2s/4s, bind the exact arrow, and enforce a 2s repeat floor. Same-Being Regrip rollback/fresh-process restore, pickup boundary/overweight and midpoint persistence, off-hand/Ambidexterity, crossbow hand constraints, privacy and shield preservation are covered. Current focused evidence: pickup/ground **14 passed**, pickup fresh-process/contention **2 passed**, canonical Shoot **28 passed**, HTTP/shipped JavaScript and pickup **4 passed**, selected rollback/chronology/geometry **4 passed**.
+**VERIFIED:** R72 is the effective adopted physical-projectile supplement. Native Shoot/Throw release receipts use physical dispersion; untrained Bow draw variation and a versioned provisional collision solver have focused tests. The served local Arena generated the physical Shortbow scenario and exposed observer-limited shooter inspection.
 
-**REMAINING acceptance gates:** Human browser click-through of Drop, variable pickup, Bow/arrow Nock/Shoot, inspection and `.uarena` Save/Load is **MANUAL VERIFY**. Broader U-ACT-FULL-003 acceptance remains open, including documented Shoot operational gaps. Physical-archery numeric proposals remain separate and non-operative.
+**REMAINING acceptance gates:** Native ready/intercept Deflect and the Arena 3-D direction control; chronological collision-profile application with same-Object rebound/embed/pass and later contacts; terminal custody; shield/armor reconciliation across continued flight; Save/Load and rollback for those states; full served-browser shot/Deflect/save flow.
 
-**Current focus:** Broader U-ACT-FULL-003 acceptance and the manual browser click-through. Preserve the separate physical-archery proposal and accepted shield rules. See the [engineering report](U-ACT-FULL-003-arena-playability-and-encounter-consolidation-report.md), [adoption packet](../design/U-ACT-FULL-003-arena-equipment-adoption-packet-2026-11-22.md), and [operative R61–R71 read](../encounters/operative-encounter-rules-r71.md).
+**Current focus:** Finish and integrate physical impact response into native chronological flight, then exercise the complete Arena path.
 
-**Blockers:** CUA reported that the Mac was locked and browser native pipe unavailable, so human click-through must be performed using the report's exact steps. No implementation blocker is identified for the integrated R71 changes. The program remains ACTIVE/PARTIAL; no push or acceptance claim is made.
+**Genuine blockers:** None external or rule-based. The remaining gates are engineering work. No acceptance recommendation is made until they pass.
+
+See the current [physical-projectile engineering report](U-ACT-FULL-003-physical-projectile-revision-report.md), [adopted R72 rules](../encounters/operative-encounter-rules-r72.md), and [`TASKS.md`](../../TASKS.md). This file is a concise derived snapshot, not a second task register.
