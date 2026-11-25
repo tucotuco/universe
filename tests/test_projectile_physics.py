@@ -125,6 +125,22 @@ class ProjectilePhysicsTests(unittest.TestCase):
                 angle = math.degrees(math.acos(max(-1,min(1,dot))))
                 self.assertLessEqual(angle, radius+1e-10)
 
+    def test_deflect_d100_quantiles_are_uniform_in_spherical_cap_area(self):
+        incoming = (10.0, 0.0, 0.0)
+        for margin in (1, 2, 3, 4, 5):
+            radius = math.radians(90.0 / (2 ** (margin - 1)))
+            expected_mean_cosine = (1.0 + math.cos(radius)) / 2.0
+            samples = []
+            for quantile in range(1, 101):
+                outgoing = spherical_cap_direction(incoming, 90, 90, margin,
+                    quantile_d100=quantile, heading_d100=50)
+                # Incoming +X with this selected local direction gives the
+                # cap center -Z; projection onto that axis recovers cos(offset).
+                samples.append(-outgoing[2] / 10.0)
+            self.assertAlmostEqual(sum(samples) / len(samples),
+                                   expected_mean_cosine, places=12)
+            self.assertGreaterEqual(min(samples), math.cos(radius)-1e-12)
+
     def test_sensitivity_stays_explicitly_profile_scoped(self):
         base = COLLISION_PROFILES['arrow_bare_limewood_9mm']
         half = sensitivity_profile(base, work_scale=.5, restitution_delta=.15)
