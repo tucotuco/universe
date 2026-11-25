@@ -132,6 +132,30 @@ class ProjectileDeflectTests(unittest.TestCase):
         self.assertEqual(flight.release_time, 4)
         contact_time = min(4.25, flight.impact_time-.01)
         defender.set_position(flight.position_at(contact_time))
+        # Fault after a staged Deflect result is applied. Rollback must restore
+        # the prior Object flight and deterministic RNG before retry.
+        import atomic_publication
+        from unittest.mock import patch
+        from atomic_publication import PublicationFailure
+        prior_flight = flight
+        prior_rng = _rng.state
+        publish = atomic_publication.publish_interval_candidate
+        def fail_after_deflect_result(enc, candidate, **kwargs):
+            has_deflect = any(
+                any(row[0] == 'deflect' for row in update.next_flight.collision_receipts)
+                for update in candidate.projectile_updates)
+            if has_deflect:
+                kwargs['_fail_after'] = 'targets'
+            return publish(enc, candidate, **kwargs)
+        with patch('atomic_publication.publish_interval_candidate',
+                   fail_after_deflect_result):
+            with self.assertRaises(PublicationFailure) as failed:
+                encounter.step(1)
+        self.assertEqual(encounter.time, 4)
+        self.assertEqual(_rng.state, prior_rng)
+        self.assertIs(projectile.__dict__['_projectile_flight'], prior_flight)
+        encounter.recover_transactional_progression(
+            failed.exception.recovery_token)
         encounter.step(1)
         updated = projectile.__dict__['_projectile_flight']
         self.assertTrue(any(row[0] == 'deflect' and row[1] == 'deflected'
