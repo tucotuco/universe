@@ -70,7 +70,7 @@ The 0.43° Shoot baseline is adopted. Untrained Bow underdraw is the supplied pr
 | `PYTHONPATH=src:examples:tests:../npc-generator .venv/bin/python -B -m unittest tests.test_generated_arena_browser -v` | 84 tests passed (214.148 s), including fresh-process and shipped-JavaScript HTTP regressions. |
 | `python -B docs/encounters/tools/build_operative_rules.py` | Generated operative R72 from 17 adopted sources; registry-parity assertions passed. |
 | `git diff --check` | PASS on the reviewed worktree diff before documentation commit. |
-| `python tools/check_publication_safety.py --staged` | Code/test commit `b1548b6` staged audit: 3 files, 0 findings, PASS. Documentation audit is pending; no push authorized. |
+| `python tools/check_publication_safety.py --staged` | `b1548b6`: 3 files/0 findings; `da96962`: 8 files/0 findings; `df33fec`: 1 file/0 findings. All staged audits PASS; no push authorized. |
 
 A mistakenly guessed test module invocation (`tests.test_arena_web`, `tests.test_arena_browser_session`) returned `ModuleNotFoundError`; the actual files are `test_npc_encounter_arena_web.py` and `test_generated_arena_browser.py`, which were then invoked. This does not represent a product test failure.
 
@@ -82,10 +82,8 @@ The browser was controlled through the actual served local Arena. It generated t
 
 ## Task register, Git and report interval
 
-- Stable IDs retained; U-ACT-FULL-003 remains the sole ACTIVE program. U-ACT-017 Shoot and U-ACT-022 Throw are PARTIAL under R72; U-ACT-029 Deflect is OPEN, not BLOCKED. No new task ID was needed. The ideas inbox was empty on initial inspection; it will be checked again before the final TASKS commit.
-- Branch: `main`. Implementation commits already present: `590ef62 Add provisional projectile physics profiles`, `2a4d413 Apply physical projectile dispersion to native flights`, and `b1548b6 Align projectile tests with adopted physical outcomes`, and `da96962 Adopt R72 physical projectile rules and report status`. The standard index contained unrelated staged CAP deletions/archive rename and stale staged deletions for paths committed through an isolated audited index. Those unrelated staged operations remain preserved. Further local commits will use scoped paths; no push/history rewrite.
+- Stable IDs retained; U-ACT-FULL-003 remains the sole ACTIVE program. U-ACT-017 Shoot and U-ACT-022 Throw are PARTIAL under R72; U-ACT-029 Deflect is OPEN, not BLOCKED. No new task ID was needed. The ideas inbox was empty on both required inspections, with no intake mapping or pending exception.
+- Branch: `main`. Scoped local commits: `590ef62 Add provisional projectile physics profiles`; `2a4d413 Apply physical projectile dispersion to native flights`; `b1548b6 Align projectile tests with adopted physical outcomes`; `da96962 Adopt R72 physical projectile rules and report status`; `df33fec Record final physical projectile verification`. The standard index contained unrelated staged CAP deletions/archive rename and stale staged deletions for paths committed through an isolated audited index. After scoped index synchronization, those unrelated staged operations remain preserved and all assignment paths are clean. No push/history rewrite occurred.
 - Start: `2026-11-25T00:48:57-03:00`.
-- End and elapsed: to be captured immediately before closeout.
-- The idea inbox was empty at both initial and pre-`TASKS.md`-commit inspections. No intake mapping or pending exception exists.
-- End: `2026-11-25T02:03:45-03:00`; elapsed: `PT1H14M48S` (captured immediately before final documentation review/commit).
-- Final documentation commit staged audit: 8 files, 0 findings, PASS. No push was authorized. Existing unrelated staged CAP deletions/archive rename and user untracked files were preserved; final status is verified after commit.
+- End: `2026-11-25T02:04:48-03:00`; elapsed: `PT1H15M51S` (captured immediately before final report closeout).
+- Staged audits: `b1548b6` 3 files/0 findings; `da96962` 8 files/0 findings; `df33fec` 1 file/0 findings; all PASS. No push was authorized. Existing unrelated staged CAP deletions/archive rename and user untracked files were preserved; final status is verified after commit.
