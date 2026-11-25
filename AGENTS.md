@@ -1,0 +1,24 @@
+# Universe development contract
+
+This file is the concise repository entry point for engineering work. The detailed workflow is in [`docs/process/DEVELOPMENT-PROCESS.md`](docs/process/DEVELOPMENT-PROCESS.md); read the relevant sections when needed. Neither file changes simulation rules or authorizes work outside the user's request.
+
+## Authority and orientation
+
+- User-adopted rules and decisions govern simulation behavior; [`docs/encounters/README.md`](docs/encounters/README.md) identifies current Encounter authority. Code and tests establish implementation, not adoption.
+- [`TASKS.md`](TASKS.md) is the sole live task, status and idea register. The current assignment defines its authorized outcome. Reports and archives are evidence, not competing authorities.
+- At task start, inspect actual branch, HEAD, upstream, staged/unstaged/untracked state, relevant task IDs, assignment, rules, source and tests. Do not assume a handoff or report matches the checkout. Read additional history only as needed.
+- Preserve on-demand resolution, Reality/Observation/Belief separation, persistent Object/Being identity, deterministic RNG, atomic rollback, observer privacy and adopted Encounter chronology. `npcgen` is independent; use its public interface and do not modify that repository without authorization.
+
+## Deliver working outcomes
+
+- Work toward the assignment's observable end-to-end result. Identify a minimum complete vertical slice, reuse existing implementation, then extend it to all acceptance criteria. A helper, isolated test, mock control or partial report is not completion.
+- At independently green functional boundaries, run focused verification and make a small audited local commit where appropriate. Continue the same assignment while feasible acceptance work remains; do not create a new assignment to stop at a routine increment.
+- Ordinary coding, tests, integration, UI and debugging are not blockers. Interrupt only for a genuine missing adopted rule, authorization boundary, unavailable external dependency, incompatible requirement, user scope change, or hard execution interruption. Finish independent work first.
+- On interruption, preserve verified commits and unrelated work. Record the cause and evidence, last known-good commit, exact remaining acceptance gaps, worktree/index safety, and next executable step in a durable continuation checkpoint when possible. A checkpoint is not acceptance. On resumption, verify Git and tests, then continue the same assignment without restarting design.
+
+## State, safety and reporting
+
+- Update only relevant stable IDs in `TASKS.md` at verified boundaries and closeout. Preserve one ACTIVE program, check `docs/ideas/inbox/` at start and before closeout, and keep DONE/PARTIAL/OPEN/BLOCKED evidence accurate.
+- Preserve unrelated staged/untracked files and local data. Stage only reviewed paths; before every commit inspect the staged list and run `python tools/check_publication_safety.py --staged` (or document an equivalent). Never reset, clean or stash wholesale, modify independent repositories, push, or rewrite history without explicit authorization.
+- Distinguish native tests, fresh-process Save/Load, HTTP/JavaScript harnesses and actual browser interaction. Report only work and checks actually performed. Incomplete reports state why work stopped and the next executable outcome.
+- Keep assignments specific to outcome, affected IDs, adoption/authorization needs and acceptance evidence. Link here and to the development process for standing procedure; do not copy universal boilerplate into every assignment.
