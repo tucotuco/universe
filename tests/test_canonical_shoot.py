@@ -998,6 +998,193 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
         self.assertEqual(flight.status, 'landed')
         self.assertEqual(target.current.hit_points, 4)
 
+    def test_profile_supported_native_contact_continues_same_arrow_through_board(self):
+        from object import ObjectDefinition
+        from spatial.geometry import AxisAlignedBox
+        from archery_physics import ARCHERY_PROFILE_TAG
+        from projectile_physics import COLLISION_PROFILE_TAG
+        world, encounter, archer, bow, arrow, _tower, _rng, _ = build_scene(seed=59)
+        encounter._choice_book.undo(encounter._choice_book.for_action('archery/plant').id)
+        world.get_object_by_id('archery/cover-bearer').set_position(
+            CartesianPosition(0.0, 10.0, 0.0))
+        profile = dict(bow.current.tags[ARCHERY_PROFILE_TAG])
+        profile.update(effective_energy_j=200.0, elevation_degrees=60.0)
+        bow.current.tags[ARCHERY_PROFILE_TAG] = profile
+        board_definition = ObjectDefinition('9 mm bare limewood board',
+            1.0, .009, 2.0, 20.0, 1.0, 0.0, 10)
+        board_definition.tags[COLLISION_PROFILE_TAG] = 'arrow_bare_limewood_9mm'
+        board = ObjectInstance(board_definition, 'Limewood test board',
+            id='shoot/profile-board')
+        board.set_position(CartesianPosition(2.0, 0.0, 4.6))
+        # Spatial geometry stores hundredth-meter dimensions; the explicit
+        # profile remains the nominal 9 mm calibration pair.
+        board.set_geometry(AxisAlignedBox(.01, 1.0, 2.0))
+        world.add_object(board); encounter.add_object(board.id)
+        from projectile_physics import (COLLISION_PROFILES,
+            projectile_mass_kg, resolve_collision_1d)
+        projectile_mass = projectile_mass_kg(arrow.current.weight)
+        launch_speed = launch_speed_m_s(effective_energy_j=200.0,
+            projectile_mass_kg_value=projectile_mass)
+        vx = launch_speed*math.cos(math.radians(60.0))
+        vz = launch_speed*math.sin(math.radians(60.0))
+        first_contact_time = (2.0-.005)/vx
+        first_contact_z = 1.2+vz*first_contact_time-5*first_contact_time**2
+        first_contact_vz = vz-10*first_contact_time
+        contact_speed = math.hypot(vx, first_contact_vz)
+        response = resolve_collision_1d(projectile_mass=projectile_mass,
+            target_mass=None, projectile_velocity=contact_speed,
+            target_velocity=0.0,
+            profile=COLLISION_PROFILES['arrow_bare_limewood_9mm'])
+        outgoing = (response.projectile_velocity_after_m_s*vx/contact_speed,
+                    response.projectile_velocity_after_m_s*first_contact_vz/contact_speed)
+        second_contact_dt = (9.995-1.995)/outgoing[0]
+        second_contact_z = (first_contact_z+outgoing[1]*second_contact_dt
+                            -5*second_contact_dt**2)
+        second_definition = ObjectDefinition('9 mm bare limewood board',
+            1.0, .009, 2.0, 20.0, 1.0, 0.0, 10)
+        second_definition.tags[COLLISION_PROFILE_TAG] = 'arrow_bare_limewood_9mm'
+        second_board = ObjectInstance(second_definition, 'Later board',
+            id='shoot/later-profile-board')
+        second_board.set_position(CartesianPosition(10.0, 0.0, second_contact_z))
+        second_board.set_geometry(AxisAlignedBox(.01, 1.0, 2.0))
+        world.add_object(second_board); encounter.add_object(second_board.id)
+        from experimental_archery_native import schedule_shot
+        shot = schedule_shot(world, encounter, archer, bow, arrow)
+        encounter.step(shot.end_time-encounter.time)
+        encounter.step(1)
+        flight = arrow.__dict__['_projectile_flight']
+        self.assertEqual(flight.status, 'landed', repr(flight))
+        self.assertEqual(len(flight.collision_receipts), 2)
+        receipt = flight.collision_receipts[0]
+        self.assertEqual(receipt[0:3],
+            ('arrow_bare_limewood_9mm', 'pass_through', board.id))
+        self.assertGreater(receipt[8], 0)
+        self.assertGreater(receipt[10], receipt[11])
+        self.assertEqual(len(flight.trajectory_segments), 1)
+        self.assertLess(flight.collision_receipts[1][3], encounter.time)
+        self.assertIs(world.get_object_by_id(arrow.id), arrow)
+        restored_world, restored_encounter, _ = load_save(export_save(encounter))
+        restored = restored_world.get_object_by_id(arrow.id).__dict__['_projectile_flight']
+        self.assertEqual(restored.collision_receipts, flight.collision_receipts)
+        self.assertEqual(restored.trajectory_segments, flight.trajectory_segments)
+        self.assertEqual(restored.position_at(encounter.time),
+            flight.position_at(encounter.time))
+        with tempfile.NamedTemporaryFile() as stream:
+            stream.write(export_save(encounter)); stream.flush()
+            child = r'''import json,sys
+from native_persistence import load_save
+world,enc,_=load_save(open(sys.argv[1],'rb').read())
+obj=next(o for o in world.object_registry.object_instances.values() if o.id=='archery/arrow')
+flight=obj.__dict__['_projectile_flight']
+print(json.dumps({'receipt':flight.collision_receipts,'segments':flight.trajectory_segments,
+ 'position':obj.get_position().as_tuple()}))'''
+            environment = dict(os.environ)
+            environment['PYTHONPATH'] = str(ROOT / 'src') + os.pathsep + str(ROOT / 'examples')
+            result = subprocess.run([sys.executable, '-B', '-c', child, stream.name],
+                cwd=ROOT, env=environment, check=True, text=True, capture_output=True)
+            restored_facts = json.loads(result.stdout)
+        self.assertEqual(tuple(tuple(row) for row in restored_facts['receipt']),
+                         flight.collision_receipts)
+        self.assertEqual(tuple(tuple(row) for row in restored_facts['segments']),
+                         flight.trajectory_segments)
+        self.assertEqual(tuple(restored_facts['position']),
+                         arrow.get_position().as_tuple())
+        self.assertEqual(flight.collision_receipts[1][2], second_board.id)
+        self.assertEqual(flight.embedded_in_target_id, second_board.id)
+        self.assertLess(board.current.hit_points, board.original.hit_points)
+        self.assertLess(second_board.current.hit_points,
+                        second_board.original.hit_points)
+
+    def test_profile_supported_embedding_follows_parent_position(self):
+        from object import ObjectDefinition
+        from spatial.geometry import AxisAlignedBox
+        from archery_physics import ARCHERY_PROFILE_TAG
+        from projectile_physics import COLLISION_PROFILE_TAG
+        world, encounter, archer, bow, arrow, _tower, _rng, _ = build_scene(seed=60)
+        encounter._choice_book.undo(encounter._choice_book.for_action('archery/plant').id)
+        world.get_object_by_id('archery/cover-bearer').set_position(
+            CartesianPosition(0.0, 10.0, 0.0))
+        profile = dict(bow.current.tags[ARCHERY_PROFILE_TAG])
+        profile.update(effective_energy_j=50.0, elevation_degrees=60.0)
+        bow.current.tags[ARCHERY_PROFILE_TAG] = profile
+        board_definition = ObjectDefinition('9 mm bare limewood board',
+            1.0, .009, 2.0, 20.0, 1.0, 0.0, 10)
+        board_definition.tags[COLLISION_PROFILE_TAG] = 'arrow_bare_limewood_9mm'
+        board = ObjectInstance(board_definition, 'Embedding board',
+            id='shoot/embedding-board')
+        speed = launch_speed_m_s(effective_energy_j=50.0,
+            projectile_mass_kg_value=arrow.current.weight*POUNDS_TO_KILOGRAMS)
+        contact_time = 2.0/(speed*math.cos(math.radians(60.0)))
+        contact_height = (1.2+speed*math.sin(math.radians(60.0))*contact_time
+                          - 5*contact_time*contact_time)
+        board.set_position(CartesianPosition(2.0, 0.0, contact_height))
+        board.set_geometry(AxisAlignedBox(.01, 1.0, 2.0))
+        world.add_object(board); encounter.add_object(board.id)
+        from experimental_archery_native import schedule_shot
+        shot = schedule_shot(world, encounter, archer, bow, arrow)
+        encounter.step(shot.end_time-encounter.time)
+        encounter.step(1)
+        flight = arrow.__dict__['_projectile_flight']
+        self.assertEqual(flight.collision_receipts[0][1], 'embedded')
+        self.assertEqual(flight.embedded_in_target_id, board.id)
+        self.assertEqual(arrow.get_position(), flight.collision_position)
+        encounter.step(1, velocities={board.id: (1.0, 0.0, 0.0)})
+        self.assertEqual(arrow.get_position(), board.get_position())
+        restored_world, restored_encounter, _ = load_save(export_save(encounter))
+        restored_arrow = restored_world.get_object_by_id(arrow.id)
+        self.assertEqual(restored_arrow.__dict__['_projectile_flight']
+            .embedded_in_target_id, board.id)
+        self.assertEqual(restored_arrow.get_position(),
+            restored_world.get_object_by_id(board.id).get_position())
+
+    def test_115_j_native_impacts_cover_wood_leather_and_supported_steel_profiles(self):
+        from object import ObjectDefinition
+        from spatial.geometry import AxisAlignedBox
+        from archery_physics import ARCHERY_PROFILE_TAG
+        from projectile_physics import COLLISION_PROFILE_TAG
+        expected = {
+            'arrow_bare_limewood_9mm': 'pass_through',
+            'arrow_leather_limewood_9mm': 'embedded',
+            'arrow_supported_steel_1mm': 'rebound',
+        }
+        outcomes = {}
+        for index, (profile_id, mode) in enumerate(expected.items()):
+            world, encounter, archer, bow, arrow, _tower, _rng, _ = build_scene(
+                seed=70+index)
+            encounter._choice_book.undo(
+                encounter._choice_book.for_action('archery/plant').id)
+            world.get_object_by_id('archery/cover-bearer').set_position(
+                CartesianPosition(0.0, 10.0, 0.0))
+            profile = dict(bow.current.tags[ARCHERY_PROFILE_TAG])
+            profile.update(effective_energy_j=115.0, elevation_degrees=60.0)
+            bow.current.tags[ARCHERY_PROFILE_TAG] = profile
+            arrow.current.weight = .18  # nearest native 0.01 lb mass resolution to 80 g
+            projectile_mass = arrow.current.weight*POUNDS_TO_KILOGRAMS
+            speed = launch_speed_m_s(effective_energy_j=115.0,
+                projectile_mass_kg_value=projectile_mass)
+            board_x = 8.0 if profile_id == 'arrow_supported_steel_1mm' else 2.0
+            contact_x = board_x-.005
+            contact_time = contact_x/(speed*math.cos(math.radians(60.0)))
+            contact_height = (1.2+speed*math.sin(math.radians(60.0))*contact_time
+                              -5*contact_time*contact_time)
+            board_definition = ObjectDefinition('Explicit calibration target',
+                1.0, .009, 2.0, 20.0, 1.0, 0.0, 10)
+            board_definition.tags[COLLISION_PROFILE_TAG] = profile_id
+            board = ObjectInstance(board_definition, 'Calibration target',
+                id=f'shoot/calibration-{index}')
+            board.set_position(CartesianPosition(board_x, 0.0, contact_height))
+            board.set_geometry(AxisAlignedBox(.01, 1.0, 2.0))
+            world.add_object(board); encounter.add_object(board.id)
+            from experimental_archery_native import schedule_shot
+            shot = schedule_shot(world, encounter, archer, bow, arrow)
+            encounter.step(shot.end_time-encounter.time)
+            encounter.step(1)
+            flight = arrow.__dict__['_projectile_flight']
+            self.assertEqual(flight.collision_receipts[0][0], profile_id)
+            self.assertEqual(flight.collision_receipts[0][1], mode)
+            outcomes[profile_id] = flight.collision_receipts[0]
+        self.assertEqual(set(outcomes), set(expected))
+
     def test_simultaneous_object_contacts_resolve_against_one_snapshot(self):
         from spatial.geometry import Sphere
         world, encounter, archer, target, bow, missile = self._scene(seed=5, strategy_pool=50)

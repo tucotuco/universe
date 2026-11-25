@@ -696,6 +696,14 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
             tags = cd.get('tags')
             if type(tags) is not dict:
                 raise EvaluationIntegrityError('Weapon tags must be a native dictionary')
+            collision_profile_id = tags.get(
+                'universe.physical_projectile_collision_profile')
+            if collision_profile_id is not None:
+                from projectile_physics import COLLISION_PROFILES
+                if (type(collision_profile_id) is not str
+                        or collision_profile_id not in COLLISION_PROFILES):
+                    raise EvaluationIntegrityError(
+                        'Weapon has an unknown explicit physical collision profile')
             location = tags.get(NATIVE_DRAW_LOCATION_TAG)
             if location is not None and (type(location) is not dict
                     or set(location) != {'kind', 'owner_id'}
@@ -708,6 +716,8 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
                 weapon_dictionary.get('object_categories', {}).items()
                 if original_type in members)
             data.update(attacks=freeze(cd['attacks']), size=freeze(cd['weapon_size']),
+                        weight=freeze(cd.get('weight')),
+                        collision_profile_id=freeze(collision_profile_id),
                         original_type=freeze(original_type), is_shield=freeze(original_type in shield_names),
                         weapon_categories=freeze(weapon_categories),
                         is_magical=freeze(cd['is_magical']),
@@ -761,6 +771,19 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
             data['projectile_source_action_id'] = None
             data['projectile_collision_object_id'] = None
             data['projectile_impact_outcome'] = None
+            tags = cd.get('tags')
+            if type(tags) is not dict:
+                raise EvaluationIntegrityError('Object tags must be a native dictionary')
+            collision_profile_id = tags.get(
+                'universe.physical_projectile_collision_profile')
+            if collision_profile_id is not None:
+                from projectile_physics import COLLISION_PROFILES
+                if (type(collision_profile_id) is not str
+                        or collision_profile_id not in COLLISION_PROFILES):
+                    raise EvaluationIntegrityError(
+                        'Object has an unknown explicit physical collision profile')
+            data['weight'] = freeze(cd.get('weight'))
+            data['collision_profile_id'] = freeze(collision_profile_id)
             flight = object.__getattribute__(obj, '__dict__').get('_projectile_flight')
             if flight is not None:
                 from throwing import ProjectileFlight

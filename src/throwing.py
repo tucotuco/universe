@@ -253,6 +253,14 @@ class ProjectileFlight:
     dispersion_heading_degrees: float | None = None
     underdraw_fraction: float = 0.0
     dispersion_quantile_d100: int | None = None
+    # Piecewise ballistic motion after a committed subsecond redirection or
+    # profile-supported collision. Rows are (start_time, x, y, z, vx, vy, vz).
+    # The initial launch remains in the legacy fields above for provenance.
+    trajectory_segments: tuple = ()
+    # Immutable physical impact receipts; each row records the provisional
+    # profile and the solver's scalar energy/momentum audit values.
+    collision_receipts: tuple = ()
+    embedded_in_target_id: str | None = None
 
     def __post_init__(self):
         if not self.source_action_id or self.status not in ('in_flight', 'landed', 'miss_unresolved'):
@@ -298,7 +306,9 @@ class ProjectileFlight:
         if (self.aim_arrival_time is not None
                 and (type(self.aim_arrival_time) not in (int, float)
                      or not math.isfinite(self.aim_arrival_time)
-                     or not self.release_time < self.aim_arrival_time <= self.impact_time)):
+                     or not self.release_time < self.aim_arrival_time
+                     or (not self.collision_receipts
+                         and self.aim_arrival_time > self.impact_time))):
             raise ValueError('projectile aim-arrival receipt is invalid')
         if self.aim_mode not in ('tracked', 'fixed'):
             raise ValueError('projectile aim mode is invalid')
@@ -343,6 +353,59 @@ class ProjectileFlight:
                 and (type(self.dispersion_quantile_d100) is not int
                      or self.dispersion_quantile_d100 not in range(1, 101))):
             raise ValueError('projectile d100 dispersion quantile is invalid')
+        if (type(self.trajectory_segments) is not tuple
+                or any(type(row) is not tuple or len(row) != 7
+                    or any(type(value) not in (int, float) or not math.isfinite(value)
+                           for value in row)
+                    for row in self.trajectory_segments)
+                or any(row[0] <= self.release_time for row in self.trajectory_segments)
+                or tuple(row[0] for row in self.trajectory_segments)
+                   != tuple(sorted(set(row[0] for row in self.trajectory_segments)))
+                or type(self.collision_receipts) is not tuple
+                or any(type(row) is not tuple or len(row) != 16
+                    or type(row[0]) is not str or not row[0]
+                    or type(row[1]) is not str or not row[1]
+                    or type(row[2]) is not str or not row[2]
+                    or type(row[3]) not in (int, float)
+                    or type(row[4]) not in (int, float)
+                    or row[4] < row[3]
+                    or any(type(value) not in (int, float) or not math.isfinite(value)
+                           for value in row[3:])
+                    for row in self.collision_receipts)):
+            raise ValueError('projectile physical continuation/receipt is malformed')
+        if self.collision_receipts:
+            from projectile_physics import COLLISION_PROFILES
+            for row in self.collision_receipts:
+                (profile_id, mode, _target_id, at, exits, _x, _y, _z,
+                 speed_before, speed_after, energy_before, energy_after,
+                 dissipated, momentum_before, momentum_after, support_impulse) = row
+                if (profile_id not in COLLISION_PROFILES
+                        or mode not in ('rebound', 'stop', 'embedded', 'pass_through')
+                        or at <= self.release_time
+                        or speed_before <= 0
+                        or min(energy_before, energy_after, dissipated) < 0
+                        or not math.isclose(energy_before-energy_after, dissipated,
+                            rel_tol=1e-9, abs_tol=1e-8)
+                        or not math.isclose(momentum_before-momentum_after,
+                            support_impulse, rel_tol=1e-9, abs_tol=1e-8)):
+                    raise ValueError('projectile collision receipt fails its physical audit')
+            continuation_times = tuple(row[3] for row in self.collision_receipts
+                if row[1] in ('pass_through', 'rebound'))
+            if (tuple(row[0] for row in self.trajectory_segments)
+                    != continuation_times
+                    or tuple(row[3] for row in self.collision_receipts)
+                       != tuple(sorted(set(row[3] for row in self.collision_receipts)))):
+                raise ValueError('projectile collision chronology and motion segments disagree')
+        elif self.trajectory_segments:
+            raise ValueError('projectile motion segment lacks a collision receipt')
+        if (self.embedded_in_target_id is not None
+                and (type(self.embedded_in_target_id) is not str
+                     or not self.embedded_in_target_id
+                     or self.status != 'landed'
+                     or not self.collision_receipts
+                     or self.collision_receipts[-1][1] != 'embedded'
+                     or self.collision_receipts[-1][2] != self.embedded_in_target_id)):
+            raise ValueError('embedded projectile target relationship is malformed')
         if (self.accuracy_model is not None
                 and (self.dispersion_sigma_degrees is None
                      or self.dispersion_angle_degrees is None
@@ -408,15 +471,30 @@ class ProjectileFlight:
         time = _finite_number(time, 'projectile time')
         if self.collision_time is not None and time >= self.collision_time:
             return self.collision_position
-        elapsed = max(time - self.release_time, 0.0)
+        segment = next((row for row in reversed(self.trajectory_segments)
+                        if time >= row[0]), None)
+        if segment is None:
+            origin, velocity, start_time = (self.release_position,
+                self.velocity_m_s, self.release_time)
+        else:
+            start_time, *values = segment
+            origin = CartesianPosition(*values[:3])
+            velocity = tuple(values[3:])
+        elapsed = max(time - start_time, 0.0)
         if self.impact_outcome != 'miss' or self.status != 'in_flight':
-            elapsed = min(elapsed, self.impact_time - self.release_time)
-        vx, vy, vz = self.velocity_m_s
-        return CartesianPosition(
-            self.release_position.x + vx * elapsed,
-            self.release_position.y + vy * elapsed,
-            self.release_position.z + vz * elapsed - 5.0 * elapsed * elapsed,
-        )
+            elapsed = min(elapsed, max(0.0, self.impact_time - start_time))
+        vx, vy, vz = velocity
+        return CartesianPosition(origin.x + vx * elapsed,
+            origin.y + vy * elapsed,
+            origin.z + vz * elapsed - 5.0 * elapsed * elapsed)
+
+    def active_motion_at(self, time):
+        """Return the persisted ballistic origin, epoch and velocity at time."""
+        segment = next((row for row in reversed(self.trajectory_segments)
+                        if time >= row[0]), None)
+        if segment is None:
+            return self.release_time, self.release_position, self.velocity_m_s
+        return segment[0], CartesianPosition(*segment[1:4]), tuple(segment[4:7])
 
 
 @dataclass(frozen=True)

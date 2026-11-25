@@ -124,21 +124,108 @@ class ProjectileMotionUpdate:
     state: ProjectileBoundaryState
 
 
-def _first_geometry_contact(snapshot, flight, projectile_id, movement):
+def _profile_supported_collision(snapshot, flight, projectile_id, contact,
+                                movement):
+    """Resolve one explicitly authored static target profile at first contact."""
+    target = snapshot.entities.get(contact.object_id)
+    projectile = snapshot.entities.get(projectile_id)
+    if (target is None or projectile is None
+            or target.data.get('collision_profile_id') is None):
+        return None
+    profile_id = target.data['collision_profile_id']
+    from projectile_physics import (COLLISION_PROFILES, projectile_mass_kg,
+                                    resolve_collision_1d)
+    profile = COLLISION_PROFILES.get(profile_id)
+    projectile_type = (projectile.obj_type or '').casefold()
+    if (profile is None or profile.projectile_kind != 'pointed arrow/bolt'
+            or not ('arrow' in projectile_type or 'bolt' in projectile_type)):
+        return None
+    target_segments = [row for row in movement
+        if row.start <= contact.entry_time <= row.end]
+    target_velocity = ((0.0, 0.0, 0.0) if not target_segments else
+        target_segments[-1].velocities.get(target.id, (0.0, 0.0, 0.0)))
+    if any(abs(value) > 1e-12 for value in target_velocity):
+        raise UnsupportedEvaluation(
+            'provisional collision profile integration currently requires an explicitly stationary target')
+    weight = projectile.data.get('weight')
+    if type(weight) not in (int, float) or weight <= 0:
+        raise UnsupportedEvaluation(
+            'profile-supported missile collision requires projectile mass from its native Object')
+    motion_start, _origin, initial_velocity = flight.active_motion_at(
+        contact.entry_time)
+    elapsed = contact.entry_time - motion_start
+    vx, vy, vz = initial_velocity
+    incoming = (vx, vy, vz-10.0*elapsed)
+    speed = math.sqrt(sum(value*value for value in incoming))
+    if speed <= 0:
+        raise UnsupportedEvaluation('profile-supported collision has no incoming speed')
+    result = resolve_collision_1d(
+        projectile_mass=projectile_mass_kg(weight), target_mass=None,
+        projectile_velocity=speed, target_velocity=0.0, profile=profile)
+    direction = tuple(value/speed for value in incoming)
+    outgoing = tuple(result.projectile_velocity_after_m_s*value
+                     for value in direction)
+    receipt = (profile.profile_id, result.mode, target.id,
+        contact.entry_time, contact.exit_time, *contact.entry_position.as_tuple(),
+        result.incoming_relative_speed_m_s, result.outgoing_relative_speed_m_s,
+        result.relative_energy_before_j, result.relative_energy_after_j,
+        result.dissipated_energy_j, result.momentum_before_kg_m_s,
+        result.momentum_after_kg_m_s, result.support_reaction_impulse_kg_m_s)
+    if result.mode not in ('pass_through', 'rebound'):
+        return result, receipt, None
+    from throwing import project_trajectory_from_velocity
+    projection = project_trajectory_from_velocity(velocity_m_s=outgoing,
+        release_position=contact.entry_position,
+        landing_elevation_m=flight.landing_elevation_m)
+    segment = (contact.entry_time, *contact.entry_position.as_tuple(), *outgoing)
+    continued = replace(flight,
+        impact_time=contact.entry_time+projection.flight_time_s,
+        landing_position=projection.landing_position,
+        trajectory_segments=flight.trajectory_segments+(segment,),
+        collision_receipts=flight.collision_receipts+(receipt,),
+        collision_time=None, collision_position=None,
+        collision_object_id=None, collision_object_ids=(),
+        status='in_flight', landing_recorded_at=None)
+    return result, receipt, continued
+
+
+def _first_geometry_contact(snapshot, flight, projectile_id, movement, *,
+                            after_time=None):
     """Return the earliest represented Object or Being contact in this interval."""
     from spatial.ballistic_contacts import (BallisticSegmentPlacement,
         _CapsuleGeometry, query_ballistic_segment_contacts)
     contacts = []
     feature_owners = {}
     for segment in movement:
-        start = max(segment.start, flight.release_time+1e-9)
+        start = max(segment.start, flight.release_time+1e-9,
+            -math.inf if after_time is None else after_time+1e-9)
+        if flight.trajectory_segments:
+            start = max(start, flight.trajectory_segments[-1][0]+1e-9)
         end = min(segment.end, flight.impact_time)
         if end <= start:
             continue
+        motion_start, _origin, base_velocity = flight.active_motion_at(start)
+        origin = flight.position_at(start)
+        offset = start - motion_start
+        vx, vy, vz = base_velocity
+        segment_flight = replace(flight, release_time=start,
+            release_position=origin,
+            velocity_m_s=(vx, vy, vz-10.0*offset),
+            trajectory_segments=(), collision_receipts=(),
+            embedded_in_target_id=None, collision_time=None,
+            collision_position=None, collision_object_id=None,
+            collision_object_ids=(), aim_arrival_time=None)
         placements = []
         for entity in snapshot.entities.values():
             if (entity.id in (projectile_id, flight.attacker_id)
                     or entity.position is None):
+                continue
+            if (flight.collision_receipts
+                    and flight.collision_receipts[-1][1] == 'pass_through'
+                    and entity.id == flight.collision_receipts[-1][2]
+                    and start < flight.collision_receipts[-1][4]):
+                # The same continuous overlap is one traversal, not another
+                # impact. Other Objects remain candidates during this interval.
                 continue
             object_start = segment.before.get(entity.id, entity.position)
             velocity = segment.velocities.get(entity.id, (0.0, 0.0, 0.0))
@@ -189,7 +276,7 @@ def _first_geometry_contact(snapshot, flight, projectile_id, movement):
             placements.append(BallisticSegmentPlacement(surface_id,
                 AxisAlignedBox(*size_m), CartesianPosition(*center_m)))
         if placements:
-            rows = query_ballistic_segment_contacts(flight,
+            rows = query_ballistic_segment_contacts(segment_flight,
                 tuple(placements), projectile_id=projectile_id,
                 start_time=start, end_time=end)
             contacts.extend(replace(row,
@@ -721,7 +808,25 @@ def _validate_closure(candidate):
                  or (update.next_flight.is_missile
                      and update.next_flight.impact_outcome in ('miss','location_reached','accurate_no_contact')
                      and update.next_flight.collision_time is None
-                     and update.next_flight.impact_time==candidate.boundary+1))
+                     and update.next_flight.impact_time==candidate.boundary+1)
+                 or (update.next_flight.is_missile
+                     and len(update.next_flight.collision_receipts)
+                         > len(update.prior_flight.collision_receipts)
+                     and update.next_flight.collision_receipts[
+                         :len(update.prior_flight.collision_receipts)]
+                         == update.prior_flight.collision_receipts
+                     and len(update.next_flight.trajectory_segments)
+                         == len(update.prior_flight.trajectory_segments)+sum(
+                             row[1] in ('pass_through','rebound')
+                             for row in update.next_flight.collision_receipts[
+                                 len(update.prior_flight.collision_receipts):])
+                     and update.next_flight.trajectory_segments[
+                         :len(update.prior_flight.trajectory_segments)]
+                         == update.prior_flight.trajectory_segments
+                     and ((update.next_flight.impact_time>candidate.boundary
+                           and update.next_flight.status=='in_flight')
+                          or (update.next_flight.impact_time<=candidate.boundary
+                              and update.next_flight.status=='landed'))))
             and update.next_flight.aim_arrival_time==update.prior_flight.aim_arrival_time
             and update.next_flight.aim_mode==update.prior_flight.aim_mode
             and update.next_flight.aim_position==update.prior_flight.aim_position
@@ -744,7 +849,24 @@ def _validate_closure(candidate):
                      and update.next_flight.impact_outcome in ('miss','location_reached','accurate_no_contact')
                      and update.next_flight.collision_time is None
                      and update.next_flight.landing_position==
-                         update.next_flight.position_at(update.next_flight.impact_time)))
+                         update.next_flight.position_at(update.next_flight.impact_time))
+                 or (update.next_flight.is_missile
+                     and len(update.next_flight.collision_receipts)
+                         > len(update.prior_flight.collision_receipts)
+                     and update.next_flight.collision_receipts[
+                         :len(update.prior_flight.collision_receipts)]
+                         == update.prior_flight.collision_receipts
+                     and len(update.next_flight.trajectory_segments)
+                         == len(update.prior_flight.trajectory_segments)+sum(
+                             row[1] in ('pass_through','rebound')
+                             for row in update.next_flight.collision_receipts[
+                                 len(update.prior_flight.collision_receipts):])
+                     and update.next_flight.trajectory_segments[
+                         :len(update.prior_flight.trajectory_segments)]
+                         == update.prior_flight.trajectory_segments
+                     and math.dist(update.next_flight.landing_position.as_tuple(),
+                         update.next_flight.position_at(
+                             update.next_flight.impact_time).as_tuple())<=1e-9))
             and update.next_flight.velocity_m_s==update.prior_flight.velocity_m_s
             and update.next_flight.target_id==update.prior_flight.target_id
             and update.next_flight.attack_bonus==update.prior_flight.attack_bonus
@@ -926,6 +1048,19 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
                                              MappingProxyType(old),MappingProxyType(new)))
             now=dest
             if now<next_boundary:start(now,'before_boundary')
+        # Embedded missiles retain their own Object identity while following
+        # the containing Object's committed position at each boundary.
+        for key in tuple(positions):
+            flight = object.__getattribute__(objects[key], '__dict__').get(
+                '_projectile_flight')
+            target_id = (None if type(flight) is not ProjectileFlight else
+                        flight.embedded_in_target_id)
+            if target_id is None:
+                continue
+            if target_id not in positions or positions[target_id] is None:
+                raise UnsupportedEvaluation(
+                    'embedded projectile cannot follow an unavailable containing Object')
+            positions[key] = positions[target_id]
         # Preserve the adopted full precision of each projectile boundary.
         # Other spatial positions keep the established hundredth-unit commit
         # representation.
@@ -1113,11 +1248,13 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
         for update in sorted(projectile_updates,
                 key=lambda row:row.prior_flight.source_effect_identity):
             flight = update.next_flight
+            geometry_contact = None
             if flight.is_missile and flight.collision_object_id is None:
                 contacts = _first_geometry_contact(context.snapshot,
                     flight, update.object_id, movement)
                 if contacts:
                     contact = contacts[0]
+                    geometry_contact = contact
                     contact_ids = tuple(row.object_id for row in contacts)
                     flight = replace(flight, status='landed',
                         landing_recorded_at=float(next_boundary),
@@ -1140,6 +1277,14 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
                     or flight.impact_time > next_boundary and not collided_now):
                 updated_projectiles.append(update)
                 continue
+            physical_continuation = None
+            physical_result = None
+            physical_receipt = None
+            if geometry_contact is not None:
+                physical = _profile_supported_collision(context.snapshot,
+                    flight, update.object_id, geometry_contact, movement)
+                if physical is not None:
+                    physical_result, physical_receipt, physical_continuation = physical
             contact_ids = flight.collision_object_ids or (
                 (flight.collision_object_id,) if flight.collision_object_id else ())
             if len(contact_ids) > 1:
@@ -1161,6 +1306,122 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
                 miss_direction=direction, impact_damage=damage)
             resolved_flight = replace(flight, impact_outcome=outcome,
                 miss_direction=direction)
+            if physical_continuation is not None:
+                continued_position = physical_continuation.position_at(next_boundary)
+                resolved_flight = replace(physical_continuation,
+                    impact_outcome=outcome, miss_direction=direction)
+                impact_state = replace(update.state, position=continued_position,
+                    status='in_flight', impact_time=resolved_flight.impact_time,
+                    impact_outcome=outcome, miss_direction=direction,
+                    impact_damage=damage, collision_object_id=None)
+                positions[update.object_id] = continued_position
+            elif physical_result is not None:
+                resolved_flight = replace(resolved_flight,
+                    collision_receipts=flight.collision_receipts+
+                        (physical_receipt,),
+                    embedded_in_target_id=(flight.collision_object_id
+                        if physical_result.mode == 'embedded' else None))
+                if physical_result.mode == 'embedded':
+                    impact_state = replace(impact_state,
+                        collision_object_id=flight.collision_object_id)
+            if physical_continuation is not None:
+                all_resolved_effects = list(resolved_effects)
+                total_impact_damage = damage
+                continuing = physical_continuation
+                for contact_count in range(16):
+                    contacts = _first_geometry_contact(context.snapshot,
+                        continuing, update.object_id, movement,
+                        after_time=continuing.trajectory_segments[-1][0])
+                    if not contacts:
+                        if continuing.impact_time <= next_boundary:
+                            resolved_flight = replace(continuing, status='landed',
+                                landing_recorded_at=float(next_boundary))
+                            landing = continuing.landing_position
+                            impact_state = replace(impact_state,
+                                position=landing, status='landed',
+                                impact_time=continuing.impact_time)
+                            positions[update.object_id] = landing
+                        break
+                    contact = contacts[0]
+                    contact_ids = tuple(row.object_id for row in contacts)
+                    contact_flight = replace(continuing, status='landed',
+                        landing_recorded_at=float(next_boundary),
+                        impact_time=contact.entry_time,
+                        landing_position=contact.entry_position,
+                        collision_time=contact.entry_time,
+                        collision_position=contact.entry_position,
+                        collision_object_id=contact.object_id,
+                        collision_object_ids=contact_ids,
+                        embedded_in_target_id=None)
+                    if len(contact_ids) > 1:
+                        rows = [resolve_targeted_throw_arrival(context.snapshot,
+                            replace(contact_flight, collision_object_id=identity,
+                                collision_object_ids=(identity,)),
+                            update.object_id, impact_rng) for identity in contact_ids]
+                        next_outcome = 'simultaneous_contact'
+                        next_direction = None
+                        next_effects = tuple(effect for row in rows for effect in row[2])
+                        next_damage = sum(row[3] for row in rows)
+                        next_physical = None
+                    else:
+                        next_outcome, next_direction, next_effects, next_damage = (
+                            resolve_targeted_throw_arrival(context.snapshot,
+                                contact_flight, update.object_id, impact_rng))
+                        next_physical = _profile_supported_collision(
+                            context.snapshot, contact_flight, update.object_id,
+                            contact, movement)
+                    all_resolved_effects.extend(next_effects)
+                    total_impact_damage += next_damage
+                    if next_physical is None:
+                        resolved_flight = replace(contact_flight,
+                            impact_outcome=next_outcome,
+                            miss_direction=next_direction)
+                        impact_state = replace(impact_state,
+                            position=contact.entry_position, status='landed',
+                            impact_time=contact.entry_time,
+                            impact_outcome=next_outcome,
+                            miss_direction=next_direction,
+                            impact_damage=total_impact_damage,
+                            collision_object_id=contact.object_id)
+                        positions[update.object_id] = contact.entry_position
+                        break
+                    next_result, next_receipt, next_continuation = next_physical
+                    if next_continuation is None:
+                        resolved_flight = replace(contact_flight,
+                            impact_outcome=next_outcome,
+                            miss_direction=next_direction,
+                            collision_receipts=continuing.collision_receipts+
+                                (next_receipt,),
+                            embedded_in_target_id=(contact.object_id
+                                if next_result.mode == 'embedded' else None))
+                        impact_state = replace(impact_state,
+                            position=contact.entry_position, status='landed',
+                            impact_time=contact.entry_time,
+                            impact_outcome=next_outcome,
+                            miss_direction=next_direction,
+                            impact_damage=total_impact_damage,
+                            collision_object_id=contact.object_id)
+                        positions[update.object_id] = contact.entry_position
+                        break
+                    continuing = replace(next_continuation,
+                        impact_outcome=next_outcome,
+                        miss_direction=next_direction)
+                    continued_position = continuing.position_at(next_boundary)
+                    resolved_flight = continuing
+                    impact_state = replace(impact_state,
+                        position=continued_position, status='in_flight',
+                        impact_time=continuing.impact_time,
+                        impact_outcome=next_outcome,
+                        miss_direction=next_direction,
+                        impact_damage=total_impact_damage,
+                        collision_object_id=None)
+                    positions[update.object_id] = continued_position
+                else:
+                    raise UnsupportedEvaluation(
+                        'one-boundary projectile contact chain exceeded sixteen impacts')
+                resolved_effects = tuple(all_resolved_effects)
+                impact_state = replace(impact_state,
+                    impact_damage=total_impact_damage)
             if outcome == 'shield_blocked':
                 from action_evaluation import _first_tower_shield_path_intersection
                 tower_id = _first_tower_shield_path_intersection(context.snapshot, flight)
@@ -1231,7 +1492,9 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
                 trace=supported.boundary.trace + tuple(impact_rng.trace))
             supported = replace(supported, boundary=boundary_candidate,
                 effects=boundary_candidate.effects)
-            projectile_updates = updated_projectiles
+        # Position/status transitions also publish when no damage outcome was
+        # produced (for example, a fixed physical ray reaching its endpoint).
+        projectile_updates = updated_projectiles
         # Derive adopted interruptions from the complete successful proposal
         # batch before building queue changes. These cancellations share the
         # Trip/release publication boundary and never rewrite same-boundary

@@ -12,6 +12,7 @@ from statistics import NormalDist
 
 PROFILE_REGISTRY_VERSION = 1
 CALIBRATION_STATUS = 'provisional engineering estimates'
+COLLISION_PROFILE_TAG = 'universe.physical_projectile_collision_profile'
 POUNDS_TO_KILOGRAMS = 0.45359237
 G_M_S2 = 10.0
 SHOOT_SIGMA0_DEGREES = 0.43
