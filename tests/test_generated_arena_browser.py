@@ -135,7 +135,7 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         for _ in range(3):
             self.session.advance_one_second()
         flight = practice_weapon.__dict__["_projectile_flight"]
-        self.assertIn(flight.status, ("in_flight", "landed"))
+        self.assertEqual(flight.status, "landed")
         self.assertEqual(flight.attacker_id, opponent.id)
         self.assertEqual(flight.release_time, 4)
         # This seed deliberately produces the failed native roll. Its
@@ -152,15 +152,20 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
             and row.category == "object" and row.time == 4
             and row.present_state == "in_flight"
             for row in player_ledger.history))
-        self.assertTrue(all(any(row.entity_id == practice_weapon.id
-            and row.boundary == boundary and row.present_state == "in_flight"
-            and row.currently_observable for row in player_ledger.history)
-            for boundary in (4, 5)))
+        self.assertTrue(any(row.entity_id == practice_weapon.id
+            and row.boundary == 4 and row.present_state == "in_flight"
+            and row.currently_observable for row in player_ledger.history))
+        observed_terminal = next(row for row in reversed(player_ledger.history)
+            if row.entity_id == practice_weapon.id and row.boundary == 5)
+        self.assertEqual(observed_terminal.present_state, "ground")
+        self.assertEqual(observed_terminal.position, flight.collision_position)
         practice_view = self.session.public_view()
         observed_projectile = next(row for row in practice_view["entities"]
             if row["handle"] == self.session._view_handles[practice_weapon.id])
         self.assertEqual(observed_projectile["projectile"]["status"],
                          observed_projectile["present_state"])
+        self.assertEqual(observed_projectile["projectile"]["status"], "ground")
+        self.assertEqual(observed_projectile["projectile"]["outcome"], "hit")
         if observed_projectile["currently_observable"]:
             self.assertIn(observed_projectile["projectile"]["outcome"],
                           (None, "deflected", "deflect_failed", "hit",

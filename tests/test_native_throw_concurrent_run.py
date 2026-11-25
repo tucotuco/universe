@@ -16,20 +16,17 @@ from atomic_publication import (PublicationFailure, target_effects_from,
 from being import BeingInstance
 from encounter import Encounter
 from library import Library
-from native_throw_arena import build_projection
 from native_throw_concurrent_run import build_concurrent_scene
 from spatial.state import CartesianPosition
 from universe import Universe
 
 
 class ConcurrentThrowRunTests(unittest.TestCase):
-    def test_run_and_flight_commit_together_then_land_at_boundary_7(self):
+    def test_run_and_flight_commit_together_and_uncontacted_missile_continues(self):
         world, enc, thrower, runner, projectile, rng, throw, run = build_concurrent_scene()
         rng_before = rng.state
         thrower_start = thrower.get_position()
         runner_start = runner.get_position()
-        _, projection = build_projection()
-
         enc.step(4)
         self.assertEqual(enc.last_processed_boundary, 4)
         self.assertEqual(throw.resolution.outcome, 'released')
@@ -40,6 +37,7 @@ class ConcurrentThrowRunTests(unittest.TestCase):
         release_state = enc.inspect_committed(4).target(projectile.id)
         release_position = release_state.position
         release_flight = release_state.projectile_state
+        flight_motion = projectile.__dict__['_projectile_flight']
         release_history = tuple(projectile.__dict__['_atomic_projectile_history'])
         receipt_history = tuple(enc._atomic_interval_history)
 
@@ -52,7 +50,11 @@ class ConcurrentThrowRunTests(unittest.TestCase):
         self.assertEqual(projectile.get_position(), release_position)
         self.assertEqual(tuple(projectile.__dict__['_atomic_projectile_history']), release_history)
         self.assertEqual(tuple(enc._atomic_interval_history), receipt_history)
-        self.assertEqual(rng.state, rng_before)
+        # Adopted R72 Throw release consumes its d100 dispersion quantile and
+        # independent heading; later Run/flight-only boundaries consume no
+        # additional random draws.
+        self.assertNotEqual(rng.state, rng_before)
+        rng_after_release = rng.state
 
         enc.step(1, velocities={runner.id: (1.25, 0.0, 0.0)})
         self.assertEqual(enc.last_processed_boundary, 5)
@@ -65,7 +67,7 @@ class ConcurrentThrowRunTests(unittest.TestCase):
         self.assertEqual(enc.inspect_committed(5).target(runner.id).position,
                          CartesianPosition(101.25, 0.0, 0.0))
         flight_5 = enc.inspect_committed(5).target(projectile.id)
-        self.assertEqual(flight_5.position, projection.position_at(1.0))
+        self.assertEqual(flight_5.position, flight_motion.position_at(5.0))
         self.assertEqual(flight_5.projectile_state.status, 'in_flight')
         self.assertEqual(flight_5.projectile_state.source_action_id, throw.id)
         self.assertEqual(flight_5.projectile_state.source_effect_identity,
@@ -83,27 +85,30 @@ class ConcurrentThrowRunTests(unittest.TestCase):
         self.assertEqual(runner_run_contributions[0].identity.boundary, 5)
         self.assertEqual(runner_run_contributions[0].effect, run_practice[0])
         self.assertEqual(thrower.get_position(), thrower_start)
-        self.assertEqual(rng.state, rng_before)
+        self.assertEqual(rng.state, rng_after_release)
 
         prior_4 = enc.inspect_committed(4).target(projectile.id)
-        expected = {6: (projection.position_at(2.0), 'in_flight'),
-                    7: (projection.landing_position, 'landed')}
-        for boundary, (position, status) in expected.items():
+        for boundary in (6, 7):
             enc.step(1)
             inspection = enc.inspect_committed(boundary)
             projectile_view = inspection.target(projectile.id)
+            current_flight = projectile.__dict__['_projectile_flight']
+            position = current_flight.position_at(float(boundary))
             runner_view = inspection.target(runner.id)
             self.assertEqual(projectile_view.position, position)
-            self.assertEqual(projectile_view.projectile_state.status, status)
+            self.assertEqual(projectile_view.projectile_state.status,
+                             current_flight.status)
             self.assertEqual(projectile_view.projectile_state.impact_time,
-                             release_flight.impact_time)
+                             current_flight.impact_time)
             self.assertEqual(runner_view.position, CartesianPosition(101.25, 0.0, 0.0))
             self.assertEqual(thrower.get_position(), thrower_start)
-        self.assertEqual(enc.inspect_committed(7).target(projectile.id).projectile_state.impact_time,
-                         6.337306187730018)
+        final_flight = projectile.__dict__['_projectile_flight']
+        self.assertEqual(final_flight.impact_outcome, 'accurate_no_contact')
+        self.assertIsNone(final_flight.collision_object_id)
+        self.assertEqual(final_flight.status, 'in_flight')
         self.assertEqual(prior_4.position, release_position)
         self.assertEqual(prior_4.projectile_state, release_flight)
-        self.assertEqual(rng.state, rng_before)
+        self.assertEqual(rng.state, rng_after_release)
 
     def test_joint_run_and_flight_publication_rollback_then_retry(self):
         _, enc, thrower, runner, projectile, rng, throw, run = build_concurrent_scene(seed=781)
@@ -153,8 +158,9 @@ class ConcurrentThrowRunTests(unittest.TestCase):
         self.assertEqual(committed.action_ids, (run.id,))
         self.assertEqual(run.resolution.outcome, 'success')
         self.assertEqual(runner.get_position(), CartesianPosition(101.25, 0.0, 0.0))
+        committed_flight = projectile.__dict__['_projectile_flight']
         self.assertEqual(enc.inspect_committed(5).target(projectile.id).position,
-                         build_projection()[1].position_at(1.0))
+                         committed_flight.position_at(5.0))
         self.assertEqual(rng.state, before[14])
 
     def test_deterministic_repeat_and_throw_reservation_remains_exclusive(self):
@@ -172,7 +178,7 @@ class ConcurrentThrowRunTests(unittest.TestCase):
             enc.step(1, velocities={runner.id: (1.25, 0.0, 0.0)})
             enc.step(1)
             enc.step(1)
-            self.assertEqual(rng.state, initial_rng)
+            self.assertNotEqual(rng.state, initial_rng)
             outputs.append((
                 throw.resolution.outcome,
                 run.resolution.outcome,

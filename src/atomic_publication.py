@@ -1580,6 +1580,8 @@ def _make_plan(encounter,candidate,rng_owner):
     projectile_releases = {row.effect.target_id: row.effect
         for row in supported.boundary.effects.values()
         if type(row.effect) is ProjectileReleaseEffect}
+    projectile_flights = {row.object_id: row.next_flight
+        for row in candidate.projectile_updates}
     discovery_evidence = {(row.effect.target_id, row.effect.observed_id): row.effect.basis
         for row in supported.boundary.effects.values()
         if type(row.effect) is AwarenessEffect}
@@ -1622,10 +1624,11 @@ def _make_plan(encounter,candidate,rng_owner):
             active_flight = None
             if released is None and prior.category == 'object':
                 projectile_native = objects.get(entity_id)
-                active_flight = (None if projectile_native is None else
-                    object.__getattribute__(projectile_native, '__dict__').get(
-                        '_projectile_flight'))
-                if type(active_flight) is not ProjectileFlight or active_flight.status != 'in_flight':
+                active_flight = projectile_flights.get(entity_id)
+                if active_flight is None and projectile_native is not None:
+                    active_flight = object.__getattribute__(
+                        projectile_native, '__dict__').get('_projectile_flight')
+                if type(active_flight) is not ProjectileFlight:
                     active_flight = None
             loaded_in = None
             if (released is None and prior.category == 'object'
@@ -1655,8 +1658,10 @@ def _make_plan(encounter,candidate,rng_owner):
             carried = owner_id is not None
             state = ('present' if prior.category == 'being' else
                      'carried' if carried else 'ground' if position is not None else 'unplaced')
-            if active_flight is not None:
+            if active_flight is not None and active_flight.status == 'in_flight':
                 state = 'in_flight'
+            elif active_flight is not None and active_flight.status == 'landed':
+                state = 'ground'
             if released is not None:
                 position = CartesianPosition(*released.release_position)
             equipment_status = None
@@ -1677,10 +1682,20 @@ def _make_plan(encounter,candidate,rng_owner):
                         slots[hand]=entity_id
                     held = [slot for slot, item_id in slots.items() if item_id == entity_id]
                     equipment_status = f"held in {held[0]}" if held else 'carried'
-            motion_interval = (observed_motion.get(entity_id)
-                if active_flight is None else
-                (float(active_flight.release_time), float(active_flight.impact_time),
-                 *tuple(float(value) for value in active_flight.velocity_m_s)))
+            if active_flight is None:
+                motion_interval = observed_motion.get(entity_id)
+            else:
+                motion_start, _motion_origin, motion_velocity = active_flight.active_motion_at(
+                    float(candidate.boundary))
+                motion_end = (active_flight.collision_time
+                    if active_flight.collision_time is not None else
+                    active_flight.impact_time)
+                if motion_end <= motion_start:
+                    motion_start = float(active_flight.release_time)
+                    motion_velocity = active_flight.velocity_m_s
+                    motion_end = float(active_flight.impact_time)
+                motion_interval = (float(motion_start), float(motion_end),
+                    *tuple(float(value) for value in motion_velocity))
             updated = ArenaPerceptionEvidence(observer_id, entity_id, prior.category,
                 view.data.get('name') or prior.type_key,
                 prior.type_key if prior.category == 'being' else view.obj_type,
