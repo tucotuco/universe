@@ -95,12 +95,23 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         self.assertIn('physical-projectile-deflect-demo', page)
         self.session.generate({"starting_experience": "10000",
             "width_cells": "10", "height_cells": "5",
-            "root_seed": "20261107", "equipment_mode": "unequipped",
+            "root_seed": "20262004", "equipment_mode": "unequipped",
             "opponent_strategy": "none", "encounter_mode": "player_vs_arena",
             "authored_scenario": "physical-projectile-deflect-demo"})
         candidate = self.session.active_candidate
         player = candidate.participants[0].native.being
+        opponent = candidate.participants[1].native.being
+        from arena_authored_deflect_scenario import weapon_source
+        from weapon import WeaponInstance
+        practice_weapon = next(candidate.universe.get_object_by_id(identity)
+            for identity in opponent.weapons
+            if weapon_source(candidate.universe.get_object_by_id(identity)) is not None)
+        self.assertIs(type(practice_weapon), WeaponInstance)
+        self.assertEqual(practice_weapon.current.obj_type, "Dagger")
+        self.assertEqual(practice_weapon.parent_container_id, opponent.id)
+        self.assertIn(practice_weapon.id, opponent.current.body_parts.values())
         self.assertEqual(player.current.skills.get_skill_level("unarmed combat"), 1)
+        self.assertEqual(player.posture, "kneeling")
         self.assertTrue(any(player.current.body_parts.get(hand) is None
             for hand in ("left hand", "right hand")))
         self.assertIsNotNone(scenario_source(player))
@@ -121,6 +132,18 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
                           action.deflect_azimuth_degrees), (65.0, 210.0))
         self.session.advance_one_second()
         self.assertEqual(action.resolution.outcome, "ready")
+        for _ in range(3):
+            self.session.advance_one_second()
+        flight = practice_weapon.__dict__["_projectile_flight"]
+        self.assertIn(flight.status, ("in_flight", "landed"))
+        self.assertEqual(flight.attacker_id, opponent.id)
+        self.assertEqual(flight.release_time, 4)
+        player_ledger = object.__getattribute__(player, "__dict__")[
+            "_arena_perception_ledger"]
+        self.assertTrue(any(row.entity_id == practice_weapon.id
+            and row.category == "object" and row.time == 4
+            and row.present_state == "in_flight"
+            for row in player_ledger.history))
         saved = self.session.save_encounter_bytes()
         restored = GeneratedArenaSession()
         restored_view = restored.load_encounter_bytes(saved)

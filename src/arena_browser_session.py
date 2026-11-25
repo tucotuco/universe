@@ -486,13 +486,34 @@ class GeneratedArenaSession:
                 tuple(meta['initial_equipment_provenance']),meta['equipment_mode'])
             self._validate_initial_equipment_provenance(candidate)
             if meta.get('authored_scenario_id') == 'physical-projectile-deflect-demo':
-                from arena_authored_deflect_scenario import scenario_source
+                from being import BeingInstance
+                from arena_authored_deflect_scenario import (scenario_source,
+                    weapon_source)
                 player = universe.get_object_by_id(meta['player_id'])
+                opponent = universe.get_object_by_id(meta['opponent_id'])
+                practice_weapons = [(item, weapon_source(item)) for item in
+                    universe.object_registry.object_instances.values()]
+                practice_weapons = [(item, row) for item, row in practice_weapons
+                    if row is not None]
+                practice_weapon = practice_weapons[0][0] if len(practice_weapons) == 1 else None
+                practice_flight = (None if practice_weapon is None else
+                    object.__getattribute__(practice_weapon, "__dict__").get(
+                        "_projectile_flight"))
+                weapon_custody_valid = (practice_weapon is not None
+                    and ((practice_weapon.parent_container_id == opponent.id
+                            and practice_weapon.id in opponent.weapons)
+                        or (practice_flight is not None
+                            and practice_flight.attacker_id == opponent.id
+                            and practice_flight.status in ("in_flight", "landed"))))
                 valid = (scenario_source(player) is not None
                     and any(player.current.body_parts.get(hand) is None
                             for hand in ('left hand', 'right hand'))
                     and not player.possessions and not player.weapons
-                    and player.current.armor_id is None)
+                    and player.current.armor_id is None
+                    and type(opponent) is BeingInstance
+                    and len(practice_weapons) == 1
+                    and practice_weapons[0][1].get('owner_id') == opponent.id
+                    and weapon_custody_valid)
                 if not valid:
                     raise ArenaBrowserRequestError(
                         "Saved Deflect practice provenance is inconsistent")
@@ -896,7 +917,9 @@ class GeneratedArenaSession:
         opponent_defense_action = self._opponent_defense_action_view(
             candidate, opponent, player.native.being)
         opponent_decision = self._opponent_decision(candidate)
-        opponent_can_act = opponent_decision["kind"] in ("attack", "move", "defend", "prepare")
+        opponent_can_act = (opponent_decision["kind"] in ("attack", "move", "defend", "prepare")
+            or (self._authored_scenario_id == "physical-projectile-deflect-demo"
+                and opponent_decision["reason"] == "opponent_action_already_pending"))
         self._opponent_attack_refusal = opponent_decision["reason"]
         movement_plan = None
         movement_available = player.native.being.posture in ("standing", "crouching", "lying")
@@ -2030,6 +2053,8 @@ class GeneratedArenaSession:
     def _autonomous_participant_indices(self):
         if self._encounter_mode == "arena_vs_arena":
             return (0, 1)
+        if self._authored_scenario_id == "physical-projectile-deflect-demo":
+            return (1,)
         return (1,) if self._opponent_strategy != "none" else ()
 
     def _opponent_defense_action_view(self, candidate, opponent, player):
@@ -2180,6 +2205,51 @@ class GeneratedArenaSession:
 
     def _opponent_decision(self, candidate, actor_index=1):
         """Derive one attack-only choice from the opponent's current evidence."""
+        if (actor_index == 1
+                and self._authored_scenario_id == "physical-projectile-deflect-demo"):
+            encounter = candidate.encounter
+            if (not encounter.initiated or encounter.progression_mode != "transactional"
+                    or not encounter.arena_activation_enabled):
+                return {"kind": "none", "reason": "encounter_not_activated"}
+            opponent = candidate.participants[1].native.being
+            player = candidate.participants[0].native.being
+            pending_opponent_choice = any(
+                record.view.state in ("accepted", "executing")
+                and any(member.action.actor_id == opponent.id
+                        for member in record.members)
+                for record in encounter._choice_book._choices.values())
+            if pending_opponent_choice:
+                return {"kind": "none", "reason": "opponent_action_already_pending"}
+            from arena_authored_deflect_scenario import weapon_source
+            from weapon import WeaponInstance
+            dagger = next((candidate.universe.get_object_by_id(identity)
+                for identity in opponent.weapons
+                if weapon_source(candidate.universe.get_object_by_id(identity)) is not None), None)
+            if (type(dagger) is not WeaponInstance or dagger.current.obj_type != "Dagger"
+                    or dagger.parent_container_id != opponent.id
+                    or dagger.id not in opponent.possessions
+                    or dagger.id not in opponent.current.body_parts.values()):
+                return {"kind": "none", "reason": "practice_throw_already_launched"}
+            ledger = object.__getattribute__(opponent, "__dict__").get(
+                "_arena_perception_ledger")
+            evidence = None if ledger is None else next((row for row in ledger.current
+                if row.entity_id == player.id and row.category == "being"
+                and row.present_state == "present" and row.time == encounter.time
+                and row.position is not None), None)
+            if evidence is None or not encounter.is_aware(opponent.id, player.id):
+                return {"kind": "none", "reason": "opponent_has_no_current_awareness_evidence"}
+            from activities import ThrowAction
+            from throwing import heavy_load_throw_reference_lb
+            strength = opponent.current.abilities.STR()
+            try:
+                action = ThrowAction(candidate.universe, opponent.id, dagger.id,
+                    encounter.time,
+                    heavy_load_reference_lb=heavy_load_throw_reference_lb(strength),
+                    elevation_degrees=45.0, target_id=player.id)
+            except (TypeError, ValueError, RuntimeError) as exc:
+                return {"kind": "none", "reason": "native_practice_throw_unavailable:" + str(exc)}
+            return {"kind": "attack", "reason": "native_practice_throw",
+                    "action": action, "projectile": True}
         if self._strategy_for_participant(actor_index) == "defense_only":
             return self._opponent_defense_decision(candidate, actor_index)
         eligible, reason = self._opponent_attack_preflight(candidate, actor_index)
@@ -2295,6 +2365,26 @@ class GeneratedArenaSession:
         encounter = candidate.encounter
         opponent = candidate.participants[actor_index].native.being
         player = candidate.participants[1-actor_index].native.being
+        from activities import ThrowAction
+        if type(decision.get("action")) is ThrowAction:
+            action = decision["action"]
+            sequence = 1 + sum(type(event) is ThrowAction
+                and event.actor_id == opponent.id
+                and event.id.startswith(f"{encounter.id}/arena-deflect-practice-throw/")
+                for event in candidate.universe.event_history.values())
+            action.id = (f"{encounter.id}/arena-deflect-practice-throw/"
+                         f"{sequence}")
+            try:
+                encounter.prepare_action(action)
+                encounter.schedule_action(action)
+            except Exception as exc:
+                self._opponent_attack_refusal = "native_scheduler_refused"
+                raise ArenaBrowserRequestError(
+                    "native Deflect practice Throw was not accepted; Arena state is unchanged") from exc
+            self._opponent_attack_refusal = "scheduled"
+            self._trace.native_advance(None, None,
+                f"action=opponent_throw kind=dagger duration={action.end_time-action.start_time:g}s")
+            return action
         weapon_id = self._initial_ready_dagger_id(candidate, opponent)
         weapon = candidate.universe.get_object_by_id(weapon_id)
         reach = effective_melee_reach_meters(opponent.current, weapon.current)
@@ -6675,8 +6765,11 @@ class GeneratedArenaSession:
                 type(object.__getattribute__(obj, "__dict__").get("_projectile_flight"))
                     is ProjectileFlight
                 and object.__getattribute__(obj, "__dict__")["_projectile_flight"].status == "in_flight"
-                and object.__getattribute__(obj, "__dict__")["_projectile_flight"].attacker_id
-                    == candidate.participants[0].native.being.id
+                and (object.__getattribute__(obj, "__dict__")["_projectile_flight"].attacker_id
+                        == candidate.participants[0].native.being.id
+                    or (self._authored_scenario_id == "physical-projectile-deflect-demo"
+                        and object.__getattribute__(obj, "__dict__")["_projectile_flight"].attacker_id
+                            == candidate.participants[1].native.being.id))
                 for obj in candidate.universe.object_registry.object_instances.values())
             if self._encounter_mode == "arena_vs_arena" and not candidate.encounter.initiated:
                 from activities import RunAction
@@ -6743,7 +6836,9 @@ class GeneratedArenaSession:
             if self._encounter_mode == "arena_vs_arena":
                 opponent_decision = controller_decisions.get(1, {"kind": "none", "reason": "strategy_disabled"})
             opponent_can_act = any(row["kind"] in ("attack", "move", "defend", "prepare")
-                                   for row in controller_decisions.values())
+                or (self._authored_scenario_id == "physical-projectile-deflect-demo"
+                    and row["reason"] == "opponent_action_already_pending")
+                for row in controller_decisions.values())
             self._opponent_attack_refusal = opponent_decision["reason"]
             if (self._player_action_id is None and self._pickup_action_id is None
                     and self._ready_weapon_action_id is None and not melee_pending

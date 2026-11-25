@@ -506,7 +506,9 @@ print(json.dumps({'time':enc.time,
         enc._choice_book.undo(enc._choice_book.for_action(original.id).id)
         definition = world.library.being_dictionary.get_object_definition('Human')
         target = BeingInstance(definition, 'Two-shield target', id='throw-demo/two-shield-target')
-        target.set_position(CartesianPosition(8.0, 0.0, 0.0))
+        # Keep the launched Dagger in flight across a committed observer
+        # boundary so this test can allocate a shield from prior evidence.
+        target.set_position(CartesianPosition(16.0, 0.0, 0.0))
         target.current.hit_points = 100
         world.add_object(target);enc.add_being(target.id)
         shield_ids = []

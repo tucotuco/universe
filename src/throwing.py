@@ -620,10 +620,10 @@ def aim_drag_free_trajectory_at_point(*, release_velocity_yd_s,
         raise ValueError('target point is outside the supported ballistic reach at this launch speed')
     roots = ((velocity**2 - math.sqrt(discriminant)) / (gravity * horizontal_range),
              (velocity**2 + math.sqrt(discriminant)) / (gravity * horizontal_range))
-    valid_roots = tuple(root for root in roots if root >= 0)
-    if not valid_roots:
-        raise ValueError('target point requires a downward initial launch angle')
-    tangent = min(valid_roots)
+    # A targeted throw may need an initially descending trajectory when its
+    # explicit target is below the release point. The smaller ballistic root
+    # is the shortest-time solution and remains within the point-mass model.
+    tangent = min(roots)
     elevation = math.degrees(math.atan(tangent))
     azimuth = math.degrees(math.atan2(dy, dx))
     elevation_radians = math.radians(elevation)

@@ -408,12 +408,13 @@ def _first_deflect_interception(snapshot, flight, projectile_id, movement,
         """Reject a readied interception hidden during the incoming flight.
 
         Boundary-owned awareness remains the authority for acquisition and
-        reacquisition. Between those boundaries, check the represented optical
-        path at deterministic 20 ms intervals against the same committed
-        geometry and movement used by projectile staging. This is a bounded
-        visibility model: unrepresented light/terrain and occlusion changes
-        faster than this cadence remain outside the current Arena perception
-        contract.
+        reacquisition. Between those boundaries, check represented opaque
+        geometry along the complete path. Coarse deterministic intervals are
+        recursively split whenever swept ray and obstacle bounds overlap;
+        unresolved overlaps refuse the attempt. This is deliberately
+        fail-closed for modeled shapes. Unrepresented light, terrain and
+        Objects without geometry do not become visible or transparent by
+        inference.
         """
         start_time = max(flight.release_time + 1e-9,
             min((row.start for row in movement), default=end_time),
@@ -440,27 +441,26 @@ def _first_deflect_interception(snapshot, flight, projectile_id, movement,
                 return (None if self.geometry is None or self.position is None
                     else self.geometry.segment_interval(start, end, self.position))
 
-        sample_count = max(1, math.ceil((end_time-start_time)/0.02))
-        for sample in range(sample_count + 1):
-            at = start_time + (end_time-start_time)*sample/sample_count
+        def sightline_sample(at):
             path_segment = next((row for row in movement
                 if row.start <= at <= row.end), None)
             if path_segment is None:
-                return False
+                return None
             actor_origin = path_segment.before.get(actor.id, actor.position)
             actor_velocity = path_segment.velocities.get(actor.id, (0, 0, 0))
             observer_position = integrate_position(actor_origin, actor_velocity,
                 at-path_segment.start)
             eye_height = actor.data.get('height') or actor.data.get('length')
             if type(eye_height) not in (int, float):
-                return False
+                return None
             observer_eye = CartesianPosition(observer_position.x,
                 observer_position.y,
                 observer_position.z + eye_height*INCHES_TO_METERS*.85)
             projectile_position = flight.position_at(at)
             if observer_eye == projectile_position:
-                continue
+                return (observer_eye, projectile_position, path_segment, {})
             placements = []
+            opaque_bounds = {}
             for entity in snapshot.entities.values():
                 if entity.id in (actor.id, projectile_id):
                     continue
@@ -472,11 +472,84 @@ def _first_deflect_interception(snapshot, flight, projectile_id, movement,
                     current = integrate_position(origin, velocity,
                         at-path_segment.start)
                 placements.append((entity.id, SightlineEntity(entity, current)))
+                optics = getattr(entity, 'visual_occlusion', None)
+                geometry = getattr(entity, 'geometry', None)
+                if (current is not None and geometry is not None and optics is not None
+                        and optics.opacity == 1.0 and entity.data.get(
+                            'parent_container_id') in (None, 'universe')):
+                    try:
+                        opaque_bounds[entity.id] = geometry.bounds(current)
+                    except (AttributeError, TypeError, ValueError):
+                        return None
             sightline = trace_sightline(observer_eye, projectile_position,
                 placements, exclude_ids=(actor.id, projectile_id))
             if sightline.status == 'blocked':
+                return None
+            return (observer_eye, projectile_position, path_segment,
+                    opaque_bounds)
+
+        def boxes_overlap(first, second):
+            return all(a_low <= b_high and b_low <= a_high
+                for a_low, a_high, b_low, b_high in zip(
+                    first.minimum.as_tuple(), first.maximum.as_tuple(),
+                    second.minimum.as_tuple(), second.maximum.as_tuple()))
+
+        def interval_clear(start, end, depth=0):
+            middle = (start + end) / 2.0
+            left, center, right = (sightline_sample(value)
+                for value in (start, middle, end))
+            if left is None or center is None or right is None:
                 return False
-        return True
+            opaque_ids = set(left[3]) | set(center[3]) | set(right[3])
+            possible_occlusion = False
+            if opaque_ids:
+                from spatial.geometry import Bounds3D
+                ray_points = [point for row in (left, center, right)
+                              for point in row[:2]]
+                motion_start, _origin, velocity = flight.active_motion_at(start)
+                apex = motion_start + velocity[2] / 10.0
+                if start < apex < end:
+                    ray_points.append(flight.position_at(apex))
+                ray_box = Bounds3D(CartesianPosition(
+                    min(point.x for point in ray_points),
+                    min(point.y for point in ray_points),
+                    min(point.z for point in ray_points)), CartesianPosition(
+                    max(point.x for point in ray_points),
+                    max(point.y for point in ray_points),
+                    max(point.z for point in ray_points)))
+                for identity in opaque_ids:
+                    obstacle_boxes = [row[3][identity] for row in
+                        (left, center, right) if identity in row[3]]
+                    obstacle_box = Bounds3D(CartesianPosition(
+                        min(box.minimum.x for box in obstacle_boxes),
+                        min(box.minimum.y for box in obstacle_boxes),
+                        min(box.minimum.z for box in obstacle_boxes)),
+                        CartesianPosition(
+                        max(box.maximum.x for box in obstacle_boxes),
+                        max(box.maximum.y for box in obstacle_boxes),
+                        max(box.maximum.z for box in obstacle_boxes)))
+                    if boxes_overlap(ray_box, obstacle_box):
+                        possible_occlusion = True
+                        break
+            if not possible_occlusion:
+                return True
+            if depth >= 12 or end-start <= 1e-5:
+                # An unresolved overlap is fail-closed. This can conservatively
+                # refuse a near miss but cannot skip a represented opaque shape.
+                return False
+            return interval_clear(start, middle, depth+1) and interval_clear(
+                middle, end, depth+1)
+
+        cuts = {start_time, end_time}
+        cuts.update(row.start for row in movement
+                    if start_time < row.start < end_time)
+        cuts.update(start_time + (end_time-start_time)*index/
+                    max(1, math.ceil((end_time-start_time)/0.02))
+                    for index in range(1,
+                        max(1, math.ceil((end_time-start_time)/0.02))))
+        ordered = sorted(cuts)
+        return all(interval_clear(left, right)
+                   for left, right in zip(ordered, ordered[1:]))
 
     contacts = []
     last_start = (flight.trajectory_segments[-1][0]
@@ -505,8 +578,17 @@ def _first_deflect_interception(snapshot, flight, projectile_id, movement,
                 target_origin = target_segment.before.get(actor.id, actor.position)
                 target_position = integrate_position(target_origin,
                     target_velocity, start-target_segment.start)
+                stature_inches = actor.data.get('height') or actor.data.get('length')
+                if type(stature_inches) not in (int, float):
+                    continue
+                posture = actor.data.get('posture') or 'standing'
+                center_fraction = {'standing': .5, 'upright': .5,
+                    'kneeling': .35, 'sitting': .275}.get(posture, 0.0)
+                center = CartesianPosition(target_position.x,
+                    target_position.y,
+                    target_position.z + stature_inches*INCHES_TO_METERS*center_fraction)
                 placement = BallisticSegmentPlacement(actor.id,
-                    Sphere(reach), target_position, tuple(target_velocity))
+                    Sphere(reach), center, tuple(target_velocity))
                 rows = query_ballistic_segment_contacts(segment_flight,
                     (placement,), projectile_id=projectile_id,
                     start_time=start, end_time=end)
@@ -1103,8 +1185,13 @@ def _validate_closure(candidate):
                      and ((update.next_flight.impact_time>candidate.boundary
                            and update.next_flight.status=='in_flight')
                           or (update.next_flight.impact_time<=candidate.boundary
-                              and update.next_flight.status=='landed'))))
-            and update.next_flight.aim_arrival_time==update.prior_flight.aim_arrival_time
+                              and update.next_flight.status=='landed')))
+                 or (update.next_flight.impact_outcome=='shield_blocked'
+                     and update.next_flight.collision_time is not None
+                     and update.next_flight.collision_object_id is not None))
+            and (update.next_flight.aim_arrival_time==update.prior_flight.aim_arrival_time
+                 or (update.next_flight.impact_outcome=='shield_blocked'
+                     and update.next_flight.aim_arrival_time is None))
             and update.next_flight.aim_mode==update.prior_flight.aim_mode
             and update.next_flight.aim_position==update.prior_flight.aim_position
             and update.next_flight.release_aim_position==update.prior_flight.release_aim_position
@@ -1142,7 +1229,11 @@ def _validate_closure(candidate):
                          == update.prior_flight.trajectory_segments
                      and math.dist(update.next_flight.landing_position.as_tuple(),
                          update.next_flight.position_at(
-                             update.next_flight.impact_time).as_tuple())<=1e-9))
+                             update.next_flight.impact_time).as_tuple())<=1e-9)
+                 or (update.next_flight.impact_outcome=='shield_blocked'
+                     and update.next_flight.collision_time is not None
+                     and update.next_flight.landing_position
+                         == update.next_flight.collision_position))
             and update.next_flight.velocity_m_s==update.prior_flight.velocity_m_s
             and update.next_flight.target_id==update.prior_flight.target_id
             and update.next_flight.attack_bonus==update.prior_flight.attack_bonus
@@ -1731,11 +1822,16 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
                 collision_time = flight.release_time + elapsed
                 collision_position = flight.position_at(collision_time)
                 resolved_flight = replace(resolved_flight,
+                    landing_position=collision_position,
                     collision_time=collision_time, collision_position=collision_position,
-                    collision_object_id=tower_id)
+                    collision_object_id=tower_id, collision_object_ids=(tower_id,),
+                    aim_arrival_time=None, status='landed',
+                    landing_recorded_at=next_boundary,
+                    impact_outcome='shield_blocked')
                 positions[update.object_id] = collision_position
                 impact_state = replace(impact_state, position=collision_position,
-                    collision_object_id=tower_id, impact_time=collision_time)
+                    status='landed', collision_object_id=tower_id,
+                    impact_time=collision_time, impact_outcome='shield_blocked')
             # A missile miss keeps flying along its committed physical ray.
             # No terminal surface is inferred from an absent map feature.
             if (outcome in ('miss','location_reached','accurate_no_contact') and resolved_flight.is_missile

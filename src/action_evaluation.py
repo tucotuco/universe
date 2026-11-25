@@ -1295,6 +1295,11 @@ def _helpless(actor):
 
 def _first_tower_shield_path_intersection(snapshot, flight):
     """Return the earliest planted panel hit by a represented ballistic path."""
+    if flight.impact_outcome == 'shield_blocked' and flight.collision_object_id is not None:
+        committed = snapshot.entities.get(flight.collision_object_id)
+        if (committed is not None and committed.category == 'weapon'
+                and committed.data.get('tower_shield_plant') is not None):
+            return committed.id
     duration = flight.impact_time - flight.release_time
     from spatial.geometry import OrientedPanel
     intersections = []
@@ -1378,8 +1383,7 @@ def resolve_targeted_throw_arrival(snapshot, flight, projectile_id, rng):
         and target.category == 'weapon'
         and target.data.get('tower_shield_plant') is not None)
     tower_shield_id = (collision_id if collision_is_tower else
-        _first_tower_shield_path_intersection(snapshot, flight)
-        if collision_id is None else None)
+        _first_tower_shield_path_intersection(snapshot, flight))
     attacker = snapshot.entities.get(flight.attacker_id)
     projectile = snapshot.entities.get(projectile_id)
     if attacker is None or attacker.category != 'being' or projectile is None:
@@ -1407,6 +1411,26 @@ def resolve_targeted_throw_arrival(snapshot, flight, projectile_id, rng):
         # fixed size-5 durability uses ordinary damage above shield size.
         rng.action_id = flight.source_action_id
         incoming = rng.roll(f'1d{flight.damage_potential}') + flight.extra_damage
+        shield = snapshot.entity(tower_shield_id)
+        durability_loss = max(0, incoming - 5)
+        effects = ()
+        if durability_loss and _magic_weapon_can_damage_shield(shield, projectile):
+            effects = (DamageEffect(flight.source_action_id, tower_shield_id,
+                                    durability_loss, 'shield'),)
+        return 'shield_blocked', None, effects, (durability_loss if effects else 0)
+    if tower_shield_id is not None and not getattr(flight, 'is_missile', False):
+        # A native Throw follows the targeted-arrival damage path, but a
+        # planted panel encountered before its target still ends that flight.
+        # Use the same represented kinetic-energy estimate as the ordinary
+        # thrown impact; HP remains a consequence, never an energy unit.
+        relative_speed = math.dist(flight.velocity_m_s,
+            snapshot.motion_velocities_m_s.get(tower_shield_id, (0.0, 0.0, 0.0)))
+        incoming_potential = math.floor(2 * projectile.data['weight']
+            * (relative_speed / 20.0) ** 2 + 0.5)
+        if incoming_potential <= 0:
+            return 'shield_blocked', None, (), 0
+        rng.action_id = flight.source_action_id
+        incoming = rng.roll(f'1d{incoming_potential}') + flight.extra_damage
         shield = snapshot.entity(tower_shield_id)
         durability_loss = max(0, incoming - 5)
         effects = ()
@@ -1600,7 +1624,10 @@ def resolve_targeted_throw_arrival(snapshot, flight, projectile_id, rng):
                 protected, through, intercepted))
             if intercepted:
                 shield_hp_loss = max(0, protected - effective_size)
-                if (not getattr(flight, 'is_missile', False) and shield_hp_loss
+                throw_profile = (flight.accuracy_model
+                    == 'estimated-throw-rayleigh-d100-v1')
+                if ((not getattr(flight, 'is_missile', False) or throw_profile)
+                        and shield_hp_loss
                         and _magic_weapon_can_damage_shield(shield, projectile)):
                     effects.append(DamageEffect(flight.source_action_id, shield_id,
                                                 shield_hp_loss, 'shield'))

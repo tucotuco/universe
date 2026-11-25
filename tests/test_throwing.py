@@ -42,6 +42,18 @@ class ThrowingReferenceMathTests(unittest.TestCase):
         self.assertAlmostEqual(trajectory.landing_position.y, target.y)
         self.assertEqual(trajectory.landing_position.z, target.z)
 
+    def test_target_below_release_uses_the_short_downward_ballistic_arc(self):
+        origin = CartesianPosition(0.0, 0.0, 1.462024)
+        target = CartesianPosition(2.38, 0.46, 0.0)
+        angle, azimuth, trajectory = aim_drag_free_trajectory_at_point(
+            release_velocity_yd_s=12.0, release_position=origin,
+            target_position=target)
+        self.assertLess(angle, 0)
+        self.assertAlmostEqual(azimuth, math.degrees(math.atan2(.46, 2.38)))
+        self.assertAlmostEqual(trajectory.flight_time_s,
+            math.hypot(2.38, .46) / (12.0 * .9144 * math.cos(math.radians(angle))))
+        self.assertEqual(trajectory.landing_position, target)
+
     def test_aim_refuses_unreachable_or_unrepresented_target_points(self):
         origin = CartesianPosition(0.0, 0.0, 1.8288)
         with self.assertRaisesRegex(ValueError, 'outside the supported ballistic reach'):

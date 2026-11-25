@@ -189,6 +189,32 @@ class ProjectileDeflectTests(unittest.TestCase):
             'projectile', movement, rng, set()))
         self.assertEqual((rng.rng.getstate(), tuple(rng.trace)), before)
 
+    def test_sub_20ms_opaque_sightline_gap_is_rejected_without_rng_use(self):
+        from spatial.geometry import Sphere
+        from spatial.occlusion import VisualOcclusion
+
+        snapshot, flight, movement = self.scene()
+        probe = _first_deflect_interception(snapshot, flight, 'projectile',
+            movement, _ProvisionalRandom(random.Random(3).getstate()), set())
+        contact_time = probe[0].collision_receipts[-1][4]
+        at = flight.release_time + (contact_time-flight.release_time)*.371
+        actor = snapshot.entities['defender']
+        eye = CartesianPosition(actor.position.x, actor.position.y,
+            actor.position.z + 68*.0254*.85)
+        projectile_position = flight.position_at(at)
+        center = CartesianPosition((eye.x+projectile_position.x)/2,
+            (eye.y+projectile_position.y)/2,
+            (eye.z+projectile_position.z)/2)
+        snapshot.entities['sub-20ms-opaque-divider'] = SimpleNamespace(
+            id='sub-20ms-opaque-divider', category='object', position=center,
+            geometry=Sphere(.01), visual_occlusion=VisualOcclusion(1.0),
+            data={})
+        rng = _ProvisionalRandom(random.Random(3).getstate())
+        before = (rng.rng.getstate(), tuple(rng.trace))
+        self.assertIsNone(_first_deflect_interception(snapshot, flight,
+            'projectile', movement, rng, set()))
+        self.assertEqual((rng.rng.getstate(), tuple(rng.trace)), before)
+
     def test_overweight_projectile_is_ineligible_without_rng_use(self):
         snapshot, flight, movement = self.scene(projectile_weight=34)
         rng = _ProvisionalRandom(random.Random(3).getstate())
@@ -224,7 +250,9 @@ class ProjectileDeflectTests(unittest.TestCase):
         flight = projectile.__dict__['_projectile_flight']
         self.assertEqual(flight.release_time, 4)
         contact_time = min(4.25, flight.impact_time-.01)
-        defender.set_position(flight.position_at(contact_time))
+        predicted_interception = flight.position_at(contact_time)
+        defender.set_position(CartesianPosition(predicted_interception.x,
+            predicted_interception.y, predicted_interception.z-68*.0254/2))
         # Fault after a staged Deflect result is applied. Rollback must restore
         # the prior Object flight and deterministic RNG before retry.
         import atomic_publication
