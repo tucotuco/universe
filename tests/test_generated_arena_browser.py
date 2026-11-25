@@ -144,6 +144,15 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
             and row.category == "object" and row.time == 4
             and row.present_state == "in_flight"
             for row in player_ledger.history))
+        practice_view = self.session.public_view()
+        observed_projectile = next(row for row in practice_view["entities"]
+            if row["handle"] == self.session._view_handles[practice_weapon.id])
+        self.assertEqual(observed_projectile["projectile"]["status"],
+                         observed_projectile["present_state"])
+        if observed_projectile["currently_observable"]:
+            self.assertIn(observed_projectile["projectile"]["outcome"],
+                          (None, "deflected", "deflect_failed", "hit",
+                           "accurate_no_contact", "miss"))
         saved = self.session.save_encounter_bytes()
         restored = GeneratedArenaSession()
         restored_view = restored.load_encounter_bytes(saved)
@@ -372,6 +381,9 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         self.assertGreater(math.dist(flight.landing_position.as_tuple(),
                                      target.get_position().as_tuple()), 0)
         self.assertEqual(flight.accuracy_model, "estimated-throw-rayleigh-d100-v1")
+        release_view = self.session.public_view()
+        self.assertFalse(any(row["handle"] == projectile_row["handle"]
+            for row in release_view["entities"]))
         hp_before_impact = target.current.hit_points
         encounter.step(1)
         flight = universe.get_object_by_id(projectile_id).__dict__["_projectile_flight"]
@@ -387,6 +399,16 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
             if row["handle"] == projectile_row["handle"])
         self.assertEqual(observed_projectile["outcome"],
                          flight.impact_outcome)
+        visible_projectile = next((row for row in impact_view["entities"]
+            if row["handle"] == projectile_row["handle"]), None)
+        if visible_projectile is not None:
+            self.assertEqual(visible_projectile["projectile"]["status"],
+                             visible_projectile["present_state"])
+            if visible_projectile["currently_observable"]:
+                self.assertEqual(visible_projectile["projectile"]["outcome"],
+                                 flight.impact_outcome)
+        from examples.arena_web import _GENERATED_PAGE
+        self.assertIn("Observed projectile outcome", _GENERATED_PAGE)
 
     def test_generated_arena_targeted_throw_miss_records_direction_without_destination(self):
         self.session = GeneratedArenaSession(root_seed_factory=lambda: 5051)

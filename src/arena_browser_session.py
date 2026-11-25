@@ -1002,10 +1002,26 @@ class GeneratedArenaSession:
                 flight = (None if observed is None else object.__getattribute__(
                     observed, '__dict__').get('_projectile_flight'))
                 if type(flight) is ProjectileFlight:
+                    observed_outcome = None
+                    if evidence.currently_observable:
+                        if (flight.status == "landed"
+                                and flight.impact_time <= evidence.time):
+                            observed_outcome = flight.impact_outcome
+                        else:
+                            observed_receipts = []
+                            for receipt in flight.collision_receipts:
+                                if type(receipt) is not tuple or len(receipt) < 5:
+                                    continue
+                                event_time = (receipt[4] if receipt[0] == "deflect"
+                                              else receipt[3])
+                                if (type(event_time) in (int, float)
+                                        and event_time <= evidence.time):
+                                    observed_receipts.append(receipt)
+                            if observed_receipts:
+                                observed_outcome = observed_receipts[-1][1]
                     projectile_evidence = {
-                        "status": flight.status,
-                        "outcome": flight.impact_outcome,
-                        "miss_direction": flight.miss_direction,
+                        "status": evidence.present_state,
+                        "outcome": observed_outcome,
                     }
             perceived.append({
                 "handle": handle, "category": evidence.category,
