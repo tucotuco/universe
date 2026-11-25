@@ -1096,6 +1096,72 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
         self.assertEqual(flight.status, 'landed')
         self.assertEqual(target.current.hit_points, 4)
 
+    def test_destroyed_object_contact_retains_identity_without_fragments(self):
+        from spatial.geometry import AxisAlignedBox
+        from object import ObjectDefinition, ObjectInstance
+        world, encounter, archer, target, bow, missile = self._scene(
+            seed=307, strategy_pool=50)
+        world.get_object_by_id('archery/cover-bearer').set_position(
+            CartesianPosition(0.0, 10.0, 0.0))
+        target.set_position(CartesianPosition(20.0, 10.0, 1.0))
+        definition = ObjectDefinition('Low-hardness test board',
+            1.0, .009, 2.0, 20.0, 1.0, 0.0, 1)
+        board = ObjectInstance(definition, 'Destroyed test board',
+            id='shoot/destroyed-board')
+        board.set_position(CartesianPosition(20.0, 0.0, 1.0))
+        board.set_geometry(AxisAlignedBox(1.0, 1.0, 1.0))
+        board.current.hit_points = 1
+        world.add_object(board); encounter.add_object(board.id)
+        target_id = board.id
+        object_ids_before = set(world.object_registry.object_instances)
+        shot = ShootAction(world, archer.id, None, bow.id, missile.id,
+            encounter.time, aim_mode='fixed', aim_position=(20.0, 0.0, 1.0),
+            aim_radius_m=1.0, strategy=Strategy(attack=20),
+            id='shoot/destroy-object-contact')
+        self._fund_bow_strategy(encounter, shot)
+        encounter.schedule_choice((shot,))
+        encounter.step(shot.end_time-encounter.time+1)
+
+        flight = missile.__dict__['_projectile_flight']
+        self.assertEqual(flight.collision_object_id, target_id)
+        self.assertEqual(flight.impact_outcome, 'object_contact')
+        self.assertLessEqual(board.current.hit_points, 0, repr(flight))
+        self.assertIs(world.get_object_by_id(target_id), board)
+        self.assertEqual(set(world.object_registry.object_instances), object_ids_before)
+        self.assertEqual(missile.id, 'shoot/arrow')
+        restored_world, _restored_encounter, _rng = load_save(
+            export_save(encounter))
+        restored_target = restored_world.get_object_by_id(target_id)
+        restored_arrow = restored_world.get_object_by_id(missile.id)
+        self.assertLessEqual(restored_target.current.hit_points, 0)
+        self.assertEqual(restored_arrow.__dict__['_projectile_flight']
+            .collision_object_id, target_id)
+        self.assertEqual(set(restored_world.object_registry.object_instances),
+            object_ids_before)
+        with tempfile.NamedTemporaryFile() as stream:
+            stream.write(export_save(encounter)); stream.flush()
+            child = r'''import json,sys
+from native_persistence import load_save
+w,e,_=load_save(open(sys.argv[1],'rb').read())
+o=w.get_object_by_id(sys.argv[2]);a=w.get_object_by_id(sys.argv[3])
+f=a.__dict__['_projectile_flight']
+print(json.dumps({'ids':sorted(w.object_registry.object_instances),
+ 'hp':o.current.hit_points,'arrow':a.id,'target':f.collision_object_id,
+ 'status':f.status},sort_keys=True))'''
+            environment = dict(os.environ)
+            environment['PYTHONPATH'] = str(ROOT / 'src') + os.pathsep + str(ROOT / 'examples')
+            result = subprocess.run([sys.executable, '-B', '-c', child,
+                stream.name, target_id, missile.id], cwd=ROOT,
+                env=environment, check=False, text=True, capture_output=True,
+                timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        facts = json.loads(result.stdout)
+        self.assertEqual(facts['ids'], sorted(object_ids_before))
+        self.assertLessEqual(facts['hp'], 0)
+        self.assertEqual((facts['arrow'], facts['target']),
+            (missile.id, target_id))
+        self.assertEqual(facts['status'], 'landed')
+
     def test_profile_supported_native_contact_continues_same_arrow_through_board(self):
         from object import ObjectDefinition
         from spatial.geometry import AxisAlignedBox
