@@ -308,6 +308,7 @@ def _first_deflect_interception(snapshot, flight, projectile_id, movement,
     from throwing import project_trajectory_from_velocity
     from hand_resources import functional_hands
     from throwing import _LIGHT_LOAD_UPPER_LB
+    from spatial.visibility import trace_sightline
 
     def full_path_awareness(actor):
         """Require awareness at the last committed boundary before release,
@@ -402,6 +403,81 @@ def _first_deflect_interception(snapshot, flight, projectile_id, movement,
         candidates.append((action, actor, reach))
     if not candidates:
         return None
+
+    def visible_through_path(actor, end_time):
+        """Reject a readied interception hidden during the incoming flight.
+
+        Boundary-owned awareness remains the authority for acquisition and
+        reacquisition. Between those boundaries, check the represented optical
+        path at deterministic 20 ms intervals against the same committed
+        geometry and movement used by projectile staging. This is a bounded
+        visibility model: unrepresented light/terrain and occlusion changes
+        faster than this cadence remain outside the current Arena perception
+        contract.
+        """
+        start_time = max(flight.release_time + 1e-9,
+            min((row.start for row in movement), default=end_time),
+            flight.trajectory_segments[-1][0] + 1e-9
+            if flight.trajectory_segments else flight.release_time + 1e-9)
+        if end_time <= start_time:
+            return True
+
+        class SightlineEntity:
+            __slots__ = ('geometry', 'visual_occlusion', 'position', 'data',
+                         'parent_container_id')
+
+            def __init__(self, entity, at_position):
+                self.geometry = getattr(entity, 'geometry', None)
+                self.visual_occlusion = getattr(entity, 'visual_occlusion', None)
+                self.position = at_position
+                self.data = entity.data
+                self.parent_container_id = entity.data.get('parent_container_id')
+
+            def get_position(self):
+                return self.position
+
+            def segment_intersection(self, start, end):
+                return (None if self.geometry is None or self.position is None
+                    else self.geometry.segment_interval(start, end, self.position))
+
+        sample_count = max(1, math.ceil((end_time-start_time)/0.02))
+        for sample in range(sample_count + 1):
+            at = start_time + (end_time-start_time)*sample/sample_count
+            path_segment = next((row for row in movement
+                if row.start <= at <= row.end), None)
+            if path_segment is None:
+                return False
+            actor_origin = path_segment.before.get(actor.id, actor.position)
+            actor_velocity = path_segment.velocities.get(actor.id, (0, 0, 0))
+            observer_position = integrate_position(actor_origin, actor_velocity,
+                at-path_segment.start)
+            eye_height = actor.data.get('height') or actor.data.get('length')
+            if type(eye_height) not in (int, float):
+                return False
+            observer_eye = CartesianPosition(observer_position.x,
+                observer_position.y,
+                observer_position.z + eye_height*INCHES_TO_METERS*.85)
+            projectile_position = flight.position_at(at)
+            if observer_eye == projectile_position:
+                continue
+            placements = []
+            for entity in snapshot.entities.values():
+                if entity.id in (actor.id, projectile_id):
+                    continue
+                origin = path_segment.before.get(entity.id, entity.position)
+                if origin is None:
+                    current = None
+                else:
+                    velocity = path_segment.velocities.get(entity.id, (0, 0, 0))
+                    current = integrate_position(origin, velocity,
+                        at-path_segment.start)
+                placements.append((entity.id, SightlineEntity(entity, current)))
+            sightline = trace_sightline(observer_eye, projectile_position,
+                placements, exclude_ids=(actor.id, projectile_id))
+            if sightline.status == 'blocked':
+                return False
+        return True
+
     contacts = []
     last_start = (flight.trajectory_segments[-1][0]
                   if flight.trajectory_segments else flight.release_time)
@@ -436,7 +512,8 @@ def _first_deflect_interception(snapshot, flight, projectile_id, movement,
                     start_time=start, end_time=end)
                 contacts.extend((row.entry_time, action.order, action.id,
                                  action, actor, row)
-                                for row in rows)
+                                for row in rows
+                                if visible_through_path(actor, row.entry_time))
     if not contacts:
         return None
     _time, _order, _identity, action, actor, contact = min(contacts)

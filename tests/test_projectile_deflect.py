@@ -167,6 +167,28 @@ class ProjectileDeflectTests(unittest.TestCase):
             movement, rng, set())
         self.assertIsNotNone(result)
 
+    def test_within_interval_opaque_sightline_gap_prevents_deflect(self):
+        from spatial.geometry import Sphere
+        from spatial.occlusion import VisualOcclusion
+
+        snapshot, flight, movement = self.scene()
+        probe = _first_deflect_interception(snapshot, flight, 'projectile',
+            movement, _ProvisionalRandom(random.Random(3).getstate()), set())
+        contact_time = probe[0].collision_receipts[-1][4]
+        target = flight.position_at(contact_time)
+        eye = CartesianPosition(0, 0, 68*.0254*.85)
+        midpoint = CartesianPosition((eye.x+target.x)/2,
+            (eye.y+target.y)/2, (eye.z+target.z)/2)
+        snapshot.entities['opaque-divider'] = SimpleNamespace(
+            id='opaque-divider', category='object', position=midpoint,
+            geometry=Sphere(.2), visual_occlusion=VisualOcclusion(1.0),
+            data={})
+        rng = _ProvisionalRandom(random.Random(3).getstate())
+        before = (rng.rng.getstate(), tuple(rng.trace))
+        self.assertIsNone(_first_deflect_interception(snapshot, flight,
+            'projectile', movement, rng, set()))
+        self.assertEqual((rng.rng.getstate(), tuple(rng.trace)), before)
+
     def test_overweight_projectile_is_ineligible_without_rng_use(self):
         snapshot, flight, movement = self.scene(projectile_weight=34)
         rng = _ProvisionalRandom(random.Random(3).getstate())
