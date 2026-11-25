@@ -10,15 +10,19 @@ from throwing import ProjectileFlight
 
 
 class ProjectileDeflectTests(unittest.TestCase):
-    def scene(self, *, dexterity=25, armor_penalty=None):
+    def scene(self, *, dexterity=25, armor_penalty=None, aware=True,
+              defender_position=None, free_hands=True, projectile_weight=.25):
         armor_id = None if armor_penalty is None else 'armor'
+        hands = {'left hand': None, 'right hand': None}
+        if not free_hands:
+            hands = {'left hand': 'held/left', 'right hand': 'held/right'}
         entities = {
             'defender': SimpleNamespace(id='defender', category='being',
-                position=CartesianPosition(0, 0, 0), data={
+                position=defender_position or CartesianPosition(0, 0, 0), data={
                     'skills': {'unarmed combat': 1}, 'height': 68,
                     'length': 72, 'armor_id': armor_id,
                 'abilities': {'DEX': dexterity, 'STR': 10},
-                    'body_parts': {'left hand': None, 'right hand': None},
+                    'body_parts': hands,
                     'states': {}}),
         }
         if armor_id:
@@ -27,14 +31,14 @@ class ProjectileDeflectTests(unittest.TestCase):
                 data={'armor_check_penalty': armor_penalty, 'weight': 0})
         entities['projectile'] = SimpleNamespace(id='projectile',
             category='weapon', position=CartesianPosition(0, 0, .5),
-            data={'weight': .25, 'parent_container_id': None})
+            data={'weight': projectile_weight, 'parent_container_id': None})
         action = SimpleNamespace(id='deflect/ready', family='defense',
             lifecycle='finished', actor_id='defender', order=0,
             data={'kind': 'deflect', 'ready_at': 1,
                   'deflect_polar_degrees': 0.0,
                   'deflect_azimuth_degrees': 0.0})
         snapshot = SimpleNamespace(boundary=2,
-            awareness={'defender': ('projectile',)},
+            awareness={'defender': ('projectile',) if aware else ()},
             actions={action.id: action}, entities=entities)
         flight = ProjectileFlight('shoot/release', 1, 5,
             CartesianPosition(-1, 0, .5), CartesianPosition(39, 0, -100),
@@ -72,6 +76,33 @@ class ProjectileDeflectTests(unittest.TestCase):
         self.assertEqual(failed.trajectory_segments, original.trajectory_segments)
         self.assertEqual(failed.velocity_m_s, original.velocity_m_s)
         self.assertEqual(failed.impact_time, original.impact_time)
+
+    def test_out_of_reach_does_not_attempt_or_consume_rng(self):
+        snapshot, flight, movement = self.scene(
+            defender_position=CartesianPosition(0, 3, 0))
+        rng = _ProvisionalRandom(random.Random(3).getstate())
+        before = (rng.rng.getstate(), tuple(rng.trace))
+        self.assertIsNone(_first_deflect_interception(snapshot, flight,
+            'projectile', movement, rng, set()))
+        self.assertEqual((rng.rng.getstate(), tuple(rng.trace)), before)
+
+    def test_unaware_or_occupied_handed_deflector_has_no_attempt(self):
+        for options in ({'aware': False}, {'free_hands': False}):
+            with self.subTest(options=options):
+                snapshot, flight, movement = self.scene(**options)
+                rng = _ProvisionalRandom(random.Random(3).getstate())
+                before = (rng.rng.getstate(), tuple(rng.trace))
+                self.assertIsNone(_first_deflect_interception(snapshot, flight,
+                    'projectile', movement, rng, set()))
+                self.assertEqual((rng.rng.getstate(), tuple(rng.trace)), before)
+
+    def test_overweight_projectile_is_ineligible_without_rng_use(self):
+        snapshot, flight, movement = self.scene(projectile_weight=34)
+        rng = _ProvisionalRandom(random.Random(3).getstate())
+        before = (rng.rng.getstate(), tuple(rng.trace))
+        self.assertIsNone(_first_deflect_interception(snapshot, flight,
+            'projectile', movement, rng, set()))
+        self.assertEqual((rng.rng.getstate(), tuple(rng.trace)), before)
 
     def test_native_throw_is_intercepted_by_prepared_deflect_and_keeps_object_id(self):
         from being import BeingInstance
