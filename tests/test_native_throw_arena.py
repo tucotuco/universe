@@ -27,6 +27,34 @@ from throwing import ProjectileFlight, ProjectileBoundaryState
 
 
 class NativeThrowTests(unittest.TestCase):
+    def test_explicit_unsupported_collision_profile_refuses_instead_of_falling_through(self):
+        from types import SimpleNamespace
+        from action_evaluation import UnsupportedEvaluation
+        from interval_staging import _profile_supported_collision
+        from spatial.state import CartesianPosition
+
+        target = SimpleNamespace(id='profile-target', category='object',
+            data={'collision_profile_id': 'unregistered-calibration-profile'})
+        projectile = SimpleNamespace(id='profile-arrow', obj_type='Arrow (war)',
+            data={'weight': .18})
+        snapshot = SimpleNamespace(entities={target.id: target,
+                                               projectile.id: projectile})
+        flight = SimpleNamespace()
+        contact = SimpleNamespace(object_id=target.id, entry_time=.25,
+            entry_position=CartesianPosition(1.0, 0.0, 1.0))
+
+        with self.assertRaisesRegex(UnsupportedEvaluation,
+                "explicit collision profile 'unregistered-calibration-profile' is not registered"):
+            _profile_supported_collision(snapshot, flight, projectile.id,
+                contact, ())
+
+        target.data['collision_profile_id'] = 'wood_wood'
+        projectile.obj_type = 'Dagger'
+        with self.assertRaisesRegex(UnsupportedEvaluation,
+                "collision profile 'wood_wood' does not support projectile 'Dagger'"):
+            _profile_supported_collision(snapshot, flight, projectile.id,
+                contact, ())
+
     def test_target_beyond_ballistic_range_still_releases_max_range_throw(self):
         world, enc, actor, projectile, _rng, original = build_native_scene(seed=20262249)
         enc._choice_book.undo(enc._choice_book.for_action(original.id).id)

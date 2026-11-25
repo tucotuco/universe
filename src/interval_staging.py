@@ -137,9 +137,14 @@ def _profile_supported_collision(snapshot, flight, projectile_id, contact,
                                     resolve_collision_1d)
     profile = COLLISION_PROFILES.get(profile_id)
     projectile_type = (projectile.obj_type or '').casefold()
-    if (profile is None or profile.projectile_kind != 'pointed arrow/bolt'
+    if profile is None:
+        raise UnsupportedEvaluation(
+            f'explicit collision profile {profile_id!r} is not registered')
+    if (profile.projectile_kind != 'pointed arrow/bolt'
             or not ('arrow' in projectile_type or 'bolt' in projectile_type)):
-        return None
+        raise UnsupportedEvaluation(
+            f'collision profile {profile_id!r} does not support projectile '
+            f'{projectile.obj_type!r}')
     if (target.category == 'being'
             and profile_id != 'arrow_soft_tissue_030m'):
         raise UnsupportedEvaluation(
