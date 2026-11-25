@@ -83,9 +83,9 @@ The browser was controlled through the actual served local Arena. It generated t
 ## Task register, Git and report interval
 
 - Stable IDs retained; U-ACT-FULL-003 remains the sole ACTIVE program. U-ACT-017 Shoot and U-ACT-022 Throw are PARTIAL under R72; U-ACT-029 Deflect is OPEN, not BLOCKED. No new task ID was needed. The ideas inbox was empty on initial inspection; it will be checked again before the final TASKS commit.
-- Branch: `main`. Implementation commits already present: `590ef62 Add provisional projectile physics profiles`, `2a4d413 Apply physical projectile dispersion to native flights`, and `b1548b6 Align projectile tests with adopted physical outcomes`. The standard index contained unrelated staged CAP deletions/archive rename and stale staged deletions for paths committed through an isolated audited index. Those unrelated staged operations remain preserved. Further local commits will use scoped paths; no push/history rewrite.
+- Branch: `main`. Implementation commits already present: `590ef62 Add provisional projectile physics profiles`, `2a4d413 Apply physical projectile dispersion to native flights`, and `b1548b6 Align projectile tests with adopted physical outcomes`, and `da96962 Adopt R72 physical projectile rules and report status`. The standard index contained unrelated staged CAP deletions/archive rename and stale staged deletions for paths committed through an isolated audited index. Those unrelated staged operations remain preserved. Further local commits will use scoped paths; no push/history rewrite.
 - Start: `2026-11-25T00:48:57-03:00`.
 - End and elapsed: to be captured immediately before closeout.
 - The idea inbox was empty at both initial and pre-`TASKS.md`-commit inspections. No intake mapping or pending exception exists.
-- End: `2026-11-25T02:02:58-03:00`; elapsed: `PT1H14M01S` (captured immediately before final documentation review/commit).
+- End: `2026-11-25T02:03:45-03:00`; elapsed: `PT1H14M48S` (captured immediately before final documentation review/commit).
 - Final documentation commit staged audit: 8 files, 0 findings, PASS. No push was authorized. Existing unrelated staged CAP deletions/archive rename and user untracked files were preserved; final status is verified after commit.
