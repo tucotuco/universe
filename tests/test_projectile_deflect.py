@@ -97,8 +97,8 @@ class ProjectileDeflectTests(unittest.TestCase):
         self.assertIsNotNone(contact)
         self.assertEqual(contact[0].object_id, 'later-target')
 
-    def test_native_deflect_one_check_covers_margin_zero_through_four(self):
-        for margin in range(5):
+    def test_native_deflect_one_check_covers_margin_zero_through_five(self):
+        for margin in range(6):
             seed = 31 + margin
             probe = random.Random(seed)
             expected_roll = sum(probe.randint(1, 6) for _ in range(3))
@@ -119,7 +119,7 @@ class ProjectileDeflectTests(unittest.TestCase):
                 ['1d6', '1d6', '1d6', '1d100', '1d100'])
             self.assertAlmostEqual(receipt[18], receipt[19], places=8)
 
-    def test_real_native_encounter_redirects_at_margins_zero_through_four(self):
+    def test_real_native_encounter_redirects_at_margins_zero_through_five(self):
         from being import BeingInstance
         from melee_defense import MeleeDefense
         from native_throw_arena import build_native_scene
@@ -153,7 +153,7 @@ class ProjectileDeflectTests(unittest.TestCase):
         reference, _ = resolve(100)
         self.assertEqual(reference[1], 'deflected')
         unmodified_dexterity = 100 - reference[11]
-        for margin in range(5):
+        for margin in range(6):
             with self.subTest(margin=margin):
                 receipt, updated = resolve(unmodified_dexterity + margin)
                 self.assertEqual(receipt[1], 'deflected')

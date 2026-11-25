@@ -1,5 +1,30 @@
 # U-ACT-FULL-003 physical projectile continuation — next report
 
+## Fresh-session continuation (2026-11-25)
+
+**Root instructions:** Yes. The repository-root `AGENTS.md` was loaded in this fresh Codex conversation: the user supplied its full contents in the opening prompt. The live `docs/process/DEVELOPMENT-PROCESS.md`, `TASKS.md`, current assignment, R72 authority README, support acceptance matrix and handoff were also checked against the checkout.
+
+**Prior execution stop cause:** **Unknown.** The previous continuation report ended with executable criteria remaining but did not record an interruption cause. No verified external dependency or missing rule was identified there. Do not infer a tool, context or usage interruption from the report boundary alone.
+
+**Current checkout:** `main`, HEAD `a71f229e3abc2a343dabfe29e3e01900e97fde0b`; existing `origin/main` ref `074bed5c9a7ecdee1d4f77acc87ffa3402dbe71`; not pushed. User-owned staged CAP deletions and U-THROW archive rename remain staged and excluded. User-owned unstaged `README.md` and unrelated untracked assignment/design/support files remain untouched. `TASKS.md` contains the existing scoped reconciliation plus this update to U-ACT-029; a focused test-name/coverage edit is also in progress.
+
+**Progress on the prior checkpoint's exact next step:** trajectory-complete awareness and post-Deflect physical contact were verified. Committed observer evidence across release/flight boundaries rejects a clear/reacquire gap; continuous represented opacity rejects obstructed and sub-20ms sightline intervals without consuming RNG. After successful Deflect the same Throw Object follows its redirected trajectory into a later Being, causes native HP loss, and the redirected-flight Save/fresh-process Load and rollback/retry paths reproduce its contact and RNG. This is a native path; browser success after Deflect is still open.
+
+**Focused verification this continuation:**
+
+- The awareness/privacy/contact selection: five focused `tests.test_projectile_deflect` cases passed in 3.528 s.
+- Cross-path Throw Deflect, Throw Block, profiled Throw embed, tracked Shoot Block and Shoot pass-through→later embed: five focused cases passed in 15.222 s.
+- Expanded the native Deflect matrix from success margins 0–4 to 0–5. Two native one-check / real-Encounter tests passed in 8.178 s; after the test names were clarified, the same tests passed again in 8.161 s.
+- Seven focused tests for fixed/tracked targeting, moving-Being geometry, simultaneous Being/Object consequences, the 115 J wood/leather/steel profiles, planted tower interception and multi-shield allocation passed in 17.232 s.
+- Eight projectile/Bow rollback and Save/Load regressions passed in a 9-test mixed command; the ninth unchanged-melee test initially used the wrong working directory and failed fixture dictionary loading. Rerunning that unchanged-melee case from `tests/` with its expected relative config paths passed in 0.034 s. No product test failed.
+- `py_compile tests/test_projectile_deflect.py` and `git diff --check` passed.
+
+**Remaining acceptance status:** NOT YET ACCEPTED. These checks close the prior checkpoint's observer-awareness and later-contact verification item and expand native margin evidence. They do not close dynamic profile-backed Being response, successful manual-browser Deflect, full carried-shield/Block/material/armor variants, same-second multiple-missile chronology, destroyed aggregate/custody lifecycle, broad persistence phases, or remaining served Shoot/Throw play. The repository still has feasible engineering work; no blocker is asserted.
+
+**Fresh-session interval:** Start `2026-11-25T19:04:24-03:00` (`2026-11-25T22:04:24Z`). End and elapsed are to be recorded when this execution interval actually ends.
+
+---
+
 **Recommendation: NOT YET ACCEPTED.** R72 remains adopted. This continuation delivers the first native prepared-Deflect-to-outgoing-flight path and a generated-Arena direction control, then adds a fresh-process continuation check. Substantial original acceptance gates remain open; no adopted-rule or external blocker was identified.
 
 ## Progress toward the overarching Universe objective
@@ -29,7 +54,7 @@ The earlier [physical-projectile revision report](U-ACT-FULL-003-physical-projec
 | Gate | Status | Evidence and remaining gap |
 |---|---|---|
 | ACC — release, aim and physical contacts | PARTIAL | Existing physical Shoot/Throw dispersion, fixed/tracked foundations, and prior stationary profile contacts remain. The complete modifier, feature, incidental-contact, canonical Shoot profile and moving-Being matrices are not complete here. |
-| DEF — readied Deflect | PARTIAL | Native one-second readiness, actual subsecond reach interception, speed/armor/short-flight check, failed and successful outcomes, unchanged speed, spherical-cap helper margins, selected direction, same-ID Throw continuation and fresh-process continuation are covered. Out-of-reach, unseen, occupied-hand and overweight fixtures make no attempt and consume no RNG. Full-path awareness, native margins 0–4 matrix, later contact and manual UI selection remain open. |
+| DEF — readied Deflect | PARTIAL | Native readiness, eligible subsecond reach, short-flight/speed/armor checks, committed-boundary awareness plus represented continuous sightline occlusion, and one-roll outcomes at native margins 0–5 are covered. Same-ID redirected Throw later contacts and damages a Being; rollback and fresh-process continuation preserve contact, HP and RNG. A successful manual browser outcome and broader served-play matrix remain open. |
 | SHD — shield, Block and armor | PARTIAL | Prior bounded shield/tower/durability coverage remains. No new profile-integrated carried-shield/Block/armor continuation route was completed. |
 | COL — supported physical response | PARTIAL | Prior profile-tagged stationary fixtures cover pass-through, embed, rebound and ordered same-ID contacts with receipts and parent movement. Moving/tissue contacts, full Throw parity, terminal custody and destroyed-object lifecycle remain open. |
 | TIME — subsecond/shared chronology | PARTIAL | Deflect is attempted at actual subsecond reach entry, before later flight processing; its saved outgoing segment continues. Multiple Deflects, same-time missiles, ties and simultaneous shield/movement ordering are not accepted. |
@@ -52,11 +77,10 @@ Commands used the repository `.venv` from this checkout:
 
 ## Remaining executable acceptance work
 
-1. Add trajectory-complete observer evidence for Deflect, including occlusion/lost-awareness and privacy tests; verify free-limb, weapon, helplessness and environmental eligibility from native facts.
-2. Exercise native rolls at margins 0–4 and exact short-flight boundaries, then cover failure followed by later collision. Demonstrate subsequent contact after a successful redirection.
-3. Complete the lawful generated-Arena path with a Being carrying Unarmed skill and a free hand. Exercise the visible control, successful/failed Deflect, physical outcome feedback, and native Save/fresh-process continuation in a browser-capable session.
-4. Continue the original profile/contact matrix through canonical Shoot and Throw, moving Being response, shield/Block/armor, multiple simultaneous missiles, collision ties, terminal custody and destroyed aggregates. Expand Deflect Save/Load and failure-injection across pending/before/during/after states.
-5. Run remaining focused R71 Bow/crossbow cadence, shield and unchanged-melee checks as these native collision boundaries are integrated. Preserve provisional profile labels and update task evidence only at verified boundaries.
+1. Continue canonical contact response by adding explicit profile-backed Being/tissue impacts with correct effective mass and subsecond moving-target chronology; the current profile solver intentionally covers stationary profiled Objects only.
+2. Prepare and verify a reproducible lawful Arena setup that makes successful Deflect reachable during the served browser interaction; the current fixed-seed browser scenario demonstrates the lawful failed roll, subsequent Being hit and landed-projectile feedback.
+3. Continue the original matrix through carried shield/material impact profiles, Block/armor combinations, multiple same-boundary missiles, ties, terminal custody and unresolved destroyed aggregates. Expand Save/Load and fault injection across pending/before/during/after collision phases.
+4. Run remaining focused R71 launcher, shield and unchanged-melee regressions at the relevant native/served boundaries. Preserve provisional profile labels and update task evidence only at verified boundaries.
 
 ## Continuation checkpoint
 
