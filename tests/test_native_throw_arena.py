@@ -97,10 +97,47 @@ class NativeThrowTests(unittest.TestCase):
             target_action_id=dagger_id, weapon_id=shield_id,
             id='throw-demo/projectile-block')
         enc.schedule_choice((block,))
+
+        from dataclasses import asdict
+        from native_persistence import export_save
+        wire = export_save(enc)
+        with tempfile.TemporaryDirectory(prefix='projectile-block-resume-') as temp:
+            save_path = Path(temp) / 'pending-projectile-block.json'
+            save_path.write_bytes(wire)
+            child = r'''import json,sys
+from dataclasses import asdict
+from pathlib import Path
+from native_persistence import load_save
+world,enc,rng=load_save(Path(sys.argv[1]).read_bytes())
+projectile_id,shield_id,armor_id,block_id=sys.argv[2:]
+enc.step(1)
+projectile=world.get_object_by_id(projectile_id)
+print(json.dumps({'time':enc.time,'block':world.get_event_by_id(block_id).resolution.outcome,
+ 'flight':asdict(projectile.__dict__['_projectile_flight']),
+ 'shield_hp':world.get_object_by_id(shield_id).hit_points(),
+ 'armor_hp':world.get_object_by_id(armor_id).hit_points(),
+ 'rng':rng.state},sort_keys=True))'''
+            env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1', PYTHONNOUSERSITE='1',
+                PYTHONPATH=str(Path(__file__).resolve().parents[1] / 'src'))
+            restored = subprocess.run([sys.executable, '-B', '-c', child,
+                str(save_path), dagger_id, shield_id, armor_id, block.id],
+                cwd=Path(__file__).resolve().parents[1], env=env,
+                check=False, capture_output=True, text=True, timeout=60)
+        self.assertEqual(restored.returncode, 0, restored.stderr)
+        fresh_process_result = json.loads(restored.stdout)
+
         enc.step(1)
 
         self.assertEqual(block.resolution.outcome, 'blocked')
         flight = world.get_object_by_id(dagger_id).__dict__['_projectile_flight']
+        self.assertEqual(fresh_process_result['time'], enc.time)
+        self.assertEqual(fresh_process_result['block'], block.resolution.outcome)
+        self.assertEqual(fresh_process_result['flight'], json.loads(json.dumps(asdict(flight))))
+        self.assertEqual(fresh_process_result['shield_hp'],
+                         world.get_object_by_id(shield_id).hit_points())
+        self.assertEqual(fresh_process_result['armor_hp'],
+                         world.get_object_by_id(armor_id).hit_points())
+        self.assertEqual(fresh_process_result['rng'], json.loads(json.dumps(rng.state)))
         protections = [row.effect for row in atomic_publication.target_effects_from(
             world.get_object_by_id(shield_id), throw.id)
             if isinstance(row.effect, ProtectionEffect) and row.effect.layer == 'shield']

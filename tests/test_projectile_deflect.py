@@ -119,6 +119,49 @@ class ProjectileDeflectTests(unittest.TestCase):
                 ['1d6', '1d6', '1d6', '1d100', '1d100'])
             self.assertAlmostEqual(receipt[18], receipt[19], places=8)
 
+    def test_real_native_encounter_redirects_at_margins_zero_through_four(self):
+        from being import BeingInstance
+        from melee_defense import MeleeDefense
+        from native_throw_arena import build_native_scene
+
+        def resolve(dexterity):
+            world, encounter, _thrower, projectile, _rng, _throw = (
+                build_native_scene(seed=141))
+            definition = world.library.being_dictionary.get_object_definition('Human')
+            defender = BeingInstance(definition, 'Margin Deflector',
+                id='throw-demo/margin-deflector')
+            defender.current.abilities.set_ability('DEX', dexterity)
+            defender.set_skill_level(world.library.skill_dictionary,
+                'unarmed combat', 1)
+            defender.set_position(CartesianPosition(0, 0, 0))
+            world.add_object(defender); encounter.add_being(defender.id)
+            encounter.mark_aware(defender.id, projectile.id)
+            ready = MeleeDefense(encounter, defender.id, kind='deflect',
+                deflect_polar_degrees=90, deflect_azimuth_degrees=90,
+                id='throw-demo/margin-deflect-ready')
+            encounter.schedule_choice((ready,)); encounter.step(1); encounter.step(3)
+            flight = projectile.__dict__['_projectile_flight']
+            predicted = flight.position_at(min(4.25, flight.impact_time-.01))
+            defender.set_position(CartesianPosition(predicted.x, predicted.y,
+                predicted.z-68*.0254/2))
+            encounter.step(1)
+            updated = projectile.__dict__['_projectile_flight']
+            receipt = next(row for row in updated.collision_receipts
+                           if row[0] == 'deflect')
+            return receipt, updated
+
+        reference, _ = resolve(100)
+        self.assertEqual(reference[1], 'deflected')
+        unmodified_dexterity = 100 - reference[11]
+        for margin in range(5):
+            with self.subTest(margin=margin):
+                receipt, updated = resolve(unmodified_dexterity + margin)
+                self.assertEqual(receipt[1], 'deflected')
+                self.assertEqual(receipt[11], margin)
+                self.assertAlmostEqual(receipt[18], receipt[19], places=8)
+                self.assertEqual(updated.status, 'in_flight')
+                self.assertEqual(len(updated.trajectory_segments), 1)
+
     def test_failed_roll_records_attempt_without_changing_physical_flight(self):
         original, (failed, action_id) = self.resolve(
             dexterity=10, armor_penalty=20)
