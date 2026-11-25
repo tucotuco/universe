@@ -160,6 +160,96 @@ print(json.dumps({'time':enc.time,'block':world.get_event_by_id(block_id).resolu
         self.assertEqual(len(armor_protections), 1)
         self.assertEqual(flight.impact_outcome, 'hit')
 
+    def test_native_throw_embeds_same_arrow_in_profiled_object_contact(self):
+        from object import ObjectDefinition, ObjectInstance
+        from projectile_physics import COLLISION_PROFILE_TAG
+        from spatial.geometry import AxisAlignedBox
+        from throwing import project_drag_free_trajectory, release_velocity_yd_s
+
+        world, enc, actor, _stone, _rng, original = build_native_scene(seed=141)
+        enc._choice_book.undo(enc._choice_book.for_action(original.id).id)
+        arrow = ObjectInstance(ObjectDefinition('Arrow (war)', 1.0, .05, .05,
+            1.0, 0.0, 0.0, 4.0), 'Thrown war arrow', id='throw-demo/profile-arrow')
+        arrow.set_position(CartesianPosition(0.0, 0.0, 0.0))
+        world.add_object(arrow); enc.add_object(arrow.id)
+        actor.add_possession(arrow.id); arrow.parent_container_id = actor.id
+
+        speed = release_velocity_yd_s(strength=actor.STR(), throw_skill_level=1,
+            projectile_weight_lb=1.0, heavy_load_reference_lb=100.0,
+            height_inches=69.0)
+        release = CartesianPosition(0.0, 0.0, 69.0 * .0254)
+        nominal = project_drag_free_trajectory(release_velocity_yd_s=speed,
+            release_position=release, landing_elevation_m=0.0,
+            elevation_degrees=45.0, azimuth_degrees=0.0)
+        contact_time = .45
+        contact = CartesianPosition(
+            release.x + nominal.velocity_m_s[0] * contact_time,
+            release.y + nominal.velocity_m_s[1] * contact_time,
+            release.z + nominal.velocity_m_s[2] * contact_time
+                - 5.0 * contact_time * contact_time)
+        board_definition = ObjectDefinition('9mm bare limewood', .1, .1, .1,
+            20.0, 0.0, 2.0, 100.0, tags={COLLISION_PROFILE_TAG:
+                'arrow_bare_limewood_9mm'})
+        board = ObjectInstance(board_definition, 'Profiled wood board',
+            id='throw-demo/profile-board')
+        board.set_position(contact)
+        board.set_geometry(AxisAlignedBox(.5, 5.0, 5.0))
+        world.add_object(board); enc.add_object(board.id)
+
+        action = ThrowAction(world, actor.id, arrow.id, enc.time,
+            heavy_load_reference_lb=100.0, elevation_degrees=45.0,
+            azimuth_degrees=0.0, landing_elevation_m=0.0,
+            id='throw-demo/profile-arrow-throw')
+        enc.schedule_choice((action,)); enc.step(4)
+        flight = arrow.__dict__['_projectile_flight']
+        self.assertTrue(flight.is_missile)
+        self.assertEqual(flight.accuracy_model, 'estimated-throw-rayleigh-d100-v1')
+        self.assertEqual(flight.status, 'in_flight')
+        enc.step(1)
+
+        flight = arrow.__dict__['_projectile_flight']
+        self.assertEqual(flight.impact_outcome, 'object_contact')
+        self.assertEqual(flight.collision_object_id, board.id)
+        self.assertEqual(flight.embedded_in_target_id, board.id)
+        self.assertEqual(flight.collision_receipts[-1][0], 'arrow_bare_limewood_9mm')
+        self.assertEqual(flight.collision_receipts[-1][1], 'embedded')
+        self.assertEqual(flight.collision_receipts[-1][2], board.id)
+        self.assertEqual(arrow.id, 'throw-demo/profile-arrow')
+
+        from dataclasses import asdict
+        from native_persistence import export_save
+        wire = export_save(enc)
+        with tempfile.TemporaryDirectory(prefix='throw-embedded-resume-') as temp:
+            save_path = Path(temp) / 'throw-embedded.native.json'
+            save_path.write_bytes(wire)
+            child = r'''import json,sys
+from dataclasses import asdict
+from pathlib import Path
+from native_persistence import load_save
+world,enc,rng=load_save(Path(sys.argv[1]).read_bytes())
+arrow_id,board_id=sys.argv[2:]
+enc.step(1,velocities={board_id:(.5,0.,0.)})
+arrow=world.get_object_by_id(arrow_id);board=world.get_object_by_id(board_id)
+print(json.dumps({'flight':asdict(arrow.__dict__['_projectile_flight']),
+ 'arrow':arrow.get_position().as_tuple(),'board':board.get_position().as_tuple(),
+ 'rng':rng.state},sort_keys=True))'''
+            env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1', PYTHONNOUSERSITE='1',
+                PYTHONPATH=str(Path(__file__).resolve().parents[1] / 'src'))
+            restored = subprocess.run([sys.executable, '-B', '-c', child,
+                str(save_path), arrow.id, board.id],
+                cwd=Path(__file__).resolve().parents[1], env=env,
+                check=False, capture_output=True, text=True, timeout=60)
+        self.assertEqual(restored.returncode, 0, restored.stderr)
+        fresh_process_result = json.loads(restored.stdout)
+        enc.step(1, velocities={board.id: (.5, 0.0, 0.0)})
+        flight = arrow.__dict__['_projectile_flight']
+        self.assertEqual(fresh_process_result['flight'], json.loads(json.dumps(asdict(flight))))
+        self.assertEqual(fresh_process_result['arrow'],
+                         list(arrow.get_position().as_tuple()))
+        self.assertEqual(fresh_process_result['board'],
+                         list(board.get_position().as_tuple()))
+        self.assertEqual(fresh_process_result['rng'], json.loads(json.dumps(_rng.state)))
+
     def test_five_second_generic_throw_releases_on_adopted_weight_boundary(self):
         world, enc, actor, projectile, _rng, original = build_native_scene(seed=916)
         enc._choice_book.undo(enc._choice_book.for_action(original.id).id)

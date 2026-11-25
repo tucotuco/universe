@@ -1053,10 +1053,9 @@ class ProjectileReleaseEffect:
     damage_potential: int | None = None
     damage_penetration: str = 'B'
     coup_de_grace: bool = False
-    # A producer with an adopted ranged profile may classify its physical
-    # path as a missile. Native Throw never sets this flag; keeping it on the
-    # released fact lets shield-side collision consume explicit geometry
-    # without claiming a native Shoot Action exists.
+    # Shoot and Throw both publish physical missile paths. Keeping this flag
+    # on the released fact lets settlement route geometry and contact through
+    # the adopted projectile model rather than an abstract attack roll.
     is_missile: bool = False
     aim_mode: str = 'tracked'
     aim_position: tuple | None = None
@@ -1474,6 +1473,11 @@ def resolve_targeted_throw_arrival(snapshot, flight, projectile_id, rng):
                     raise UnsupportedEvaluation(
                         'Object impact requires explicit nonnegative hardness')
                 if flight.damage_potential is None:
+                    if target.data.get('collision_profile_id') is not None:
+                        # Generic thrown Objects have no ordinary weapon die.
+                        # The explicit profile supplies the separate physical
+                        # response; do not invent an HP-to-energy conversion.
+                        return 'object_contact', None, (), 0
                     raise UnsupportedEvaluation(
                         'Object impact requires an explicitly represented damage potential')
                 rng.action_id = flight.source_action_id
