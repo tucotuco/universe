@@ -241,7 +241,7 @@ class MeleeDefense(Action):
             history = (() if ledger is None or ledger.observer_id != actor.id
                        else ledger.history)
             if not any(row.entity_id == projectile_id
-                       and flight.release_time <= row.time < encounter.time
+                       and flight.release_time <= row.time <= encounter.time
                        and row.currently_observable for row in history):
                 raise ValueError('Block projectile target requires prior observer evidence')
             shield = self.get_instrument()

@@ -3934,7 +3934,7 @@ class GeneratedArenaSession:
                 flight = (None if projectile is None else object.__getattribute__(
                     projectile, "__dict__").get("_projectile_flight"))
                 observed = any(row.entity_id == projectile_id
-                    and flight is not None and flight.release_time <= row.time < encounter.time
+                    and flight is not None and flight.release_time <= row.time <= encounter.time
                     and row.currently_observable for row in ledger.history)
                 if (type(flight) is ProjectileFlight
                         and flight.attacker_id == attacker.id
