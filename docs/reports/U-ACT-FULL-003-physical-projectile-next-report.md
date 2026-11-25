@@ -63,9 +63,9 @@ Commands used the repository `.venv` from this checkout:
 - Implementation commit: `589721b` — `Implement native projectile Deflect interception`.
 - Fresh-process continuation test: `74a2ba5` — `Verify Deflect fresh-process continuation`.
 - `TASKS.md` and this report were committed separately after their staged audit.
-- Work began on local `main` at `157e1a1`, upstream `origin/main` (`074bed5`); local commits were already 106 ahead. Three local commits advanced the branch to 109 ahead. No push or history rewrite occurred.
+- Work began on local `main` at `157e1a1`, upstream `origin/main` (`074bed5`); local commits were already 106 ahead. Four local commits advanced the branch to 110 ahead. Latest verified HEAD is `60f7c5f`; no push or history rewrite occurred.
 - The implementation commit used an alternate Git index. Its 11 reviewed paths were staged and audited with zero findings; pre-existing staged CAP deletions and the U-THROW archive rename were not included. Existing unrelated untracked assignment, design and support files were left in place.
 - `docs/ideas/inbox/` was checked at start and before closeout; no idea files were present. No independent `npcgen` repository, saved world or backup was modified.
 - The original index still had unrelated staged CAP deletions and a U-THROW patch archive rename. After the isolated commits, only task-owned index entries were synchronized to the new HEAD; no unrelated staged path was touched. Existing unrelated untracked assignment, design and support files remain present.
 
-**Work interval:** start 2026-11-25 11:21:42 America/Argentina/Salta (14:21:42 UTC); end 2026-11-25 12:02:30 America/Argentina/Salta (15:02:30 UTC); elapsed 40 minutes 48 seconds.
+**Work interval:** start 2026-11-25 11:21:42 America/Argentina/Salta (14:21:42 UTC); end 2026-11-25 12:02:19 America/Argentina/Salta (15:02:19 UTC); elapsed 40 minutes 37 seconds.
