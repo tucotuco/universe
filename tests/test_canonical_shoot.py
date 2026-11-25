@@ -118,7 +118,42 @@ class CanonicalShootTests(unittest.TestCase):
         encounter.schedule_choice((second,))
         encounter.step(second.end_time-encounter.time)
         self.assertEqual(second.resolution.outcome, 'released')
-        restored_world, restored_encounter, _ = load_save(export_save(encounter))
+        wire = export_save(encounter)
+        child = r'''import json,sys
+from pathlib import Path
+from native_persistence import load_save
+w,e,rng=load_save(Path(sys.argv[1]).read_bytes())
+e.step(1)
+rows=[]
+for identity in sys.argv[2:4]:
+ f=w.get_object_by_id(identity).__dict__['_projectile_flight']
+ rows.append((f.source_action_id,f.collision_object_id,f.impact_outcome,
+              f.status,f.position_at(e.time).as_tuple()))
+print(json.dumps({'rows':rows,'hp':w.get_object_by_id(sys.argv[4]).current.hit_points,
+ 'rng':rng.state},sort_keys=True))'''
+        with tempfile.TemporaryDirectory(prefix='shoot-simultaneous-save-') as folder:
+            save_path = Path(folder) / 'simultaneous.json'
+            save_path.write_bytes(wire)
+            result = subprocess.run([sys.executable, '-B', '-c', child,
+                str(save_path), first_arrow.id, second_arrow.id, target.id],
+                cwd=ROOT, env=dict(os.environ, PYTHONDONTWRITEBYTECODE='1',
+                    PYTHONPATH=str(ROOT / 'src')), capture_output=True,
+                text=True, timeout=30, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        fresh_process = json.loads(result.stdout)
+        restored_world, restored_encounter, restored_rng = load_save(wire)
+        restored_encounter.step(1)
+        local_rows = []
+        for arrow in (first_arrow, second_arrow):
+            restored_arrow = restored_world.get_object_by_id(arrow.id)
+            current = restored_arrow.__dict__['_projectile_flight']
+            local_rows.append((current.source_action_id,
+                current.collision_object_id, current.impact_outcome,
+                current.status, current.position_at(encounter.time).as_tuple()))
+        self.assertEqual(fresh_process['rows'], [list(row) for row in local_rows])
+        self.assertEqual(fresh_process['hp'],
+            restored_world.get_object_by_id(target.id).current.hit_points)
+        self.assertEqual(fresh_process['rng'], restored_rng.state)
         restored_shot = restored_world.get_event_by_id(shot.id)
         self.assertEqual(restored_shot.crew_ids, (operator.id, helper.id, loader.id))
         self.assertEqual(restored_world.get_object_by_id(launcher_id).get_position(),
@@ -1271,10 +1306,70 @@ print(json.dumps({'receipt':flight.collision_receipts,'segments':flight.trajecto
         self.assertEqual(flight.collision_object_id, 'shoot/tie-a')
         self.assertEqual(flight.impact_outcome, 'simultaneous_contact')
         self.assertTrue(all(blocker.current.hit_points < 10 for blocker in blockers))
+
+    def test_two_canonical_shots_contact_one_being_in_the_same_boundary(self):
+        from archery_physics import ARCHERY_PROFILE_TAG
+        world, encounter, archer, target, bow, first_arrow = self._scene(
+            seed=306, strategy_pool=50)
+        target.set_position(CartesianPosition(8.0, 0.0, 0.0))
+        world.get_object_by_id('archery/cover-bearer').set_position(
+            CartesianPosition(0.0, 10.0, 0.0))
+        archer.current.skills.weapon_skills['Longbow'] = 20
+
+        definition = world.library.being_dictionary.get_object_definition('Human')
+        second_archer = BeingInstance(definition, 'Second archer',
+            id='shoot/same-boundary-second-archer')
+        second_archer.current.height = 69
+        second_archer.current.weight = 150
+        second_archer.set_position(CartesianPosition(0.0, 4.0, 0.0))
+        second_archer.current.skills.weapon_skills['Longbow'] = 20
+        world.add_object(second_archer); encounter.add_being(second_archer.id)
+        second_bow = WeaponInstance(world.library.get_weapon_definition('Longbow'),
+            'Second Longbow')
+        second_bow.id = 'shoot/same-boundary-second-bow'
+        second_bow.current.tags[ARCHERY_PROFILE_TAG] = dict(
+            bow.current.tags[ARCHERY_PROFILE_TAG])
+        world.add_object(second_bow); encounter.add_object(second_bow.id)
+        second_archer.weapons.append(second_bow.id)
+        second_arrow = ObjectInstance(world.library.object_dictionary
+            .get_object_definition(first_arrow.current.obj_type), 'Second same-boundary Arrow',
+            id='shoot/same-boundary-second-arrow')
+        world.add_object(second_arrow); encounter.add_object(second_arrow.id)
+
+        self._nock_bow(encounter, archer, bow, first_arrow)
+        self._nock_bow(encounter, second_archer, second_bow, second_arrow)
+        shots = tuple(ShootAction(world, owner.id, None, launcher.id,
+            arrow.id, encounter.time, aim_mode='fixed', aim_position=(8.0, 0.0, 1.2),
+            aim_radius_m=0.5, strategy=Strategy(),
+            id=f'shoot/same-boundary-{index}')
+            for index, (owner, launcher, arrow) in enumerate((
+                (archer, bow, first_arrow),
+                (second_archer, second_bow, second_arrow)), start=1))
+        for shot in shots:
+            self._fund_bow_strategy(encounter, shot)
+        encounter.schedule_choice(shots)
+        hp_before = target.current.hit_points
+        encounter.step(shots[0].end_time-encounter.time+1)
+        flights = tuple(arrow.__dict__['_projectile_flight']
+            for arrow in (first_arrow, second_arrow))
+
+        self.assertEqual(len({flight.source_action_id for flight in flights}), 2)
+        self.assertEqual(len({math.ceil(flight.impact_time) for flight in flights}), 1)
+        self.assertTrue(all(flight.collision_object_id == target.id for flight in flights),
+            repr(flights))
+        self.assertTrue(all(flight.impact_outcome == 'hit' for flight in flights),
+            repr(flights))
+        self.assertLess(target.current.hit_points, hp_before)
+        self.assertEqual(first_arrow.id, 'shoot/arrow')
+        self.assertEqual(second_arrow.id, 'shoot/same-boundary-second-arrow')
         restored_world, restored_encounter, _ = load_save(export_save(encounter))
-        restored = restored_world.get_object_by_id(missile.id).__dict__['_projectile_flight']
-        self.assertEqual(restored.collision_object_ids, flight.collision_object_ids)
-        self.assertEqual(restored.impact_outcome, 'simultaneous_contact')
+        restored_target = restored_world.get_object_by_id(target.id)
+        for arrow, expected in zip((first_arrow, second_arrow), flights):
+            restored = restored_world.get_object_by_id(arrow.id).__dict__['_projectile_flight']
+            self.assertEqual(restored.source_action_id, expected.source_action_id)
+            self.assertEqual(restored.collision_object_id, target.id)
+            self.assertEqual(restored.impact_outcome, 'hit')
+        self.assertEqual(restored_target.current.hit_points, target.current.hit_points)
 
     def test_simultaneous_being_and_object_contacts_publish_both_consequences(self):
         from spatial.geometry import Sphere
