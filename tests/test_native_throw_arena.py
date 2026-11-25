@@ -364,16 +364,22 @@ print(json.dumps({'flight':asdict(arrow.__dict__['_projectile_flight']),
             azimuth_degrees=0.0, landing_elevation_m=0.0,
             id='throw-demo/profile-being-throw')
         enc.schedule_choice((action,)); enc.step(4)
-        enc.step(1)
+        target_before_contact = target.get_position()
+        enc.step(1, velocities={target.id: (.5, 0.0, 0.0)})
         flight = arrow.__dict__['_projectile_flight']
         self.assertEqual(flight.collision_object_id, target.id, repr(flight))
         self.assertEqual(flight.collision_receipts[-1][0],
             'arrow_soft_tissue_030m')
         self.assertEqual(flight.collision_receipts[-1][1], 'embedded')
         self.assertEqual(flight.embedded_in_target_id, target.id)
+        self.assertAlmostEqual(flight.collision_receipts[-1][13],
+                               flight.collision_receipts[-1][14], places=9)
         self.assertEqual(arrow.get_position(), flight.collision_position)
         self.assertLess(target.current.hit_points, original_target_hp)
         self.assertEqual(arrow.id, 'throw-demo/profile-being-arrow')
+        unimpeded_target_x = target_before_contact.x + .5
+        self.assertGreater(target.get_position().x, unimpeded_target_x,
+            'moving tissue target must receive the represented arrow impulse after contact')
         enc.step(1, velocities={target.id: (.5, 0.0, 0.0)})
         self.assertEqual(arrow.get_position(), target.get_position())
         from native_persistence import export_save

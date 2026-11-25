@@ -124,9 +124,81 @@ class ProjectileMotionUpdate:
     state: ProjectileBoundaryState
 
 
+def _apply_profile_target_reaction(movement, positions, target_id, event_time,
+                                   boundary, contact_position, direction,
+                                   target_velocity_before,
+                                   target_velocity_after):
+    """Apply a supported collision impulse to the remaining boundary path."""
+    delta_speed = target_velocity_after - target_velocity_before
+    if abs(delta_speed) <= 1e-12 or boundary <= event_time:
+        return
+    delta = tuple(component * delta_speed for component in direction)
+    segments = []
+    reaction_started = False
+    current_target_position = contact_position
+
+    def with_reaction(velocity):
+        return tuple(velocity[index] + delta[index] for index in range(3))
+
+    for segment in movement:
+        if segment.end <= event_time or segment.start >= boundary:
+            segments.append(segment)
+            if segment.end <= event_time and target_id in segment.after:
+                current_target_position = segment.after[target_id]
+            continue
+        if segment.start < event_time < segment.end:
+            before_event = dict(segment.before)
+            event_positions = dict(segment.after)
+            for identity, velocity in segment.velocities.items():
+                origin = segment.before[identity]
+                event_positions[identity] = integrate_position(origin, velocity,
+                    event_time - segment.start)
+            before_event.setdefault(target_id, contact_position)
+            event_positions.setdefault(target_id, contact_position)
+            segments.append(MovementSegment(segment.start, event_time,
+                segment.velocities, MappingProxyType(before_event),
+                MappingProxyType(event_positions)))
+            current_target_position = event_positions[target_id]
+            velocities = dict(segment.velocities)
+            prior_velocity = velocities.get(target_id, (0.0, 0.0, 0.0))
+            velocities[target_id] = with_reaction(prior_velocity)
+            after_positions = dict(event_positions)
+            after_positions[target_id] = integrate_position(
+                current_target_position, velocities[target_id],
+                segment.end - event_time)
+            segments.append(MovementSegment(event_time, segment.end,
+                MappingProxyType(velocities), MappingProxyType(event_positions),
+                MappingProxyType(after_positions)))
+            current_target_position = after_positions[target_id]
+            reaction_started = True
+            continue
+        if segment.start >= event_time:
+            before = dict(segment.before)
+            before[target_id] = current_target_position
+            velocities = dict(segment.velocities)
+            velocities[target_id] = with_reaction(
+                velocities.get(target_id, (0.0, 0.0, 0.0)))
+            after = dict(segment.after)
+            after[target_id] = integrate_position(current_target_position,
+                velocities[target_id], segment.end - segment.start)
+            segments.append(MovementSegment(segment.start, segment.end,
+                MappingProxyType(velocities), MappingProxyType(before),
+                MappingProxyType(after)))
+            current_target_position = after[target_id]
+            reaction_started = True
+    if not reaction_started:
+        segments.append(MovementSegment(event_time, boundary,
+            MappingProxyType({target_id: delta}),
+            MappingProxyType({target_id: contact_position}),
+            MappingProxyType({target_id: integrate_position(contact_position,
+                delta, boundary-event_time)})))
+    movement[:] = sorted(segments, key=lambda row: (row.start, row.end))
+    positions[target_id] = current_target_position
+
+
 def _profile_supported_collision(snapshot, flight, projectile_id, contact,
                                 movement):
-    """Resolve one explicitly authored stationary target profile at contact."""
+    """Resolve one explicitly authored target profile at contact."""
     target = snapshot.entities.get(contact.object_id)
     projectile = snapshot.entities.get(projectile_id)
     if (target is None or projectile is None
@@ -155,9 +227,16 @@ def _profile_supported_collision(snapshot, flight, projectile_id, contact,
             'arrow_soft_tissue_030m is limited to an explicitly unarmored Being')
     target_segments = [row for row in movement
         if row.start <= contact.entry_time <= row.end]
-    target_velocity = ((0.0, 0.0, 0.0) if not target_segments else
-        target_segments[-1].velocities.get(target.id, (0.0, 0.0, 0.0)))
-    if any(abs(value) > 1e-12 for value in target_velocity):
+    target_segment = None if not target_segments else target_segments[-1]
+    target_velocity = ((0.0, 0.0, 0.0) if target_segment is None else
+        target_segment.velocities.get(target.id, (0.0, 0.0, 0.0)))
+    target_position_at_contact = target.position
+    if target_segment is not None and target.id in target_segment.before:
+        target_position_at_contact = integrate_position(
+            target_segment.before[target.id], target_velocity,
+            contact.entry_time-target_segment.start)
+    if (target.category != 'being'
+            and any(abs(value) > 1e-12 for value in target_velocity)):
         raise UnsupportedEvaluation(
             'provisional collision profile integration currently requires a stationary target; moving-target contact geometry remains supported')
     weight = projectile.data.get('weight')
@@ -172,20 +251,33 @@ def _profile_supported_collision(snapshot, flight, projectile_id, contact,
     speed = math.sqrt(sum(value*value for value in incoming))
     if speed <= 0:
         raise UnsupportedEvaluation('profile-supported collision has no incoming speed')
-    result = resolve_collision_1d(
-        projectile_mass=projectile_mass_kg(weight), target_mass=None,
-        projectile_velocity=speed, target_velocity=0.0, profile=profile)
     direction = tuple(value/speed for value in incoming)
+    target_axial_velocity = sum(a*b for a, b in zip(target_velocity, direction))
+    target_mass = None
+    if target.category == 'being':
+        target_weight = target.data.get('weight')
+        if type(target_weight) not in (int, float) or target_weight <= 0:
+            raise UnsupportedEvaluation(
+                'profile-supported Being contact requires native target mass')
+        target_mass = projectile_mass_kg(target_weight)
+    result = resolve_collision_1d(
+        projectile_mass=projectile_mass_kg(weight), target_mass=target_mass,
+        projectile_velocity=speed, target_velocity=target_axial_velocity,
+        profile=profile)
     outgoing = tuple(result.projectile_velocity_after_m_s*value
-                     for value in direction)
+                     + incoming[index] - speed*value
+                     for index, value in enumerate(direction))
     receipt = (profile.profile_id, result.mode, target.id,
         contact.entry_time, contact.exit_time, *contact.entry_position.as_tuple(),
         result.incoming_relative_speed_m_s, result.outgoing_relative_speed_m_s,
         result.relative_energy_before_j, result.relative_energy_after_j,
         result.dissipated_energy_j, result.momentum_before_kg_m_s,
         result.momentum_after_kg_m_s, result.support_reaction_impulse_kg_m_s)
+    reaction = ((target.id, direction, target_axial_velocity,
+                 result.target_velocity_after_m_s, target_position_at_contact)
+                if target.category == 'being' else None)
     if result.mode not in ('pass_through', 'rebound'):
-        return result, receipt, None
+        return result, receipt, None, reaction
     from throwing import project_trajectory_from_velocity
     projection = project_trajectory_from_velocity(velocity_m_s=outgoing,
         release_position=contact.entry_position,
@@ -199,7 +291,7 @@ def _profile_supported_collision(snapshot, flight, projectile_id, contact,
         collision_time=None, collision_position=None,
         collision_object_id=None, collision_object_ids=(),
         status='in_flight', landing_recorded_at=None)
-    return result, receipt, continued
+    return result, receipt, continued, reaction
 
 
 def _first_geometry_contact(snapshot, flight, projectile_id, movement, *,
@@ -1520,8 +1612,17 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
         exact_projectile_positions={key:value for key,value in positions.items()
             if type(object.__getattribute__(objects[key],'__dict__').get('_projectile_flight'))
             is ProjectileFlight}
+        for key, value in tuple(exact_projectile_positions.items()):
+            flight = object.__getattribute__(objects[key], '__dict__').get(
+                '_projectile_flight')
+            if (type(flight) is ProjectileFlight
+                    and flight.embedded_in_target_id is not None):
+                exact_projectile_positions[key] = truncate_position(
+                    positions[flight.embedded_in_target_id])
         exact_projectile_positions.update({update.object_id:update.state.position
-                                           for update in projectile_updates})
+            for update in projectile_updates
+            if (update.next_flight.embedded_in_target_id is None
+                or update.prior_flight.embedded_in_target_id is None)})
         positions={key:(None if value is None else
                         exact_projectile_positions.get(key,truncate_position(value)))
                    for key,value in positions.items()}
@@ -1758,11 +1859,18 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
             physical_continuation = None
             physical_result = None
             physical_receipt = None
+            physical_reaction = None
             if geometry_contact is not None:
                 physical = _profile_supported_collision(context.snapshot,
                     flight, update.object_id, geometry_contact, movement)
                 if physical is not None:
-                    physical_result, physical_receipt, physical_continuation = physical
+                    (physical_result, physical_receipt,
+                     physical_continuation, physical_reaction) = physical
+                    if physical_reaction is not None:
+                        target_id, direction, before_speed, after_speed, target_position = physical_reaction
+                        _apply_profile_target_reaction(movement, positions,
+                            target_id, geometry_contact.entry_time, next_boundary,
+                            target_position, direction, before_speed, after_speed)
             contact_ids = flight.collision_object_ids or (
                 (flight.collision_object_id,) if flight.collision_object_id else ())
             if len(contact_ids) > 1:
@@ -1863,7 +1971,13 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
                             collision_object_id=contact.object_id)
                         positions[update.object_id] = contact.entry_position
                         break
-                    next_result, next_receipt, next_continuation = next_physical
+                    (next_result, next_receipt, next_continuation,
+                     next_reaction) = next_physical
+                    if next_reaction is not None:
+                        target_id, direction, before_speed, after_speed, target_position = next_reaction
+                        _apply_profile_target_reaction(movement, positions,
+                            target_id, contact.entry_time, next_boundary,
+                            target_position, direction, before_speed, after_speed)
                     if next_continuation is None:
                         resolved_flight = replace(contact_flight,
                             impact_outcome=next_outcome,
