@@ -33,7 +33,7 @@ The earlier [physical-projectile revision report](U-ACT-FULL-003-physical-projec
 | SHD — shield, Block and armor | PARTIAL | Prior bounded shield/tower/durability coverage remains. No new profile-integrated carried-shield/Block/armor continuation route was completed. |
 | COL — supported physical response | PARTIAL | Prior profile-tagged stationary fixtures cover pass-through, embed, rebound and ordered same-ID contacts with receipts and parent movement. Moving/tissue contacts, full Throw parity, terminal custody and destroyed-object lifecycle remain open. |
 | TIME — subsecond/shared chronology | PARTIAL | Deflect is attempted at actual subsecond reach entry, before later flight processing; its saved outgoing segment continues. Multiple Deflects, same-time missiles, ties and simultaneous shield/movement ordering are not accepted. |
-| SAVE — persistence and rollback | PARTIAL | Successful Deflect receipt, trajectory and next-boundary continuation are tested across a fresh-process native Save/Load. Broad pending/before/during/after states and transaction fault injection specific to Deflect remain open. |
+| SAVE — persistence and rollback | PARTIAL | Successful Deflect receipt, trajectory and next-boundary continuation are tested across a fresh-process native Save/Load. An injected failure after staged Deflect publication restores flight, RNG and identity; recovery and deterministic retry pass. Broader pending/before/during/after states and fault-injection variants remain open. |
 | ARENA — playable served controls | PARTIAL | Served JS/HTTP coverage verifies a valid direction payload is converted to a native Deflect readiness Action and checks malformed input. Manual generated encounter confirmed lawful action visibility; its Being lacked Unarmed skill. A manual selector interaction and complete projectile gameplay are unverified. |
 | REG — regression matrix | PARTIAL | Focused physics/Deflect/native Throw/served-Arena tests and Action-evaluation/checkpoint/settlement suites passed. The full launcher, shield, Bow cadence, fault-injection and unchanged-melee matrix was not run as a comprehensive gate. |
 | DOC — adopted rules and status | PASS | R72 remains authoritative; provisional physical profiles remain provisional. `TASKS.md` keeps U-ACT-FULL-003 as the sole ACTIVE program and updates U-ACT-017, U-ACT-022 and U-ACT-029 without claiming completion. |
@@ -46,7 +46,7 @@ Commands used the repository `.venv` from this checkout:
 |---|---|
 | `PYTHONPATH=src:examples:tests:../npc-generator .venv/bin/python -B -m unittest test_projectile_physics test_projectile_deflect test_native_throw_arena test_generated_arena_browser.TestGeneratedArenaBrowser.test_arena_serves_direction_selector_and_accepts_native_deflect_readiness` | 35 tests passed in 45.320 s. |
 | `PYTHONPATH=src:examples:tests:../npc-generator .venv/bin/python -B -m unittest test_checkpoint_wire test_action_evaluation test_action_settlement` | 200 tests passed in 113.854 s. |
-| `PYTHONPATH=src:examples:tests:../npc-generator .venv/bin/python -B -m unittest test_projectile_deflect` | 6 tests passed in 3.088 s, including fresh-process continuation of a successful redirection and ineligible no-RNG cases. |
+| `PYTHONPATH=src:examples:tests:../npc-generator .venv/bin/python -B -m unittest test_projectile_physics test_projectile_deflect test_generated_arena_browser.TestGeneratedArenaBrowser.test_arena_serves_direction_selector_and_accepts_native_deflect_readiness` | 18 tests passed in 4.140 s after adding out-of-reach/no-awareness/occupied-hand/overweight no-RNG cases, rollback/retry, and fresh-process continuation. |
 | `git diff --check` and `python -m py_compile` on changed source and test modules | PASS. |
 | `python tools/check_publication_safety.py --staged` with the alternate milestone index | 11 reviewed files, zero findings. |
 
@@ -55,17 +55,23 @@ Commands used the repository `.venv` from this checkout:
 1. Add trajectory-complete observer evidence for Deflect, including occlusion/lost-awareness and privacy tests; verify free-limb, weapon, helplessness and environmental eligibility from native facts.
 2. Exercise native rolls at margins 0–4 and exact short-flight boundaries, then cover failure followed by later collision. Demonstrate subsequent contact after a successful redirection.
 3. Complete the lawful generated-Arena path with a Being carrying Unarmed skill and a free hand. Exercise the visible control, successful/failed Deflect, physical outcome feedback, and native Save/fresh-process continuation in a browser-capable session.
-4. Continue the original profile/contact matrix through canonical Shoot and Throw, moving Being response, shield/Block/armor, multiple simultaneous missiles, collision ties, terminal custody and destroyed aggregates. Add Deflect failure-injection/rollback and relevant Save/Load-before/during/after cases.
+4. Continue the original profile/contact matrix through canonical Shoot and Throw, moving Being response, shield/Block/armor, multiple simultaneous missiles, collision ties, terminal custody and destroyed aggregates. Expand Deflect Save/Load and failure-injection across pending/before/during/after states.
 5. Run remaining focused R71 Bow/crossbow cadence, shield and unchanged-melee checks as these native collision boundaries are integrated. Preserve provisional profile labels and update task evidence only at verified boundaries.
+
+## Continuation checkpoint
+
+This execution ends **NOT YET ACCEPTED** because the original acceptance matrix still has independently executable gaps; no external dependency, missing adopted rule or other technical blocker was verified. Resume the same U-ACT-FULL-003 program at the first remaining Deflect criterion: represent and test the observer's uninterrupted awareness of the projectile across actual flight segments, including loss of sight, then demonstrate later collision after redirection. Continue the remaining native contact/shield paths and lawful served Arena walkthrough listed above; do not create a replacement assignment.
 
 ## Git, scope and continuation
 
 - Implementation commit: `589721b` — `Implement native projectile Deflect interception`.
 - Fresh-process continuation test: `74a2ba5` — `Verify Deflect fresh-process continuation`.
+- Eligibility no-RNG checks: `4c7cb29` — `Cover Deflect reach and eligibility refusals`.
+- Rollback and retry test: `31d868a` — `Verify Deflect rollback and retry`.
 - `TASKS.md` and this report were committed separately after their staged audit.
-- Work began on local `main` at `157e1a1`, upstream `origin/main` (`074bed5`); local commits were already 106 ahead. The last independent status snapshot before this final report-only closeout was local `main` at `4c7cb29`, 113 commits ahead. No push or history rewrite occurred.
+- Work began on local `main` at `157e1a1`, upstream `origin/main` (`074bed5`); local commits were already 106 ahead. The last independent status snapshot before this final report-only closeout was local `main` at `31d868a`, 115 commits ahead. No push or history rewrite occurred.
 - The implementation commit used an alternate Git index. Its 11 reviewed paths were staged and audited with zero findings; pre-existing staged CAP deletions and the U-THROW archive rename were not included. Existing unrelated untracked assignment, design and support files were left in place.
 - `docs/ideas/inbox/` was checked at start and before closeout; no idea files were present. No independent `npcgen` repository, saved world or backup was modified.
 - The original index still had unrelated staged CAP deletions and a U-THROW patch archive rename. After the isolated commits, only task-owned index entries were synchronized to the new HEAD; no unrelated staged path was touched. Existing unrelated untracked assignment, design and support files remain present.
 
-**Work interval:** start 2026-11-25 11:21:42 America/Argentina/Salta (14:21:42 UTC); end 2026-11-25 12:07:09 America/Argentina/Salta (15:07:09 UTC); elapsed 45 minutes 27 seconds.
+**Work interval:** start 2026-11-25 11:21:42 America/Argentina/Salta (14:21:42 UTC); end 2026-11-25 12:11:28 America/Argentina/Salta (15:11:28 UTC); elapsed 49 minutes 46 seconds.
