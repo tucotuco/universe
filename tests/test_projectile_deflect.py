@@ -162,6 +162,58 @@ class ProjectileDeflectTests(unittest.TestCase):
                 self.assertEqual(updated.status, 'in_flight')
                 self.assertEqual(len(updated.trajectory_segments), 1)
 
+    def test_pending_deflect_readiness_restores_and_resolves_in_fresh_process(self):
+        import json, os, subprocess, sys, tempfile
+        from pathlib import Path
+        from being import BeingInstance
+        from melee_defense import MeleeDefense
+        from native_persistence import export_save
+        from native_throw_arena import build_native_scene
+
+        world, encounter, _thrower, _projectile, rng, original = (
+            build_native_scene(seed=141))
+        encounter._choice_book.undo(encounter._choice_book.for_action(original.id).id)
+        definition = world.library.being_dictionary.get_object_definition('Human')
+        defender = BeingInstance(definition, 'Restored Deflector',
+            id='throw-demo/restored-deflector')
+        defender.set_skill_level(world.library.skill_dictionary,
+            'unarmed combat', 1)
+        defender.set_position(CartesianPosition(0.0, 0.0, 0.0))
+        world.add_object(defender); encounter.add_being(defender.id)
+        ready = MeleeDefense(encounter, defender.id, kind='deflect',
+            deflect_polar_degrees=65, deflect_azimuth_degrees=210,
+            id='throw-demo/restored-deflect-ready')
+        encounter.schedule_choice((ready,))
+        wire = export_save(encounter)
+
+        with tempfile.TemporaryDirectory(prefix='pending-deflect-resume-') as temp:
+            save_path = Path(temp) / 'pending-deflect.native.json'
+            save_path.write_bytes(wire)
+            child = r'''import json,sys
+from pathlib import Path
+from native_persistence import load_save
+world,enc,rng=load_save(Path(sys.argv[1]).read_bytes())
+action=next(member.action for record in enc._choice_book._choices.values()
+ for member in record.members if member.action.id==sys.argv[2]);enc.step(1)
+print(json.dumps({'time':enc.time,'outcome':action.resolution.outcome,
+ 'polar':action.deflect_polar_degrees,'azimuth':action.deflect_azimuth_degrees,
+ 'rng':rng.state},sort_keys=True))'''
+            env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1', PYTHONNOUSERSITE='1',
+                PYTHONPATH=str(Path(__file__).resolve().parents[1] / 'src'))
+            restored = subprocess.run([sys.executable, '-B', '-c', child,
+                str(save_path), ready.id], cwd=Path(__file__).resolve().parents[1],
+                env=env, check=False, capture_output=True, text=True, timeout=60)
+        self.assertEqual(restored.returncode, 0, restored.stderr)
+        fresh_process_result = json.loads(restored.stdout)
+
+        encounter.step(1)
+        self.assertEqual(ready.resolution.outcome, 'ready')
+        self.assertEqual(fresh_process_result['time'], encounter.time)
+        self.assertEqual(fresh_process_result['outcome'], ready.resolution.outcome)
+        self.assertEqual(fresh_process_result['polar'], ready.deflect_polar_degrees)
+        self.assertEqual(fresh_process_result['azimuth'], ready.deflect_azimuth_degrees)
+        self.assertEqual(fresh_process_result['rng'], json.loads(json.dumps(rng.state)))
+
     def test_failed_roll_records_attempt_without_changing_physical_flight(self):
         original, (failed, action_id) = self.resolve(
             dexterity=10, armor_penalty=20)
