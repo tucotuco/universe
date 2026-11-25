@@ -97,6 +97,28 @@ class ProjectileDeflectTests(unittest.TestCase):
         self.assertIsNotNone(contact)
         self.assertEqual(contact[0].object_id, 'later-target')
 
+    def test_native_deflect_one_check_covers_margin_zero_through_four(self):
+        for margin in range(5):
+            seed = 31 + margin
+            probe = random.Random(seed)
+            expected_roll = sum(probe.randint(1, 6) for _ in range(3))
+            # The fixture reaches at 0.045 s: its adopted short-flight and
+            # speed penalties total 13, so this Dexterity selects the exact
+            # requested native success margin for the same seeded 3d6 roll.
+            snapshot, flight, movement = self.scene(
+                dexterity=expected_roll + 13 + margin)
+            rng = _ProvisionalRandom(random.Random(seed).getstate())
+            continued, action_id = _first_deflect_interception(snapshot,
+                flight, 'projectile', movement, rng, set())
+            receipt = continued.collision_receipts[-1]
+            self.assertEqual(action_id, 'deflect/ready')
+            self.assertEqual(receipt[1], 'deflected')
+            self.assertEqual(receipt[9], expected_roll)
+            self.assertEqual(receipt[11], margin)
+            self.assertEqual([draw.purpose for draw in rng.trace],
+                ['1d6', '1d6', '1d6', '1d100', '1d100'])
+            self.assertAlmostEqual(receipt[18], receipt[19], places=8)
+
     def test_failed_roll_records_attempt_without_changing_physical_flight(self):
         original, (failed, action_id) = self.resolve(
             dexterity=10, armor_penalty=20)

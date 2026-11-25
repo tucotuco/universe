@@ -501,7 +501,8 @@ def decode(wire):
         raise ArenaSaveRejected('Player vs Arena save assigns an Arena controller to the player Being')
     if s['authored_scenario_id'] not in (None, 'ordinary-dagger-draw', 'arena-spot-demo',
             'physical-archery-shortbow', 'physical-archery-light-crossbow',
-            'physical-archery-repeating-crossbow'):
+            'physical-archery-repeating-crossbow',
+            'physical-projectile-deflect-demo'):
         raise ArenaSaveRejected('Arena authored scenario provenance is unsupported')
     if s['movement_plan_base64'] is not None:
         try:base64.b64decode(s['movement_plan_base64'],validate=True)

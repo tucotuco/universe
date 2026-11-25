@@ -485,7 +485,18 @@ class GeneratedArenaSession:
                 layout,0,tuple(meta['ground_loadout_provenance']),
                 tuple(meta['initial_equipment_provenance']),meta['equipment_mode'])
             self._validate_initial_equipment_provenance(candidate)
-            if meta.get('authored_scenario_id') in (
+            if meta.get('authored_scenario_id') == 'physical-projectile-deflect-demo':
+                from arena_authored_deflect_scenario import scenario_source
+                player = universe.get_object_by_id(meta['player_id'])
+                valid = (scenario_source(player) is not None
+                    and any(player.current.body_parts.get(hand) is None
+                            for hand in ('left hand', 'right hand'))
+                    and not player.possessions and not player.weapons
+                    and player.current.armor_id is None)
+                if not valid:
+                    raise ArenaBrowserRequestError(
+                        "Saved Deflect practice provenance is inconsistent")
+            elif meta.get('authored_scenario_id') in (
                     'ordinary-dagger-draw', 'physical-archery-shortbow',
                     'physical-archery-light-crossbow',
                     'physical-archery-repeating-crossbow'):
@@ -6004,7 +6015,8 @@ class GeneratedArenaSession:
                                   if self._authored_draw_scenario is not None else None)
         if scenario_id not in (None, "ordinary-dagger-draw", "arena-spot-demo",
                 "physical-archery-shortbow", "physical-archery-light-crossbow",
-                "physical-archery-repeating-crossbow"):
+                "physical-archery-repeating-crossbow",
+                "physical-projectile-deflect-demo"):
             raise ArenaBrowserRequestError("authored_scenario is not an available opt-in scenario")
         if scenario_id == "ordinary-dagger-draw" and self._authored_draw_scenario is None:
             raise ArenaBrowserRequestError("the selected authored scenario is unavailable in this Arena server")
@@ -6020,6 +6032,11 @@ class GeneratedArenaSession:
                     or encounter_mode != "player_vs_arena"):
                 raise ArenaBrowserRequestError(
                     "authored archery loadouts require an unequipped player in Player vs Arena with no autonomous opponent")
+        if scenario_id == "physical-projectile-deflect-demo" and (
+                equipment_mode != "unequipped" or opponent_strategy != "none"
+                or encounter_mode != "player_vs_arena"):
+            raise ArenaBrowserRequestError(
+                "Deflect practice requires an unequipped player in Player vs Arena with no autonomous opponent")
         if scenario_id == "arena-spot-demo" and (opponent_strategy != "none"
                 or encounter_mode != "player_vs_arena"):
             raise ArenaBrowserRequestError(
@@ -6063,6 +6080,9 @@ class GeneratedArenaSession:
                                 ground_item_bindings=tuple(candidate.ground_item_bindings) +
                                     tuple((row.source_item_id, row.native_object_id)
                                           for row in additions))
+                    elif scenario_id == "physical-projectile-deflect-demo":
+                        from arena_authored_deflect_scenario import author_scenario
+                        author_scenario(candidate)
                     else:
                         from arena_authored_spot_scenario import author_scenario
                         author_scenario(candidate)

@@ -87,6 +87,48 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         self.session.advance_one_second()
         self.assertEqual(action.resolution.outcome, "ready")
 
+    def test_authored_deflect_practice_scenario_is_lawful_and_uses_native_readiness(self):
+        from melee_defense import MeleeDefense
+        from arena_authored_deflect_scenario import scenario_source
+        status, page = self.request("/")
+        self.assertEqual(status, 200)
+        self.assertIn('physical-projectile-deflect-demo', page)
+        self.session.generate({"starting_experience": "10000",
+            "width_cells": "10", "height_cells": "5",
+            "root_seed": "20261107", "equipment_mode": "unequipped",
+            "opponent_strategy": "none", "encounter_mode": "player_vs_arena",
+            "authored_scenario": "physical-projectile-deflect-demo"})
+        candidate = self.session.active_candidate
+        player = candidate.participants[0].native.being
+        self.assertEqual(player.current.skills.get_skill_level("unarmed combat"), 1)
+        self.assertTrue(any(player.current.body_parts.get(hand) is None
+            for hand in ("left hand", "right hand")))
+        self.assertIsNotNone(scenario_source(player))
+        self.assertIn('id="startEncounter"', page)
+        self.assertEqual(self.request("/api/generated/run", {})[0], 200)
+        self.session.advance_one_second()
+        self.assertTrue(candidate.encounter.initiated)
+        status, result = self.request("/api/generated/action-program", {
+            "components": [{"kind": "deflect", "handle": None,
+                "deflect_polar_degrees": 65,
+                "deflect_azimuth_degrees": 210}]})
+        self.assertEqual(status, 200, result)
+        action = next(member.action
+            for record in candidate.encounter._choice_book._choices.values()
+            for member in record.members
+            if type(member.action) is MeleeDefense and member.action.kind == "deflect")
+        self.assertEqual((action.deflect_polar_degrees,
+                          action.deflect_azimuth_degrees), (65.0, 210.0))
+        self.session.advance_one_second()
+        self.assertEqual(action.resolution.outcome, "ready")
+        saved = self.session.save_encounter_bytes()
+        restored = GeneratedArenaSession()
+        restored_view = restored.load_encounter_bytes(saved)
+        self.assertEqual(restored_view["authored_scenario_id"],
+            "physical-projectile-deflect-demo")
+        restored_player = restored.active_candidate.participants[0].native.being
+        self.assertIsNotNone(scenario_source(restored_player))
+
     def test_hex_inspector_and_consistent_accessible_equipment_icon_contract(self):
         status, page = self.request("/")
         self.assertEqual(status, 200)
@@ -3328,9 +3370,9 @@ print(json.dumps({'encounter_id':e.id,
         handler.end_headers = lambda: None
         handler.do_GET()
         self.assertEqual(response_headers["cache-control"], "no-store")
-        self.assertEqual(response_headers["x-arena-ui-generation"], "008")
+        self.assertEqual(response_headers["x-arena-ui-generation"], "009")
         page = handler.wfile.getvalue().decode("utf-8")
-        self.assertIn('<meta name="arena-ui-generation" content="008">', page)
+        self.assertIn('<meta name="arena-ui-generation" content="009">', page)
 
     def test_trace_off_is_quiet_and_diagnostic_route_is_unavailable(self):
         import io
@@ -3352,7 +3394,7 @@ print(json.dumps({'encounter_id':e.id,
         stream = self.enable_trace()
         status, page = self.request("/")
         self.assertEqual(status, 200)
-        self.assertIn('<meta name="arena-ui-generation" content="008">', page)
+        self.assertIn('<meta name="arena-ui-generation" content="009">', page)
         self.assertIn("Close this dialog to return to the map and movement controls.", page)
         self.assertIn("const traceEnabled=true", page)
         # This source-level contract verifies that shipped handlers correlate a
@@ -3483,7 +3525,7 @@ print(json.dumps({'encounter_id':e.id,
 
     def test_map_click_trace_is_fixed_schema_and_contains_no_entity_identity(self):
         stream = self.enable_trace()
-        self.assertIn('<meta name="arena-ui-generation" content="008">',
+        self.assertIn('<meta name="arena-ui-generation" content="009">',
                       self.request("/")[1])
         events = [
             {"event": "page_script_ready"},
