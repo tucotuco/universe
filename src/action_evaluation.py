@@ -675,6 +675,21 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
             data['armor_check_penalty'] = freeze(armor_penalty)
             data['free_hands'] = tuple(slot for slot, held in cd['body_parts'].items()
                 if slot in ('left hand','right hand') and held is None)
+            # A Being may carry an explicit, provisional physical contact
+            # profile, just like a profiled Object. No tissue response is
+            # inferred from identity, armor, or material names.
+            tags = cd.get('tags')
+            if type(tags) is not dict:
+                raise EvaluationIntegrityError('Being tags must be a native dictionary')
+            collision_profile_id = tags.get(
+                'universe.physical_projectile_collision_profile')
+            if collision_profile_id is not None:
+                from projectile_physics import COLLISION_PROFILES
+                if (type(collision_profile_id) is not str
+                        or collision_profile_id not in COLLISION_PROFILES):
+                    raise EvaluationIntegrityError(
+                        'Being has an unknown explicit physical collision profile')
+            data['collision_profile_id'] = freeze(collision_profile_id)
             facing = (_stage.facings[key] if _stage is not None and key in _stage.facings
                       else od.get('hex_facing'))
             data['hex_facing'] = freeze(facing)

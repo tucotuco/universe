@@ -178,6 +178,67 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         restored_player = restored.active_candidate.participants[0].native.being
         self.assertIsNotNone(scenario_source(restored_player))
 
+    def test_wide_authored_deflect_scenario_succeeds_and_persists_target_clear(self):
+        from arena_authored_deflect_scenario import weapon_source
+        self.session.generate({"starting_experience": "10000",
+            "width_cells": "30", "height_cells": "5",
+            "root_seed": "20262005", "equipment_mode": "unequipped",
+            "opponent_strategy": "none", "encounter_mode": "player_vs_arena",
+            "authored_scenario": "physical-projectile-deflect-demo"})
+        candidate = self.session.active_candidate
+        player = candidate.participants[0].native.being
+        opponent = candidate.participants[1].native.being
+        layout = candidate.arena_map.layout
+        self.assertIsNotNone(layout.cell_at_position(player.get_position()))
+        self.assertIsNotNone(layout.cell_at_position(opponent.get_position()))
+        self.assertEqual(self.request("/api/generated/run", {})[0], 200)
+        self.session.advance_one_second()
+        status, result = self.request("/api/generated/action-program", {
+            "components": [{"kind": "deflect", "handle": None,
+                "deflect_polar_degrees": 90,
+                "deflect_azimuth_degrees": 90}]})
+        self.assertEqual(status, 200, result)
+        from melee_defense import MeleeDefense
+        action = next(member.action
+            for record in candidate.encounter._choice_book._choices.values()
+            for member in record.members
+            if type(member.action) is MeleeDefense and member.action.kind == "deflect")
+        self.session.advance_one_second()
+        self.assertEqual(action.resolution.outcome, "ready")
+        for _ in range(7):
+            self.session.advance_one_second()
+        practice_weapon = next(candidate.universe.get_object_by_id(identity)
+            for identity in candidate.encounter.non_being_object_list
+            if weapon_source(candidate.universe.get_object_by_id(identity)) is not None)
+        flight = practice_weapon.__dict__["_projectile_flight"]
+        receipt = next(row for row in flight.collision_receipts if row[0] == "deflect")
+        self.assertEqual(receipt[1], "deflected")
+        self.assertEqual(receipt[3], player.id)
+        self.assertIsNone(flight.target_id)
+        self.assertEqual(flight.status, "in_flight")
+        self.assertEqual(flight.release_time, 4)
+        self.assertIsNone(flight.collision_object_id)
+        self.assertEqual(candidate.encounter.time, 9)
+        saved = self.session.save_encounter_bytes()
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "deflected.arena"
+            path.write_bytes(saved)
+            code = ("import json,sys; from arena_browser_session import GeneratedArenaSession; "
+                "from arena_authored_deflect_scenario import weapon_source; "
+                "s=GeneratedArenaSession(); s.load_encounter_bytes(open(sys.argv[1],'rb').read()); "
+                "c=s.active_candidate; o=next(c.universe.get_object_by_id(i) for i in c.encounter.non_being_object_list "
+                "if weapon_source(c.universe.get_object_by_id(i)) is not None); f=o.__dict__['_projectile_flight']; "
+                "s.advance_one_second(); f=o.__dict__['_projectile_flight']; "
+                "print(json.dumps({'time':c.encounter.time,'status':f.status,'target':f.target_id,"
+                "'outcome':f.impact_outcome,'object_id':o.id,'receipt':next(r[1] for r in f.collision_receipts if r[0]=='deflect')}))")
+            process = subprocess.run([sys.executable, "-B", "-c", code, str(path)],
+                cwd=ROOT, capture_output=True, text=True, timeout=30)
+        self.assertEqual(process.returncode, 0, process.stderr)
+        resumed = json.loads(process.stdout)
+        self.assertEqual(resumed, {"time": 10, "status": "in_flight",
+            "target": None, "outcome": "accurate_no_contact",
+            "object_id": practice_weapon.id, "receipt": "deflected"})
+
     def test_served_action_program_readies_native_block_against_observed_throw(self):
         from melee_defense import MeleeDefense
         from arena_authored_deflect_scenario import weapon_source

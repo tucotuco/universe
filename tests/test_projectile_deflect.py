@@ -1,13 +1,15 @@
 """Native prepared Deflect and chronological projectile redirection coverage."""
 import random
+from dataclasses import replace
 from types import SimpleNamespace
 import unittest
 
 from action_evaluation import _ProvisionalRandom
 from interval_staging import (MovementSegment, _first_deflect_interception,
-    _first_geometry_contact)
+    _first_geometry_contact, _order_projectile_updates_by_deflect_event,
+    ProjectileMotionUpdate)
 from spatial.state import CartesianPosition
-from throwing import ProjectileFlight
+from throwing import ProjectileFlight, ProjectileBoundaryState
 
 
 class ProjectileDeflectTests(unittest.TestCase):
@@ -19,9 +21,11 @@ class ProjectileDeflectTests(unittest.TestCase):
             hands = {'left hand': 'held/left', 'right hand': 'held/right'}
         entities = {
             'defender': SimpleNamespace(id='defender', category='being',
-                position=defender_position or CartesianPosition(0, 0, 0), data={
+                position=defender_position or CartesianPosition(0, 0, 0),
+                geometry=None, data={
                     'skills': {'unarmed combat': 1}, 'height': 68,
-                    'length': 72, 'armor_id': armor_id,
+                    'length': 72, 'weight': 150, 'posture': 'standing',
+                    'armor_id': armor_id,
                 'abilities': {'DEX': dexterity, 'STR': 10},
                     'body_parts': hands,
                     'states': {},
@@ -33,6 +37,7 @@ class ProjectileDeflectTests(unittest.TestCase):
                 data={'armor_check_penalty': armor_penalty, 'weight': 0})
         entities['projectile'] = SimpleNamespace(id='projectile',
             category='weapon', position=CartesianPosition(0, 0, .5),
+            geometry=None,
             data={'weight': projectile_weight, 'parent_container_id': None})
         action = SimpleNamespace(id='deflect/ready', family='defense',
             lifecycle='finished', actor_id='defender', order=0,
@@ -41,7 +46,7 @@ class ProjectileDeflectTests(unittest.TestCase):
                   'deflect_azimuth_degrees': 0.0})
         snapshot = SimpleNamespace(boundary=2,
             awareness={'defender': ('projectile',) if aware else ()},
-            actions={action.id: action}, entities=entities)
+            actions={action.id: action}, entities=entities, encounter_map=None)
         flight = ProjectileFlight('shoot/release', 1, 5,
             CartesianPosition(-1, 0, .5), CartesianPosition(39, 0, -100),
             (10, 0, 0), -100,
@@ -118,6 +123,37 @@ class ProjectileDeflectTests(unittest.TestCase):
             self.assertEqual([draw.purpose for draw in rng.trace],
                 ['1d6', '1d6', '1d6', '1d100', '1d100'])
             self.assertAlmostEqual(receipt[18], receipt[19], places=8)
+
+    def test_multiple_projectiles_prioritize_earliest_deflect_over_identity(self):
+        snapshot, earlier, movement = self.scene()
+        later_id = 'later-projectile'
+        later = replace(earlier,
+            source_action_id='a-later-release',
+            source_effect_identity=('test', later_id, 'a-later-release', 0, 1),
+            release_position=CartesianPosition(-2, 0, .5))
+        earlier = replace(earlier,
+            source_action_id='z-earlier-release',
+            source_effect_identity=('test', 'projectile', 'z-earlier-release', 0, 1))
+        actor = snapshot.entities['defender']
+        actor.data['target_awareness_history'] = ((1,
+            ('projectile', later_id)),)
+        snapshot.awareness['defender'] = ('projectile', later_id)
+        snapshot.entities[later_id] = SimpleNamespace(id=later_id,
+            category='weapon', position=later.release_position,
+            geometry=None,
+            data={'weight': .25})
+
+        def update(identity, flight):
+            state = ProjectileBoundaryState(flight.source_action_id, 2,
+                flight.position_at(2), 'in_flight', flight.impact_time,
+                flight.source_effect_identity)
+            return ProjectileMotionUpdate(identity, flight, flight, state)
+
+        rows = (update(later_id, later), update('projectile', earlier))
+        ordered = _order_projectile_updates_by_deflect_event(
+            snapshot, rows, movement, set())
+        self.assertEqual([row.object_id for row in ordered],
+            ['projectile', later_id])
 
     def test_real_native_encounter_redirects_at_margins_zero_through_five(self):
         from being import BeingInstance
@@ -333,6 +369,23 @@ print(json.dumps({'time':enc.time,'outcome':action.resolution.outcome,
             id='sub-20ms-opaque-divider', category='object', position=center,
             geometry=Sphere(.01), visual_occlusion=VisualOcclusion(1.0),
             data={})
+        rng = _ProvisionalRandom(random.Random(3).getstate())
+        before = (rng.rng.getstate(), tuple(rng.trace))
+        self.assertIsNone(_first_deflect_interception(snapshot, flight,
+            'projectile', movement, rng, set()))
+        self.assertEqual((rng.rng.getstate(), tuple(rng.trace)), before)
+
+    def test_contact_before_reach_prevents_retroactive_deflect_without_rng(self):
+        from spatial.geometry import Sphere
+        snapshot, flight, movement = self.scene()
+        snapshot.entities['earlier-object'] = SimpleNamespace(
+            id='earlier-object', category='object',
+            position=CartesianPosition(-.9, 0, .5), geometry=Sphere(.02),
+            data={})
+        physical_contact = _first_geometry_contact(snapshot, flight,
+            'projectile', movement)
+        self.assertIsNotNone(physical_contact)
+        self.assertEqual(physical_contact[0].object_id, 'earlier-object')
         rng = _ProvisionalRandom(random.Random(3).getstate())
         before = (rng.rng.getstate(), tuple(rng.trace))
         self.assertIsNone(_first_deflect_interception(snapshot, flight,

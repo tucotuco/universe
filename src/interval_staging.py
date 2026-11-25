@@ -126,7 +126,7 @@ class ProjectileMotionUpdate:
 
 def _profile_supported_collision(snapshot, flight, projectile_id, contact,
                                 movement):
-    """Resolve one explicitly authored static target profile at first contact."""
+    """Resolve one explicitly authored stationary target profile at contact."""
     target = snapshot.entities.get(contact.object_id)
     projectile = snapshot.entities.get(projectile_id)
     if (target is None or projectile is None
@@ -140,13 +140,21 @@ def _profile_supported_collision(snapshot, flight, projectile_id, contact,
     if (profile is None or profile.projectile_kind != 'pointed arrow/bolt'
             or not ('arrow' in projectile_type or 'bolt' in projectile_type)):
         return None
+    if (target.category == 'being'
+            and profile_id != 'arrow_soft_tissue_030m'):
+        raise UnsupportedEvaluation(
+            'Being contact requires the explicit arrow_soft_tissue_030m profile')
+    if (target.category == 'being'
+            and target.data.get('armor_id') is not None):
+        raise UnsupportedEvaluation(
+            'arrow_soft_tissue_030m is limited to an explicitly unarmored Being')
     target_segments = [row for row in movement
         if row.start <= contact.entry_time <= row.end]
     target_velocity = ((0.0, 0.0, 0.0) if not target_segments else
         target_segments[-1].velocities.get(target.id, (0.0, 0.0, 0.0)))
     if any(abs(value) > 1e-12 for value in target_velocity):
         raise UnsupportedEvaluation(
-            'provisional collision profile integration currently requires an explicitly stationary target')
+            'provisional collision profile integration currently requires a stationary target; moving-target contact geometry remains supported')
     weight = projectile.data.get('weight')
     if type(weight) not in (int, float) or weight <= 0:
         raise UnsupportedEvaluation(
@@ -299,7 +307,7 @@ def _first_geometry_contact(snapshot, flight, projectile_id, movement, *,
 
 
 def _first_deflect_interception(snapshot, flight, projectile_id, movement,
-                                rng, spent_deflects):
+                                rng, spent_deflects, *, preview=False):
     """Resolve the earliest aware, readied Deflect at its actual reach event."""
     from spatial.ballistic_contacts import (BallisticSegmentPlacement,
         Sphere, query_ballistic_segment_contacts)
@@ -428,6 +436,20 @@ def _first_deflect_interception(snapshot, flight, projectile_id, movement,
         candidates.append((action, actor, reach))
     if not candidates:
         return None
+
+    # A reachable hand is not a chance to Deflect a missile that already
+    # struck an intervening body. Preserve the ordinary flight chronology:
+    # only an explicitly profiled pass-through/rebound keeps the original
+    # flight eligible beyond that first contact in this interval.
+    blocking_contact_time = None
+    prior_contacts = _first_geometry_contact(snapshot, flight, projectile_id,
+        movement)
+    if prior_contacts:
+        first_contact = prior_contacts[0]
+        physical = _profile_supported_collision(snapshot, flight, projectile_id,
+            first_contact, movement)
+        if physical is None or physical[2] is None:
+            blocking_contact_time = first_contact.entry_time
 
     def visible_through_path(actor, end_time):
         """Reject a readied interception hidden during the incoming flight.
@@ -582,7 +604,9 @@ def _first_deflect_interception(snapshot, flight, projectile_id, movement,
     for segment in movement:
         start = max(segment.start, flight.release_time + 1e-9,
                     last_start + 1e-9)
-        end = min(segment.end, flight.impact_time)
+        end = min(segment.end, flight.impact_time,
+            math.inf if blocking_contact_time is None else
+                blocking_contact_time - 1e-9)
         if end <= start:
             continue
         motion_start, _origin, velocity = flight.active_motion_at(start)
@@ -624,6 +648,8 @@ def _first_deflect_interception(snapshot, flight, projectile_id, movement,
     if not contacts:
         return None
     _time, _order, _identity, action, actor, contact = min(contacts)
+    if preview:
+        return contact.entry_time, action.id
     incoming_start, _origin, base_velocity = flight.active_motion_at(contact.entry_time)
     elapsed = contact.entry_time-incoming_start
     incoming = (base_velocity[0], base_velocity[1], base_velocity[2]-10.0*elapsed)
@@ -681,6 +707,29 @@ def _first_deflect_interception(snapshot, flight, projectile_id, movement,
         # keeping is_missile=False would skip subsequent geometry contacts.
         target_id=None, is_missile=True, aim_feature_id=None)
     return continued, action.id
+
+
+def _order_projectile_updates_by_deflect_event(snapshot, updates, movement,
+                                               spent_deflects):
+    """Order incoming flights by their first eligible subsecond Deflect event.
+
+    The earlier eligible missile consumes a readied one-projectile Deflect
+    first. Source identity is only the stable tie breaker; it cannot make a
+    later flight displace an earlier physical interception.
+    """
+    prioritized = []
+    for update in updates:
+        priority = None
+        flight = update.next_flight
+        if (flight.collision_object_id is None
+                and update.prior_flight.status == 'in_flight'):
+            priority = _first_deflect_interception(snapshot, flight,
+                update.object_id, movement, None, spent_deflects, preview=True)
+        event_time = math.inf if priority is None else priority[0]
+        prioritized.append((event_time,
+            update.prior_flight.source_effect_identity, update))
+    return tuple(row[2] for row in sorted(prioritized,
+        key=lambda row: (row[0], row[1])))
 
 
 @dataclass(frozen=True)
@@ -1169,8 +1218,13 @@ def _validate_closure(candidate):
         terminal_surfaces_from_encounter_map(snapshot.encounter_map)}
     for update in candidate.projectile_updates:
         collision_ids_valid = False
+        deflect_succeeded = False
         if (type(update) is ProjectileMotionUpdate
                 and type(update.next_flight) is ProjectileFlight):
+            deflect_succeeded = any(
+                row[0] == 'deflect' and row[1] == 'deflected'
+                for row in update.next_flight.collision_receipts[
+                    len(update.prior_flight.collision_receipts):])
             collision_ids_valid = (update.next_flight.collision_time is None or
                 (update.next_flight.collision_time <= candidate.boundary
                  and update.next_flight.collision_object_id in
@@ -1231,7 +1285,8 @@ def _validate_closure(candidate):
             and update.next_flight.prediction_velocity==update.prior_flight.prediction_velocity
             and update.next_flight.prediction_acceleration==update.prior_flight.prediction_acceleration
             and update.next_flight.prediction_uncertainty_m==update.prior_flight.prediction_uncertainty_m
-            and update.next_flight.aim_feature_id==update.prior_flight.aim_feature_id
+            and (update.next_flight.aim_feature_id==update.prior_flight.aim_feature_id
+                 or (deflect_succeeded and update.next_flight.aim_feature_id is None))
             and update.next_flight.release_position==update.prior_flight.release_position
             and (update.next_flight.landing_position==update.prior_flight.landing_position
                  or (update.next_flight.is_missile
@@ -1260,7 +1315,8 @@ def _validate_closure(candidate):
                      and update.next_flight.landing_position
                          == update.next_flight.collision_position))
             and update.next_flight.velocity_m_s==update.prior_flight.velocity_m_s
-            and update.next_flight.target_id==update.prior_flight.target_id
+            and (update.next_flight.target_id==update.prior_flight.target_id
+                 or (deflect_succeeded and update.next_flight.target_id is None))
             and update.next_flight.attack_bonus==update.prior_flight.attack_bonus
             and update.next_flight.range_dc_adjustment==update.prior_flight.range_dc_adjustment
             and update.next_flight.source_moving==update.prior_flight.source_moving
@@ -1641,8 +1697,9 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
                 '_projectile_flight'), 'collision_receipts', ())
             if len(row) > 2 and row[0] == 'deflect'}
         updated_projectiles = []
-        for update in sorted(projectile_updates,
-                key=lambda row:row.prior_flight.source_effect_identity):
+        ordered_projectiles = _order_projectile_updates_by_deflect_event(
+            context.snapshot, projectile_updates, movement, spent_deflects)
+        for update in ordered_projectiles:
             flight = update.next_flight
             geometry_contact = None
             # The provisional endpoint projection may already say "landed"

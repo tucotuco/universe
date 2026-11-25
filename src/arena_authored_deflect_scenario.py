@@ -17,6 +17,7 @@ class ArenaDeflectScenarioRefusal(ValueError):
 
 def author_scenario(candidate):
     from being import BeingInstance
+    from arena_perception import initialize_arena_perception
 
     players = [row.native.being for row in candidate.participants
                if row.role == "player_controlled"]
@@ -57,6 +58,21 @@ def author_scenario(candidate):
     if opponent.get_hit_points() <= 0 or opponent.is_helpless():
         raise ArenaDeflectScenarioRefusal(
             "Deflect practice opponent must be able to throw")
+    # Wide maps provide a deliberately reproducible, long incoming flight. The
+    # generated participants and weapon remain native; only their lawful
+    # starting positions are authored, then observer evidence is refreshed.
+    # Short maps retain their generated positions and the original exercise.
+    if candidate.arena_map.width_cells >= 30:
+        layout = candidate.arena_map.layout
+        from arena_hex_map import HexAddress
+        player_position = layout.center_position(HexAddress(27, 1))
+        opponent_position = layout.center_position(HexAddress(1, 1))
+        if (layout.cell_at_position(player_position) is None
+                or layout.cell_at_position(opponent_position) is None):
+            raise ArenaDeflectScenarioRefusal(
+                "wide-map Deflect practice positions fall outside the Arena")
+        player.set_position(player_position)
+        opponent.set_position(opponent_position)
     dagger_id = candidate.encounter.make_weapon(
         "Dagger", "Arena Deflect practice · native Dagger")
     from weapon import WeaponInstance
@@ -84,6 +100,8 @@ def author_scenario(candidate):
     ledger._current[dagger_id] = evidence
     ledger._history.append(evidence)
     candidate.encounter.awareness[player.id].add(dagger_id)
+    if candidate.arena_map.width_cells >= 30:
+        initialize_arena_perception(candidate.encounter)
     return {"player_id": player.id, "unarmed_skill": 1,
             "opponent_id": opponent.id, "opponent_weapon_id": dagger_id,
             "free_hands": tuple(hand for hand in ("left hand", "right hand")

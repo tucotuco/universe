@@ -215,7 +215,6 @@ print(json.dumps({'time':enc.time,'block':world.get_event_by_id(block_id).resolu
         self.assertEqual(flight.collision_receipts[-1][1], 'embedded')
         self.assertEqual(flight.collision_receipts[-1][2], board.id)
         self.assertEqual(arrow.id, 'throw-demo/profile-arrow')
-
         from dataclasses import asdict
         from native_persistence import export_save
         wire = export_save(enc)
@@ -249,6 +248,87 @@ print(json.dumps({'flight':asdict(arrow.__dict__['_projectile_flight']),
         self.assertEqual(fresh_process_result['board'],
                          list(board.get_position().as_tuple()))
         self.assertEqual(fresh_process_result['rng'], json.loads(json.dumps(_rng.state)))
+
+    def test_native_throw_uses_explicit_soft_tissue_profile_on_being_contact(self):
+        from object import ObjectDefinition, ObjectInstance
+        from projectile_physics import COLLISION_PROFILE_TAG
+        from throwing import (project_drag_free_trajectory,
+            release_velocity_yd_s)
+
+        world, enc, actor, _stone, _rng, original = build_native_scene(seed=152)
+        enc._choice_book.undo(enc._choice_book.for_action(original.id).id)
+        arrow = ObjectInstance(ObjectDefinition('Arrow (war)', 1.0, .05,
+            .05, 1.0, 0.0, 0.0, 4.0), 'Thrown war arrow',
+            id='throw-demo/profile-being-arrow')
+        arrow.set_position(CartesianPosition(0.0, 0.0, 0.0))
+        world.add_object(arrow); enc.add_object(arrow.id)
+        actor.add_possession(arrow.id); arrow.parent_container_id = actor.id
+        speed = release_velocity_yd_s(strength=actor.STR(), throw_skill_level=1,
+            projectile_weight_lb=1.0, heavy_load_reference_lb=100.0,
+            height_inches=69.0)
+        release = CartesianPosition(0.0, 0.0, 69.0 * .0254)
+        nominal = project_drag_free_trajectory(release_velocity_yd_s=speed,
+            release_position=release, landing_elevation_m=0.0,
+            elevation_degrees=45.0, azimuth_degrees=0.0)
+        contact_time = .45
+        contact_x = nominal.velocity_m_s[0] * contact_time
+        contact_z = (release.z + nominal.velocity_m_s[2] * contact_time
+                     - 5.0 * contact_time * contact_time)
+        definition = world.library.being_dictionary.get_object_definition('Human')
+        target = BeingInstance(definition, 'Profiled tissue target',
+            id='throw-demo/profile-being')
+        target.current.height = 69
+        target.current.weight = 150
+        target.current.tags[COLLISION_PROFILE_TAG] = 'arrow_soft_tissue_030m'
+        target.set_position(CartesianPosition(contact_x, 0.0,
+            max(0.0, contact_z - 1.0)))
+        world.add_object(target); enc.add_being(target.id)
+        original_target_hp = target.current.hit_points
+        action = ThrowAction(world, actor.id, arrow.id, enc.time,
+            heavy_load_reference_lb=100.0, elevation_degrees=45.0,
+            azimuth_degrees=0.0, landing_elevation_m=0.0,
+            id='throw-demo/profile-being-throw')
+        enc.schedule_choice((action,)); enc.step(4)
+        enc.step(1)
+        flight = arrow.__dict__['_projectile_flight']
+        self.assertEqual(flight.collision_object_id, target.id, repr(flight))
+        self.assertEqual(flight.collision_receipts[-1][0],
+            'arrow_soft_tissue_030m')
+        self.assertEqual(flight.collision_receipts[-1][1], 'embedded')
+        self.assertEqual(flight.embedded_in_target_id, target.id)
+        self.assertEqual(arrow.get_position(), flight.collision_position)
+        self.assertLess(target.current.hit_points, original_target_hp)
+        self.assertEqual(arrow.id, 'throw-demo/profile-being-arrow')
+        enc.step(1, velocities={target.id: (.5, 0.0, 0.0)})
+        self.assertEqual(arrow.get_position(), target.get_position())
+        from native_persistence import export_save
+        with tempfile.TemporaryDirectory(prefix='throw-being-embed-resume-') as temp:
+            save_path = Path(temp) / 'throw-being-embedded.native.json'
+            save_path.write_bytes(export_save(enc))
+            child = r'''import json,sys
+from native_persistence import load_save
+world,enc,rng=load_save(open(sys.argv[1],'rb').read())
+arrow_id,target_id=sys.argv[2:]
+arrow=world.get_object_by_id(arrow_id);target=world.get_object_by_id(target_id)
+enc.step(1,velocities={target_id:(.25,0.,0.)})
+arrow=world.get_object_by_id(arrow_id);target=world.get_object_by_id(target_id)
+print(json.dumps({'id':arrow.id,'embed':arrow.__dict__['_projectile_flight'].embedded_in_target_id,
+ 'arrow':arrow.get_position().as_tuple(),'target':target.get_position().as_tuple(),
+ 'rng':rng.state},sort_keys=True))'''
+            env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1', PYTHONNOUSERSITE='1',
+                PYTHONPATH=str(Path(__file__).resolve().parents[1] / 'src'))
+            restored = subprocess.run([sys.executable, '-B', '-c', child,
+                str(save_path), arrow.id, target.id],
+                cwd=Path(__file__).resolve().parents[1], env=env,
+                check=False, capture_output=True, text=True, timeout=60)
+        self.assertEqual(restored.returncode, 0, restored.stderr)
+        restored_state = json.loads(restored.stdout)
+        enc.step(1, velocities={target.id: (.25, 0.0, 0.0)})
+        self.assertEqual(restored_state['id'], arrow.id)
+        self.assertEqual(restored_state['embed'], target.id)
+        self.assertEqual(restored_state['arrow'], list(arrow.get_position().as_tuple()))
+        self.assertEqual(restored_state['target'], list(target.get_position().as_tuple()))
+        self.assertEqual(restored_state['rng'], json.loads(json.dumps(_rng.state)))
 
     def test_five_second_generic_throw_releases_on_adopted_weight_boundary(self):
         world, enc, actor, projectile, _rng, original = build_native_scene(seed=916)
