@@ -4207,7 +4207,9 @@ print(json.dumps({'encounter_id':e.id,
         action_entries = {row["name"]: row for row in catalog["entries"]}
         with (ROOT / "src/config/actions.tsv").open(encoding="utf-8") as source:
             source_names = {line.split("\t", 1)[0] for line in source.read().splitlines()[1:]}
-        self.assertTrue((source_names - {"parry (armed)", "parry (unarmed)"}).issubset(action_entries))
+        self.assertTrue((source_names - {"parry (armed)", "parry (unarmed)",
+            "deflect (unarmed)"}).issubset(action_entries))
+        self.assertEqual(action_entries["Deflect"]["status"], "unavailable")
         self.assertIn("Parry", action_entries)
         self.assertEqual(action_entries["Run"]["status"], "available")
         self.assertEqual(action_entries["Spot"]["status"], "unavailable")
@@ -4848,9 +4850,10 @@ print(json.dumps({'scenario':s._authored_scenario_id,'items':len(items),
                         candidate.encounter.step(1)
                     missile = terminal_missile
                     terminal_flight = missile.__dict__["_projectile_flight"]
-                    self.assertEqual(terminal_flight.status, "in_flight")
-                    self.assertEqual(terminal_flight.impact_outcome, "location_reached")
-                    self.assertIsNone(terminal_flight.collision_object_id)
+                    self.assertEqual(terminal_flight.status, "landed")
+                    self.assertEqual(terminal_flight.impact_outcome, "terminal_surface_contact")
+                    self.assertEqual(terminal_flight.collision_object_id,
+                                     "terminal-surface/arena-floor")
                     with tempfile.TemporaryDirectory(prefix="arena-archery-terminal-") as temp:
                         terminal_path = Path(temp) / "terminal.arena"
                         terminal_path.write_bytes(self.session.save_encounter_bytes())
@@ -4873,14 +4876,15 @@ print(json.dumps({'missile_id':missile.id,'status':flight.status,
                     self.assertEqual(fresh.returncode, 0, fresh.stderr)
                     restored_terminal = json.loads(fresh.stdout)
                     self.assertEqual(restored_terminal["missile_id"], terminal_missile.id)
-                    self.assertEqual(restored_terminal["status"], "in_flight")
-                    self.assertEqual(restored_terminal["impact"], "location_reached")
+                    self.assertEqual(restored_terminal["status"], "landed")
+                    self.assertEqual(restored_terminal["impact"], "terminal_surface_contact")
                     self.assertEqual(tuple(restored_terminal["position"]),
                         terminal_missile.get_position().as_tuple())
-                    self.assertIsNone(restored_terminal["collision_id"])
+                    self.assertEqual(restored_terminal["collision_id"],
+                                     "terminal-surface/arena-floor")
                     self.assertEqual(restored_terminal["map_surface_ids"],
                         ["terminal-surface/arena-floor"])
-                    self.assertIsNone(terminal_flight.collision_position)
+                    self.assertIsNotNone(terminal_flight.collision_position)
 
     def test_opt_in_draw_scenario_http_first_choice_and_forged_stale_refusal(self):
         from arena_authored_draw_scenario import validate_scenario
@@ -5773,7 +5777,8 @@ print(json.dumps({'time':candidate.encounter.time,'aim_mode':flight.aim_mode,
                              restored_continued["projectiles"][0]["status"])
             self.assertEqual(continued["projectiles"][0]["outcome"],
                              restored_continued["projectiles"][0]["outcome"])
-        self.assertEqual(continued["projectiles"][0]["status"], "in_flight")
+        self.assertEqual(continued["projectiles"][0]["status"], "landed")
+        self.assertEqual(continued["projectiles"][0]["outcome"], "hit")
         self.assertEqual(continued["projectiles"][0]["position_meters"],
                          restored_continued["projectiles"][0]["position_meters"])
         terminal_restore = GeneratedArenaSession(root_seed_factory=lambda: 8)
