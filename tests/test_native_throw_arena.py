@@ -27,6 +27,31 @@ from throwing import ProjectileFlight, ProjectileBoundaryState
 
 
 class NativeThrowTests(unittest.TestCase):
+    def test_target_beyond_ballistic_range_still_releases_max_range_throw(self):
+        world, enc, actor, projectile, _rng, original = build_native_scene(seed=20262249)
+        enc._choice_book.undo(enc._choice_book.for_action(original.id).id)
+        definition = world.library.being_dictionary.get_object_definition('Human')
+        target = BeingInstance(definition, 'Out of range target', id='throw-demo/out-of-range')
+        target.set_position(CartesianPosition(actor.get_position().x + 100.0,
+            actor.get_position().y, 0.0))
+        world.add_object(target); enc.add_being(target.id)
+        enc.mark_aware(actor.id, target.id)
+        projectile.current.weight = 1.0
+        action = ThrowAction(world, actor.id, projectile.id, enc.time,
+            heavy_load_reference_lb=100.0, elevation_degrees=45,
+            target_id=target.id, id='throw-demo/max-range-release')
+        enc.schedule_choice((action,))
+
+        enc.step(action.end_time - enc.time)
+
+        flight = projectile.__dict__['_projectile_flight']
+        self.assertEqual(action.resolution.outcome, 'released')
+        self.assertGreater(flight.impact_time, flight.release_time)
+        self.assertLess(math.dist(flight.landing_position.as_tuple(),
+            target.get_position().as_tuple()), 100.0)
+        self.assertEqual(flight.target_id, target.id)
+        self.assertEqual(projectile.id, 'throw-demo/projectile')
+
     def test_five_second_generic_throw_releases_on_adopted_weight_boundary(self):
         world, enc, actor, projectile, _rng, original = build_native_scene(seed=916)
         enc._choice_book.undo(enc._choice_book.for_action(original.id).id)

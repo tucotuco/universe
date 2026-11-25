@@ -642,3 +642,32 @@ def aim_drag_free_trajectory_at_point(*, release_velocity_yd_s,
         horizontal_range_m=horizontal_range,
         horizontal_range_yd=horizontal_range / 0.9144)
     return elevation, azimuth, projection
+
+
+def aim_drag_free_trajectory_or_max_range(*, release_velocity_yd_s,
+                                         release_position, target_position):
+    """Aim at a represented point, using the maximum-range arc if unreachable.
+
+    This preserves an intended target while keeping the released Object on a
+    physical trajectory when the point lies beyond the drag-free ballistic
+    envelope. The fallback uses the 45-degree same-level maximum-range arc on
+    the target's horizontal bearing; actual contacts still come from geometry.
+    """
+    try:
+        return aim_drag_free_trajectory_at_point(
+            release_velocity_yd_s=release_velocity_yd_s,
+            release_position=release_position,
+            target_position=target_position)
+    except ValueError as exc:
+        if 'outside the supported ballistic reach' not in str(exc):
+            raise
+        azimuth = math.degrees(math.atan2(
+            target_position.y - release_position.y,
+            target_position.x - release_position.x))
+        projection = project_drag_free_trajectory(
+            release_velocity_yd_s=release_velocity_yd_s,
+            release_position=release_position,
+            landing_elevation_m=target_position.z,
+            elevation_degrees=45.0,
+            azimuth_degrees=azimuth)
+        return 45.0, azimuth, projection

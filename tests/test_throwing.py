@@ -11,11 +11,25 @@ from throwing import (
     reference_arm_inches,
     release_velocity_yd_s,
     aim_drag_free_trajectory_at_point,
+    aim_drag_free_trajectory_or_max_range,
 )
 from spatial.state import CartesianPosition
 
 
 class ThrowingReferenceMathTests(unittest.TestCase):
+    def test_target_beyond_range_uses_physical_maximum_range_arc(self):
+        release = CartesianPosition(0.0, 0.0, 1.0)
+        target = CartesianPosition(100.0, 0.0, 0.0)
+        elevation, azimuth, trajectory = aim_drag_free_trajectory_or_max_range(
+            release_velocity_yd_s=10.0, release_position=release,
+            target_position=target)
+        self.assertEqual((elevation, azimuth), (45.0, 0.0))
+        self.assertGreater(trajectory.horizontal_range_m, 0.0)
+        self.assertLess(trajectory.horizontal_range_m, 100.0)
+        with self.assertRaisesRegex(ValueError, 'outside the supported ballistic reach'):
+            aim_drag_free_trajectory_at_point(release_velocity_yd_s=10.0,
+                release_position=release, target_position=target)
+
     def test_adopted_object_throw_weight_and_timing_brackets(self):
         self.assertEqual(maximum_throwable_weight_lb(10), 50)
         self.assertEqual(object_throw_preparation_seconds(10, 3.3), 4)

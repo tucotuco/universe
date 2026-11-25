@@ -1082,7 +1082,7 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
             _require(effect.damage_potential is None and effect.damage_penetration == 'B',
                 'generic thrown Object cannot substitute weapon damage data')
         from throwing import (release_velocity_yd_s, project_drag_free_trajectory,
-                              aim_drag_free_trajectory_at_point,
+                              aim_drag_free_trajectory_or_max_range,
                               project_trajectory_from_velocity)
         from projectile_physics import (THROW_SIGMA_DEGREES,
             rayleigh_deviation_degrees, perturb_velocity_direction)
@@ -1108,7 +1108,7 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
             _require(target is not None and target.category == 'being'
                 and target.position is not None,
                 'targeted Throw requires the Being point in the common snapshot')
-            _angle,_azimuth,projected=aim_drag_free_trajectory_at_point(
+            _angle,_azimuth,projected=aim_drag_free_trajectory_or_max_range(
                 release_velocity_yd_s=speed,release_position=release_position,
                 target_position=target.position)
         weapon_skill = (actor.data['weapon_skills'].get(recipient.data.get('original_type'), 0) or 0

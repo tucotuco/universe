@@ -3723,7 +3723,7 @@ def _activity(snapshot, action, rng):
                 metadata.append(('dispersion_quantile_d100', magnitude_q))
     elif action.family == 'throw':
         from throwing import (release_velocity_yd_s, project_drag_free_trajectory,
-                              aim_drag_free_trajectory_at_point,
+                              aim_drag_free_trajectory_or_max_range,
                               project_trajectory_from_velocity)
         from projectile_physics import (THROW_SIGMA_DEGREES,
             perturb_velocity_direction, rayleigh_deviation_degrees)
@@ -3757,7 +3757,7 @@ def _activity(snapshot, action, rng):
                 target = snapshot.entity(intended_target_id)
                 if target.category != 'being' or target.position is None:
                     return ActionProposal(action.id, actor.id, (intended_target_id,), 'unplaced')
-                _angle, _azimuth, trajectory = aim_drag_free_trajectory_at_point(
+                _angle, _azimuth, trajectory = aim_drag_free_trajectory_or_max_range(
                     release_velocity_yd_s=speed, release_position=release,
                     target_position=target.position)
             weapon_skill = (actor.data['weapon_skills'].get(projectile.data.get('original_type'), 0) or 0
