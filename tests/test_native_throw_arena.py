@@ -55,6 +55,53 @@ class NativeThrowTests(unittest.TestCase):
             _profile_supported_collision(snapshot, flight, projectile.id,
                 contact, ())
 
+        world, enc, actor, _stone, rng, original = build_native_scene(seed=615)
+        enc._choice_book.undo(enc._choice_book.for_action(original.id).id)
+        from object import ObjectDefinition, ObjectInstance
+        from projectile_physics import COLLISION_PROFILE_TAG
+        from spatial.geometry import AxisAlignedBox
+        from throwing import project_drag_free_trajectory, release_velocity_yd_s
+        arrow = ObjectInstance(ObjectDefinition('Arrow (war)', 1.0, .05,
+            .05, 1.0, 0.0, 0.0, 4.0), 'Unsupported-profile arrow',
+            id='throw-demo/unsupported-profile-arrow')
+        arrow.set_position(CartesianPosition(0.0, 0.0, 0.0))
+        world.add_object(arrow); enc.add_object(arrow.id)
+        actor.add_possession(arrow.id); arrow.parent_container_id = actor.id
+        speed = release_velocity_yd_s(strength=actor.STR(), throw_skill_level=1,
+            projectile_weight_lb=1.0, heavy_load_reference_lb=100.0,
+            height_inches=69.0)
+        release = CartesianPosition(0.0, 0.0, 69.0 * .0254)
+        nominal = project_drag_free_trajectory(release_velocity_yd_s=speed,
+            release_position=release, landing_elevation_m=0.0,
+            elevation_degrees=45.0, azimuth_degrees=0.0)
+        contact_time = .45
+        contact = CartesianPosition(
+            nominal.velocity_m_s[0] * contact_time, 0.0,
+            release.z + nominal.velocity_m_s[2] * contact_time
+                - 5.0 * contact_time * contact_time)
+        board_definition = ObjectDefinition('Unregistered profile target',
+            .1, .1, .1, 20.0, 0.0, 2.0, 100.0)
+        board_definition.tags[COLLISION_PROFILE_TAG] = 'wood_wood'
+        board = ObjectInstance(board_definition, 'Unsupported-profile board',
+            id='throw-demo/unsupported-profile-board')
+        board.set_position(contact); board.set_geometry(AxisAlignedBox(.5, 5, 5))
+        world.add_object(board); enc.add_object(board.id)
+        action = ThrowAction(world, actor.id, arrow.id, enc.time,
+            heavy_load_reference_lb=100.0, elevation_degrees=45.0,
+            azimuth_degrees=0.0, landing_elevation_m=0.0,
+            id='throw-demo/unsupported-profile-action')
+        enc.schedule_choice((action,)); enc.step(action.end_time - enc.time)
+        before = (enc.time, rng.state, arrow.id, arrow.get_position(),
+                  board.current.hit_points,
+                  tuple(sorted(world.object_registry.object_instances)))
+        with self.assertRaisesRegex(UnsupportedEvaluation,
+                r"collision profile 'wood_wood' does not support projectile 'Arrow \(war\)'"):
+            enc.step(1)
+        after = (enc.time, rng.state, arrow.id, arrow.get_position(),
+                 board.current.hit_points,
+                 tuple(sorted(world.object_registry.object_instances)))
+        self.assertEqual(after, before)
+
     def test_target_beyond_ballistic_range_still_releases_max_range_throw(self):
         world, enc, actor, projectile, _rng, original = build_native_scene(seed=20262249)
         enc._choice_book.undo(enc._choice_book.for_action(original.id).id)
