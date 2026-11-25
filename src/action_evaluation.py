@@ -1008,6 +1008,12 @@ class ProjectileReleaseEffect:
     prediction_acceleration: tuple = (0.0, 0.0, 0.0)
     prediction_uncertainty_m: float = 0.0
     aim_feature_id: str | None = None
+    accuracy_model: str | None = None
+    dispersion_sigma_degrees: float | None = None
+    dispersion_angle_degrees: float | None = None
+    dispersion_heading_degrees: float | None = None
+    underdraw_fraction: float = 0.0
+    dispersion_quantile_d100: int | None = None
 
 
 @dataclass(frozen=True)
@@ -1339,13 +1345,12 @@ def resolve_targeted_throw_arrival(snapshot, flight, projectile_id, rng):
         if collision_id in {row[0] for row in
                 terminal_surfaces_from_encounter_map(snapshot.encounter_map)}:
             return 'terminal_surface_contact', None, (), 0
-    if getattr(flight, 'is_missile', False) and collision_id is None:
+    if (getattr(flight, 'is_missile', False) and collision_id is None
+            and tower_shield_id is None):
         if flight.aim_mode == 'fixed':
-            return ('location_reached' if flight.accuracy_success else 'miss',
-                    flight.aim_miss_direction, (), 0)
+            return 'location_reached', None, (), 0
         if target is None:
-            return ('accurate_no_contact' if flight.accuracy_success else 'miss',
-                    flight.aim_miss_direction, (), 0)
+            return 'accurate_no_contact', None, (), 0
     if getattr(flight, 'is_missile', False) and (tower_shield_id is not None or target is None):
         if tower_shield_id is None:
             raise UnsupportedEvaluation(
@@ -1384,10 +1389,8 @@ def resolve_targeted_throw_arrival(snapshot, flight, projectile_id, rng):
                         'Object impact requires an explicitly represented damage potential')
                 rng.action_id = flight.source_action_id
                 from action_calculations import attack_hits, hit_outcome
-                if (flight.accuracy_success is not None
-                        and collision_id == flight.target_id):
-                    attack = (flight.accuracy_outcome if flight.accuracy_success
-                              else 'miss')
+                if getattr(flight, 'is_missile', False):
+                    attack = 'normal'
                 else:
                     attack = hit_outcome(
                         snapshot.difficulty + flight.range_dc_adjustment,
@@ -1416,13 +1419,14 @@ def resolve_targeted_throw_arrival(snapshot, flight, projectile_id, rng):
                 # Bounded Object contact stops the same missile; this candidate
                 # does not invent durability damage for an unmodeled attack.
                 return 'object_contact', None, (), 0
-            rng.action_id = flight.source_action_id
-            return 'miss', rng.roll('1d8'), (), 0
+            return ('accurate_no_contact' if getattr(flight, 'is_missile', False)
+                    else 'miss', None if getattr(flight, 'is_missile', False)
+                    else rng.roll('1d8'), (), 0)
         return 'target_moved', None, (), 0
     if target.position is None:
         if getattr(flight, 'is_missile', False):
             rng.action_id = flight.source_action_id
-            return 'miss', rng.roll('1d8'), (), 0
+            return ('accurate_no_contact', None, (), 0)
         return 'target_moved', None, (), 0
     landing = (flight.collision_position if collision_id is not None
                else flight.landing_position)
@@ -1447,12 +1451,7 @@ def resolve_targeted_throw_arrival(snapshot, flight, projectile_id, rng):
         coincident = math.dist(target.position.as_tuple(), landing.as_tuple()) <= 1e-6
     if not coincident:
         if getattr(flight, 'is_missile', False):
-            if flight.accuracy_success is True:
-                return 'accurate_no_contact', None, (), 0
-            if flight.accuracy_success is False:
-                return 'miss', flight.aim_miss_direction, (), 0
-            rng.action_id = flight.source_action_id
-            return 'miss', rng.roll('1d8'), (), 0
+            return 'accurate_no_contact', None, (), 0
         return 'target_moved', None, (), 0
     feature_miss_incidental = False
     if (getattr(flight, 'is_missile', False)
@@ -1499,6 +1498,8 @@ def resolve_targeted_throw_arrival(snapshot, flight, projectile_id, rng):
         attack = 'critical'
     elif coup_de_grace:
         return 'target_moved', None, (), 0
+    elif getattr(flight, 'is_missile', False):
+        attack = 'normal'
     elif (flight.accuracy_success is not None
             and collision_id == flight.target_id
             and not feature_miss_incidental):
@@ -1555,7 +1556,8 @@ def resolve_targeted_throw_arrival(snapshot, flight, projectile_id, rng):
                 protected, through, intercepted))
             if intercepted:
                 shield_hp_loss = max(0, protected - effective_size)
-                if shield_hp_loss and _magic_weapon_can_damage_shield(shield, projectile):
+                if (not getattr(flight, 'is_missile', False) and shield_hp_loss
+                        and _magic_weapon_can_damage_shield(shield, projectile)):
                     effects.append(DamageEffect(flight.source_action_id, shield_id,
                                                 shield_hp_loss, 'shield'))
             protected = through
@@ -3522,10 +3524,7 @@ def _activity(snapshot, action, rng):
             except (TypeError, ValueError, KeyError) as exc:
                 outcome = 'unreachable'
             else:
-                launch_origin = bow.position if ballista else actor.position
-                distance_yards = math.hypot(aim.x-launch_origin.x,
-                                            aim.y-launch_origin.y) / .9144
-                range_dc = max(0, math.ceil(distance_yards / profile.increment_yards) - 1)
+                range_dc = 0
                 weapon_skill = actor.data['weapon_skills'].get(bow.obj_type, 0) or 0
                 attack_bonus = (weapon_skill + action.data.get('strategy', {}).get('attack', 0)
                     + (actor.data['abilities']['STR'] - 10) // 2
@@ -3538,91 +3537,50 @@ def _activity(snapshot, action, rng):
                     attack_bonus += bow_offhand_attack_adjustment(
                         bow.data['bow_handedness'], actor.data['dominant_hand'], ambidextrous)
                 attack_bonus -= action.data.get('multiple_action_priority', 0) or 0
-                accuracy_total = accuracy_dc = failure_margin = miss_direction = None
-                accuracy_outcome = None
-                accuracy_success = None
-                if fixed_aim:
-                    accuracy_total = rng.roll('1d20') + attack_bonus
-                    accuracy_dc = snapshot.difficulty + range_dc + max(0,
-                        math.ceil(2 * math.log2(1.0 / (2 * action.data['aim_radius_m']))))
-                    accuracy_success = accuracy_total >= accuracy_dc
-                    accuracy_outcome = 'normal' if accuracy_success else 'miss'
+                from projectile_physics import (SHOOT_SIGMA0_DEGREES,
+                    THROW_SIGMA_DEGREES, half_normal_underdraw_fraction,
+                    perturb_velocity_direction, rayleigh_deviation_degrees)
+                from throwing import project_trajectory_from_velocity
+                if profile.mechanism == 'hand-drawn':
+                    from archery_catalog import bow_offhand_attack_adjustment
+                    ambidextrous = (actor.data.get('ambidexterity_advantage') is True
+                        or (actor.data.get('skills', {}).get('ambidexterity', 0) or 0) > 0)
+                    offhand_adjustment = bow_offhand_attack_adjustment(
+                        bow.data['bow_handedness'], actor.data['dominant_hand'], ambidextrous)
+                    if offhand_adjustment is None:
+                        raise UnsupportedEvaluation(
+                            'physical Bow dispersion requires known handedness')
                 else:
-                    target_defense = target.data.get('strategy', {}).get('defense', 0)
-                    posture_adjustment = {'lying': 4, 'prone': 4, 'sitting': 2,
-                        'kneeling': 2}.get(target.data.get('posture'), 0)
-                    size_adjustment = {'diminutive': 12, 'tiny': 8, 'small': 4,
-                        'large': -4, 'huge': -8, 'gargantuan': -12,
-                        'colossal': -16}.get(target.data.get('size_category'), 0)
-                    feature_adjustment = 0
-                    if feature is not None:
-                        diameter = 2.0 * feature['radius_m']
-                        if diameter < 1.0:
-                            feature_adjustment = math.ceil(2 * math.log2(1.0 / diameter))
-                    elif target.category in ('object', 'weapon') and target.geometry is not None:
-                        from spatial.geometry import AxisAlignedBox, Sphere
-                        diameter = (2.0 * target.geometry.radius
-                            if type(target.geometry) is Sphere else
-                            min(target.geometry.size_x, target.geometry.size_y,
-                                target.geometry.size_z)
-                            if type(target.geometry) is AxisAlignedBox else 1.0)
-                        if diameter < 1.0:
-                            feature_adjustment = math.ceil(2 * math.log2(1.0 / diameter))
-                    samples = action.data.get('observed_target_samples', ())
-                    unknown_motion = len(samples) < 2
-                    moving_adjustment = 2 if any(prediction_velocity) else 0
-                    uncertainty_diameter = (max(.10, 2.0 * feature['radius_m'])
-                        if feature is not None else .5)
-                    uncertainty_adjustment = math.ceil(
-                        prediction_uncertainty / uncertainty_diameter)
-                    accuracy_dc = (snapshot.difficulty + range_dc + posture_adjustment
-                        + size_adjustment + feature_adjustment + moving_adjustment
-                        + (4 if unknown_motion else 0) + uncertainty_adjustment
-                        + (4 if actor.id in snapshot.moving_ids else 0))
-                    from action_calculations import attack_hits, hit_outcome, saving_throw
-                    from utils import experience_level, saving_throw_experience_modifier
-                    attack_rolls = []
-                    def release_roll(dice):
-                        value = rng.roll(dice)
-                        if dice == '1d20' and not attack_rolls:
-                            attack_rolls.append(value)
-                        return value
-                    accuracy_outcome = hit_outcome(accuracy_dc, release_roll,
-                        lambda roll, difficulty: attack_hits(roll, attack_bonus,
-                            target_defense, difficulty),
-                        lambda difficulty: saving_throw(release_roll('1d20'), difficulty,
-                            saving_throw_experience_modifier(
-                                experience_level(target.data['experience']))),
-                        lambda difficulty: saving_throw(release_roll('1d20'), difficulty,
-                            saving_throw_experience_modifier(
-                                experience_level(actor.data['experience']))))
-                    accuracy_total = attack_rolls[0] + attack_bonus - target_defense
-                    accuracy_success = accuracy_outcome in ('normal', 'critical', 'fatal')
-                if not accuracy_success:
-                    failure_margin = max(1, accuracy_dc - accuracy_total)
-                    miss_direction = rng.roll('1d8')
-                    magnitude = .10 + .25 * failure_margin
-                    dx, dy = aim.x-release.x, aim.y-release.y
-                    length = math.hypot(dx, dy)
-                    forward = (dx/length, dy/length) if length else (1.0, 0.0)
-                    left = (-forward[1], forward[0])
-                    directions = {
-                        1: ((-forward[0], -forward[1], -1.0)),
-                        2: ((-left[0], -left[1], -1.0)),
-                        3: ((-left[0], -left[1], 0.0)),
-                        4: ((-left[0], -left[1], 1.0)),
-                        5: ((0.0, 0.0, 1.0)),
-                        6: ((left[0], left[1], 1.0)),
-                        7: ((left[0], left[1], 0.0)),
-                        8: (left[0], left[1], -1.0),
-                    }
-                    vector = directions[miss_direction]
-                    norm = math.sqrt(sum(value*value for value in vector))
-                    aim = CartesianPosition(*(value + magnitude*component/norm
-                        for value, component in zip(aim.as_tuple(), vector)))
-                _elevation, _azimuth, trajectory = aim_drag_free_trajectory_at_point(
-                    release_velocity_yd_s=speed / .9144,
-                    release_position=release, target_position=aim)
+                    offhand_adjustment = 0
+                strategy_attack = action.data.get('strategy', {}).get('attack', 0)
+                accuracy_points = max(0, strategy_attack + offhand_adjustment
+                    - (action.data.get('multiple_action_priority', 0) or 0))
+                magic_accuracy = (bow.data.get('magic_bonus') or 0
+                    if bow.data.get('is_magical') is True else 0)
+                if type(magic_accuracy) is not int or magic_accuracy < 0:
+                    raise UnsupportedEvaluation('magical Bow accuracy bonus is not numeric')
+                accuracy_points += magic_accuracy
+                sigma = SHOOT_SIGMA0_DEGREES * 2.0 ** (-accuracy_points / 4.0)
+                magnitude_q = rng.roll('1d100')
+                heading_q = rng.roll('1d360')
+                deviation = rayleigh_deviation_degrees(
+                    quantile_d100=magnitude_q, accuracy_points=accuracy_points)
+                heading = heading_q - 1
+                nominal_velocity = trajectory.velocity_m_s
+                dispersed_velocity = perturb_velocity_direction(
+                    nominal_velocity, angular_degrees=deviation,
+                    heading_degrees=heading)
+                underdraw = 0.0
+                if profile.mechanism == 'hand-drawn' and weapon_skill == 0:
+                    underdraw = half_normal_underdraw_fraction(
+                        quantile_d100=rng.roll('1d100'))
+                actual_velocity = tuple(value * (1.0-underdraw)
+                                        for value in dispersed_velocity)
+                trajectory = project_trajectory_from_velocity(
+                    velocity_m_s=actual_velocity, release_position=release,
+                    landing_elevation_m=0.0)
+                accuracy_total = accuracy_dc = failure_margin = miss_direction = None
+                accuracy_outcome = accuracy_success = None
                 effects.append(ProjectileReleaseEffect(action.id, missile.id,
                     snapshot.boundary, release.as_tuple(), trajectory.velocity_m_s,
                     snapshot.boundary + trajectory.flight_time_s,
@@ -3640,14 +3598,21 @@ def _activity(snapshot, action, rng):
                     tuple(action.data.get('observed_target_samples', ())) if not fixed_aim else (),
                     prediction_velocity, prediction_acceleration,
                     prediction_uncertainty if not fixed_aim else 0.0,
-                    aim_feature_id=action.data.get('aim_feature_id')))
+                    aim_feature_id=action.data.get('aim_feature_id'),
+                    accuracy_model='rayleigh-d100-v1',
+                    dispersion_sigma_degrees=sigma,
+                    dispersion_angle_degrees=deviation,
+                    dispersion_heading_degrees=float(heading),
+                    underdraw_fraction=underdraw,
+                    dispersion_quantile_d100=magnitude_q))
                 if profile.mechanism in ('hand-drawn', 'manual-spanning', 'mechanical-spanning'):
                     ready = bow.data['ready_preparation']
                     effects.append(ReadyConsumptionEffect(action.id, actor.id,
                         bow.id, ready['ready_action_id']))
                 outcome = 'released'
+                actual_speed = math.sqrt(sum(value*value for value in actual_velocity))
                 metadata.extend((('effective_energy_j', energy),
-                    ('projectile_mass_kg', mass_kg), ('launch_speed_m_s', speed),
+                    ('projectile_mass_kg', mass_kg), ('launch_speed_m_s', actual_speed),
                     ('range_dc_adjustment', range_dc),
                     ('impact_time', snapshot.boundary + trajectory.flight_time_s)))
                 metadata.extend((('accuracy_total', accuracy_total),
@@ -3655,10 +3620,19 @@ def _activity(snapshot, action, rng):
                     ('accuracy_success', accuracy_success),
                     ('accuracy_outcome', accuracy_outcome),
                     ('failure_margin', failure_margin),
-                    ('miss_direction', miss_direction)))
+                    ('miss_direction', miss_direction),
+                    ('accuracy_model', 'rayleigh-d100-v1'),
+                    ('dispersion_sigma_degrees', sigma),
+                    ('dispersion_angle_degrees', deviation),
+                    ('dispersion_heading_degrees', float(heading)),
+                    ('underdraw_fraction', underdraw)))
+                metadata.append(('dispersion_quantile_d100', magnitude_q))
     elif action.family == 'throw':
         from throwing import (release_velocity_yd_s, project_drag_free_trajectory,
-                              aim_drag_free_trajectory_at_point)
+                              aim_drag_free_trajectory_at_point,
+                              project_trajectory_from_velocity)
+        from projectile_physics import (THROW_SIGMA_DEGREES,
+            perturb_velocity_direction, rayleigh_deviation_degrees)
         projectile = snapshot.entity(action.instrument_id)
         if actor.position is None:
             outcome = 'unplaced'
@@ -3704,15 +3678,22 @@ def _activity(snapshot, action, rng):
                 + action.data.get('strategy', {}).get('attack', 0)
                 - (action.data.get('multiple_action_priority', 0) or 0)
                 - buckler_throw_penalty)
+            accuracy_points = max(0, attack_bonus)
+            sigma = THROW_SIGMA_DEGREES * 2.0 ** (-accuracy_points / 4.0)
+            magnitude_q = rng.roll('1d100')
+            heading = rng.roll('1d360') - 1
+            deviation = rayleigh_deviation_degrees(
+                quantile_d100=magnitude_q,
+                sigma_degrees=sigma)
+            dispersed_velocity = perturb_velocity_direction(
+                trajectory.velocity_m_s, angular_degrees=deviation,
+                heading_degrees=heading)
+            landing_elevation = (action.data['landing_elevation_m']
+                if intended_target_id is None else target.position.z)
+            trajectory = project_trajectory_from_velocity(
+                velocity_m_s=dispersed_velocity, release_position=release,
+                landing_elevation_m=landing_elevation)
             range_dc_adjustment = 0
-            if intended_target_id is not None:
-                horizontal_range_yards = math.hypot(target.position.x-actor.position.x,
-                    target.position.y-actor.position.y) / 0.9144
-                height_m = release.z - target.position.z
-                if height_m > 0:
-                    increment_yards = speed * math.sqrt(2 * height_m / 10.0)
-                    if increment_yards > 0 and horizontal_range_yards > increment_yards:
-                        range_dc_adjustment = math.ceil(horizontal_range_yards/increment_yards)-1
             effects.append(ProjectileReleaseEffect(action.id, projectile.id,
                 snapshot.boundary, release.as_tuple(), trajectory.velocity_m_s,
                 snapshot.boundary + trajectory.flight_time_s,
@@ -3724,10 +3705,20 @@ def _activity(snapshot, action, rng):
                  if projectile.category == 'weapon' else None),
                 (projectile.data.get('attacks', {}).get('R', {}).get('p', 'B')
                  if projectile.category == 'weapon' else 'B'),
-                action.data.get('coup_de_grace', False)))
+                action.data.get('coup_de_grace', False), True,
+                accuracy_model='estimated-throw-rayleigh-d100-v1',
+                dispersion_sigma_degrees=sigma,
+                dispersion_angle_degrees=deviation,
+                dispersion_heading_degrees=float(heading),
+                dispersion_quantile_d100=magnitude_q))
             outcome = 'released'
             metadata.extend((('release_speed_yd_s', speed),
-                             ('impact_time', snapshot.boundary + trajectory.flight_time_s)))
+                             ('impact_time', snapshot.boundary + trajectory.flight_time_s),
+                             ('accuracy_model', 'estimated-throw-rayleigh-d100-v1'),
+                             ('dispersion_sigma_degrees', sigma),
+                             ('dispersion_angle_degrees', deviation),
+                             ('dispersion_heading_degrees', float(heading)),
+                             ('dispersion_quantile_d100', magnitude_q)))
     else:
         target = snapshot.entity(action.target_id)
         distance = snapshot.distance(actor.id, target.id)
@@ -3998,6 +3989,15 @@ def evaluate_snapshot(snapshot, action_ids=None):
         if ordered.index(pole) > ordered.index(charge):
             ordered.remove(pole)
             ordered.insert(ordered.index(charge), pole)
+    # Physical projectile release samples belong to their Action identities,
+    # not the order in which a simultaneous Choice happened to list them.
+    # Keep their launch RNG allocation stable across equivalent declarations.
+    projectile_slots = [index for index, action in enumerate(ordered)
+        if action.lifecycle == 'pending' and action.family in ('shoot', 'throw')]
+    projectile_rows = sorted((ordered[index] for index in projectile_slots),
+                             key=lambda action: action.id)
+    for index, action in zip(projectile_slots, projectile_rows):
+        ordered[index] = action
     successful_pole_interceptions = set()
     for action in ordered:
         rng.action_id = action.id

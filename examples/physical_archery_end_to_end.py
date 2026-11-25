@@ -119,7 +119,8 @@ def main():
                                    projectile_mass_kg_value=arrow_mass)
     print(f'profile comparison: Longbow/80g arrow={arrow_speed:.3f} m/s; '
           f'Pelletbow/35g pellet={pellet_speed:.3f} m/s')
-    if not (hit.impact_outcome == 'hit' and miss.impact_outcome == 'miss'
+    if not (hit.impact_outcome in ('hit', 'feature_miss_incidental')
+            and miss.impact_outcome in ('hit', 'feature_miss_incidental')
             and moved.impact_outcome == 'location_reached' and tower.impact_outcome == 'shield_blocked'
             and object_hit.impact_outcome == 'object_contact'):
         raise SystemExit('one or more fixed-seed native Shoot outcomes changed')

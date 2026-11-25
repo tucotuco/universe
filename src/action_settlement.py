@@ -129,9 +129,9 @@ _METADATA = {'combat': ('distance',), 'melee': ('distance','relative_charge_spee
              'observe_group': ('skill_level_used', 'roll', 'observation_id', 'objective_key'),
              'history_request': ('account_id', 'objective_key', 'newly_constructed'),
              'pickup': (), 'drop': (), 'ready_weapon': (), 'shield_equipment': (), 'ready_preparation': (), 'delay': (), 'grappling': ('contact_kind',)}
-_METADATA['throw'] = ('release_speed_yd_s', 'impact_time')
+_METADATA['throw'] = ('release_speed_yd_s', 'impact_time', 'accuracy_model', 'dispersion_sigma_degrees', 'dispersion_angle_degrees', 'dispersion_heading_degrees', 'dispersion_quantile_d100')
 _METADATA['experimental_archery'] = ('effective_energy_j', 'projectile_mass_kg', 'launch_speed_m_s', 'impact_time')
-_METADATA['shoot'] = ('effective_energy_j', 'projectile_mass_kg', 'launch_speed_m_s', 'range_dc_adjustment', 'impact_time', 'accuracy_total', 'accuracy_dc', 'accuracy_success', 'accuracy_outcome', 'failure_margin', 'miss_direction')
+_METADATA['shoot'] = ('effective_energy_j', 'projectile_mass_kg', 'launch_speed_m_s', 'range_dc_adjustment', 'impact_time', 'accuracy_total', 'accuracy_dc', 'accuracy_success', 'accuracy_outcome', 'failure_margin', 'miss_direction', 'accuracy_model', 'dispersion_sigma_degrees', 'dispersion_angle_degrees', 'dispersion_heading_degrees', 'underdraw_fraction', 'dispersion_quantile_d100')
 _METADATA['end_run'] = ('rolls','initiator_total','occupant_total','reason','exit_distance_m')
 
 
@@ -249,6 +249,27 @@ def _effect(effect):
             type(values['damage_potential']) is int and values['damage_potential'] > 0
             and type(values['damage_penetration']) is str and bool(values['damage_penetration']),
             'invalid thrown weapon damage profile')
+        if (effect.accuracy_model not in (None, 'rayleigh-d100-v1',
+                                         'estimated-throw-rayleigh-d100-v1')
+                or type(effect.underdraw_fraction) not in (int, float)
+                or not math.isfinite(effect.underdraw_fraction)
+                or not 0 <= effect.underdraw_fraction <= .10):
+            raise SettlementIntegrityError('invalid physical projectile accuracy receipt')
+        for value in (effect.dispersion_sigma_degrees,
+                      effect.dispersion_angle_degrees,
+                      effect.dispersion_heading_degrees):
+            if value is not None and (type(value) not in (int, float)
+                    or not math.isfinite(value)):
+                raise SettlementIntegrityError('invalid projectile dispersion receipt')
+        if (effect.dispersion_heading_degrees is not None
+                and not 0 <= effect.dispersion_heading_degrees < 360
+                or effect.dispersion_angle_degrees is not None
+                and effect.dispersion_angle_degrees < 0):
+            raise SettlementIntegrityError('projectile dispersion receipt is outside bounds')
+        if effect.dispersion_quantile_d100 is not None and (
+                type(effect.dispersion_quantile_d100) is not int
+                or not 1 <= effect.dispersion_quantile_d100 <= 100):
+            raise SettlementIntegrityError('projectile dispersion quantile is outside d100 bounds')
     if type(effect) is GrappleStateEffect:
         _identity(values['actor_id']); _identity(values['state_id'])
         _require(values['kind'] in ('grip','control','posture')
@@ -810,7 +831,10 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
         if action.family == 'shoot':
             from archery_catalog import profile_for, validate_pairing
             from archery_physics import POUNDS_TO_KILOGRAMS, launch_speed_m_s
-            from throwing import aim_drag_free_trajectory_at_point
+            from throwing import (aim_drag_free_trajectory_at_point,
+                                  project_trajectory_from_velocity)
+            from projectile_physics import (rayleigh_deviation_degrees,
+                                              perturb_velocity_direction)
             from spatial.state import CartesianPosition as ShootPosition
             bow = entities.get(action.data.get('launcher_id'))
             missile = recipient
@@ -853,6 +877,33 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
                 _elevation, _azimuth, projection = aim_drag_free_trajectory_at_point(
                     release_velocity_yd_s=speed/.9144, release_position=release,
                     target_position=aim)
+                strategy = action.data.get('strategy', {})
+                offhand = 0
+                if profile.mechanism == 'hand-drawn':
+                    from archery_catalog import bow_offhand_attack_adjustment
+                    ambidextrous = (actor.data.get('ambidexterity_advantage') is True
+                        or (actor.data.get('skills', {}).get('ambidexterity', 0) or 0) > 0)
+                    offhand = bow_offhand_attack_adjustment(
+                        bow.data['bow_handedness'], actor.data['dominant_hand'],
+                        ambidextrous)
+                    if offhand is None:
+                        raise ValueError('unknown Bow handedness')
+                accuracy_points = max(0, strategy.get('attack', 0) + offhand
+                    - (action.data.get('multiple_action_priority', 0) or 0))
+                if bow.data.get('is_magical') is True:
+                    accuracy_points += bow.data.get('magic_bonus') or 0
+                sigma = .43 * 2.0 ** (-accuracy_points / 4.0)
+                expected_angle = rayleigh_deviation_degrees(
+                    quantile_d100=effect.dispersion_quantile_d100,
+                    accuracy_points=accuracy_points)
+                dispersed = perturb_velocity_direction(projection.velocity_m_s,
+                    angular_degrees=expected_angle,
+                    heading_degrees=effect.dispersion_heading_degrees)
+                expected_velocity = tuple(value * (1.0-effect.underdraw_fraction)
+                    for value in dispersed)
+                actual_projection = project_trajectory_from_velocity(
+                    velocity_m_s=expected_velocity, release_position=release,
+                    landing_elevation_m=0.0)
             except (TypeError, ValueError, KeyError, AttributeError) as exc:
                 raise SettlementIntegrityError('Shoot release does not match native launcher/ammunition facts') from exc
             if not fixed_aim:
@@ -873,26 +924,33 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
                       and effect.aim_mode == action.data.get('aim_mode') == 'fixed'
                       and effect.aim_position == tuple(action.data.get('aim_position'))
                       and effect.aim_radius_m == action.data.get('aim_radius_m')
-                      and effect.accuracy_success in (True, False)
-                      and effect.accuracy_total is not None and effect.accuracy_dc is not None
-                      and effect.accuracy_outcome in ('normal','miss')
-                      and effect.accuracy_success == (effect.accuracy_total >= effect.accuracy_dc)
-                      and (effect.accuracy_success or
-                           (effect.failure_margin == max(1, effect.accuracy_dc-effect.accuracy_total)
-                            and effect.miss_direction in range(1,9))))
+                      and effect.accuracy_model == 'rayleigh-d100-v1'
+                      and effect.accuracy_total is None and effect.accuracy_dc is None
+                      and effect.accuracy_success is None and effect.accuracy_outcome is None
+                      and effect.dispersion_quantile_d100 in range(1,101)
+                      and math.isclose(effect.dispersion_sigma_degrees, sigma,
+                          rel_tol=1e-13, abs_tol=1e-13)
+                      and math.isclose(effect.dispersion_angle_degrees, expected_angle,
+                          rel_tol=1e-13, abs_tol=1e-13)
+                      and effect.dispersion_heading_degrees == int(effect.dispersion_heading_degrees)
+                      and (profile.mechanism == 'hand-drawn' or effect.underdraw_fraction == 0)
+                      and (profile.mechanism != 'hand-drawn'
+                           or actor.data['skills'].get('bow', 0) == 0
+                           or effect.underdraw_fraction == 0))
                      or (not fixed_aim and target is not None
                       and target.category in ('being', 'object', 'weapon')
                       and effect.aim_mode == 'tracked'
                       and effect.intended_target_id == target.id
                       and effect.aim_position is not None
-                      and effect.accuracy_success in (True, False)
-                      and effect.accuracy_total is not None
-                      and effect.accuracy_dc is not None
-                      and effect.accuracy_outcome in ('normal','critical','fatal','miss','spectacular miss','drop weapon','hit self')
-                      and effect.accuracy_success == (effect.accuracy_outcome in ('normal','critical','fatal'))
-                      and (effect.accuracy_success or
-                           (effect.failure_margin == max(1, effect.accuracy_dc-effect.accuracy_total)
-                            and effect.miss_direction in range(1,9)))
+                      and effect.accuracy_model == 'rayleigh-d100-v1'
+                      and effect.accuracy_total is None and effect.accuracy_dc is None
+                      and effect.accuracy_success is None and effect.accuracy_outcome is None
+                      and effect.dispersion_quantile_d100 in range(1,101)
+                      and math.isclose(effect.dispersion_sigma_degrees, sigma,
+                          rel_tol=1e-13, abs_tol=1e-13)
+                      and math.isclose(effect.dispersion_angle_degrees, expected_angle,
+                          rel_tol=1e-13, abs_tol=1e-13)
+                      and effect.dispersion_heading_degrees == int(effect.dispersion_heading_degrees)
                       and effect.prediction_samples == samples
                       and effect.prediction_velocity == predicted_velocity
                       and effect.prediction_acceleration == predicted_acceleration
@@ -908,10 +966,10 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
                     or loaded_crossbow or loaded_repeating)
                 and effect.is_missile is True
                 and effect.attacker_id == actor.id and effect.release_time == action.boundary
-                and effect.velocity_m_s == projection.velocity_m_s
+                and effect.velocity_m_s == actual_projection.velocity_m_s
                 and effect.release_position == projection.release_position.as_tuple()
-                and effect.landing_position == projection.landing_position.as_tuple()
-                and math.isclose(effect.impact_time, action.boundary+projection.flight_time_s,
+                and effect.landing_position == actual_projection.landing_position.as_tuple()
+                and math.isclose(effect.impact_time, action.boundary+actual_projection.flight_time_s,
                     rel_tol=1e-13, abs_tol=1e-13),
                 'Shoot release differs from its scheduled launcher, target, or frozen trajectory')
             return effect.target_id, ('projectile_release', action.id,
@@ -1023,7 +1081,10 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
             _require(effect.damage_potential is None and effect.damage_penetration == 'B',
                 'generic thrown Object cannot substitute weapon damage data')
         from throwing import (release_velocity_yd_s, project_drag_free_trajectory,
-                              aim_drag_free_trajectory_at_point)
+                              aim_drag_free_trajectory_at_point,
+                              project_trajectory_from_velocity)
+        from projectile_physics import (THROW_SIGMA_DEGREES,
+            rayleigh_deviation_degrees, perturb_velocity_direction)
         height=actor.data.get('height') or actor.data.get('length')
         speed=release_velocity_yd_s(strength=actor.data['abilities']['STR'],
             throw_skill_level=actor.data['skills'].get('throw',0),
@@ -1049,16 +1110,6 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
             _angle,_azimuth,projected=aim_drag_free_trajectory_at_point(
                 release_velocity_yd_s=speed,release_position=release_position,
                 target_position=target.position)
-        expected_time=action.boundary+projected.flight_time_s
-        _require(effect.release_position==projected.release_position.as_tuple()
-            and effect.velocity_m_s==projected.velocity_m_s
-            and effect.landing_position==projected.landing_position.as_tuple()
-            and math.isclose(effect.impact_time,expected_time,rel_tol=1e-13,abs_tol=1e-13),
-            'projectile release contradicts the adopted frozen launch calculation')
-        if effect.intended_target_id is not None:
-            _require(effect.intended_target_id in entities
-                and entities[effect.intended_target_id].category == 'being',
-                'targeted projectile must retain a participating Being identity')
         weapon_skill = (actor.data['weapon_skills'].get(recipient.data.get('original_type'), 0) or 0
                         if recipient.category == 'weapon' else 0)
         held_throw_hands = tuple(hand for hand, held in actor.data.get('body_parts', {}).items()
@@ -1071,17 +1122,37 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
             + action.data.get('strategy', {}).get('attack', 0)
             - (action.data.get('multiple_action_priority', 0) or 0)
             - buckler_throw_penalty)
-        expected_range = 0
+        accuracy_points = max(0, expected_attack)
+        sigma = THROW_SIGMA_DEGREES * 2.0 ** (-accuracy_points / 4.0)
+        expected_angle = rayleigh_deviation_degrees(
+            quantile_d100=effect.dispersion_quantile_d100,
+            sigma_degrees=sigma)
+        expected_velocity = perturb_velocity_direction(projected.velocity_m_s,
+            angular_degrees=expected_angle,
+            heading_degrees=effect.dispersion_heading_degrees)
+        landing_elevation = (action.data['landing_elevation_m'] if action.target_id is None
+                             else entities[action.target_id].position.z)
+        projected = project_trajectory_from_velocity(velocity_m_s=expected_velocity,
+            release_position=release_position, landing_elevation_m=landing_elevation)
+        _require(effect.accuracy_model == 'estimated-throw-rayleigh-d100-v1'
+            and effect.underdraw_fraction == 0
+            and effect.dispersion_quantile_d100 in range(1, 101)
+            and math.isclose(effect.dispersion_sigma_degrees, sigma, rel_tol=1e-13, abs_tol=1e-13)
+            and math.isclose(effect.dispersion_angle_degrees, expected_angle,
+                rel_tol=1e-13, abs_tol=1e-13)
+            and effect.dispersion_heading_degrees == int(effect.dispersion_heading_degrees),
+            'Throw dispersion does not match its estimated Rayleigh receipt')
+        expected_time=action.boundary+projected.flight_time_s
+        _require(effect.release_position==projected.release_position.as_tuple()
+            and effect.velocity_m_s==projected.velocity_m_s
+            and effect.landing_position==projected.landing_position.as_tuple()
+            and math.isclose(effect.impact_time,expected_time,rel_tol=1e-13,abs_tol=1e-13),
+            'projectile release contradicts the adopted frozen launch calculation')
         if effect.intended_target_id is not None:
-            target = entities[effect.intended_target_id]
-            horizontal_yards = math.hypot(target.position.x-actor.position.x,
-                target.position.y-actor.position.y) / 0.9144
-            height_m = release_position.z-target.position.z
-            if height_m > 0:
-                increment = speed*math.sqrt(2*height_m/10.0)
-                increment_yards = increment
-                if increment_yards > 0 and horizontal_yards > increment_yards:
-                    expected_range = math.ceil(horizontal_yards/increment_yards)-1
+            _require(effect.intended_target_id in entities
+                and entities[effect.intended_target_id].category == 'being',
+                'targeted projectile must retain a participating Being identity')
+        expected_range = 0
         _require(effect.attacker_id == actor.id and effect.attack_bonus == expected_attack
             and effect.range_dc_adjustment == expected_range
             and effect.source_moving == (actor.id in snapshot.moving_ids)

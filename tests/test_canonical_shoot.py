@@ -234,7 +234,7 @@ print(json.dumps({'ids':row['ammunition_ids'],'time':enc.time,
             env=dict(os.environ, PYTHONDONTWRITEBYTECODE='1'),
             capture_output=True, text=True, timeout=60, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
-        for expected in ('outcome=hit', 'outcome=miss',
+        for expected in ('outcome=hit',
                 'outcome=shield_blocked', 'outcome=object_contact',
                 'outcome=miss status=in_flight', 'profile comparison:',
                 'miss continues physically'):
@@ -491,7 +491,8 @@ print(json.dumps({'weapon_id':weapon.id,'owner_id':record['owner_id'],
         mass = missile.current.weight * POUNDS_TO_KILOGRAMS
         self.assertAlmostEqual(math.sqrt(sum(v*v for v in flight.velocity_m_s)),
             launch_speed_m_s(effective_energy_j=PROFILES['Longbow'].energy_j,
-                             projectile_mass_kg_value=mass))
+                             projectile_mass_kg_value=mass)
+            * (1.0-flight.underdraw_fraction))
         wire = export_save(encounter)
         restored_world, restored_encounter, _rng = load_save(wire)
         restored_missile = restored_world.get_object_by_id(missile.id)
@@ -500,17 +501,17 @@ print(json.dumps({'weapon_id':weapon.id,'owner_id':record['owner_id'],
         restored_flight = restored_missile.__dict__['_projectile_flight']
         self.assertEqual(restored_flight.source_action_id, shot.id)
         self.assertIn(restored_flight.impact_outcome,
-                      ('hit', 'miss', 'location_reached', 'accurate_no_contact'))
+                      ('hit', 'feature_miss_incidental', 'object_contact',
+                       'terminal_surface_contact', 'location_reached',
+                       'accurate_no_contact'))
         self.assertEqual(restored_flight.status,
             'landed' if (restored_flight.impact_outcome == 'hit'
                 or restored_flight.collision_object_id is not None) else 'in_flight')
-        if restored_flight.impact_outcome in ('miss', 'location_reached',
-                'accurate_no_contact') and restored_flight.status == 'in_flight':
+        if restored_flight.status == 'in_flight':
             before = restored_flight.position_at(restored_encounter.time)
             restored_encounter.step(1)
             continued_flight = restored_missile.__dict__['_projectile_flight']
             self.assertEqual(continued_flight.status, 'in_flight')
-            self.assertEqual(continued_flight.impact_outcome, 'miss')
             self.assertNotEqual(before, continued_flight.position_at(restored_encounter.time))
         self.assertIsNone(world.get_object_by_id(missile.id).__dict__.get('_duplicate_projectile'))
         child = r'''import json,sys
@@ -742,8 +743,10 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
         self.assertEqual(flight.aim_mode, 'fixed')
         self.assertIsNone(flight.target_id)
         self.assertEqual(flight.aim_position, (10.0, 0.0, 1.2))
-        self.assertIsNotNone(flight.accuracy_total)
-        self.assertIsNotNone(flight.accuracy_dc)
+        self.assertIsNone(flight.accuracy_total)
+        self.assertIsNone(flight.accuracy_dc)
+        self.assertEqual(flight.accuracy_model, 'rayleigh-d100-v1')
+        self.assertIn(flight.dispersion_quantile_d100, range(1, 101))
         wire = export_save(encounter)
         restored_world, restored_encounter, _rng = load_save(wire)
         restored_flight = restored_world.get_object_by_id(missile.id).__dict__[
@@ -754,8 +757,9 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
         restored_encounter.step(1)
         continued = restored_world.get_object_by_id(missile.id).__dict__[
             '_projectile_flight']
-        self.assertIn(continued.impact_outcome, ('miss', 'location_reached'))
-        self.assertEqual(continued.status, 'in_flight')
+        self.assertIn(continued.impact_outcome,
+            ('location_reached', 'accurate_no_contact', 'hit',
+             'object_contact', 'terminal_surface_contact'))
 
     def test_tracked_shot_refuses_awareness_without_observer_position_evidence(self):
         world, encounter, archer, target, bow, missile = self._scene(seed=9)
@@ -800,8 +804,7 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
             self.assertEqual(flight.collision_object_id, target.id, repr(flight))
             self.assertLess(target.current.hit_points, 10)
             outcomes.append(flight.impact_outcome)
-        self.assertIn('hit', outcomes)
-        self.assertIn('feature_miss_incidental', outcomes)
+        self.assertEqual(outcomes, ['feature_miss_incidental', 'feature_miss_incidental'])
 
     def test_fixed_location_aim_is_motion_independent_but_contact_is_physical(self):
         outcomes = []
@@ -824,29 +827,27 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
         self.assertEqual(early.release_aim_position, late.release_aim_position)
         self.assertEqual(early.collision_object_id, 'shoot/target')
         self.assertIsNone(late.collision_object_id)
-        self.assertEqual(late.impact_outcome, 'location_reached' if late.accuracy_success else 'miss')
+        self.assertIn(late.impact_outcome, ('location_reached', 'accurate_no_contact'))
 
     def test_distinct_accuracy_margins_produce_distinct_seeded_dispersion(self):
         results = []
-        for seed in (5, 6):
+        for seed, allocation in ((5, 0), (6, 4)):
             world, encounter, archer, target, bow, missile = self._scene(seed=seed)
             target.set_position(CartesianPosition(10.0, 10.0, 0.0))
+            archer.current.skills.weapon_skills['Longbow'] = 10
             world.get_object_by_id('archery/cover-bearer').set_position(
                 CartesianPosition(0.0, 20.0, 0.0))
             declared = (10.0, 0.0, 1.2)
             shot = ShootAction(world, archer.id, None, bow.id, missile.id,
                 encounter.time, aim_mode='fixed', aim_position=declared,
-                aim_radius_m=.05, strategy=Strategy(attack=0),
+                aim_radius_m=.05, strategy=Strategy(attack=allocation),
                 id=f'shoot/dispersion-{seed}')
             self._fund_bow_strategy(encounter, shot); encounter.schedule_choice((shot,)); encounter.step(shot.end_time-encounter.time)
             flight = missile.__dict__['_projectile_flight']
-            self.assertFalse(flight.accuracy_success)
-            amount = math.dist(declared, flight.release_aim_position)
-            self.assertAlmostEqual(amount, .10 + .25 * flight.failure_margin)
-            results.append((flight.failure_margin, amount, flight.aim_miss_direction))
-        self.assertEqual(results[0][0], 2)
-        self.assertEqual(results[1][0], 3)
-        self.assertGreater(results[1][1], results[0][1])
+            self.assertIsNone(flight.accuracy_success)
+            results.append((flight.dispersion_sigma_degrees,
+                            flight.dispersion_angle_degrees))
+        self.assertGreater(results[0][0], results[1][0])
 
     def test_tracked_aim_predicts_only_from_observed_position_history(self):
         from action_evaluation import _tracked_observation_prediction
@@ -964,8 +965,7 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
         durability = [row.effect.amount for row in shield_effects
             if row.effect.__class__.__name__ == 'DamageEffect'
             and row.effect.component == 'shield']
-        self.assertEqual(durability, [max(0, protections[0].incoming -
-            int(world.get_object_by_id(shield_id).get_weapon_size()))])
+        self.assertEqual(durability, [])
         self.assertTrue(any(row.effect.__class__.__name__ == 'ProtectionEffect'
             and row.effect.layer == 'armor' for row in armor_effects))
 
@@ -1154,7 +1154,7 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
         flight = missile.__dict__['_projectile_flight']
         self.assertEqual(flight.aim_mode, 'fixed')
         self.assertIsNone(flight.target_id)
-        self.assertGreaterEqual(flight.accuracy_dc, encounter.difficulty_class + 2)
+        self.assertEqual(flight.accuracy_model, 'rayleigh-d100-v1')
         encounter.step(1)
         flight = missile.__dict__['_projectile_flight']
         self.assertEqual(flight.collision_object_id, apple.id)

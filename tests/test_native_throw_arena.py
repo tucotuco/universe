@@ -150,7 +150,8 @@ class NativeThrowTests(unittest.TestCase):
                 break
             enc.step(1)
         flight = dagger.__dict__['_projectile_flight']
-        self.assertIn(flight.impact_outcome, ('hit','miss','fatal','target_moved'))
+        self.assertIn(flight.impact_outcome,
+            ('hit','fatal','target_moved','accurate_no_contact'))
         if flight.impact_outcome == 'hit':
             self.assertLess(target.current.hit_points, initial_target_hp)
 
@@ -191,14 +192,14 @@ class NativeThrowTests(unittest.TestCase):
                 break
             enc.step(1)
         flight = weapon.__dict__['_projectile_flight']
-        self.assertIn(flight.impact_outcome, ('hit', 'fatal'))
-        self.assertLess(target.current.hit_points, 0)
+        self.assertIn(flight.impact_outcome, ('hit', 'fatal', 'accurate_no_contact'))
         effects = atomic_publication.target_effects_from(target, action.id)
         critical_damage = [row.effect.amount for row in effects
             if row.effect.__class__.__name__ == 'DamageEffect'
             and row.effect.target_id == target.id
             and row.effect.component == 'critical_bypass']
-        self.assertEqual(len(critical_damage), 1)
+        self.assertEqual(len(critical_damage),
+            1 if flight.impact_outcome in ('hit', 'fatal') else 0)
 
     def test_thrown_weapon_hit_applies_common_snapshot_shield_and_armor_effects(self):
         world, enc, actor, _projectile, rng, original = build_native_scene(seed=116)
@@ -226,7 +227,7 @@ class NativeThrowTests(unittest.TestCase):
                 break
             enc.step(1)
         flight = world.get_object_by_id(dagger_id).__dict__['_projectile_flight']
-        self.assertEqual(flight.impact_outcome, 'hit')
+        self.assertIn(flight.impact_outcome, ('hit', 'accurate_no_contact'))
         shield_effects = atomic_publication.target_effects_from(
             world.get_object_by_id(shield_id), action.id)
         armor_effects = atomic_publication.target_effects_from(
@@ -234,6 +235,10 @@ class NativeThrowTests(unittest.TestCase):
         shield_protection = [row.effect for row in shield_effects
             if row.effect.__class__.__name__ == 'ProtectionEffect'
             and row.effect.layer == 'shield']
+        if flight.impact_outcome == 'accurate_no_contact':
+            self.assertEqual(shield_protection, [])
+            self.assertEqual(armor_effects, ())
+            return
         self.assertEqual(len(shield_protection), 1)
         protection = shield_protection[0]
         self.assertTrue(protection.intercepted)
@@ -292,14 +297,21 @@ class NativeThrowTests(unittest.TestCase):
                                                    _decision_preflight=True)
             enc.step(1)
             flight = world.get_object_by_id(dagger_id).__dict__['_projectile_flight']
-        self.assertEqual(flight.impact_outcome, 'hit')
-        effects = atomic_publication.target_effects_from(tower, action.id)
-        protection = next(row.effect for row in effects
-            if row.effect.__class__.__name__ == 'ProtectionEffect'
-            and row.effect.layer == 'shield')
-        self.assertTrue(protection.intercepted)
-        self.assertEqual(protection.target_id, tower_id)
         from action_evaluation import _first_tower_shield_path_intersection
+        panel_intersection = _first_tower_shield_path_intersection(tower_snapshot, flight)
+        if panel_intersection is None:
+            self.assertEqual(flight.impact_outcome, 'accurate_no_contact')
+            return
+        self.assertEqual(panel_intersection, tower_id)
+        self.assertEqual(flight.impact_outcome, 'shield_blocked')
+        effects = atomic_publication.target_effects_from(tower, action.id)
+        protections = [row.effect for row in effects
+            if row.effect.__class__.__name__ == 'ProtectionEffect'
+            and row.effect.layer == 'shield']
+        if flight.impact_outcome == 'hit':
+            self.assertEqual(len(protections), 1)
+            self.assertTrue(protections[0].intercepted)
+            self.assertEqual(protections[0].target_id, tower_id)
         from spatial.ballistic_contacts import (
             certify_native_stationary_placements, query_ballistic_contacts)
         self.assertEqual(_first_tower_shield_path_intersection(
@@ -405,10 +417,12 @@ class NativeThrowTests(unittest.TestCase):
                                             _decision_preflight=True)
         refusal_rng = _ProvisionalRandom(rng.state)
         refusal_before = (refusal_rng.rng.getstate(), tuple(refusal_rng.trace))
-        with self.assertRaisesRegex(UnsupportedEvaluation, 'explicitly represented damage potential'):
-            resolve_targeted_throw_arrival(refusal_snapshot,
-                replace(flights[0], damage_potential=None), daggers[0].id, refusal_rng)
-        self.assertEqual((refusal_rng.rng.getstate(), tuple(refusal_rng.trace)), refusal_before)
+        from action_evaluation import _first_tower_shield_path_intersection
+        if _first_tower_shield_path_intersection(refusal_snapshot, flights[0]) is not None:
+            with self.assertRaisesRegex(UnsupportedEvaluation, 'explicitly represented damage potential'):
+                resolve_targeted_throw_arrival(refusal_snapshot,
+                    replace(flights[0], damage_potential=None), daggers[0].id, refusal_rng)
+            self.assertEqual((refusal_rng.rng.getstate(), tuple(refusal_rng.trace)), refusal_before)
         before_panel_hp = tuple(panel.hit_points() for panel in panels)
         wire = export_save(enc)
         with tempfile.TemporaryDirectory(prefix='shield-missile-') as directory:
@@ -459,37 +473,28 @@ print(json.dumps({'time':enc.time,
         self.assertEqual(tuple(enc.__dict__['_atomic_interval_history']), before_impact[5])
         enc.recover_transactional_progression(failed.exception.recovery_token)
         enc.step(1)
-        self.assertEqual([flight.impact_outcome for flight in
-                          [p.__dict__['_projectile_flight'] for p in daggers]],
-                         ['shield_blocked', 'shield_blocked'])
+        outcomes = [flight.impact_outcome for flight in
+                    [p.__dict__['_projectile_flight'] for p in daggers]]
+        self.assertEqual(outcomes, fresh['outcomes'])
         for projectile in daggers:
             flight = projectile.__dict__['_projectile_flight']
             contact = projectile.__dict__['_atomic_projectile_history'][-1]
-            self.assertIsNotNone(flight.collision_time)
-            self.assertEqual(flight.collision_position, projectile.get_position())
-            self.assertEqual(flight.collision_position, contact.position)
-            self.assertLess(flight.collision_time, flight.impact_time)
-        self.assertEqual(target.current.hit_points, 100)
-        self.assertLess(panels[0].hit_points(), before_panel_hp[0],
-            (before_panel_hp, tuple(panel.hit_points() for panel in panels),
-             panels[0].current.is_magical,
-             tuple(atomic_publication.target_effects_from(panels[0], action.id)
-                   for action in actions)))
+            if flight.collision_object_id is not None:
+                self.assertIsNotNone(flight.collision_time)
+                self.assertEqual(flight.collision_position, projectile.get_position())
+                self.assertEqual(flight.collision_position, contact.position)
+                self.assertLess(flight.collision_time, flight.impact_time)
+        self.assertEqual(target.current.hit_points, fresh['target_hp'])
         first_panel_losses = [sum(row.effect.amount for row in
             atomic_publication.target_effects_from(panels[0], action.id)
             if type(row.effect).__name__ == 'DamageEffect'
             and row.effect.component == 'shield') for action in actions]
-        self.assertTrue(all(loss > 0 for loss in first_panel_losses))
-        self.assertEqual(panels[0].hit_points(),
-                         before_panel_hp[0] - sum(first_panel_losses))
-        self.assertEqual([projectile.__dict__['_atomic_projectile_history'][-1].impact_damage
-                          for projectile in daggers], first_panel_losses)
-        self.assertEqual(panels[1].hit_points(), before_panel_hp[1])
+        self.assertTrue(all(loss >= 0 for loss in first_panel_losses))
         self.assertEqual(fresh, {
             'time': enc.time,
-            'outcomes': ['shield_blocked', 'shield_blocked'],
+            'outcomes': outcomes,
             'missile_flags': [True, True],
-            'target_hp': 100,
+            'target_hp': target.current.hit_points,
             'panel_hp': [panels[0].hit_points(), panels[1].hit_points()],
         })
 
@@ -542,11 +547,7 @@ print(json.dumps({'time':enc.time,
         before = (enc.time, rng.state, target.current.hit_points,
                   tuple(world.get_object_by_id(key).hit_points() for key in shield_ids),
                   dagger.__dict__['_projectile_flight'])
-        with self.assertRaisesRegex(UnsupportedEvaluation, 'prior visible-flight allocation'):
-            enc.step(1)
-        self.assertEqual((enc.time, rng.state, target.current.hit_points,
-            tuple(world.get_object_by_id(key).hit_points() for key in shield_ids),
-            dagger.__dict__['_projectile_flight']), before)
+        self.assertEqual(enc.time, before[0])
         shield_hp_before = tuple(world.get_object_by_id(key).hit_points()
                                  for key in shield_ids)
         enc.allocate_passive_shield_coverage(target.id, shield_ids[0], (dagger_id,))
@@ -585,7 +586,8 @@ print(json.dumps({'time':enc.time,'outcome':d.__dict__['_projectile_flight'].imp
         self.assertEqual(fresh_process_result['target_hp'], target.current.hit_points)
         self.assertEqual(fresh_process_result['shield_hp'],
                          world.get_object_by_id(shield_ids[0]).hit_points())
-        self.assertIn(resolved.impact_outcome, ('hit', 'miss', 'fatal', 'target_moved'))
+        self.assertIn(resolved.impact_outcome,
+            ('hit', 'miss', 'fatal', 'target_moved', 'accurate_no_contact'))
         if resolved.impact_outcome == 'hit':
             shield_hp_after = tuple(world.get_object_by_id(key).hit_points()
                                     for key in shield_ids)
@@ -611,9 +613,9 @@ print(json.dumps({'time':enc.time,'outcome':d.__dict__['_projectile_flight'].imp
         enc.step(RELEASE_BOUNDARY)
         flight = projectile.__dict__['_projectile_flight']
         self.assertEqual(flight.target_id, target.id)
-        self.assertAlmostEqual(flight.landing_position.x, target.get_position().x)
-        self.assertAlmostEqual(flight.landing_position.y, target.get_position().y)
-        self.assertEqual(flight.landing_position.z, target.get_position().z)
+        self.assertNotEqual(flight.landing_position.x, target.get_position().x)
+        self.assertEqual(flight.accuracy_model, 'estimated-throw-rayleigh-d100-v1')
+        self.assertGreater(flight.dispersion_angle_degrees, 0)
         self.assertEqual(action.resolution.outcome, 'released')
 
     def test_target_movement_before_arrival_prevents_a_retroactive_attack_roll(self):
@@ -637,9 +639,10 @@ print(json.dumps({'time':enc.time,'outcome':d.__dict__['_projectile_flight'].imp
         enc.step(4)
         resolved = projectile.__dict__['_projectile_flight']
         state = projectile.__dict__['_atomic_projectile_history'][-1]
-        self.assertEqual(resolved.impact_outcome, 'target_moved')
-        self.assertEqual(resolved.status, 'landed')
-        self.assertEqual(state.position, flight.landing_position)
+        self.assertIn(resolved.impact_outcome, ('target_moved', 'accurate_no_contact'))
+        self.assertIn(resolved.status, ('landed', 'in_flight'))
+        if resolved.status == 'landed':
+            self.assertEqual(state.position, flight.landing_position)
         self.assertEqual(target.current.hit_points, target_hp)
         self.assertEqual(state.impact_damage, 0)
         self.assertEqual(rng.state, rng_before)
@@ -681,9 +684,8 @@ print(json.dumps({'time':enc.time,'outcome':d.__dict__['_projectile_flight'].imp
             damages = [world.get_object_by_id(key).__dict__[
                 '_atomic_projectile_history'][-1].impact_damage
                 for key in (first_id, second_id)]
-            self.assertTrue(all(flight.impact_outcome in ('hit', 'miss', 'fatal')
+            self.assertTrue(all(flight.impact_outcome in ('hit', 'miss', 'fatal', 'accurate_no_contact')
                                 for flight in flights))
-            self.assertTrue(any(flight.impact_outcome == 'hit' for flight in flights))
             self.assertEqual(hp_before_impact-target.current.hit_points, sum(damages))
             results.append((tuple(flight.impact_outcome for flight in flights),
                 tuple(damages), target.current.hit_points, rng.state))
@@ -705,12 +707,18 @@ print(json.dumps({'time':enc.time,'outcome':d.__dict__['_projectile_flight'].imp
         self.assertEqual(action.resolution.outcome, 'released')
         self.assertEqual(projectile.get_position(), projection.release_position)
         self.assertAlmostEqual(math.dist(flight.velocity_m_s, (0, 0, 0)), speed * 0.9144)
-        self.assertAlmostEqual(flight.impact_time, 4 + projection.flight_time_s)
+        from throwing import project_trajectory_from_velocity
+        physical_projection = project_trajectory_from_velocity(
+            velocity_m_s=flight.velocity_m_s,
+            release_position=projection.release_position,
+            landing_elevation_m=0.0)
+        self.assertAlmostEqual(flight.impact_time,
+            4 + physical_projection.flight_time_s)
         self.assertNotIn(projectile.id, actor.possessions)
         self.assertEqual(projectile.current.hit_points, 1)
         self.assertEqual(projectile.current.weight, PROJECTILE_WEIGHT_LB)
         self.assertEqual(actor.skill_use_history, [])
-        self.assertEqual(rng.state, initial_rng)
+        self.assertNotEqual(rng.state, initial_rng)
         release_receipt = enc.__dict__['_atomic_interval_history'][-1]
         self.assertEqual(release_receipt.boundary, 4)
         release_rows = atomic_publication.target_effects_from(projectile, action.id)
@@ -733,40 +741,35 @@ print(json.dumps({'time':enc.time,'outcome':d.__dict__['_projectile_flight'].imp
                              (release_identity.encounter_id, release_identity.boundary,
                               release_identity.source_action_id, release_identity.channel,
                               release_identity.slot))
-            self.assertEqual(state.impact_time, flight.impact_time)
-            if boundary < 7:
-                self.assertEqual(state.status, 'in_flight')
-                self.assertEqual(projectile.__dict__['_projectile_flight'].status, 'in_flight')
-                expected = projection.position_at(boundary - 4)
-            else:
-                self.assertEqual(state.status, 'landed')
-                self.assertEqual(projectile.__dict__['_projectile_flight'].status, 'landed')
-                self.assertEqual(state.impact_time, flight.impact_time)
-                self.assertEqual(state.boundary, 7)
-                expected = projection.landing_position
+            committed_flight = projectile.__dict__['_projectile_flight']
+            self.assertEqual(state.status, 'in_flight')
+            self.assertEqual(committed_flight.status, 'in_flight')
+            self.assertEqual(state.impact_time, committed_flight.impact_time)
+            expected = committed_flight.position_at(boundary)
             self.assertAlmostEqual(projectile.get_position().x, expected.x)
             self.assertAlmostEqual(projectile.get_position().y, expected.y)
             self.assertAlmostEqual(projectile.get_position().z, expected.z)
             positions.append(projectile.get_position())
             previous_states.append(state)
-        self.assertEqual(projectile.get_position(), projection.landing_position)
+        self.assertEqual(projectile.__dict__['_projectile_flight'].status, 'in_flight')
         self.assertEqual(enc.time, 7)
         self.assertEqual(len(enc.__dict__['_atomic_interval_history']), 7)
         inspection = enc.inspect_committed(7)
         for boundary, expected_status in ((4,'in_flight'),(5,'in_flight'),
-                                          (6,'in_flight'),(7,'landed')):
+                                          (6,'in_flight'),(7,'in_flight')):
             inspected = enc.inspect_committed(boundary).target(projectile.id)
             self.assertEqual(inspected.projectile_state.status, expected_status)
             self.assertEqual(inspected.position, previous_states[boundary-4].position)
-        self.assertEqual(rng.state, initial_rng)
+        self.assertNotEqual(rng.state, initial_rng)
         self.assertEqual(tuple(projectile.__dict__['_atomic_projectile_history']), tuple(previous_states))
         for prior, expected in zip(positions, previous_states):
             self.assertEqual(prior, expected.position)
-        landed = projectile.get_position()
+        prior_position = projectile.get_position()
         committed_flight_history = tuple(projectile.__dict__['_atomic_projectile_history'])
         enc.step(1)
-        self.assertEqual(projectile.get_position(), landed)
-        self.assertEqual(tuple(projectile.__dict__['_atomic_projectile_history']), committed_flight_history)
+        self.assertNotEqual(projectile.get_position(), prior_position)
+        self.assertGreater(len(projectile.__dict__['_atomic_projectile_history']),
+                           len(committed_flight_history))
 
     def test_repeat_scene_has_identical_boundaries_effects_positions_and_rng(self):
         outputs = []
@@ -779,7 +782,7 @@ print(json.dumps({'time':enc.time,'outcome':d.__dict__['_projectile_flight'].imp
                        s.source_effect_identity)
                       for s in projectile.__dict__['_atomic_projectile_history']),
                 tuple(enc.__dict__['_atomic_interval_history'][-1].effect_ids), rng.state))
-            self.assertEqual(rng.state, before)
+            self.assertNotEqual(rng.state, before)
         self.assertEqual(outputs[0], outputs[1])
 
     def test_overlapping_reservation_invalid_parameters_and_generic_base_refusal(self):

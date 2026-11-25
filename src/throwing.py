@@ -247,6 +247,12 @@ class ProjectileFlight:
     prediction_acceleration: tuple = (0.0, 0.0, 0.0)
     prediction_uncertainty_m: float = 0.0
     aim_feature_id: str | None = None
+    accuracy_model: str | None = None
+    dispersion_sigma_degrees: float | None = None
+    dispersion_angle_degrees: float | None = None
+    dispersion_heading_degrees: float | None = None
+    underdraw_fraction: float = 0.0
+    dispersion_quantile_d100: int | None = None
 
     def __post_init__(self):
         if not self.source_action_id or self.status not in ('in_flight', 'landed', 'miss_unresolved'):
@@ -304,13 +310,45 @@ class ProjectileFlight:
                 self.aim_position is None or self.release_aim_position is None
                 or type(self.aim_radius_m) not in (int, float)
                 or not math.isfinite(self.aim_radius_m) or self.aim_radius_m <= 0
-                or type(self.accuracy_total) is not int or type(self.accuracy_dc) is not int
-                or type(self.accuracy_success) is not bool
-                or (not self.accuracy_success and (
+                or not ((type(self.accuracy_total) is int
+                    and type(self.accuracy_dc) is int
+                    and type(self.accuracy_success) is bool)
+                    or (self.accuracy_model == 'rayleigh-d100-v1'
+                        and self.accuracy_total is None
+                        and self.accuracy_dc is None
+                        and self.accuracy_success is None))
+                or (type(self.accuracy_success) is bool and not self.accuracy_success and (
                     type(self.failure_margin) is not int or self.failure_margin < 1
                     or type(self.aim_miss_direction) is not int
                     or self.aim_miss_direction not in range(1,9)))):
             raise ValueError('fixed-location aim receipt is incomplete')
+        if (self.accuracy_model not in (None, 'rayleigh-d100-v1',
+                                       'estimated-throw-rayleigh-d100-v1')
+                or type(self.underdraw_fraction) not in (int, float)
+                or not math.isfinite(self.underdraw_fraction)
+                or not 0 <= self.underdraw_fraction <= .10):
+            raise ValueError('projectile accuracy/underdraw receipt is invalid')
+        for value in (self.dispersion_sigma_degrees,
+                      self.dispersion_angle_degrees,
+                      self.dispersion_heading_degrees):
+            if value is not None and (type(value) not in (int, float)
+                    or not math.isfinite(value)):
+                raise ValueError('projectile dispersion receipt is invalid')
+        if (self.dispersion_angle_degrees is not None
+                and self.dispersion_angle_degrees < 0
+                or self.dispersion_heading_degrees is not None
+                and not 0 <= self.dispersion_heading_degrees < 360):
+            raise ValueError('projectile dispersion receipt is outside its range')
+        if (self.dispersion_quantile_d100 is not None
+                and (type(self.dispersion_quantile_d100) is not int
+                     or self.dispersion_quantile_d100 not in range(1, 101))):
+            raise ValueError('projectile d100 dispersion quantile is invalid')
+        if (self.accuracy_model is not None
+                and (self.dispersion_sigma_degrees is None
+                     or self.dispersion_angle_degrees is None
+                     or self.dispersion_heading_degrees is None
+                     or self.dispersion_quantile_d100 is None)):
+            raise ValueError('physical projectile accuracy receipt is incomplete')
         if self.accuracy_outcome is not None and self.accuracy_outcome not in (
                 'normal', 'critical', 'fatal', 'miss', 'spectacular miss',
                 'drop weapon', 'hit self'):
@@ -443,6 +481,33 @@ def project_drag_free_trajectory(*, release_velocity_yd_s, release_position,
         horizontal_range_m=horizontal_range_m,
         horizontal_range_yd=horizontal_range_m / 0.9144,
     )
+
+
+def project_trajectory_from_velocity(*, velocity_m_s, release_position,
+                                     landing_elevation_m):
+    """Project a sampled 3-D launch vector to an explicit elevation plane."""
+    if type(velocity_m_s) not in (tuple, list) or len(velocity_m_s) != 3:
+        raise ValueError('projectile velocity must have three components')
+    velocity = tuple(_finite_number(v, 'velocity component') for v in velocity_m_s)
+    if type(release_position) is not CartesianPosition:
+        raise TypeError('projectile launch requires a Cartesian release position')
+    landing_elevation = _finite_number(landing_elevation_m, 'landing elevation')
+    vx, vy, vz = velocity
+    gravity = 10.0
+    discriminant = vz*vz + 2.0*gravity*(release_position.z-landing_elevation)
+    if discriminant < 0:
+        raise ValueError('trajectory cannot reach the explicit landing elevation')
+    flight_time = (vz + math.sqrt(max(0.0, discriminant))) / gravity
+    if not math.isfinite(flight_time) or flight_time <= 0:
+        raise ValueError('trajectory has no positive landing time')
+    landing = CartesianPosition(release_position.x + vx*flight_time,
+        release_position.y + vy*flight_time, landing_elevation)
+    speed = math.sqrt(sum(v*v for v in velocity))
+    horizontal_range = math.hypot(landing.x-release_position.x,
+                                  landing.y-release_position.y)
+    return DragFreeTrajectoryProjection(speed/0.9144, velocity,
+        release_position, landing, flight_time, horizontal_range,
+        horizontal_range/0.9144)
 
 
 def aim_drag_free_trajectory_at_point(*, release_velocity_yd_s,

@@ -459,7 +459,13 @@ def encode_arena_perception_ledger(ledger, *, observer, encounter, registry):
             _need(row.name == expected_name and row.present_state == expected_state
                   and position_matches and row.owner_id == expected_owner
                   and row.equipment_status == expected_equipment,
-                  "current Arena evidence disagrees with committed Entity name, custody, or position")
+                  ("current Arena evidence disagrees with committed Entity facts: "
+                   f"entity={entity_id!r}, boundary={row.boundary}, "
+                   f"name={row.name!r}/{expected_name!r}, "
+                   f"state={row.present_state!r}/{expected_state!r}, "
+                   f"position={row.position!r}/{expected_position!r}, "
+                   f"owner={row.owner_id!r}/{expected_owner!r}, "
+                   f"equipment={row.equipment_status!r}/{expected_equipment!r}"))
     for row in ledger._history:
         _evidence_data(row)
         entity = registry.get(row.entity_id)

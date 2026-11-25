@@ -15,7 +15,7 @@ CALIBRATION_STATUS = 'provisional engineering estimates'
 POUNDS_TO_KILOGRAMS = 0.45359237
 G_M_S2 = 10.0
 SHOOT_SIGMA0_DEGREES = 0.43
-THROW_SIGMA_DEGREES = 3.0  # Explicit estimated profile; not Bow calibration.
+THROW_SIGMA_DEGREES = 1.0  # Explicit estimated profile; not Bow calibration.
 UNDERDRAW_SIGMA_FRACTION = 0.05
 UNDERDRAW_CAP_FRACTION = 0.10
 MOMENTUM_TOLERANCE_KG_M_S = 1e-10
@@ -115,13 +115,17 @@ def projectile_mass_kg(weight_lb):
     return weight * POUNDS_TO_KILOGRAMS
 
 
-def rayleigh_deviation_degrees(*, quantile_d100, accuracy_points):
+def rayleigh_deviation_degrees(*, quantile_d100, accuracy_points=0,
+                              sigma_degrees=None):
     if type(quantile_d100) is not int or not 1 <= quantile_d100 <= 100:
         raise ValueError('Rayleigh magnitude requires one d100 result')
     if type(accuracy_points) is not int or accuracy_points < 0:
         raise ValueError('accuracy allocation must be a nonnegative integer')
     u = (quantile_d100 - .5) / 100.0
-    sigma = SHOOT_SIGMA0_DEGREES * 2.0 ** (-accuracy_points / 4.0)
+    sigma = (SHOOT_SIGMA0_DEGREES * 2.0 ** (-accuracy_points / 4.0)
+             if sigma_degrees is None else _finite(sigma_degrees, 'Rayleigh sigma'))
+    if sigma <= 0:
+        raise ValueError('Rayleigh sigma must be positive')
     return sigma * math.sqrt(-2.0 * math.log1p(-u))
 
 

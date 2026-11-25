@@ -849,7 +849,7 @@ def inspect_encounter(encounter, boundary=None, *, receipt=None):
                 obj = objects.get(object_id)
                 flight = None if obj is None else object.__getattribute__(obj, '__dict__').get('_projectile_flight')
                 if (state.impact_outcome in ('hit', 'feature_miss_incidental', 'simultaneous_contact', 'fatal', 'object_contact') and flight is not None
-                        and flight.target_id is not None
+                        and (flight.target_id is not None or flight.is_missile)
                         or state.impact_outcome == 'shield_blocked' and flight is not None
                         and flight.is_missile
                         or state.impact_outcome in ('object_contact', 'simultaneous_contact') and flight is not None
