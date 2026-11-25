@@ -277,7 +277,13 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
         from objective_reality import objective_action_data
         families.update({ObserveGroupAction: 'observe_group', AskAboutPastAction: 'history_request'})
     pending_ids = freeze(ed['pending_action_list'])
-    ids = tuple(dict.fromkeys(pending_ids + freeze(ed['cancelled_action_list'])))
+    ready_deflect_ids = tuple(aid for aid in freeze(ed['finished_action_list'])
+        if type(wd['event_history'].get(aid)) is MeleeDefense
+        and wd['event_history'][aid].kind == 'deflect'
+        and type(wd['event_history'][aid].resolution) is ActionProposal
+        and wd['event_history'][aid].resolution.outcome == 'ready')
+    ids = tuple(dict.fromkeys(pending_ids + freeze(ed['cancelled_action_list'])
+                              + ready_deflect_ids))
     for order, aid in enumerate(ids):
         action = wd['event_history'].get(aid)
         if type(action) not in families:
@@ -296,8 +302,9 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
             ad = dict(ad, **_stage.initialization.get(aid, {}))
         if type(ad['id']) is not str or ad['id'] != aid:
             raise EvaluationIntegrityError('Action identity mismatch')
-        if ad['event_type'] not in (('swing', 'thrust', 'stun', 'subdue', 'touch', 'feint', 'coup de grace', 'strike object', 'break weapon', 'disarm', 'regrip object', 'grab', 'grab object', 'wrest', 'hold', 'break hold', 'release grip', 'grapple', 'grapple escape', 'takedown','reverse','pin','trip','bull rush','overrun','end-run', 'parry', 'dodge', 'block', 'yield', 'run', 'search', 'spot', 'listen', 'throw', 'shoot', 'experimental bow shot', 'pick up', 'drop object', 'ready weapon', 'ready object', 'don shield', 'remove shield', 'plant tower shield', 'orient tower shield', 'delay') + (('observe_group', 'ask_about_past') if _objective else ())):
+        if ad['event_type'] not in (('swing', 'thrust', 'stun', 'subdue', 'touch', 'feint', 'coup de grace', 'strike object', 'break weapon', 'disarm', 'regrip object', 'grab', 'grab object', 'wrest', 'hold', 'break hold', 'release grip', 'grapple', 'grapple escape', 'takedown','reverse','pin','trip','bull rush','overrun','end-run', 'parry', 'dodge', 'block', 'yield', 'deflect', 'run', 'search', 'spot', 'listen', 'throw', 'shoot', 'experimental bow shot', 'pick up', 'drop object', 'ready weapon', 'ready object', 'don shield', 'remove shield', 'plant tower shield', 'orient tower shield', 'delay') + (('observe_group', 'ask_about_past') if _objective else ())):
             raise UnsupportedEvaluation('unsupported base Action activity')
+        finished = aid in ed['finished_action_list']
         if aid in ed['cancelled_action_list'] and ad.get('_atomic_acknowledged_boundary') is not None:
             ack = ad['_atomic_acknowledged_boundary']
             from observer_proposals import LifecycleEffect
@@ -314,7 +321,8 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
                         and record.boundary == ack and aid in record.action_ids for record in history)):
                 raise EvaluationIntegrityError('invalid or unbacked committed cancellation acknowledgement')
             continue
-        if any(ad.get(k) is not None for k in ('resolution', 'combat_result', 'result')):
+        if not finished and any(ad.get(k) is not None
+                for k in ('resolution', 'combat_result', 'result')):
             raise EvaluationIntegrityError('Action already has a successful live result')
         book = object.__getattribute__(encounter, '__dict__').get('_choice_book')
         paused = bool(book is not None and book.is_paused(aid))
@@ -329,7 +337,7 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
         if type(end) not in (int, float) or not math.isfinite(end):
             raise EvaluationIntegrityError('invalid Action deadline')
         cancelled = aid in ed['cancelled_action_list']
-        if not cancelled and not paused and math.ceil(end) < boundary:
+        if not cancelled and not finished and not paused and math.ceil(end) < boundary:
             raise EvaluationIntegrityError('stale pending Action')
         strategy = freeze(native_data(ad['strategy'], (Strategy,)))
         family = ('drop' if type(action) is Action and ad['event_type']=='drop object' else
@@ -378,7 +386,7 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
         if multiple_action_priority is not None:
             selected['multiple_action_priority'] = multiple_action_priority
         for key in ('reach','body_region','two_handed','shield_bash','shield_hand','motion','feint_motion','feint_source_action_id','coup_motion','object_motion','break_motion','break_weapon_id','break_target_action_id','disarm_weapon_id','disarm_motion','disarm_hand','ready_motion','readying_seconds','nocked_ammunition_id','kind','target_action_id','ready_at','threat_at_schedule','shield_size_points','shield_timing_points',
-                    'minimum_distance','practice_experience','max_distance','spotting_conditions','declared_roll','episode_time','topic','experience_policy','canceled_at','cancellation_reason','parry_motion','prepared_defense_action_id','strategy_pool','grab_hand','touch_action_id','touch_willing','grip_id','grapple_id','grapple_position','trip_source_action_id','trip_defender_ability','trip_size_categories','holder_id','holder_hand','object_grip_id','charge','charge_continuation_source_id','bull_rush_target_willing','end_run_exit_position','end_run_movement_conditions','end_run_occupant_willing','end_run_rate','end_run_origin_position','end_run_target_position','end_run_origin_cell','end_run_target_cell','end_run_phase_result'):
+                    'minimum_distance','practice_experience','max_distance','spotting_conditions','declared_roll','episode_time','topic','experience_policy','canceled_at','cancellation_reason','parry_motion','prepared_defense_action_id','strategy_pool','deflect_polar_degrees','deflect_azimuth_degrees','grab_hand','touch_action_id','touch_willing','grip_id','grapple_id','grapple_position','trip_source_action_id','trip_defender_ability','trip_size_categories','holder_id','holder_hand','object_grip_id','charge','charge_continuation_source_id','bull_rush_target_willing','end_run_exit_position','end_run_movement_conditions','end_run_occupant_willing','end_run_rate','end_run_origin_position','end_run_target_position','end_run_origin_cell','end_run_target_cell','end_run_phase_result'):
             if key in ad:
                 selected[key] = (position(ad[key]) if key in (
                     'end_run_exit_position','end_run_origin_position',
@@ -423,6 +431,8 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
                 'strategy': native_data(source_data['strategy'], (Strategy,)),
                 'parry_motion': source_data.get('parry_motion'),
                 'strategy_pool': source_data.get('strategy_pool'),
+                'deflect_polar_degrees': source_data.get('deflect_polar_degrees', 0.0),
+                'deflect_azimuth_degrees': source_data.get('deflect_azimuth_degrees', 0.0),
             })
         if type(action) is SpotAction:
             selected['group_fully_visible'] = freeze(ad['group_fully_visible'])
@@ -478,7 +488,7 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
             selected['ready_motion'] = freeze(ad['ready_motion'])
             selected['readying_seconds'] = freeze(ad['readying_seconds'])
             selected['ammunition_ids'] = freeze(ad.get('ammunition_ids', ()))
-        if not cancelled:
+        if not cancelled and not finished:
             # Reuse Increment 3 ownership and declaration validation, after the
             # exact-type/callback preflight above. No scheduling hook executes.
             from encounter import BoundaryInvariantError
@@ -516,7 +526,8 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
         actions[aid] = ActionView(aid, family, freeze(ad['actor_id']),
             freeze(ad['target_id']), freeze(ad['instrument_id']), freeze(ad['start_time']),
             end, math.ceil(end), -1 if type(action) is MeleeDefense else 0, order,
-            'cancelled' if cancelled else ('paused' if paused else 'pending'), MappingProxyType(selected))
+            'cancelled' if cancelled else ('finished' if finished else
+                ('paused' if paused else 'pending')), MappingProxyType(selected))
     object_classes = (BeingInstance, ObjectInstance, WeaponInstance, ArmorInstance,
                       StatisticalGroup)
     entities = {}
@@ -1607,10 +1618,20 @@ def _defense(snapshot, action, rng):
     actor = snapshot.entity(action.actor_id)
     kind = action.data['kind']
     if action.data.get('target_action_id') is None:
-        if kind not in ('parry', 'dodge') or action.target_id is not None:
-            raise EvaluationIntegrityError('only Dodge and Parry can be prepared without a target')
+        if kind not in ('parry', 'dodge', 'deflect') or action.target_id is not None:
+            raise EvaluationIntegrityError('only Dodge, Parry, and Deflect can be prepared without a target')
         if action.data.get('ready_at') != action.nominal_end:
             raise EvaluationIntegrityError('target-free defense preparation must end when ready')
+        if kind == 'deflect':
+            from hand_resources import functional_hands
+            if (_helpless(actor)
+                    or (actor.data.get('skills', {}).get('unarmed combat', 0) or 0) <= 0
+                    or actor.position is None
+                    or not any(hand in ('left hand', 'right hand')
+                        for hand in functional_hands(
+                            dict(actor.data.get('body_parts', {})),
+                            dict(actor.data.get('states', {}))))):
+                return ActionProposal(action.id, actor.id, (), 'unable_to_defend')
         return ActionProposal(action.id, actor.id, (), 'ready')
     attacker = snapshot.entity(action.target_id)
     strike = snapshot.actions[action.data['target_action_id']]

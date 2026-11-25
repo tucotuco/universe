@@ -321,8 +321,9 @@ def _copy_actions(snapshot):
         _require(type(view.boundary) is int and view.boundary == math.ceil(view.nominal_end), 'invalid Action boundary')
         _require(type(view.order) is int and view.order >= 0 and type(view.priority) is int, 'invalid native Action order')
         _identity(view.lifecycle)
-        _require(view.lifecycle in ('pending', 'paused', 'cancelled'), 'unsupported Action lifecycle')
-        _require(view.lifecycle in ('cancelled','paused') or view.boundary >= snapshot.boundary, 'stale pending Action')
+        _require(view.lifecycle in ('pending', 'paused', 'cancelled', 'finished'), 'unsupported Action lifecycle')
+        _require(view.lifecycle in ('cancelled','paused','finished')
+            or view.boundary >= snapshot.boundary, 'stale pending Action')
         data = {_identity(k): (position(v) if k in ('start_position','target_position',
             'end_run_exit_position','end_run_origin_position','end_run_target_position')
             else freeze(v)) for k, v in _mapping(view.data).items()}

@@ -56,6 +56,37 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
             body = json.loads(json.dumps(body) if type(body) is not str else body)
         return result["status"], body
 
+    def test_arena_serves_direction_selector_and_accepts_native_deflect_readiness(self):
+        from melee_defense import MeleeDefense
+        status, page = self.request("/")
+        self.assertEqual(status, 200)
+        self.assertIn("Deflect polar direction degrees", page)
+        self.assertIn("Deflect azimuth direction degrees", page)
+        self.assertIn("Three-dimensional direction preview", page)
+        self.session.generate({"starting_experience": "10000",
+            "width_cells": "10", "height_cells": "5"})
+        candidate = self.session.active_candidate
+        player = candidate.participants[0].native.being
+        player.set_skill_level(candidate.universe.library.skill_dictionary,
+            "unarmed combat", 1)
+        candidate.encounter.activate_arena_for_player_action(player.id,
+            DelayAction(candidate.encounter, player.id, 0,
+                candidate.encounter.time), rng_owner=self.session._rng_cursor)
+        candidate.encounter.step(1)
+        status, result = self.request("/api/generated/action-program", {
+            "components": [{"kind": "deflect", "handle": None,
+                "deflect_polar_degrees": 65,
+                "deflect_azimuth_degrees": 210}]})
+        self.assertEqual(status, 200, result)
+        action = next(member.action
+            for record in candidate.encounter._choice_book._choices.values()
+            for member in record.members
+            if type(member.action) is MeleeDefense and member.action.kind == "deflect")
+        self.assertEqual((action.deflect_polar_degrees,
+                          action.deflect_azimuth_degrees), (65.0, 210.0))
+        self.session.advance_one_second()
+        self.assertEqual(action.resolution.outcome, "ready")
+
     def test_hex_inspector_and_consistent_accessible_equipment_icon_contract(self):
         status, page = self.request("/")
         self.assertEqual(status, 200)
@@ -397,7 +428,12 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
             if row["name"].casefold().startswith("deflect"))
         shoot_row = next(row for row in inspected["action_catalog"]["entries"]
             if row["name"].casefold().startswith("shoot"))
-        self.assertIn("throughout its complete trajectory", deflect_row["reason"])
+        player.set_skill_level(universe.library.skill_dictionary,
+            "unarmed combat", 1)
+        inspected = self.session.inspect_entity({"handle": target_row["handle"]})
+        deflect_row = next(row for row in inspected["action_catalog"]["entries"]
+            if row["name"] == "Deflect")
+        self.assertIn("One-second preparation", deflect_row["reason"])
         self.assertIn("No held bow or crossbow", shoot_row["reason"])
         time_before_deflect = encounter.time
         rng_before_deflect = self.session._rng_cursor.state
@@ -405,7 +441,7 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         status, refusal = self.request("/api/generated/action-program", {"components": [{
             "kind": "deflect", "handle": target_row["handle"]}]})
         self.assertEqual(status, 409)
-        self.assertIn("no committed evidence of awareness", refusal["error"])
+        self.assertIn("malformed selectors", refusal["error"])
         self.assertEqual(encounter.time, time_before_deflect)
         self.assertEqual(tuple(encounter.pending_action_list), pending_before_deflect)
         self.assertEqual(self.session._rng_cursor.state, rng_before_deflect)

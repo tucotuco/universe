@@ -298,6 +298,174 @@ def _first_geometry_contact(snapshot, flight, projectile_id, movement, *,
     return tuple(by_id[identity] for identity in selected_ids)
 
 
+def _first_deflect_interception(snapshot, flight, projectile_id, movement,
+                                rng, spent_deflects):
+    """Resolve the earliest aware, readied Deflect at its actual reach event."""
+    from spatial.ballistic_contacts import (BallisticSegmentPlacement,
+        Sphere, query_ballistic_segment_contacts)
+    from melee_combat import reference_arm_length_inches, INCHES_TO_METERS
+    from projectile_physics import deflect_short_flight_penalty, spherical_cap_direction
+    from throwing import project_trajectory_from_velocity
+    from hand_resources import functional_hands
+    from throwing import _LIGHT_LOAD_UPPER_LB
+    candidates = []
+    missile = snapshot.entities.get(projectile_id)
+    missile_weight = None if missile is None else missile.data.get('weight')
+    if (type(missile_weight) not in (int, float) or not math.isfinite(missile_weight)
+            or missile_weight <= 0):
+        return None
+    # The thrower is not the observer for every defender. Each ready defender
+    # must have their own committed evidence of this exact missile.
+    for action in snapshot.actions.values():
+        if (action.family != 'defense' or action.lifecycle != 'finished'
+                or action.data.get('kind') != 'deflect'
+                or action.data.get('ready_at') is None
+                or action.data['ready_at'] > snapshot.boundary
+                or action.id in spent_deflects):
+            continue
+        actor = snapshot.entities.get(action.actor_id)
+        if (actor is None or actor.category != 'being' or actor.position is None
+                or projectile_id not in snapshot.awareness.get(actor.id, ())
+                or actor.data.get('skills', {}).get('unarmed combat', 0) <= 0
+                or actor.data.get('posture') in ('helpless', 'unconscious', 'dead')
+                or not any(hand in ('left hand', 'right hand') for hand in
+                    functional_hands(dict(actor.data.get('body_parts', {})),
+                        dict(actor.data.get('states', {}))))):
+            continue
+        strength = actor.data.get('abilities', {}).get('STR')
+        if type(strength) is not int or strength not in _LIGHT_LOAD_UPPER_LB:
+            continue
+        # R72 retains the native light-load weight ceiling. Inventory is
+        # collected from identity-bearing native references and contained
+        # Objects; missing weights refuse eligibility rather than guessing.
+        inventory_ids = list(actor.data.get('possessions', ()))
+        inventory_ids.extend(actor.data.get('weapons', ()))
+        inventory_ids.extend(value for value in actor.data.get('body_parts', {}).values()
+                             if value is not None)
+        if actor.data.get('armor_id') is not None:
+            inventory_ids.append(actor.data['armor_id'])
+        visited, carried_weight = set(), 0.0
+        inventory_ok = True
+        while inventory_ids:
+            item_id = inventory_ids.pop()
+            if item_id in visited:
+                continue
+            visited.add(item_id)
+            item = snapshot.entities.get(item_id)
+            weight = None if item is None else item.data.get('weight')
+            if (type(weight) not in (int, float) or not math.isfinite(weight)
+                    or weight < 0):
+                inventory_ok = False
+                break
+            carried_weight += float(weight)
+            inventory_ids.extend(row.id for row in snapshot.entities.values()
+                                 if row.data.get('parent_container_id') == item_id)
+        if (not inventory_ok or carried_weight + missile_weight
+                > _LIGHT_LOAD_UPPER_LB[strength]):
+            continue
+        try:
+            reach = (reference_arm_length_inches(
+                height_inches=actor.data.get('height'),
+                length_inches=actor.data.get('length')) * INCHES_TO_METERS)
+        except (TypeError, ValueError):
+            continue
+        if reach <= 0:
+            continue
+        candidates.append((action, actor, reach))
+    if not candidates:
+        return None
+    contacts = []
+    last_start = (flight.trajectory_segments[-1][0]
+                  if flight.trajectory_segments else flight.release_time)
+    for segment in movement:
+        start = max(segment.start, flight.release_time + 1e-9,
+                    last_start + 1e-9)
+        end = min(segment.end, flight.impact_time)
+        if end <= start:
+            continue
+        motion_start, _origin, velocity = flight.active_motion_at(start)
+        origin = flight.position_at(start)
+        offset = start - motion_start
+        vx, vy, vz = velocity
+        segment_flight = replace(flight, release_time=start,
+            release_position=origin, velocity_m_s=(vx, vy, vz-10.0*offset),
+            trajectory_segments=(), collision_receipts=(),
+            collision_time=None, collision_position=None,
+            collision_object_id=None, collision_object_ids=(),
+            aim_arrival_time=None)
+        for action, actor, reach in candidates:
+            for target_segment in movement:
+                if not target_segment.start <= start <= target_segment.end:
+                    continue
+                target_velocity = target_segment.velocities.get(actor.id, (0,0,0))
+                target_origin = target_segment.before.get(actor.id, actor.position)
+                target_position = integrate_position(target_origin,
+                    target_velocity, start-target_segment.start)
+                placement = BallisticSegmentPlacement(actor.id,
+                    Sphere(reach), target_position, tuple(target_velocity))
+                rows = query_ballistic_segment_contacts(segment_flight,
+                    (placement,), projectile_id=projectile_id,
+                    start_time=start, end_time=end)
+                contacts.extend((row.entry_time, action.order, action.id,
+                                 action, actor, row)
+                                for row in rows)
+    if not contacts:
+        return None
+    _time, _order, _identity, action, actor, contact = min(contacts)
+    incoming_start, _origin, base_velocity = flight.active_motion_at(contact.entry_time)
+    elapsed = contact.entry_time-incoming_start
+    incoming = (base_velocity[0], base_velocity[1], base_velocity[2]-10.0*elapsed)
+    penalty = deflect_short_flight_penalty(contact.entry_time-flight.release_time)
+    armor_penalty = 0
+    armor_id = actor.data.get('armor_id')
+    if armor_id is not None:
+        armor = snapshot.entities.get(armor_id)
+        if armor is None or type(armor.data.get('armor_check_penalty')) is not int:
+            raise UnsupportedEvaluation('Deflect armor check penalty is unavailable')
+        armor_penalty = armor.data['armor_check_penalty']
+    threshold = actor.data.get('abilities', {}).get('DEX')
+    if type(threshold) is not int:
+        raise UnsupportedEvaluation('Deflect Dexterity is unavailable')
+    incoming_speed = math.sqrt(sum(value*value for value in incoming))
+    speed_penalty = math.ceil(incoming_speed/(0.9144*5.0)-1e-12)
+    threshold -= armor_penalty + penalty + speed_penalty
+    rng.action_id = action.id
+    # The native deterministic cursor exposes one die per draw. One 3d6 check
+    # is therefore exactly three ordered d6 draws under this Action identity.
+    roll = sum(rng.roll('1d6') for _ in range(3))
+    margin = threshold-roll
+    if margin < 0:
+        receipt = ('deflect', 'deflect_failed', action.id, actor.id,
+            contact.entry_time, contact.entry_time,
+            *contact.entry_position.as_tuple(), roll, threshold, margin,
+            penalty, speed_penalty)
+        return replace(flight,
+            collision_receipts=flight.collision_receipts+(receipt,)), action.id
+    polar = action.data.get('deflect_polar_degrees', 0.0)
+    azimuth = action.data.get('deflect_azimuth_degrees', 0.0)
+    quantile, heading = rng.roll('1d100'), rng.roll('1d100')
+    outgoing = spherical_cap_direction(incoming, polar, azimuth, margin,
+        quantile_d100=quantile, heading_d100=heading)
+    projection = project_trajectory_from_velocity(velocity_m_s=outgoing,
+        release_position=contact.entry_position,
+        landing_elevation_m=flight.landing_elevation_m)
+    receipt = ('deflect', 'deflected', action.id, actor.id, contact.entry_time,
+        contact.entry_time, *contact.entry_position.as_tuple(), roll,
+        threshold, margin, penalty, speed_penalty, polar, azimuth,
+        quantile, heading, incoming_speed,
+        math.sqrt(sum(value*value for value in outgoing)))
+    segment = (contact.entry_time, *contact.entry_position.as_tuple(), *outgoing)
+    continued = replace(flight,
+        impact_time=contact.entry_time+projection.flight_time_s,
+        landing_position=projection.landing_position,
+        trajectory_segments=flight.trajectory_segments+(segment,),
+        collision_receipts=flight.collision_receipts+(receipt,),
+        collision_time=None, collision_position=None,
+        collision_object_id=None, collision_object_ids=(), status='in_flight',
+        landing_recorded_at=None)
+    return continued, action.id
+
+
 @dataclass(frozen=True)
 class StartFence:
     time: float
@@ -809,15 +977,14 @@ def _validate_closure(candidate):
                      and update.next_flight.impact_outcome in ('miss','location_reached','accurate_no_contact')
                      and update.next_flight.collision_time is None
                      and update.next_flight.impact_time==candidate.boundary+1)
-                 or (update.next_flight.is_missile
-                     and len(update.next_flight.collision_receipts)
+                 or (len(update.next_flight.collision_receipts)
                          > len(update.prior_flight.collision_receipts)
                      and update.next_flight.collision_receipts[
                          :len(update.prior_flight.collision_receipts)]
                          == update.prior_flight.collision_receipts
                      and len(update.next_flight.trajectory_segments)
                          == len(update.prior_flight.trajectory_segments)+sum(
-                             row[1] in ('pass_through','rebound')
+                             row[1] in ('pass_through','rebound','deflected')
                              for row in update.next_flight.collision_receipts[
                                  len(update.prior_flight.collision_receipts):])
                      and update.next_flight.trajectory_segments[
@@ -850,15 +1017,14 @@ def _validate_closure(candidate):
                      and update.next_flight.collision_time is None
                      and update.next_flight.landing_position==
                          update.next_flight.position_at(update.next_flight.impact_time))
-                 or (update.next_flight.is_missile
-                     and len(update.next_flight.collision_receipts)
+                 or (len(update.next_flight.collision_receipts)
                          > len(update.prior_flight.collision_receipts)
                      and update.next_flight.collision_receipts[
                          :len(update.prior_flight.collision_receipts)]
                          == update.prior_flight.collision_receipts
                      and len(update.next_flight.trajectory_segments)
                          == len(update.prior_flight.trajectory_segments)+sum(
-                             row[1] in ('pass_through','rebound')
+                             row[1] in ('pass_through','rebound','deflected')
                              for row in update.next_flight.collision_receipts[
                                  len(update.prior_flight.collision_receipts):])
                      and update.next_flight.trajectory_segments[
@@ -1244,11 +1410,30 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
         for identity in impact_effects:
             impact_source_slots[identity.source_action_id] = max(
                 impact_source_slots.get(identity.source_action_id, -1), identity.slot)
+        spent_deflects = {row[2] for entity in context.snapshot.entities.values()
+            for row in getattr(object.__getattribute__(objects[entity.id], '__dict__').get(
+                '_projectile_flight'), 'collision_receipts', ())
+            if len(row) > 2 and row[0] == 'deflect'}
         updated_projectiles = []
         for update in sorted(projectile_updates,
                 key=lambda row:row.prior_flight.source_effect_identity):
             flight = update.next_flight
             geometry_contact = None
+            if flight.collision_object_id is None and flight.status == 'in_flight':
+                interception = _first_deflect_interception(context.snapshot,
+                    flight, update.object_id, movement, impact_rng,
+                    spent_deflects)
+                if interception is not None:
+                    flight, used_deflect = interception
+                    spent_deflects.add(used_deflect)
+                    if (flight.collision_receipts
+                            and flight.collision_receipts[-1][1] == 'deflected'):
+                        continued_position = flight.position_at(next_boundary)
+                        update = replace(update, next_flight=flight,
+                            state=replace(update.state, position=continued_position,
+                                status='in_flight', impact_time=flight.impact_time,
+                                collision_object_id=None))
+                        positions[update.object_id] = continued_position
             if flight.is_missile and flight.collision_object_id is None:
                 contacts = _first_geometry_contact(context.snapshot,
                     flight, update.object_id, movement)

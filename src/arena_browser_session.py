@@ -2522,11 +2522,13 @@ class GeneratedArenaSession:
                    "body_region",
                    "projectile_handle",
                    "coup_de_grace",
+                   "deflect_polar_degrees", "deflect_azimuth_degrees",
                    "start_offset_seconds", "priority_penalty", "strategy"}
         normalized = []
         for component in payload["components"]:
             targetless = (type(component) is dict and (
                 component.get("kind") in ("dodge-prepare", "delay")
+                or component.get("kind") == "deflect"
                 or component.get("kind") == "shoot"
                    and component.get("aim_mode") == "fixed"))
             if (type(component) is not dict or set(component) - allowed
@@ -2550,6 +2552,14 @@ class GeneratedArenaSession:
             if ("coup_de_grace" in component
                     and type(component["coup_de_grace"]) is not bool):
                 raise ArenaBrowserRequestError("The thrown Coup de grace selector must be boolean.")
+            if (component.get("kind") == "deflect" and
+                    (type(component.get("deflect_polar_degrees", 0.0)) not in (int, float)
+                     or not math.isfinite(component.get("deflect_polar_degrees", 0.0))
+                     or not 0 <= component.get("deflect_polar_degrees", 0.0) <= 180
+                     or type(component.get("deflect_azimuth_degrees", 0.0)) not in (int, float)
+                     or not math.isfinite(component.get("deflect_azimuth_degrees", 0.0))
+                     or not 0 <= component.get("deflect_azimuth_degrees", 0.0) < 360)):
+                raise ArenaBrowserRequestError("Deflect direction must use polar 0–180° and azimuth 0–359°.")
             normalized.append(component)
         offsets = [component.get("start_offset_seconds", 0) for component in normalized]
         if offsets != sorted(offsets):
@@ -2567,7 +2577,7 @@ class GeneratedArenaSession:
             selected_handles = []
             for index, component in enumerate(normalized):
                 fixed_shoot = component["kind"] == "shoot" and component.get("aim_mode") == "fixed"
-                entity_id = (None if component["kind"] in ("dodge-prepare", "delay") or fixed_shoot else
+                entity_id = (None if component["kind"] in ("dodge-prepare", "delay", "deflect") or fixed_shoot else
                     next((key for key, value in self._view_handles.items()
                           if value == component["handle"]), None))
                 evidence = None if entity_id is None else next(
@@ -2624,9 +2634,10 @@ class GeneratedArenaSession:
                         component["projectile_handle"],
                         coup_de_grace=component.get("coup_de_grace", False))
                 elif kind == "deflect":
-                    raise ArenaBrowserRequestError(
-                        "Deflect is unavailable: this observer has no committed evidence of awareness "
-                        "throughout the missile's entire trajectory, and the redirected Missing destination is unresolved.")
+                    from melee_defense import MeleeDefense
+                    action = MeleeDefense(encounter, player.id, kind="deflect",
+                        deflect_polar_degrees=component.get("deflect_polar_degrees", 0.0),
+                        deflect_azimuth_degrees=component.get("deflect_azimuth_degrees", 0.0))
                 elif kind == "shoot":
                     action, _prepared = self._shoot_preflight(candidate, player,
                         entity_id, evidence, component.get("launcher_handle"),
@@ -4593,8 +4604,22 @@ class GeneratedArenaSession:
                 reason = ("Native Throw supports represented Object weight/timing brackets and the authored "
                           "four-second held-weapon profile; other projectile facts remain unsupported.")
             elif name.casefold().startswith("deflect"):
-                reason = ("Unavailable: observer-owned evidence does not establish awareness of one missile "
-                          "throughout its complete trajectory, and its redirected Missing destination is unresolved.")
+                from melee_defense import MeleeDefense
+                from hand_resources import functional_hands
+                hands = functional_hands(player.current.body_parts,
+                    getattr(getattr(player.current, 'states', None), 'states', {}))
+                skilled = (player.get_skill_level('unarmed combat') or 0) > 0
+                available = (supported_actions.get(MeleeDefense, False)
+                    and skilled and any(hand in ('left hand', 'right hand') for hand in hands))
+                reason = ("One-second preparation. At the projectile's actual reach event, one Dexterity roll either fails or redirects its physical flight; observer-owned awareness is required." if available else
+                    "Deflect requires a free functional hand and nonzero Unarmed combat skill.")
+                catalog_rows.append({"name": "Deflect", "display_name": "Deflect · prepare (1 s)",
+                    "group": "Arena Actions", "target_type": "none",
+                    "required_skill": "unarmed combat", "is_melee": False,
+                    "status": "available" if available else "unavailable",
+                    "reason": reason, "target": None,
+                    "duration_seconds": 1})
+                continue
             elif name.casefold().startswith("shoot"):
                 reason = ("Unavailable: adopted bow data provide timing, range, and damage but no arrow "
                           "velocity/flight-time or native ammunition release profile.")

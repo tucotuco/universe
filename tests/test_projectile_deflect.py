@@ -1,0 +1,114 @@
+"""Native prepared Deflect and chronological projectile redirection coverage."""
+import random
+from types import SimpleNamespace
+import unittest
+
+from action_evaluation import _ProvisionalRandom
+from interval_staging import MovementSegment, _first_deflect_interception
+from spatial.state import CartesianPosition
+from throwing import ProjectileFlight
+
+
+class ProjectileDeflectTests(unittest.TestCase):
+    def scene(self, *, dexterity=25, armor_penalty=None):
+        armor_id = None if armor_penalty is None else 'armor'
+        entities = {
+            'defender': SimpleNamespace(id='defender', category='being',
+                position=CartesianPosition(0, 0, 0), data={
+                    'skills': {'unarmed combat': 1}, 'height': 68,
+                    'length': 72, 'armor_id': armor_id,
+                'abilities': {'DEX': dexterity, 'STR': 10},
+                    'body_parts': {'left hand': None, 'right hand': None},
+                    'states': {}}),
+        }
+        if armor_id:
+            entities[armor_id] = SimpleNamespace(id=armor_id,
+                category='armor', position=None,
+                data={'armor_check_penalty': armor_penalty, 'weight': 0})
+        entities['projectile'] = SimpleNamespace(id='projectile',
+            category='weapon', position=CartesianPosition(0, 0, .5),
+            data={'weight': .25, 'parent_container_id': None})
+        action = SimpleNamespace(id='deflect/ready', family='defense',
+            lifecycle='finished', actor_id='defender', order=0,
+            data={'kind': 'deflect', 'ready_at': 1,
+                  'deflect_polar_degrees': 0.0,
+                  'deflect_azimuth_degrees': 0.0})
+        snapshot = SimpleNamespace(boundary=2,
+            awareness={'defender': ('projectile',)},
+            actions={action.id: action}, entities=entities)
+        flight = ProjectileFlight('shoot/release', 1, 5,
+            CartesianPosition(-1, 0, .5), CartesianPosition(39, 0, -100),
+            (10, 0, 0), -100,
+            source_effect_identity=('test', 'projectile',
+                'shoot/release', 0, 1), attacker_id='shooter',
+            is_missile=True)
+        movement = (MovementSegment(1, 2, {}, {}, {}),)
+        return snapshot, flight, movement
+
+    def resolve(self, *, dexterity=25, armor_penalty=None):
+        snapshot, flight, movement = self.scene(
+            dexterity=dexterity, armor_penalty=armor_penalty)
+        result = _first_deflect_interception(snapshot, flight, 'projectile',
+            movement, _ProvisionalRandom(random.Random(3).getstate()), set())
+        return flight, result
+
+    def test_ready_deflect_physically_redirects_same_projectile_at_reach(self):
+        original, (redirected, action_id) = self.resolve()
+        receipt = redirected.collision_receipts[-1]
+        self.assertEqual(action_id, 'deflect/ready')
+        self.assertEqual(receipt[:2], ('deflect', 'deflected'))
+        self.assertEqual(receipt[2], action_id)
+        self.assertEqual(len(redirected.trajectory_segments), 1)
+        self.assertAlmostEqual(sum(v*v for v in redirected.trajectory_segments[-1][4:]),
+            receipt[18] ** 2, places=8)
+        self.assertGreater(redirected.impact_time, 1)
+        self.assertIsNone(redirected.collision_object_id)
+
+    def test_failed_roll_records_attempt_without_changing_physical_flight(self):
+        original, (failed, action_id) = self.resolve(
+            dexterity=10, armor_penalty=20)
+        self.assertEqual(action_id, 'deflect/ready')
+        self.assertEqual(failed.collision_receipts[-1][1], 'deflect_failed')
+        self.assertEqual(failed.trajectory_segments, original.trajectory_segments)
+        self.assertEqual(failed.velocity_m_s, original.velocity_m_s)
+        self.assertEqual(failed.impact_time, original.impact_time)
+
+    def test_native_throw_is_intercepted_by_prepared_deflect_and_keeps_object_id(self):
+        from being import BeingInstance
+        from melee_defense import MeleeDefense
+        from native_throw_arena import build_native_scene
+        from spatial.geometry import Sphere
+
+        world, encounter, _thrower, projectile, _rng, _throw = build_native_scene(seed=141)
+        definition = world.library.being_dictionary.get_object_definition('Human')
+        defender = BeingInstance(definition, 'Deflector', id='throw-demo/deflector')
+        defender.current.abilities.set_ability('DEX', 25)
+        defender.set_skill_level(world.library.skill_dictionary,
+            'unarmed combat', 1)
+        defender.set_position(CartesianPosition(0, 0, 0))
+        defender.set_geometry(Sphere(.25))
+        world.add_object(defender)
+        encounter.add_being(defender.id)
+        encounter.mark_aware(defender.id, projectile.id)
+        ready = MeleeDefense(encounter, defender.id, kind='deflect',
+            deflect_polar_degrees=90, deflect_azimuth_degrees=90,
+            id='throw-demo/deflect-ready')
+        encounter.schedule_choice((ready,))
+        encounter.step(1)
+        self.assertEqual(ready.resolution.outcome, 'ready')
+        encounter.step(3)
+        flight = projectile.__dict__['_projectile_flight']
+        self.assertEqual(flight.release_time, 4)
+        contact_time = min(4.25, flight.impact_time-.01)
+        defender.set_position(flight.position_at(contact_time))
+        encounter.step(1)
+        updated = projectile.__dict__['_projectile_flight']
+        self.assertTrue(any(row[0] == 'deflect' and row[1] == 'deflected'
+                            for row in updated.collision_receipts))
+        self.assertEqual(projectile.id, 'throw-demo/projectile')
+        self.assertTrue(updated.trajectory_segments)
+        self.assertEqual(updated.status, 'in_flight')
+
+
+if __name__ == '__main__':
+    unittest.main()

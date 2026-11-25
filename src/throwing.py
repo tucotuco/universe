@@ -362,20 +362,29 @@ class ProjectileFlight:
                 or tuple(row[0] for row in self.trajectory_segments)
                    != tuple(sorted(set(row[0] for row in self.trajectory_segments)))
                 or type(self.collision_receipts) is not tuple
-                or any(type(row) is not tuple or len(row) != 16
+                or any(type(row) is not tuple or
+                    (len(row) != 16 and not (row and row[0] == 'deflect'
+                        and len(row) in (14, 20)))
                     or type(row[0]) is not str or not row[0]
                     or type(row[1]) is not str or not row[1]
                     or type(row[2]) is not str or not row[2]
-                    or type(row[3]) not in (int, float)
+                    or (row[0] != 'deflect'
+                        and type(row[3]) not in (int, float))
                     or type(row[4]) not in (int, float)
-                    or row[4] < row[3]
+                    or (row[0] != 'deflect' and row[4] < row[3])
                     or any(type(value) not in (int, float) or not math.isfinite(value)
-                           for value in row[3:])
+                           for value in (row[4:] if row and row[0] == 'deflect'
+                                         else row[3:]))
                     for row in self.collision_receipts)):
             raise ValueError('projectile physical continuation/receipt is malformed')
         if self.collision_receipts:
             from projectile_physics import COLLISION_PROFILES
             for row in self.collision_receipts:
+                if row[0] == 'deflect':
+                    if (row[1] not in ('deflected', 'deflect_failed')
+                            or row[3] == '' or row[4] <= self.release_time):
+                        raise ValueError('projectile Deflect receipt is invalid')
+                    continue
                 (profile_id, mode, _target_id, at, exits, _x, _y, _z,
                  speed_before, speed_after, energy_before, energy_after,
                  dissipated, momentum_before, momentum_after, support_impulse) = row
@@ -389,12 +398,13 @@ class ProjectileFlight:
                         or not math.isclose(momentum_before-momentum_after,
                             support_impulse, rel_tol=1e-9, abs_tol=1e-8)):
                     raise ValueError('projectile collision receipt fails its physical audit')
-            continuation_times = tuple(row[3] for row in self.collision_receipts
-                if row[1] in ('pass_through', 'rebound'))
+            receipt_time = lambda row: row[4] if row[0] == 'deflect' else row[3]
+            continuation_times = tuple(receipt_time(row) for row in self.collision_receipts
+                if row[1] in ('pass_through', 'rebound', 'deflected'))
             if (tuple(row[0] for row in self.trajectory_segments)
                     != continuation_times
-                    or tuple(row[3] for row in self.collision_receipts)
-                       != tuple(sorted(set(row[3] for row in self.collision_receipts)))):
+                    or tuple(receipt_time(row) for row in self.collision_receipts)
+                       != tuple(sorted(set(receipt_time(row) for row in self.collision_receipts)))):
                 raise ValueError('projectile collision chronology and motion segments disagree')
         elif self.trajectory_segments:
             raise ValueError('projectile motion segment lacks a collision receipt')

@@ -360,7 +360,7 @@ function renderActionProgramComposer(catalog){
  if(!catalog)return;
  if(currentView&&currentView.manual_controls_available===false)return;const eligible=[];
  for(const a of catalog.entries){
-  const targetless=(a.name==="Dodge"&&a.dodge_mode==="prepare")||a.name.toLowerCase()==="delay"||a.name==="Shoot fixed location";if(a.status!=="available"||(!targetless&&!a.target?.handle))continue;
+  const targetless=(a.name==="Dodge"&&a.dodge_mode==="prepare")||a.name.toLowerCase()==="delay"||a.name==="Shoot fixed location"||a.name==="Deflect";if(a.status!=="available"||(!targetless&&!a.target?.handle))continue;
   let kind=null,extra={};
   if(a.name==="touch being")kind="touch";
   else if(a.name==="Stun"){kind="stun";const m=(a.motions||[])[0];extra={motion:m?.motion,body_region:m?.body_region}}
@@ -377,6 +377,7 @@ function renderActionProgramComposer(catalog){
   else if(a.name.toLowerCase()==="throw"&&a.projectiles?.length){kind="throw"}
   else if(["shoot being","shoot object"].includes(a.name.toLowerCase()))kind="shoot";else if(a.name==="Shoot fixed location"){kind="shoot";extra.aim_mode="fixed"}
   else if(a.name.toLowerCase()==="delay"){kind="delay"}
+  else if(a.name==="Deflect"){kind="deflect";extra={deflect_polar_degrees:0,deflect_azimuth_degrees:0}}
   else if(a.name==="Dodge"&&a.dodge_mode==="use")kind="dodge";
   else if(targetless){kind="dodge-prepare";extra.handle=null}
   else if(a.name==="Parry"&&a.parry_mode==="use"&&a.parry_options?.length){kind="parry";extra.weapon_handle=a.parry_options[0].weapon_handle;extra.motion=a.parry_options[0].motion}
@@ -404,6 +405,18 @@ function renderActionProgramComposer(catalog){
   const priority=document.createElement("select");priority.setAttribute("aria-label",`Component ${index+1} overlap priority penalty`);
   for(const [value,text]of [["","No overlap"],["0","0"],["1","1"],["2","2"],["3","3"],["4","4"],["5","5"],["6","6"]]){const o=document.createElement("option");o.value=value;o.textContent=text;priority.appendChild(o)}priority.value=c.priority_penalty===null?"":String(c.priority_penalty);row.appendChild(priority);
   const effort={};for(const name of ["attack","defense","timing","extra_damage"]){const input=document.createElement("input");input.type="number";input.min="0";input.step="1";input.value=String(c.strategy[name]||0);input.setAttribute("aria-label",`Component ${index+1} ${name} resource`);row.appendChild(input);effort[name]=input}
+  if(c.kind==="deflect"){
+   const selector=document.createElement("fieldset"),legend=document.createElement("legend");legend.textContent="Desired outgoing direction · relative to incoming travel";selector.appendChild(legend);
+   const polar=document.createElement("input");polar.type="range";polar.min="0";polar.max="180";polar.step="1";polar.value=String(c.deflect_polar_degrees??0);polar.setAttribute("aria-label","Deflect polar direction degrees");
+   const azimuth=document.createElement("input");azimuth.type="range";azimuth.min="0";azimuth.max="359";azimuth.step="1";azimuth.value=String(c.deflect_azimuth_degrees??0);azimuth.setAttribute("aria-label","Deflect azimuth direction degrees");
+   const compass=document.createElementNS("http://www.w3.org/2000/svg","svg");compass.setAttribute("viewBox","0 0 100 100");compass.setAttribute("role","img");compass.setAttribute("aria-label","Three-dimensional direction preview");
+   const ring=document.createElementNS(compass.namespaceURI,"circle");ring.setAttribute("cx","50");ring.setAttribute("cy","50");ring.setAttribute("r","38");ring.setAttribute("fill","none");ring.setAttribute("stroke","currentColor");
+   const axis=document.createElementNS(compass.namespaceURI,"line");axis.setAttribute("x1","50");axis.setAttribute("y1","50");axis.setAttribute("x2","88");axis.setAttribute("y2","50");axis.setAttribute("stroke","#777");
+   const pointer=document.createElementNS(compass.namespaceURI,"line");pointer.setAttribute("x1","50");pointer.setAttribute("y1","50");pointer.setAttribute("stroke","#d24");pointer.setAttribute("stroke-width","4");
+   compass.append(ring,axis,pointer);const readout=document.createElement("output");
+   const preview=()=>{const t=Number(polar.value)*Math.PI/180,p=Number(azimuth.value)*Math.PI/180,r=36*Math.sin(t);pointer.setAttribute("x2",String(50+r*Math.cos(p)));pointer.setAttribute("y2",String(50-r*Math.sin(p)));readout.textContent=`Polar ${polar.value}° · azimuth ${azimuth.value}°`;c.deflect_polar_degrees=Number(polar.value);c.deflect_azimuth_degrees=Number(azimuth.value)};
+   polar.addEventListener("input",preview);azimuth.addEventListener("input",preview);preview();selector.append(polar,azimuth,compass,readout);row.appendChild(selector)
+  }
   const remove=document.createElement("button");remove.type="button";remove.textContent="Remove";remove.addEventListener("click",()=>{components.splice(index,1);draw()});row.appendChild(remove);c.inputs={offset,priority,effort};rows.appendChild(row)
  })};
  const add=document.createElement("button");add.type="button";add.textContent="Add component";add.addEventListener("click",()=>{if(components.length>=4)return;const selected={...eligible[Number(picker.value)]};if(selected.kind==="shoot"&&selected.aim_mode==="fixed"){const raw=window.prompt("Fixed world-space aim point in meters: x, y, z","10, 0, 1");if(raw===null)return;const point=raw.trim().split(/[ ,]+/).map(Number);if(point.length!==3||point.some(value=>!Number.isFinite(value))){$("error").textContent="Enter three finite meter coordinates separated by commas.";return}selected.aim_position=point;const radius=window.prompt("Aim-region radius in meters","0.5");if(radius===null)return;selected.aim_radius_m=Number(radius);if(!Number.isFinite(selected.aim_radius_m)||selected.aim_radius_m<=0){$("error").textContent="Aim-region radius must be a positive finite number.";return}}components.push({...selected,start_offset_seconds:0,priority_penalty:null,strategy:{}});draw()});panel.appendChild(add);

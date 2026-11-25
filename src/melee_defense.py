@@ -23,8 +23,10 @@ class MeleeDefense(Action):
     def __init__(self, encounter, actor_id, attacker_id=None, *, kind,
                  target_action_id=None, weapon_id=None, parry_motion=None,
                  prepared_defense_action_id=None, strategy=None,
-                 shield_size_points=0, shield_timing_points=0):
-        if kind not in ('parry', 'dodge', 'block', 'yield'):
+                 shield_size_points=0, shield_timing_points=0,
+                 deflect_polar_degrees=0.0, deflect_azimuth_degrees=0.0,
+                 id=None):
+        if kind not in ('parry', 'dodge', 'block', 'yield', 'deflect'):
             raise ValueError('defensive reaction kind is unsupported')
         self.encounter = encounter
         self.kind = kind
@@ -34,6 +36,15 @@ class MeleeDefense(Action):
             raise ValueError('only Block accepts nonnegative magic shield size/timing points')
         self.shield_size_points = shield_size_points
         self.shield_timing_points = shield_timing_points
+        if (type(deflect_polar_degrees) not in (int, float)
+                or not math.isfinite(deflect_polar_degrees)
+                or not 0 <= deflect_polar_degrees <= 180
+                or type(deflect_azimuth_degrees) not in (int, float)
+                or not math.isfinite(deflect_azimuth_degrees)
+                or not 0 <= deflect_azimuth_degrees < 360):
+            raise ValueError('Deflect direction requires polar 0..180 and azimuth 0..360 degrees')
+        self.deflect_polar_degrees = float(deflect_polar_degrees)
+        self.deflect_azimuth_degrees = float(deflect_azimuth_degrees)
         self.defended_action_ids = ()
         self.success = False
         self.result = None
@@ -58,7 +69,8 @@ class MeleeDefense(Action):
         self.target_position = None
         super().__init__(encounter.universe, encounter.time, None, kind,
                          actor_id, attacker_id, weapon_id,
-                         strategy=strategy, parent_event_id=encounter.id)
+                         strategy=strategy, parent_event_id=encounter.id,
+                         id=id)
         # Set from the designated strike and applicable preparation time.
         self.end_time = encounter.time
 
@@ -131,8 +143,23 @@ class MeleeDefense(Action):
         # opponent or incoming Action. Their completed native Action remains
         # in event history as the identity-bearing ready record.
         if self.target_action_id is None and target_action_id is None:
-            if self.kind not in ('dodge', 'parry') or self.target_id is not None:
-                raise ValueError('only Dodge and Parry can be prepared without a target')
+            if self.kind not in ('dodge', 'parry', 'deflect') or self.target_id is not None:
+                raise ValueError('only Dodge, Parry, and Deflect can be prepared without a target')
+            if self.kind == 'deflect':
+                from hand_resources import functional_hands
+                if (actor.get_skill_level('unarmed combat') or 0) <= 0:
+                    raise ValueError('Deflect requires nonzero Unarmed combat skill')
+                hands = functional_hands(actor.current.body_parts,
+                    getattr(getattr(actor.current, 'states', None), 'states', {}))
+                if not any(hand in ('left hand', 'right hand') for hand in hands):
+                    raise ValueError('Deflect requires a free functional hand')
+                if actor.get_position() is None:
+                    raise ValueError('Deflect requires a positioned Being')
+                ready_at = self.start_time + 1
+                return PreparedSchedule.from_action(self, end_time=ready_at,
+                    initialization=(('ready_at', ready_at),
+                                    ('threat_at_schedule', ()),
+                                    ('target_action_id', None)))
             if self.kind == 'dodge':
                 dexterity = actor.DEX()
                 current_pool = self.dodge_strategy_pool(actor, encounter.universe)
@@ -278,8 +305,8 @@ class MeleeDefense(Action):
         if self.result is not None:
             raise RuntimeError('defensive reaction already resolved')
         if self.target_action_id is None:
-            if self.kind not in ('dodge', 'parry'):
-                raise ValueError('only Dodge and Parry have a target-free preparation phase')
+            if self.kind not in ('dodge', 'parry', 'deflect'):
+                raise ValueError('only Dodge, Parry, and Deflect have a target-free preparation phase')
             self.success = True
             self.result = 'ready'
             return ActionResolution(self.result)

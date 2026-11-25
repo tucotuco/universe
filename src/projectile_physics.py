@@ -198,7 +198,9 @@ def spherical_cap_direction(incoming_velocity, desired_polar_degrees, desired_az
     speed = math.sqrt(sum(value*value for value in incoming))
     if speed <= 0:
         raise ValueError('incoming velocity must be nonzero')
-    axis = tuple(-value/speed for value in incoming)
+    # Desired polar direction is measured from incoming travel; polar zero
+    # continues along the missile's current heading.
+    axis = tuple(value/speed for value in incoming)
     if margin == 0:
         center_polar, center_azimuth, radius = 0.0, 0.0, 180.0
     else:
@@ -244,7 +246,7 @@ def spherical_cap_direction(incoming_velocity, desired_polar_degrees, desired_az
                       for a, b, c in zip(desired, tangent, bitangent))
     # Avoid quantized samples producing an unchanged velocity for an incoming
     # direction exactly coincident with the chosen/cap center.
-    dot = sum(a*b for a, b in zip(direction, tuple(-x/speed for x in incoming)))
+    dot = sum(a*b for a, b in zip(direction, tuple(x/speed for x in incoming)))
     if dot > 1.0 - 1e-14:
         direction = tuple(cos_radius*a + math.sin(radius)*b
                           for a, b in zip(desired, tangent))
