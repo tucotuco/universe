@@ -127,6 +127,32 @@ class ProjectileDeflectTests(unittest.TestCase):
                 ['1d6', '1d6', '1d6', '1d100', '1d100'])
             self.assertAlmostEqual(receipt[18], receipt[19], places=8)
 
+    def test_native_contact_applies_short_flight_penalty_once(self):
+        # The incoming projectile follows a level arc at each desired contact
+        # time. The extra 0.67 m places the actual reach entry at the target
+        # time after accounting for the reference arm sphere.
+        expected = ((.95, 1), (.80, 2), (.55, 5), (.30, 7))
+        for elapsed, penalty in expected:
+            with self.subTest(elapsed=elapsed):
+                snapshot, flight, movement = self.scene(dexterity=100)
+                flight = replace(flight,
+                    release_position=CartesianPosition(
+                        -(10*elapsed+.67), 0, .5),
+                    velocity_m_s=(10, 0, 5*elapsed))
+                rng = _ProvisionalRandom(random.Random(3).getstate())
+                continued, action_id = _first_deflect_interception(
+                    snapshot, flight, 'projectile', movement, rng, set())
+
+                self.assertIsNotNone(continued)
+                receipt = continued.collision_receipts[-1]
+                self.assertEqual(action_id, 'deflect/ready')
+                self.assertEqual(receipt[1], 'deflected')
+                self.assertAlmostEqual(receipt[4] - flight.release_time,
+                    elapsed, delta=.01)
+                self.assertEqual(receipt[12], penalty)
+                self.assertEqual([draw.purpose for draw in rng.trace],
+                    ['1d6', '1d6', '1d6', '1d100', '1d100'])
+
     def test_chosen_deflect_direction_changes_heading_not_the_single_check(self):
         outcomes = []
         for polar, azimuth in ((0.0, 0.0), (90.0, 90.0)):
