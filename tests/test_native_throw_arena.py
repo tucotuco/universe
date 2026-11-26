@@ -1259,6 +1259,8 @@ print(json.dumps({'time':enc.time,'outcome':d.__dict__['_projectile_flight'].imp
         target = BeingInstance(definition, 'Two-shield simultaneous target',
             id='throw-demo/two-shield-simultaneous-target')
         target.set_position(CartesianPosition(16.0, 0.0, 0.0))
+        from spatial.geometry import Sphere
+        target.set_geometry(Sphere(1.0))
         target.current.hit_points = 100
         world.add_object(target)
         enc.add_being(target.id)
@@ -1268,7 +1270,7 @@ print(json.dumps({'time':enc.time,'outcome':d.__dict__['_projectile_flight'].imp
             shield_id = world.make_weapon_for_being(target.id, 'Small shield', name)
             shield = world.get_object_by_id(shield_id)
             shield.current.is_magical = True
-            shield.current.magic_bonus = 1
+            shield.current.magic_bonus = 5
             world.arm_being(target.id, shield_id, hand)
             enc.add_object(shield_id)
             shield_ids.append(shield_id)
@@ -1316,12 +1318,12 @@ print(json.dumps({'time':enc.time,'outcome':d.__dict__['_projectile_flight'].imp
                 and row.time < enc.time for row in target._arena_perception_ledger.history))
         for shield_id, projectile_id in zip(shield_ids, projectile_ids):
             enc.allocate_passive_shield_coverage(target.id, shield_id,
-                (projectile_id,), size_points=1)
+                (projectile_id,), size_points=5)
         allocations = [row for row in enc._shield_allocation_choices
             if row[2] in shield_ids]
         self.assertEqual([(row[2], row[3]) for row in allocations],
-            [(shield_ids[0], ((projectile_ids[0], 1, 0),)),
-             (shield_ids[1], ((projectile_ids[1], 1, 0),))])
+            [(shield_ids[0], ((projectile_ids[0], 5, 0),)),
+             (shield_ids[1], ((projectile_ids[1], 5, 0),))])
         from dataclasses import asdict
         from native_persistence import export_save
         with tempfile.TemporaryDirectory(prefix='simultaneous-shield-save-') as folder:
@@ -1350,6 +1352,56 @@ print(json.dumps({'allocations':enc._shield_allocation_choices,
             [asdict(world.get_object_by_id(identity).__dict__['_projectile_flight'])
              for identity in projectile_ids])))
         self.assertEqual(fresh_state['rng'], json.loads(json.dumps(rng.state)))
+
+        # Resolve both arrivals in the same native boundary. The committed
+        # allocation ledger must route each missile through its distinct held
+        # shield while the target and both shield identities remain stable.
+        shield_hp_before = tuple(world.get_object_by_id(identity).hit_points()
+                                 for identity in shield_ids)
+        enc.step(1)
+        resolved_flights = tuple(world.get_object_by_id(identity)
+            .__dict__['_projectile_flight'] for identity in projectile_ids)
+        for flight, shield_id, action in zip(
+                resolved_flights, shield_ids, actions):
+            self.assertEqual(flight.impact_outcome, 'hit', repr(flight))
+            protections = [row.effect for row in
+                atomic_publication.target_effects_from(
+                    world.get_object_by_id(shield_id), action.id)
+                if row.effect.__class__.__name__ == 'ProtectionEffect'
+                and row.effect.layer == 'shield']
+            self.assertEqual(len(protections), 1,
+                f"{flight!r} effects={atomic_publication.target_effects_from(
+                    world.get_object_by_id(shield_id), action.id)!r}")
+            self.assertEqual(protections[0].target_id, shield_id)
+            self.assertNotEqual(flight.status, 'in_flight')
+        shield_hp_after = tuple(world.get_object_by_id(identity).hit_points()
+                                for identity in shield_ids)
+        post_impact = export_save(enc)
+        with tempfile.TemporaryDirectory(prefix='simultaneous-shield-impact-') as folder:
+            save_path = Path(folder) / 'two-impacts.json'
+            save_path.write_bytes(post_impact)
+            child = r'''import json,sys
+from pathlib import Path
+from dataclasses import asdict
+from native_persistence import load_save
+world,enc,rng=load_save(Path(sys.argv[1]).read_bytes())
+print(json.dumps({'time':enc.time,'flights':[asdict(world.get_object_by_id(identity).__dict__['_projectile_flight'])
+ for identity in sys.argv[2:4]],'shield_hp':[world.get_object_by_id(identity).hit_points()
+ for identity in sys.argv[4:]],'rng':rng.state},sort_keys=True))'''
+            env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1',
+                PYTHONNOUSERSITE='1', PYTHONPATH=str(
+                    Path(__file__).resolve().parents[1] / 'src'))
+            restored = subprocess.run([sys.executable, '-B', '-c', child,
+                str(save_path), *projectile_ids, *shield_ids],
+                cwd=Path(__file__).resolve().parents[1], env=env,
+                check=False, capture_output=True, text=True, timeout=60)
+        self.assertEqual(restored.returncode, 0, restored.stderr)
+        impact_state = json.loads(restored.stdout)
+        self.assertEqual(impact_state['time'], enc.time)
+        self.assertEqual(impact_state['flights'], json.loads(json.dumps(
+            [asdict(flight) for flight in resolved_flights])))
+        self.assertEqual(impact_state['shield_hp'], list(shield_hp_after))
+        self.assertEqual(impact_state['rng'], json.loads(json.dumps(rng.state)))
 
     def test_targeted_throw_aims_at_explicit_being_point_without_body_geometry(self):
         world, enc, actor, projectile, _rng, original = build_native_scene()
