@@ -1003,6 +1003,15 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
                 self.assertIsNone(flight.accuracy_total)
                 self.assertIsNone(flight.accuracy_dc)
                 self.assertIsNone(flight.impact_outcome)
+                for _ in range(12):
+                    if flight.impact_outcome is not None:
+                        break
+                    encounter.step(1)
+                    flight = missile.__dict__['_projectile_flight']
+                self.assertIsNotNone(flight.impact_outcome)
+                self.assertIsNone(flight.accuracy_success)
+                self.assertNotIn(flight.impact_outcome,
+                    ('critical_hit', 'fatal_hit', 'fumble'))
 
     def test_tracked_aim_predicts_only_from_observed_position_history(self):
         from action_evaluation import _tracked_observation_prediction
