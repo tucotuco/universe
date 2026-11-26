@@ -167,18 +167,28 @@ from native_persistence import load_save
 w,e,rng=load_save(Path(sys.argv[1]).read_bytes())
 prep=int(sys.argv[2]); block_id=sys.argv[3]
 arrows=sys.argv[4:7]; shield=sys.argv[7]; defenders=sys.argv[8:11]
+observers=sys.argv[8:]
 if prep>1:e.step(prep-1)
 e.step(1,velocities={key:(0.,.05,0.) for key in defenders})
 flights=[asdict(w.get_object_by_id(key).__dict__['_projectile_flight']) for key in arrows]
+observations={key:sorted([(row.observer_id,row.entity_id,row.category,row.name,
+ row.type_key,None if row.position is None else row.position.as_tuple(),
+ row.present_state,row.boundary,row.time,row.owner_id,row.equipment_status,
+ row.motion_interval,row.currently_observable,row.visibility_boundary)
+ for row in w.get_object_by_id(key).__dict__['_arena_perception_ledger'].history],
+ key=lambda row:(row[7],row[1],row[8],row[6]))
+ for key in observers}
 print(json.dumps({'time':e.time,'block':w.get_event_by_id(block_id).resolution.outcome,
  'flights':flights,'positions':[w.get_object_by_id(key).get_position().as_tuple() for key in defenders],
- 'shield_hp':w.get_object_by_id(shield).hit_points(),'rng':rng.state},sort_keys=True))'''
+ 'shield_hp':w.get_object_by_id(shield).hit_points(),'rng':rng.state,
+ 'observations':observations},sort_keys=True))'''
             env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1', PYTHONNOUSERSITE='1',
                 PYTHONPATH=str(Path(__file__).resolve().parents[1] / 'src'))
             resumed = subprocess.run([sys.executable, '-B', '-c', child,
                 str(save_path), str(block_preparation), block.id,
                 *(arrow.id for arrow in arrows), shield_id,
-                *(defender.id for defender in defenders)], cwd=Path(__file__).resolve().parents[1],
+                *(defender.id for defender in defenders),
+                *(thrower.id for thrower in throwers)], cwd=Path(__file__).resolve().parents[1],
                 env=env, check=False, capture_output=True, text=True, timeout=60)
         self.assertEqual(resumed.returncode, 0, resumed.stderr)
         resumed_state = json.loads(resumed.stdout)
@@ -205,7 +215,24 @@ print(json.dumps({'time':e.time,'block':w.get_event_by_id(block_id).resolution.o
             'flights': [asdict(arrow.__dict__['_projectile_flight']) for arrow in arrows],
             'positions': [defender.get_position().as_tuple() for defender in defenders],
             'shield_hp': world.get_object_by_id(shield_id).hit_points(),
+            'observations': {being.id: sorted([(row.observer_id, row.entity_id,
+                row.category, row.name, row.type_key,
+                None if row.position is None else row.position.as_tuple(),
+                row.present_state, row.boundary, row.time, row.owner_id,
+                row.equipment_status, row.motion_interval,
+                row.currently_observable, row.visibility_boundary) for row in
+                being.__dict__['_arena_perception_ledger'].history],
+                key=lambda row:(row[7],row[1],row[8],row[6]))
+                for being in (*throwers, *defenders)},
             'rng': _rng.state}, sort_keys=True))
+        for identity in expected_state['observations']:
+            restored_rows = resumed_state['observations'][identity]
+            current_rows = expected_state['observations'][identity]
+            self.assertEqual(len(restored_rows), len(current_rows), identity)
+            for index, (restored_row, current_row) in enumerate(
+                    zip(restored_rows, current_rows)):
+                self.assertEqual(restored_row, current_row,
+                    f'{identity} observation row {index}')
         self.assertEqual(resumed_state, expected_state)
 
     def test_explicit_unsupported_collision_profile_refuses_instead_of_falling_through(self):
