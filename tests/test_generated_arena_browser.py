@@ -295,7 +295,7 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
             if type(member.action) is MeleeDefense and member.action.kind == "deflect")
         self.session.advance_one_second()
         self.assertEqual(action.resolution.outcome, "ready")
-        for _ in range(7):
+        for _ in range(3):
             advanced = self.session.advance_one_second()
             if candidate.encounter.time == 4:
                 incoming = next(row for row in advanced["entities"]
@@ -311,10 +311,11 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
         self.assertEqual(receipt[1], "deflected")
         self.assertEqual(receipt[3], player.id)
         self.assertIsNone(flight.target_id)
-        self.assertEqual(flight.status, "in_flight")
+        self.assertEqual(flight.status, "landed")
         self.assertEqual(flight.release_time, 4)
         self.assertIsNone(flight.collision_object_id)
-        self.assertEqual(candidate.encounter.time, 9)
+        self.assertEqual(candidate.encounter.time, 5)
+        self.assertLessEqual(flight.impact_time, candidate.encounter.time)
         saved = self.session.save_encounter_bytes()
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "deflected.arena"
@@ -324,15 +325,17 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
                 "s=GeneratedArenaSession(); s.load_encounter_bytes(open(sys.argv[1],'rb').read()); "
                 "c=s.active_candidate; o=next(c.universe.get_object_by_id(i) for i in c.encounter.non_being_object_list "
                 "if weapon_source(c.universe.get_object_by_id(i)) is not None); f=o.__dict__['_projectile_flight']; "
-                "s.advance_one_second(); f=o.__dict__['_projectile_flight']; "
                 "print(json.dumps({'time':c.encounter.time,'status':f.status,'target':f.target_id,"
                 "'outcome':f.impact_outcome,'object_id':o.id,'receipt':next(r[1] for r in f.collision_receipts if r[0]=='deflect')}))")
             process = subprocess.run([sys.executable, "-B", "-c", code, str(path)],
                 cwd=ROOT, capture_output=True, text=True, timeout=30)
         self.assertEqual(process.returncode, 0, process.stderr)
         resumed = json.loads(process.stdout)
-        self.assertEqual(resumed, {"time": 10, "status": "in_flight",
-            "target": None, "outcome": "accurate_no_contact",
+        landed = practice_weapon.__dict__["_projectile_flight"]
+        self.assertEqual(landed.status, "landed")
+        self.assertEqual(landed.impact_outcome, "deflected")
+        self.assertEqual(resumed, {"time": 5, "status": "landed",
+            "target": None, "outcome": "deflected",
             "object_id": practice_weapon.id, "receipt": "deflected"})
 
     def test_deflect_can_extend_flight_past_prior_impact_boundary(self):

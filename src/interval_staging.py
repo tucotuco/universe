@@ -811,6 +811,11 @@ def _first_deflect_interception(snapshot, flight, projectile_id, movement,
         collision_receipts=flight.collision_receipts+(receipt,),
         collision_time=None, collision_position=None,
         collision_object_id=None, collision_object_ids=(), status='in_flight',
+        # A Deflected missile is now a free physical trajectory with its own
+        # projected landing time. Do not retain the original Shoot/Throw miss
+        # outcome: boundary staging treats unresolved misses as horizon-extended
+        # flights, which would otherwise keep this redirect airborne forever.
+        impact_outcome='deflected',
         landing_recorded_at=None,
         # Deflection changes a targeted Throw into a freely flying physical
         # projectile. Keeping its old intended target would let the legacy
@@ -1873,6 +1878,33 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
                     positions[update.object_id] = contact.entry_position
             collided_now = (flight.collision_time is not None
                 and flight.collision_time <= next_boundary)
+            # On the interception boundary the incoming Throw may already
+            # carry an accurate_no_contact/miss result from its old intended
+            # target. A successful Deflect supersedes that outcome. With no
+            # later represented contact in this interval, retain the redirect
+            # and either continue its own trajectory or settle at its projected
+            # endpoint; never extend it using the stale target-miss horizon.
+            if (flight.impact_outcome == 'deflected'
+                    and geometry_contact is None
+                    and flight.collision_object_id is None):
+                if flight.impact_time <= next_boundary:
+                    settled = replace(flight, status='landed',
+                        landing_recorded_at=float(next_boundary))
+                    endpoint = settled.landing_position
+                    state = replace(update.state, position=endpoint,
+                        status='landed', impact_time=settled.impact_time,
+                        impact_outcome='deflected', collision_object_id=None)
+                    positions[update.object_id] = endpoint
+                else:
+                    current_position = flight.position_at(next_boundary)
+                    settled = flight
+                    state = replace(update.state, position=current_position,
+                        status='in_flight', impact_time=flight.impact_time,
+                        impact_outcome='deflected', collision_object_id=None)
+                    positions[update.object_id] = current_position
+                updated_projectiles.append(replace(update,
+                    next_flight=settled, state=state))
+                continue
             if (flight.is_missile and flight.impact_outcome in ('miss','location_reached','accurate_no_contact')
                     and flight.collision_object_id is None and not collided_now):
                 updated_projectiles.append(update)

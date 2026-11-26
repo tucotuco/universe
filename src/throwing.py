@@ -275,7 +275,7 @@ class ProjectileFlight:
                 or self.damage_potential is not None and (type(self.damage_potential) is not int
                     or self.damage_potential <= 0)
                 or type(self.damage_penetration) is not str or not self.damage_penetration
-                or self.impact_outcome not in (None, 'hit', 'feature_miss_incidental', 'simultaneous_contact', 'miss', 'fatal', 'target_moved', 'shield_blocked', 'object_contact', 'terminal_surface_contact', 'location_reached', 'accurate_no_contact')
+                or self.impact_outcome not in (None, 'hit', 'feature_miss_incidental', 'simultaneous_contact', 'miss', 'deflected', 'fatal', 'target_moved', 'shield_blocked', 'object_contact', 'terminal_surface_contact', 'location_reached', 'accurate_no_contact')
                 or type(getattr(self, 'is_missile', False)) is not bool
                 or self.miss_direction is not None and (type(self.miss_direction) is not int
                     or self.miss_direction not in range(1,9))

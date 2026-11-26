@@ -328,8 +328,59 @@ class ProjectileDeflectTests(unittest.TestCase):
                 self.assertEqual(receipt[1], 'deflected')
                 self.assertEqual(receipt[11], margin)
                 self.assertAlmostEqual(receipt[18], receipt[19], places=8)
-                self.assertEqual(updated.status, 'in_flight')
+                self.assertEqual(updated.status,
+                    'landed' if updated.impact_time <= 5 else 'in_flight')
                 self.assertEqual(len(updated.trajectory_segments), 1)
+
+    def test_deflected_miss_commits_its_own_landing_endpoint(self):
+        """A redirected miss lands on its projected plane, not an endless horizon."""
+        from being import BeingInstance
+        from melee_defense import MeleeDefense
+        from native_throw_arena import build_native_scene
+
+        world, encounter, _thrower, projectile, _rng, _throw = (
+            build_native_scene(seed=141))
+        definition = world.library.being_dictionary.get_object_definition('Human')
+        defender = BeingInstance(definition, 'Endpoint Deflector',
+            id='throw-demo/endpoint-deflector')
+        defender.current.abilities.set_ability('DEX', 100)
+        defender.set_skill_level(world.library.skill_dictionary,
+            'unarmed combat', 1)
+        defender.set_position(CartesianPosition(0, 0, 0))
+        world.add_object(defender); encounter.add_being(defender.id)
+        encounter.mark_aware(defender.id, projectile.id)
+        ready = MeleeDefense(encounter, defender.id, kind='deflect',
+            deflect_polar_degrees=65, deflect_azimuth_degrees=210,
+            id='throw-demo/endpoint-deflect-ready')
+        encounter.schedule_choice((ready,)); encounter.step(1); encounter.step(3)
+        incoming = projectile.__dict__['_projectile_flight']
+        contact_time = min(4.25, incoming.impact_time-.01)
+        predicted = incoming.position_at(contact_time)
+        defender.set_position(CartesianPosition(predicted.x, predicted.y,
+            predicted.z-68*.0254/2))
+        encounter.step(1)
+
+        redirected = projectile.__dict__['_projectile_flight']
+        self.assertEqual(redirected.impact_outcome, 'deflected',
+            (redirected.status, redirected.impact_time,
+             redirected.collision_receipts[-1]))
+        self.assertEqual(redirected.status, 'in_flight')
+        endpoint_boundary = math.ceil(redirected.impact_time)
+        self.assertGreater(endpoint_boundary, encounter.time)
+        self.assertEqual(redirected.collision_object_id, None)
+        self.assertEqual(redirected.collision_receipts[-1][1], 'deflected')
+        encounter.step(endpoint_boundary-encounter.time)
+
+        settled = projectile.__dict__['_projectile_flight']
+        self.assertEqual(settled.status, 'landed')
+        self.assertEqual(settled.impact_time, redirected.impact_time)
+        self.assertEqual(settled.landing_position.z,
+            settled.landing_elevation_m)
+        self.assertEqual(settled.collision_object_id, None)
+        state = projectile.__dict__['_atomic_projectile_history'][-1]
+        self.assertEqual(state.status, 'landed')
+        self.assertEqual(state.impact_time, settled.impact_time,
+            'redirect landing time must not be replaced by a stale miss horizon')
 
     def test_pending_deflect_readiness_restores_and_resolves_in_fresh_process(self):
         import json, os, subprocess, sys, tempfile
