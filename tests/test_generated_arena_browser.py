@@ -381,8 +381,10 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
                 "s=GeneratedArenaSession(); s.load_encounter_bytes(open(sys.argv[1],'rb').read()); "
                 "c=s.active_candidate; o=next(c.universe.get_object_by_id(i) for i in c.encounter.non_being_object_list "
                 "if weapon_source(c.universe.get_object_by_id(i)) is not None); f=o.__dict__['_projectile_flight']; "
+                "defense=s.public_view()['defense_action']; "
                 "print(json.dumps({'time':c.encounter.time,'status':f.status,'target':f.target_id,"
-                "'outcome':f.impact_outcome,'object_id':o.id,'receipt':next(r[1] for r in f.collision_receipts if r[0]=='deflect')}))")
+                "'outcome':f.impact_outcome,'object_id':o.id,'receipt':next(r[1] for r in f.collision_receipts if r[0]=='deflect'),"
+                "'defense_status':defense['status'],'defense_outcome':defense['outcome']}))")
             process = subprocess.run([sys.executable, "-B", "-c", code, str(path)],
                 cwd=ROOT, capture_output=True, text=True, timeout=30)
         self.assertEqual(process.returncode, 0, process.stderr)
@@ -392,7 +394,8 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
         self.assertEqual(landed.impact_outcome, "deflected")
         self.assertEqual(resumed, {"time": 5, "status": "landed",
             "target": None, "outcome": "deflected",
-            "object_id": practice_weapon.id, "receipt": "deflected"})
+            "object_id": practice_weapon.id, "receipt": "deflected",
+            "defense_status": "completed", "defense_outcome": "deflected"})
 
     def test_deflect_can_extend_flight_past_prior_impact_boundary(self):
         from arena_authored_deflect_scenario import weapon_source
