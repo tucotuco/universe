@@ -532,13 +532,29 @@ class GeneratedArenaSession:
                     'physical-archery-repeating-crossbow'):
                 from weapon import WeaponInstance
                 player = universe.get_object_by_id(meta['player_id'])
-                authored = [universe.get_object_by_id(object_id) for object_id in player.possessions]
                 if meta.get('authored_scenario_id') == 'ordinary-dagger-draw':
                     from arena_authored_draw_scenario import native_scenario_source
-                    valid = any(type(item) is WeaponInstance and item.current.obj_type == 'Dagger'
-                        and native_scenario_source(item) == {'scenario_id': 'ordinary-dagger-draw',
-                                                            'owner_id': player.id}
-                        for item in authored)
+                    registry_items = tuple(universe.object_registry.object_instances.values())
+                    tagged = [(item, native_scenario_source(item)) for item in registry_items
+                        if type(item) is WeaponInstance and item.current.obj_type == 'Dagger']
+                    tagged = [(item, row) for item, row in tagged if row is not None]
+                    authored = [(item, row) for item, row in tagged
+                        if row == {'scenario_id': 'ordinary-dagger-draw',
+                                   'owner_id': player.id}]
+                    item = authored[0][0] if len(authored) == 1 else None
+                    flight = (None if item is None else
+                        object.__getattribute__(item, '__dict__').get('_projectile_flight'))
+                    carried = (item is not None
+                        and item.parent_container_id == player.id
+                        and item.id in player.possessions)
+                    thrown = (item is not None
+                        and item.parent_container_id is None
+                        and item.id in encounter.non_being_object_list
+                        and item.get_position() is not None
+                        and flight is not None and flight.attacker_id == player.id
+                        and flight.status in ('in_flight', 'landed'))
+                    valid = (len(tagged) == 1 and len(authored) == 1
+                        and (carried or thrown))
                 else:
                     from arena_authored_archery_scenario import scenario_source
                     registry_items = tuple(universe.object_registry.object_instances.values())

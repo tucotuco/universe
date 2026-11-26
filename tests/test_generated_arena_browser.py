@@ -4774,6 +4774,68 @@ print(json.dumps({'encounter_id':e.id,
                 "scenario": "ordinary-dagger-draw", "time": 2, "draw": "success",
                 "item": "readied in right hand"})
 
+    def test_thrown_authored_dagger_saves_and_reloads_after_leaving_player_custody(self):
+        scenario = json.loads((ROOT / "examples/arena_scenarios/ordinary-dagger-draw.json")
+                              .read_text(encoding="utf-8"))
+        self.session = GeneratedArenaSession(root_seed_factory=lambda: 20261131,
+                                             authored_draw_scenario=scenario)
+        status, generated = self.request("/api/generated/generate", {
+            "starting_experience": "10000", "width_cells": "10", "height_cells": "5",
+            "equipment_mode": "unequipped", "opponent_strategy": "none",
+            "authored_scenario": "ordinary-dagger-draw", "root_seed": "20261131"})
+        self.assertEqual(status, 200, generated)
+        status, _ = self.request("/api/generated/run", {})
+        self.assertEqual(status, 200)
+        self.request("/api/generated/advance", {"seconds": 1})
+        view = self.session.public_view()
+        dagger = next(row for row in view["character"]["inventory"]["items"]
+                      if row["name"] == "Drawable Dagger")
+        target = next(row for row in view["entities"] if row["category"] == "being")
+        status, drawn = self.request("/api/generated/ready-weapon", {
+            "handle": dagger["handle"], "hand": "left hand"})
+        self.assertEqual(status, 200, drawn)
+        for _ in range(2):
+            status, advanced = self.request("/api/generated/advance", {"seconds": 1})
+            self.assertEqual(status, 200, advanced)
+        view = self.session.public_view()
+        target = next(row for row in view["entities"] if row["category"] == "being")
+        dagger = next(row for row in view["character"]["inventory"]["items"]
+                      if row["name"] == "Drawable Dagger")
+        status, accepted = self.request("/api/generated/action-program", {
+            "components": [{"kind": "throw", "handle": target["handle"],
+                "projectile_handle": dagger["handle"]}]})
+        self.assertEqual(status, 200, accepted)
+        for _ in range(4):
+            status, advanced = self.request("/api/generated/advance", {"seconds": 1})
+            self.assertEqual(status, 200, advanced)
+
+        candidate = self.session.active_candidate
+        player, opponent = (row.native.being for row in candidate.participants)
+        projectile = next(item for item in candidate.universe.object_registry.object_instances.values()
+                          if item.name == "Drawable Dagger")
+        flight = projectile.__dict__["_projectile_flight"]
+        self.assertEqual(flight.status, "in_flight")
+        self.assertEqual(flight.attacker_id, player.id)
+        self.assertEqual(projectile.parent_container_id, None)
+
+        saved = self.session.save_encounter_bytes()
+        restored = GeneratedArenaSession()
+        restored_view = restored.load_encounter_bytes(saved)
+        self.assertEqual(restored_view["authored_scenario_id"], "ordinary-dagger-draw")
+        self.assertEqual(restored_view["time_seconds"], 7)
+        restored_projectile = restored.active_candidate.universe.get_object_by_id(projectile.id)
+        self.assertEqual(restored_projectile.__dict__["_projectile_flight"], flight)
+
+        source_next = self.request("/api/generated/advance", {"seconds": 1})[1]
+        restored_next = restored.advance_one_second()
+        self.assertEqual(restored_next["time_seconds"], source_next["time_seconds"])
+        source_flight = projectile.__dict__["_projectile_flight"]
+        restored_flight = restored_projectile.__dict__["_projectile_flight"]
+        self.assertEqual(restored_flight, source_flight)
+        restored_opponent = restored.active_candidate.universe.get_object_by_id(opponent.id)
+        self.assertEqual(restored_opponent.get_hit_points(), opponent.get_hit_points())
+        self.assertEqual(restored._rng_cursor.state, self.session._rng_cursor.state)
+
     def test_fixed_shoot_catalog_follows_the_native_bow_nock_state(self):
         self.session.generate({"starting_experience": "10000",
             "width_cells": "10", "height_cells": "5",
