@@ -366,6 +366,30 @@ An initial invocation from repository root failed 11 melee fixtures because thos
 
 **Recommendation remains NOT YET ACCEPTED.**
 
+## Projectile boundary position persistence and native gate — 2026-11-26
+
+**Fresh-session instructions and prior stop:** Root `AGENTS.md` was loaded in this fresh Codex conversation: its complete contract was supplied at task start and the repository file was read. The prior execution's reason for ending while independently executable acceptance work remained is **unknown**; no verified explanation was present in its report. U-ACT-FULL-003 remains the sole ACTIVE program and is NOT YET ACCEPTED.
+
+**Rechecked first-priority vertical path:** Observer-owned projectile evidence is required across every committed boundary spanning release, including gaps that would otherwise allow stale reacquisition. Modeled opaque swept sightlines are checked through the current trajectory interval without consuming RNG. The native Throw-to-Deflect scenario continues the same persistent Arrow into a later Being; failure injection rolls back the attempted boundary and deterministic retry succeeds, and a fresh interpreter loaded before that later contact reproduces the flight, contact receipt, HP and RNG. Focused awareness plus later-contact revalidation passed **5 tests in 3.613 s**. No new actual-browser claim was made in this execution; actual Chrome Deflect success/failure and direction-selector evidence remains in the earlier report sections.
+
+**Verified Save/Load representation defect and repair:** A physical projectile flight kept exact sub-centimeter motion/contact coordinates, but some live terminal projectile Object positions remained more precise than the centimeter-canonical spatial position reconstructed by fresh-process Load. The previously existing general Save validator enforced centimeter-canonical positions, so this caused live and restored Object position divergence even when the trajectory, collision receipt and ID were stable. `src/interval_staging.py` now commits projectile Object boundary positions and boundary receipts at the same canonical centimeter precision used by Load; exact subsecond trajectories and collision coordinates remain unchanged in `ProjectileFlight`. The starting-boundary integrity check compares those canonical Object positions while still validating persistent source identity and the flight receipt. Regression assertions now distinguish exact flight/contact coordinates from canonical Object storage and verify same-ID parent following.
+
+The first three-module run exposed **three assertion failures** that compared exact collision receipt positions directly with centimeter-canonical Object positions. Three more such comparisons appeared during the next full run. These were the concrete representation mismatches the repair addresses; they were not treated as green runs. After correcting publication and the affected assertions, focused terminal-surface, earlier geometry, tower contact, moving-Being, and Deflect-to-later-Being regressions passed **5 tests in 25.281 s**. The embedding-parent, integer-flight-boundary, and Throw-to-Being checks passed **3 tests in 7.374 s**.
+
+The affected native projectile gate then passed in full:
+
+```text
+PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 PYTHONPATH=tests:src:examples .venv/bin/python -B -m unittest tests.test_projectile_deflect tests.test_canonical_shoot tests.test_native_throw_arena
+```
+
+Result: **79 tests passed in 266.257 s**. This gate exercises Deflect chronology and rollback; canonical Shoot fixed/tracked aim, Being and Object contact; Throw and shield/Block/armor outcomes; physical pass/embed and later contact; and fresh-process persistence within those three modules. `python -m py_compile src/interval_staging.py tests/test_canonical_shoot.py tests/test_native_throw_arena.py` and `git diff --check` passed. No broad repository suite was run.
+
+Commit `874308d` (`Align projectile boundary positions with persistence`) contains the staging change and corresponding regression updates. The scoped commit passed `python tools/check_publication_safety.py --staged` with **0 findings** before commit. `TASKS.md` now reconciles to this commit (`main`, 164 commits ahead of the unchanged local upstream ref); it retains one ACTIVE U-ACT-FULL-003 and partial Shoot, Throw, and Deflect entries. No push or history rewrite occurred. The unrelated modified `README.md`, staged CAP deletions and Throw report rename, and unrelated untracked files remain preserved.
+
+**Remaining executable acceptance work:** Same-boundary multi-missile chronology combining Deflect, Block, carried-shield allocation and movement; exact multi-contact ties; the broader material × shield/Block × armor matrix; remaining launcher/modifier and lawful served Shoot/Throw examples; and the remaining persistence/fault phases are still open. Destroyed Objects remain identity-bearing without eager fragments, but gameplay-triggered custody and on-demand separation evidence is still partial. These are not blocked by an external dependency or missing adopted rule. Continue the same assignment through these outcomes; do not mark acceptance from this gate alone.
+
+**Timing and recommendation:** Exact start time for this continuation was not captured. Checkpoint at `2026-11-26T04:21:44Z`; elapsed time cannot be calculated. **Recommendation remains NOT YET ACCEPTED.**
+
 ## Fresh Codex continuation — Deflect armor snapshot and reproducible Arena practice
 
 **Repository instructions and prior stop:** Root `AGENTS.md` was loaded in this fresh Codex conversation: the user supplied its complete contents, and I then read the repository copy at task start. The previous execution's reason for ending while independently executable work remained is **unknown**; its report did not record a verified cause.
