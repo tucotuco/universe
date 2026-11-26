@@ -487,7 +487,7 @@ print(json.dumps({'weapon_id':weapon.id,'owner_id':record['owner_id'],
             bonuses[ambidextrous] = missile.__dict__['_projectile_flight'].attack_bonus
         self.assertEqual(bonuses[False] - bonuses[True], -3)
 
-    def _scene(self, seed=5, strategy_pool=0):
+    def _scene(self, seed=5, strategy_pool=0, include_rng=False):
         world, encounter, archer, bow, _old_arrow, _tower, _rng, _ = build_scene(seed)
         plant = encounter._choice_book.for_action('archery/plant')
         encounter._choice_book.undo(plant.id)
@@ -511,7 +511,8 @@ print(json.dumps({'weapon_id':weapon.id,'owner_id':record['owner_id'],
         archer.add_possession(missile.id)
         missile.parent_container_id = archer.id
         self._nock_bow(encounter, archer, bow, missile)
-        return world, encounter, archer, target, bow, missile
+        result = world, encounter, archer, target, bow, missile
+        return result + (_rng,) if include_rng else result
 
     def test_one_native_shot_releases_same_arrow_and_resumes_after_save(self):
         world, encounter, archer, target, bow, missile = self._scene()
@@ -972,6 +973,36 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
         self.assertNotEqual(untrained.impact_time, trained.impact_time)
         self.assertNotEqual(untrained.landing_position,
                             trained.landing_position)
+
+    def test_native_zero_pool_shoot_handles_extreme_d100_without_hit_roll(self):
+        import random
+        from strategy import Strategy
+        from projectile_physics import rayleigh_deviation_degrees
+
+        for quantile, seed in ((1, 139), (100, 23)):
+            with self.subTest(quantile=quantile):
+                world, encounter, archer, _target, bow, missile, rng = self._scene(
+                    seed=1000+quantile, strategy_pool=0, include_rng=True)
+                rng.state = random.Random(seed).getstate()
+                world.get_object_by_id('archery/cover-bearer').set_position(
+                    CartesianPosition(0.0, 10.0, 0.0))
+                shot = ShootAction(world, archer.id, None, bow.id, missile.id,
+                    encounter.time, aim_mode='fixed',
+                    aim_position=(20.0, 0.0, 1.2), aim_radius_m=1.0,
+                    strategy=Strategy(), id=f'shoot/endpoint-{quantile}')
+                self.assertEqual((shot.strategy.attack, shot.strategy.defense,
+                    shot.strategy.timing, shot.strategy.extra_damage), (0, 0, 0, 0))
+                encounter.schedule_choice((shot,))
+                encounter.step(shot.end_time-encounter.time)
+                flight = missile.__dict__['_projectile_flight']
+                self.assertEqual(flight.dispersion_quantile_d100, quantile)
+                self.assertEqual(flight.dispersion_angle_degrees,
+                    rayleigh_deviation_degrees(quantile_d100=quantile,
+                                                accuracy_points=0))
+                self.assertIsNone(flight.accuracy_success)
+                self.assertIsNone(flight.accuracy_total)
+                self.assertIsNone(flight.accuracy_dc)
+                self.assertIsNone(flight.impact_outcome)
 
     def test_tracked_aim_predicts_only_from_observed_position_history(self):
         from action_evaluation import _tracked_observation_prediction
