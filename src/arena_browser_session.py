@@ -4626,35 +4626,36 @@ class GeneratedArenaSession:
                     "projectiles": list(projectiles), "duration_seconds": duration})
                 continue
             elif name.casefold() == "shoot fixed location":
-                from archery_catalog import PROFILES
+                from archery_catalog import PROFILES, archery_strategy_pool
                 launchers, ammunition = self._shoot_equipment_options(candidate, player)
                 shoot_options = []
+                reason = "No held launcher and compatible carried ammunition are available."
                 for launcher in launchers:
                     profile = PROFILES[launcher["type"]]
-                    from archery_catalog import shoot_duration_seconds, archery_strategy_pool
-                    launcher_id = next((identity for identity, visible in self._view_handles.items()
-                                        if visible == launcher["handle"]), None)
-                    native_launcher = candidate.universe.get_object_by_id(launcher_id) if launcher_id else None
-                    try:
-                        duration_seconds = shoot_duration_seconds(profile, native_launcher, player.id)
-                    except (TypeError, ValueError):
-                        continue
                     for ammo in ammunition:
                         if ammo["type"] in profile.ammunition:
+                            try:
+                                _action, prepared = self._shoot_preflight(candidate,
+                                    player, None, None, launcher["handle"],
+                                    ammo["handle"], aim_mode="fixed",
+                                    aim_position=(0.0, 0.0, 0.0), aim_radius_m=.5)
+                            except ArenaBrowserRequestError as exc:
+                                reason = str(exc)
+                                continue
                             shoot_options.append({"launcher_handle": launcher["handle"],
                                 "launcher_name": launcher["name"],
                                 "ammunition_handle": ammo["handle"],
                                 "ammunition_name": ammo["name"],
-                                "duration_seconds": duration_seconds,
-                                "timing_strategy_pool": (None if native_launcher is None else
-                                    archery_strategy_pool(player, native_launcher))})
+                                "duration_seconds": prepared.end_time-prepared.start_time,
+                                "timing_strategy_pool": archery_strategy_pool(player,
+                                    candidate.universe.get_object_by_id(_action.launcher_id))})
                 available = bool(shoot_options and supported_actions.get(ShootAction, False))
                 catalog_rows.append({"name": name, "group": "Arena Actions",
                     "target_type": "none", "required_skill": source_row["required_skill"],
                     "is_melee": False, "status": "available" if available else "unavailable",
                     "display_name": "Shoot fixed location",
                     "reason": ("Choose a fixed world-space point and region; the declared point is not a physical surface."
-                        if available else "No held launcher and compatible carried ammunition are available."),
+                        if available else reason),
                     "target": None, "shoot_options": shoot_options})
                 continue
             elif name.casefold() == "shoot being":

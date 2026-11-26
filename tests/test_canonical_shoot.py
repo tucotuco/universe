@@ -65,7 +65,8 @@ class CanonicalShootTests(unittest.TestCase):
         from spatial.geometry import AxisAlignedBox
         from activities import DelayAction
         from action_choice import ChoiceRejected
-        world, encounter, operator, _old_bow, _old_arrow, _tower, _rng, target = build_scene(77)
+        world, encounter, operator, _old_bow, _old_arrow, _tower, _rng, _ = build_scene(77)
+        target = world.get_object_by_id('archery/cover-bearer')
         encounter._choice_book.undo(encounter._choice_book.for_action('archery/plant').id)
         human = world.library.being_dictionary.get_object_definition('Human')
         helper = BeingInstance(human, 'Ballista loader', id='ballista/loader')
@@ -119,6 +120,7 @@ class CanonicalShootTests(unittest.TestCase):
         encounter.step(second.end_time-encounter.time)
         self.assertEqual(second.resolution.outcome, 'released')
         wire = export_save(encounter)
+        first_arrow, second_arrow = bolt, second_bolt
         child = r'''import json,sys
 from pathlib import Path
 from native_persistence import load_save
@@ -149,11 +151,11 @@ print(json.dumps({'rows':rows,'hp':w.get_object_by_id(sys.argv[4]).current.hit_p
             current = restored_arrow.__dict__['_projectile_flight']
             local_rows.append((current.source_action_id,
                 current.collision_object_id, current.impact_outcome,
-                current.status, current.position_at(encounter.time).as_tuple()))
+                current.status, list(current.position_at(restored_encounter.time).as_tuple())))
         self.assertEqual(fresh_process['rows'], [list(row) for row in local_rows])
         self.assertEqual(fresh_process['hp'],
             restored_world.get_object_by_id(target.id).current.hit_points)
-        self.assertEqual(fresh_process['rng'], restored_rng.state)
+        self.assertEqual(fresh_process['rng'], json.loads(json.dumps(restored_rng.state)))
         restored_shot = restored_world.get_event_by_id(shot.id)
         self.assertEqual(restored_shot.crew_ids, (operator.id, helper.id, loader.id))
         self.assertEqual(restored_world.get_object_by_id(launcher_id).get_position(),

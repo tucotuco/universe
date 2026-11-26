@@ -603,6 +603,10 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
         self.assertEqual(throw_row["projectiles"][0]["preparation_seconds"], 5)
         self.assertEqual(throw_row["duration_seconds"], 5)
         self.assertEqual(throw_row["display_name"], "Throw (5 s)")
+        _, page = self.request("/")
+        self.assertIn("delete item.projectile_name", page)
+        self.assertIn("delete item.weapon_name", page)
+        self.assertIn("delete item.ammunition_name", page)
         status, result = self.request("/api/generated/action-program", {"components": [{
             "kind": "throw", "handle": target_row["handle"],
             "projectile_handle": projectile_row["handle"]}]})
@@ -803,6 +807,9 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
         status, page = self.request("/")
         self.assertEqual(status, 200)
         self.assertIn("Compose an ordered native Action program", page)
+        self.assertIn("Fixed Shoot aim ${axis} in meters", page)
+        self.assertIn("Fixed Shoot aim radius in meters", page)
+        self.assertNotIn('window.prompt("Fixed world-space aim point', page)
         self.assertIn("/api/generated/action-program", page)
         self.assertIn("action.name==='Cancel Action program'", page)
         self.assertIn("button.addEventListener('click',abortMultipleAction)", page)
@@ -4662,6 +4669,8 @@ print(json.dumps({'encounter_id':e.id,
         self.assertEqual(native_ready_preparation(weapon)["motion"], "swing")
         _, page = self.request("/")
         self.assertIn("/api/generated/ready-preparation", page)
+        self.assertIn("Nock timing points", page)
+        self.assertNotIn("Timing points for this Nock", page)
         self.assertIn("/api/generated/delay", page)
 
     def test_pause_resume_http_controls_keep_action_identity_and_remaining_time(self):
@@ -4737,6 +4746,36 @@ print(json.dumps({'encounter_id':e.id,
             self.assertEqual(json.loads(second.stdout), {
                 "scenario": "ordinary-dagger-draw", "time": 2, "draw": "success",
                 "item": "readied in right hand"})
+
+    def test_fixed_shoot_catalog_follows_the_native_bow_nock_state(self):
+        self.session.generate({"starting_experience": "10000",
+            "width_cells": "10", "height_cells": "5",
+            "root_seed": "20261129", "equipment_mode": "unequipped",
+            "opponent_strategy": "none",
+            "authored_scenario": "physical-archery-shortbow"})
+        candidate = self.session.active_candidate
+        player = candidate.participants[0].native.being
+        launcher = candidate.universe.get_object_by_id(player.weapons[0])
+        ammunition_id = player.current.body_parts["left hand"]
+        launcher_handle = self.session._view_handles[launcher.id]
+        ammunition_handle = self.session._view_handles[ammunition_id]
+
+        fixed = next(row for row in self.session.public_view()["action_catalog"]["entries"]
+            if row["name"] == "Shoot fixed location")
+        self.assertEqual(fixed["status"], "unavailable")
+        self.assertIn("nocked", fixed["reason"])
+
+        status, accepted = self.request("/api/generated/ready-preparation", {
+            "handle": launcher_handle, "motion": "nock",
+            "ammunition_handle": ammunition_handle})
+        self.assertEqual(status, 200, accepted)
+        for _ in range(2):
+            status, advanced = self.request("/api/generated/advance", {"seconds": 1})
+            self.assertEqual(status, 200, advanced)
+        fixed = next(row for row in self.session.public_view()["action_catalog"]["entries"]
+            if row["name"] == "Shoot fixed location")
+        self.assertEqual(fixed["status"], "available", fixed["reason"])
+        self.assertEqual(fixed["shoot_options"][0]["ammunition_handle"], ammunition_handle)
 
     def test_authored_archery_loadouts_expose_real_native_shoot_and_crossbow_ready(self):
         from weapon import WeaponInstance
