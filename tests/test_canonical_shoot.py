@@ -1421,8 +1421,11 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
     def test_native_shoot_block_rebounds_from_supported_steel_shield(self):
         from archery_physics import ARCHERY_PROFILE_TAG
         from arena_perception import initialize_arena_perception
+        from activities import DelayAction
         from melee_defense import MeleeDefense
+        from dataclasses import asdict
         import atomic_publication
+        from unittest.mock import patch
 
         world, encounter, archer, bow, _old_arrow, _tower, _rng, _ = build_scene(
             seed=116)
@@ -1454,6 +1457,11 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
         archer.add_possession(missile.id)
         missile.parent_container_id = archer.id
         initialize_arena_perception(encounter)
+        encounter.initiated = False
+        encounter.arena_activation_enabled = True
+        encounter.activate_arena_for_player_action(target.id,
+            DelayAction(encounter, target.id, defense=0,
+                start_time=encounter.time), rng_owner=_rng)
         self._nock_bow(encounter, archer, bow, missile)
         missile.current.weight = .18
         archery_profile = dict(bow.current.tags[ARCHERY_PROFILE_TAG])
@@ -1473,6 +1481,36 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
             shield_size_points=1, shield_timing_points=2,
             id='shoot/block-steel-arrow-response')
         encounter.schedule_choice((block,))
+        preimpact_flight = missile.__dict__['_projectile_flight']
+        preimpact_rng = _rng.state
+        preimpact_hp = target.get_hit_points()
+        preimpact_shield_hp = world.get_object_by_id(shield_id).hit_points()
+        preimpact_armor_hp = world.get_object_by_id(armor_id).hit_points()
+        publish = atomic_publication.publish_interval_candidate
+
+        def fail_after_steel_impact(enc, candidate, **kwargs):
+            if any(any(row[0] == 'arrow_supported_steel_1mm'
+                       and row[2] == shield_id
+                       for row in update.next_flight.collision_receipts)
+                   for update in candidate.projectile_updates):
+                kwargs['_fail_after'] = 'targets'
+            return publish(enc, candidate, **kwargs)
+
+        with patch('atomic_publication.publish_interval_candidate',
+                   fail_after_steel_impact):
+            with self.assertRaises(atomic_publication.PublicationFailure) as failed:
+                encounter.step(1)
+        self.assertEqual(encounter.time, shot.end_time)
+        self.assertIs(missile.__dict__['_projectile_flight'], preimpact_flight)
+        self.assertEqual(_rng.state, preimpact_rng)
+        self.assertEqual(target.get_hit_points(), preimpact_hp)
+        self.assertEqual(world.get_object_by_id(shield_id).hit_points(),
+                         preimpact_shield_hp)
+        self.assertEqual(world.get_object_by_id(armor_id).hit_points(),
+                         preimpact_armor_hp)
+        self.assertIsNone(block.resolution)
+        encounter.recover_transactional_progression(
+            failed.exception.recovery_token)
         encounter.step(1)
 
         flight = missile.__dict__['_projectile_flight']
@@ -1492,6 +1530,45 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
         self.assertEqual(shield_losses, [])
         self.assertEqual(missile.id, 'shoot/block-steel-arrow')
         self.assertTrue(flight.trajectory_segments)
+
+        # Save after rebound and compare a fresh-process continuation of the
+        # same physical Arrow position/trajectory and RNG against live play.
+        invalid_carried_evidence = []
+        for being_id in encounter.being_list:
+            being = encounter.get_being(being_id)
+            ledger = object.__getattribute__(being, '__dict__').get(
+                '_arena_perception_ledger')
+            for row in (() if ledger is None else ledger.history):
+                if row.present_state == 'carried' and row.position is not None:
+                    invalid_carried_evidence.append((being_id, row))
+        self.assertEqual(invalid_carried_evidence, [])
+        post_rebound = export_save(encounter)
+        with tempfile.NamedTemporaryFile() as stream:
+            stream.write(post_rebound); stream.flush()
+            child = r'''import json,sys
+from dataclasses import asdict
+from native_persistence import load_save
+world,enc,rng=load_save(open(sys.argv[1],'rb').read())
+arrow=world.get_object_by_id(sys.argv[2])
+enc.step(1)
+print(json.dumps({'time':enc.time,'flight':asdict(arrow.__dict__['_projectile_flight']),
+ 'position':arrow.get_position().as_tuple(),'rng':rng.state},sort_keys=True))'''
+            environment = dict(os.environ, PYTHONNOUSERSITE='1',
+                PYTHONDONTWRITEBYTECODE='1',
+                PYTHONPATH=str(ROOT/'src')+os.pathsep+str(ROOT/'examples'))
+            restored = subprocess.run([sys.executable, '-B', '-c', child,
+                stream.name, missile.id], cwd=ROOT, env=environment,
+                check=False, capture_output=True, text=True, timeout=60)
+        self.assertEqual(restored.returncode, 0, restored.stderr)
+        encounter.step(1)
+        restored_arrow = world.get_object_by_id(missile.id)
+        self.assertEqual(json.loads(restored.stdout), {
+            'time': encounter.time,
+            'flight': json.loads(json.dumps(asdict(
+                restored_arrow.__dict__['_projectile_flight']))),
+            'position': list(restored_arrow.get_position().as_tuple()),
+            'rng': json.loads(json.dumps(_rng.state)),
+        })
 
     def test_authored_object_box_contact_applies_hardness_damage(self):
         from spatial.geometry import AxisAlignedBox

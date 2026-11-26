@@ -130,6 +130,10 @@ def _initial_evidence(encounter, observer_id, entity_id, *, boundary=0):
     state = ("present" if category == "being" else
              "ground" if parent is None and position is not None else
              "carried" if parent is not None else "unplaced")
+    # A carried Object's stored world position is not its perceived position.
+    # Do not serialize stale placement evidence alongside current custody.
+    if state == "carried":
+        position = None
     type_key = "Being" if category == "being" else obj.current.obj_type
     owner_id = None
     equipment_status = None
