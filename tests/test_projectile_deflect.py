@@ -127,6 +127,36 @@ class ProjectileDeflectTests(unittest.TestCase):
                 ['1d6', '1d6', '1d6', '1d100', '1d100'])
             self.assertAlmostEqual(receipt[18], receipt[19], places=8)
 
+    def test_chosen_deflect_direction_changes_heading_not_the_single_check(self):
+        outcomes = []
+        for polar, azimuth in ((0.0, 0.0), (90.0, 90.0)):
+            snapshot, flight, movement = self.scene(dexterity=40)
+            action = snapshot.actions['deflect/ready']
+            action.data['deflect_polar_degrees'] = polar
+            action.data['deflect_azimuth_degrees'] = azimuth
+            rng = _ProvisionalRandom(random.Random(37).getstate())
+            redirected, action_id = _first_deflect_interception(snapshot,
+                flight, 'projectile', movement, rng, set())
+            receipt = redirected.collision_receipts[-1]
+            self.assertEqual(action_id, action.id)
+            self.assertEqual(receipt[1], 'deflected')
+            self.assertEqual(receipt[14:16], (polar, azimuth))
+            outcomes.append((receipt,
+                redirected.trajectory_segments[-1][4:7], tuple(rng.trace)))
+
+        first, second = outcomes
+        self.assertEqual(first[0][9:12], second[0][9:12],
+            'the same single 3d6 check and margin must ignore direction input')
+        self.assertEqual(first[0][16:18], second[0][16:18],
+            'direction changes reuse the same cap-area samples')
+        self.assertEqual(first[2], second[2])
+        self.assertAlmostEqual(first[0][18], second[0][18], places=8)
+        self.assertAlmostEqual(first[0][19], second[0][19], places=8)
+        cosine = sum(a*b for a, b in zip(first[1], second[1])) / (
+            first[0][19] * second[0][19])
+        self.assertLess(cosine, .2,
+            'selected polar/azimuth must steer the actual outgoing trajectory')
+
     def test_multiple_projectiles_prioritize_earliest_deflect_over_identity(self):
         snapshot, earlier, movement = self.scene()
         later_id = 'later-projectile'
@@ -581,8 +611,8 @@ print(json.dumps({'time':enc.time,'outcome':action.resolution.outcome,
         self.assertTrue(updated.trajectory_segments)
         self.assertEqual(updated.status, 'in_flight')
 
-        # Place a represented Object on the committed outgoing trajectory.
-        # The next real Encounter boundary must discover the physical contact
+        # Place a represented Being on the committed outgoing trajectory.
+        # The next real Encounter boundary must discover the profiled contact
         # after Deflect while retaining the projectile Object identity.
         later = BeingInstance(definition, 'Later contact',
             id='throw-demo/later-contact')
