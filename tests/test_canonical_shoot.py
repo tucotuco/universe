@@ -936,6 +936,43 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
                 observed.append(flight.dispersion_sigma_degrees)
         self.assertEqual(observed, sorted(observed, reverse=True))
 
+    def test_untrained_underdraw_keeps_nominal_aim_but_changes_physical_impact(self):
+        flights = {}
+        for label, weapon_skill in (('untrained', 0), ('trained', 1)):
+            world, encounter, archer, _target, bow, missile = self._scene(
+                seed=920, strategy_pool=0)
+            if weapon_skill:
+                archer.current.skills.weapon_skills['Longbow'] = weapon_skill
+            world.get_object_by_id('archery/cover-bearer').set_position(
+                CartesianPosition(0.0, 10.0, 0.0))
+            shot = ShootAction(world, archer.id, None, bow.id, missile.id,
+                encounter.time, aim_mode='fixed',
+                aim_position=(20.0, 0.0, 1.2), aim_radius_m=1.0,
+                strategy=Strategy(), id=f'shoot/underdraw-{label}')
+            self._fund_bow_strategy(encounter, shot)
+            encounter.schedule_choice((shot,))
+            encounter.step(shot.end_time-encounter.time)
+            flights[label] = missile.__dict__['_projectile_flight']
+
+        untrained, trained = flights['untrained'], flights['trained']
+        self.assertEqual(untrained.release_aim_position,
+                         trained.release_aim_position)
+        self.assertEqual(untrained.dispersion_quantile_d100,
+                         trained.dispersion_quantile_d100)
+        self.assertEqual(untrained.dispersion_angle_degrees,
+                         trained.dispersion_angle_degrees)
+        self.assertEqual(untrained.dispersion_heading_degrees,
+                         trained.dispersion_heading_degrees)
+        self.assertGreater(untrained.underdraw_fraction, 0)
+        self.assertEqual(trained.underdraw_fraction, 0)
+        untrained_speed = math.dist((0, 0, 0), untrained.velocity_m_s)
+        trained_speed = math.dist((0, 0, 0), trained.velocity_m_s)
+        self.assertAlmostEqual(untrained_speed,
+            trained_speed*(1-untrained.underdraw_fraction))
+        self.assertNotEqual(untrained.impact_time, trained.impact_time)
+        self.assertNotEqual(untrained.landing_position,
+                            trained.landing_position)
+
     def test_tracked_aim_predicts_only_from_observed_position_history(self):
         from action_evaluation import _tracked_observation_prediction
         accelerating = ((0.0, 20.0, 0.0, 0.0), (1.0, 21.0, 0.0, 0.0),
