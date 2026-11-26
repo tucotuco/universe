@@ -1,4 +1,5 @@
 """Native prepared Deflect and chronological projectile redirection coverage."""
+import math
 import random
 from dataclasses import replace
 from types import SimpleNamespace
@@ -386,6 +387,30 @@ print(json.dumps({'time':enc.time,'outcome':action.resolution.outcome,
             'projectile', movement)
         self.assertIsNotNone(physical_contact)
         self.assertEqual(physical_contact[0].object_id, 'earlier-object')
+        rng = _ProvisionalRandom(random.Random(3).getstate())
+        before = (rng.rng.getstate(), tuple(rng.trace))
+        self.assertIsNone(_first_deflect_interception(snapshot, flight,
+            'projectile', movement, rng, set()))
+        self.assertEqual((rng.rng.getstate(), tuple(rng.trace)), before)
+
+    def test_exact_geometry_contact_tie_prevents_retroactive_deflect_without_rng(self):
+        from spatial.geometry import Sphere
+        snapshot, flight, movement = self.scene()
+        reach_time, _action_id = _first_deflect_interception(snapshot, flight,
+            'projectile', movement, None, set(), preview=True)
+        position = flight.position_at(reach_time)
+        velocity = flight.active_motion_at(reach_time)[2]
+        speed = math.sqrt(sum(value*value for value in velocity))
+        radius = .01
+        center = CartesianPosition(*(coordinate + component/speed*radius
+            for coordinate, component in zip(position.as_tuple(), velocity)))
+        snapshot.entities['equal-time-contact'] = SimpleNamespace(
+            id='equal-time-contact', category='object', position=center,
+            geometry=Sphere(radius), data={})
+
+        contact = _first_geometry_contact(snapshot, flight, 'projectile', movement)
+        self.assertIsNotNone(contact)
+        self.assertAlmostEqual(contact[0].entry_time, reach_time, places=12)
         rng = _ProvisionalRandom(random.Random(3).getstate())
         before = (rng.rng.getstate(), tuple(rng.trace))
         self.assertIsNone(_first_deflect_interception(snapshot, flight,

@@ -535,9 +535,11 @@ def _first_deflect_interception(snapshot, flight, projectile_id, movement,
         return None
 
     # A reachable hand is not a chance to Deflect a missile that already
-    # struck an intervening body. Preserve the ordinary flight chronology:
-    # only an explicitly profiled pass-through/rebound keeps the original
-    # flight eligible beyond that first contact in this interval.
+    # struck an intervening body. At exact equality, the physical contact
+    # owns the event: Deflect is eligible only when reach entry precedes that
+    # contact, never as a retroactive rescue. Preserve the ordinary flight
+    # chronology; only an explicitly profiled pass-through/rebound keeps the
+    # original flight eligible beyond that first contact in this interval.
     blocking_contact_time = None
     prior_contacts = _first_geometry_contact(snapshot, flight, projectile_id,
         movement)
