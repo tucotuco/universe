@@ -366,6 +366,32 @@ An initial invocation from repository root failed 11 melee fixtures because thos
 
 **Recommendation remains NOT YET ACCEPTED.**
 
+## Trajectory-complete Deflect contact and lawful served scenario — 2026-11-26
+
+**Native post-Deflect Being contact is now on a supported projectile profile.** Tightened the existing transactional Deflect regression: it now throws a native `Arrow (war)` rather than an unprofiled generic stone, snapshots and injects a publication failure after staging the Deflect result, confirms unchanged flight and RNG on rollback, retries deterministically, then advances the same Arrow into an explicitly profiled moving unarmored Being. The later contact uses the adopted provisional `arrow_soft_tissue_030m` profile: it records the physical collision and same-ID continuation state, reduces ordinary HP, applies the solver's impulse to movement, and after fresh-process Save/Load the next boundary reproduces flight, positions, HP and RNG. This closes the profile-level gap left by the prior generic Throw fixture.
+
+The profile is explicitly limited to an **unarmored** Being. An exploratory attempt to layer the standard armor Object onto that same physical body contact was correctly rejected with `arrow_soft_tissue_030m is limited to an explicitly unarmored Being`; I did not broaden the calibrated profile or invent armored-tissue values. Ordinary shield/Block/armor reconciliation remains independently exercised by the existing supported carried-shield path, including armor protection, physical shield embedding, pending Block Save/fresh-process Load and deterministic continuation.
+
+Focused native verification of the enhanced Deflect-to-profiled-Being path, ordinary moving unarmored Throw profile, and native projectile Block/shield/armor path passed **3 tests in 11.548 s**:
+
+```text
+PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 PYTHONPATH=tests:src:examples .venv/bin/python -B -m unittest tests.test_projectile_deflect.ProjectileDeflectTests.test_native_throw_is_intercepted_by_prepared_deflect_and_keeps_object_id tests.test_native_throw_arena.NativeThrowTests.test_native_throw_uses_explicit_soft_tissue_profile_on_being_contact tests.test_native_throw_arena.NativeThrowTests.test_native_projectile_block_uses_interception_bonus_without_extra_durability
+```
+
+`python -B -m py_compile tests/test_projectile_deflect.py` and `git diff --check` passed. Two intermediate assertions first exposed the fixture's generic stone (which has no supported Being collision profile), then the explicit profile's unarmored-only restriction. No unsupported rule or calibration behavior was introduced in response.
+
+**Served scenario and actual-browser level:** The lawful authored setup that supports the reproducible successful Deflect test is `Physical projectile · readied Deflect vs native Throw`, XP `10000`, map **30 × 5** or wider, seed `20262005`, `Unequipped protagonists`, and `No autonomous opponent strategy`. The scenario itself supplies only native starting positions on a wide map, Unarmed rank 1, kneeling posture, one free hand and an opponent-held native Dagger; browser controls submit the native one-second Deflect and desired polar/azimuth direction. The four focused HTTP/session tests passed **4 in 12.436 s**, including the 30 × 5 successful 90°/90° case, observer-visible in-flight Dagger, Save/Load continuation, lawful scenario construction, and a failed Deflect that leaves its incoming trajectory unchanged and lands on the Being.
+
+I also exercised Chrome on a fresh local server with the same scenario and seed but mistakenly chose a **10 × 5** map. Generate and native Run succeeded; I submitted Deflect prepare at 90°/90°. Chrome showed the Dagger in flight at Encounter time 4 and on the ground by time 5, with observer outcome `hit`; it did not show a Deflect receipt, so I do **not** count this as a successful manual Deflect walkthrough. The short map is unsuitable for the wide-map successful path. Earlier actual Chrome evidence for the lawful seed-20262004 failure and seed-20262005 wide-map success remains as documented in the prior report sections; native/HTTP success is separately verified by the four tests above.
+
+The HTTP/session verification command was:
+
+```text
+PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 PYTHONPATH=tests:src:examples .venv/bin/python -B -m unittest tests.test_generated_arena_browser.TestGeneratedArenaBrowser.test_authored_deflect_practice_scenario_is_lawful_and_uses_native_readiness tests.test_generated_arena_browser.TestGeneratedArenaBrowser.test_deflect_scenario_projectile_can_be_recovered_after_terminal_hit tests.test_generated_arena_browser.TestGeneratedArenaBrowser.test_wide_authored_deflect_scenario_succeeds_and_persists_target_clear tests.test_generated_arena_browser.TestGeneratedArenaBrowser.test_deflect_can_extend_flight_past_prior_impact_boundary
+```
+
+At this checkpoint the true integrated gap remains the same-boundary multi-missile combination of multiple Deflects, Block, shield allocation and movement, plus the broader supported material/shield/Block/armor variants and phase-specific browser persistence. No owner rule or user authorization blocker has been identified; continue U-ACT-FULL-003. Root `AGENTS.md` was loaded in this fresh Codex conversation. The prior execution's reason for stopping while executable work remained is **unknown**. This resumed execution started at `2026-11-26T04:47:23Z`; end time and elapsed duration will be recorded at its closeout. Recommendation remains **NOT YET ACCEPTED**.
+
 ## Projectile boundary position persistence and native gate — 2026-11-26
 
 **Fresh-session instructions and prior stop:** Root `AGENTS.md` was loaded in this fresh Codex conversation: its complete contract was supplied at task start and the repository file was read. The prior execution's reason for ending while independently executable acceptance work remained is **unknown**; no verified explanation was present in its report. U-ACT-FULL-003 remains the sole ACTIVE program and is NOT YET ACCEPTED.
@@ -403,6 +429,25 @@ Commit `874308d` (`Align projectile boundary positions with persistence`) contai
 **Current scope and next step:** The focused 79-test Deflect/Shoot/Throw gate remains green at commit `874308d`, and the new moving-Being integration assertion is in `306c4a4`. This latest test change does not promote U-ACT-FULL-003 beyond PARTIAL. Continue with a lawful observer-evidenced same-boundary multi-missile/Deflect/Block scenario, then extend supported carried-shield material/armor combinations and remaining replay/fault phases. Unresolved destroyed-Object custody and on-demand separation remain only partially evidenced.
 
 Root `AGENTS.md` was loaded in this fresh Codex conversation. The reason the prior execution ended while executable work remained is **unknown**. Exact start time for this resumed work was not captured; checkpoint at `2026-11-26T04:34:49Z`, so elapsed time is not claimed. **Recommendation remains NOT YET ACCEPTED.**
+
+## Shield/material and unchanged combat gates — 2026-11-26
+
+The unchanged R71 melee and native Ready/Nock gate passed **49 tests in 99.937 s** with the repository's expected test working directory and absolute import paths:
+
+```sh
+cd tests
+PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 PYTHONPATH="$PWD:$PWD/../src:$PWD/../examples" ../.venv/bin/python -B -m unittest test_melee_combat test_arena_ready_weapon
+```
+
+The combined native physical solver and shield/Block/armor gate passed **20 tests in 24.522 s**:
+
+```text
+PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 PYTHONPATH=tests:src:examples .venv/bin/python -B -m unittest tests.test_projectile_physics tests.test_canonical_shoot.CanonicalShootTests.test_115_j_native_impacts_cover_wood_leather_and_supported_steel_profiles tests.test_canonical_shoot.CanonicalShootTests.test_shoot_contact_applies_ordinary_shield_durability_and_armor tests.test_canonical_shoot.CanonicalShootTests.test_native_shoot_can_be_blocked_from_same_boundary_observation tests.test_canonical_shoot.CanonicalShootTests.test_two_canonical_shots_contact_one_being_in_the_same_boundary tests.test_native_throw_arena.NativeThrowTests.test_native_projectile_block_uses_interception_bonus_without_extra_durability tests.test_native_throw_arena.NativeThrowTests.test_thrown_weapon_hit_applies_common_snapshot_shield_and_armor_effects tests.test_native_throw_arena.NativeThrowTests.test_thrown_path_intersection_uses_planted_tower_as_one_shield tests.test_native_throw_arena.NativeThrowTests.test_multi_shield_projectile_arrival_uses_prior_visible_flight_allocation
+```
+
+This verified actual 115 J contacts against wood, leather-faced wood and supported steel; solver threshold/sensitivity/equality; ordinary Shoot shield and armor; active Block with supported carried-shield embedding and no additive Block durability; two same-boundary canonical Shots allocated against one shared shield and armor with Save/Load; Throw shield/armor; planted tower; and prior-visible multi-shield allocation. The broader **79-test** Deflect/Shoot/Throw modules and **9-test** fixed/tracked/launcher Shoot subset remain green at their recorded commits. The exploratory unified Deflect+Block fixture described above remains unaccepted; no all-in-one same-boundary result is claimed.
+
+At this checkpoint the only ACTIVE program is still U-ACT-FULL-003. Root `AGENTS.md` was loaded in this fresh conversation. The earlier execution's stop cause remains **unknown**. Start time remains uncaptured; current checkpoint was recorded at `2026-11-26T04:44:53Z`. **Recommendation remains NOT YET ACCEPTED.**
 
 ## Fresh Codex continuation — Deflect armor snapshot and reproducible Arena practice
 

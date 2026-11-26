@@ -506,7 +506,26 @@ print(json.dumps({'time':enc.time,'outcome':action.resolution.outcome,
         from native_throw_arena import build_native_scene
         from spatial.geometry import Sphere
 
-        world, encounter, _thrower, projectile, _rng, _throw = build_native_scene(seed=141)
+        world, encounter, thrower, stone, _rng, initial_throw = build_native_scene(seed=141)
+        encounter._choice_book.undo(
+            encounter._choice_book.for_action(initial_throw.id).id)
+        from object import ObjectDefinition, ObjectInstance
+        projectile = ObjectInstance(ObjectDefinition('Arrow (war)', 1.0,
+            .05, .05, 1.0, 0.0, 0.0, 4.0), 'Deflected native Throw arrow',
+            id='throw-demo/projectile-arrow')
+        projectile.set_position(CartesianPosition(0.0, 0.0, 0.0))
+        world.add_object(projectile)
+        encounter.add_object(projectile.id)
+        thrower.possessions.remove(stone.id)
+        stone.parent_container_id = None
+        thrower.add_possession(projectile.id)
+        projectile.parent_container_id = thrower.id
+        from activities import ThrowAction
+        throw_action = ThrowAction(world, thrower.id, projectile.id,
+            encounter.time, heavy_load_reference_lb=100.0,
+            elevation_degrees=45.0, landing_elevation_m=0.0,
+            id='throw-demo/profiled-arrow-throw')
+        encounter.schedule_choice((throw_action,))
         definition = world.library.being_dictionary.get_object_definition('Human')
         defender = BeingInstance(definition, 'Deflector', id='throw-demo/deflector')
         defender.current.abilities.set_ability('DEX', 25)
@@ -558,7 +577,7 @@ print(json.dumps({'time':enc.time,'outcome':action.resolution.outcome,
         updated = projectile.__dict__['_projectile_flight']
         self.assertTrue(any(row[0] == 'deflect' and row[1] == 'deflected'
                             for row in updated.collision_receipts))
-        self.assertEqual(projectile.id, 'throw-demo/projectile')
+        self.assertEqual(projectile.id, 'throw-demo/projectile-arrow')
         self.assertTrue(updated.trajectory_segments)
         self.assertEqual(updated.status, 'in_flight')
 
@@ -568,6 +587,10 @@ print(json.dumps({'time':enc.time,'outcome':action.resolution.outcome,
         later = BeingInstance(definition, 'Later contact',
             id='throw-demo/later-contact')
         later.current.abilities.set_ability('DEX', 10)
+        later.current.height = 69.0
+        later.current.weight = 150.0
+        from projectile_physics import COLLISION_PROFILE_TAG
+        later.current.tags[COLLISION_PROFILE_TAG] = 'arrow_soft_tissue_030m'
         contact_time = 5.5
         projectile_contact = updated.position_at(contact_time)
         # Native standing Being envelopes start at the ground plane and extend
@@ -575,9 +598,10 @@ print(json.dumps({'time':enc.time,'outcome':action.resolution.outcome,
         # predicted outgoing projectile point.
         later.set_position(CartesianPosition(projectile_contact.x-.125,
             projectile_contact.y, projectile_contact.z-.75))
-        later_hp_before = later.get_hit_points()
         world.add_object(later)
         encounter.add_being(later.id)
+        later_hp_before = later.get_hit_points()
+        later_position_before = later.get_position()
 
         # Save the committed redirect and pending real contact, restore them in
         # a fresh interpreter, and compare next-boundary collision + RNG state.
@@ -613,9 +637,15 @@ print(json.dumps({'flight':asdict(obj.__dict__['_projectile_flight']),
         continued = projectile.__dict__['_projectile_flight']
         self.assertEqual(continued.status, 'landed')
         self.assertEqual(continued.collision_object_id, later.id)
-        self.assertEqual(continued.collision_receipts[-1][1], 'deflected')
+        self.assertEqual(continued.collision_receipts[-1][0],
+            'arrow_soft_tissue_030m')
+        self.assertTrue(any(row[0] == 'deflect' and row[1] == 'deflected'
+            for row in continued.collision_receipts))
         self.assertEqual(continued.impact_outcome, 'hit')
         self.assertLess(later.get_hit_points(), later_hp_before)
+        self.assertNotAlmostEqual(later.get_position().x,
+            later_position_before.x + .25, places=7,
+            msg='physical projectile impulse must affect the moving Being')
         expected = json.loads(json.dumps({
             'flight': asdict(projectile.__dict__['_projectile_flight']),
             'position': projectile.get_position().as_tuple(),
