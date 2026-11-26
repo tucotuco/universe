@@ -880,6 +880,9 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
         self.assertEqual(early.accuracy_total, late.accuracy_total)
         self.assertEqual(early.accuracy_dc, late.accuracy_dc)
         self.assertEqual(early.release_aim_position, late.release_aim_position)
+        self.assertEqual(early.dispersion_quantile_d100,
+                         late.dispersion_quantile_d100)
+        self.assertEqual(early.velocity_m_s, late.velocity_m_s)
         self.assertEqual(early.collision_object_id, 'shoot/target')
         self.assertIsNone(late.collision_object_id)
         self.assertIn(late.impact_outcome, ('location_reached', 'accurate_no_contact'))
