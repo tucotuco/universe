@@ -1093,6 +1093,7 @@ class ProjectileReleaseEffect:
     dispersion_heading_degrees: float | None = None
     underdraw_fraction: float = 0.0
     dispersion_quantile_d100: int | None = None
+    underdraw_quantile_d100: int | None = None
 
 
 @dataclass(frozen=True)
@@ -3757,9 +3758,11 @@ def _activity(snapshot, action, rng):
                     nominal_velocity, angular_degrees=deviation,
                     heading_degrees=heading)
                 underdraw = 0.0
+                underdraw_quantile = None
                 if profile.mechanism == 'hand-drawn' and weapon_skill == 0:
+                    underdraw_quantile = rng.roll('1d100')
                     underdraw = half_normal_underdraw_fraction(
-                        quantile_d100=rng.roll('1d100'))
+                        quantile_d100=underdraw_quantile)
                 actual_velocity = tuple(value * (1.0-underdraw)
                                         for value in dispersed_velocity)
                 trajectory = project_trajectory_from_velocity(
@@ -3790,7 +3793,8 @@ def _activity(snapshot, action, rng):
                     dispersion_angle_degrees=deviation,
                     dispersion_heading_degrees=float(heading),
                     underdraw_fraction=underdraw,
-                    dispersion_quantile_d100=magnitude_q))
+                    dispersion_quantile_d100=magnitude_q,
+                    underdraw_quantile_d100=underdraw_quantile))
                 if profile.mechanism in ('hand-drawn', 'manual-spanning', 'mechanical-spanning'):
                     ready = bow.data['ready_preparation']
                     effects.append(ReadyConsumptionEffect(action.id, actor.id,
@@ -3812,6 +3816,8 @@ def _activity(snapshot, action, rng):
                     ('dispersion_angle_degrees', deviation),
                     ('dispersion_heading_degrees', float(heading)),
                     ('underdraw_fraction', underdraw)))
+                if underdraw_quantile is not None:
+                    metadata.append(('underdraw_quantile_d100', underdraw_quantile))
                 metadata.append(('dispersion_quantile_d100', magnitude_q))
     elif action.family == 'throw':
         from throwing import (release_velocity_yd_s, project_drag_free_trajectory,

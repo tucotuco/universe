@@ -131,7 +131,7 @@ _METADATA = {'combat': ('distance',), 'melee': ('distance','relative_charge_spee
              'pickup': (), 'drop': (), 'ready_weapon': (), 'shield_equipment': (), 'ready_preparation': (), 'delay': (), 'grappling': ('contact_kind',)}
 _METADATA['throw'] = ('release_speed_yd_s', 'impact_time', 'accuracy_model', 'dispersion_sigma_degrees', 'dispersion_angle_degrees', 'dispersion_heading_degrees', 'dispersion_quantile_d100')
 _METADATA['experimental_archery'] = ('effective_energy_j', 'projectile_mass_kg', 'launch_speed_m_s', 'impact_time')
-_METADATA['shoot'] = ('effective_energy_j', 'projectile_mass_kg', 'launch_speed_m_s', 'range_dc_adjustment', 'impact_time', 'accuracy_total', 'accuracy_dc', 'accuracy_success', 'accuracy_outcome', 'failure_margin', 'miss_direction', 'accuracy_model', 'dispersion_sigma_degrees', 'dispersion_angle_degrees', 'dispersion_heading_degrees', 'underdraw_fraction', 'dispersion_quantile_d100')
+_METADATA['shoot'] = ('effective_energy_j', 'projectile_mass_kg', 'launch_speed_m_s', 'range_dc_adjustment', 'impact_time', 'accuracy_total', 'accuracy_dc', 'accuracy_success', 'accuracy_outcome', 'failure_margin', 'miss_direction', 'accuracy_model', 'dispersion_sigma_degrees', 'dispersion_angle_degrees', 'dispersion_heading_degrees', 'underdraw_fraction', 'dispersion_quantile_d100', 'underdraw_quantile_d100')
 _METADATA['end_run'] = ('rolls','initiator_total','occupant_total','reason','exit_distance_m')
 
 
@@ -270,6 +270,10 @@ def _effect(effect):
                 type(effect.dispersion_quantile_d100) is not int
                 or not 1 <= effect.dispersion_quantile_d100 <= 100):
             raise SettlementIntegrityError('projectile dispersion quantile is outside d100 bounds')
+        if effect.underdraw_quantile_d100 is not None and (
+                type(effect.underdraw_quantile_d100) is not int
+                or not 1 <= effect.underdraw_quantile_d100 <= 100):
+            raise SettlementIntegrityError('projectile underdraw quantile is outside d100 bounds')
     if type(effect) is GrappleStateEffect:
         _identity(values['actor_id']); _identity(values['state_id'])
         _require(values['kind'] in ('grip','control','posture')
@@ -847,7 +851,8 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
             from throwing import (aim_drag_free_trajectory_at_point,
                                   project_trajectory_from_velocity)
             from projectile_physics import (rayleigh_deviation_degrees,
-                                              perturb_velocity_direction)
+                                              perturb_velocity_direction,
+                                              half_normal_underdraw_fraction)
             from spatial.state import CartesianPosition as ShootPosition
             bow = entities.get(action.data.get('launcher_id'))
             missile = recipient
@@ -909,6 +914,18 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
                 expected_angle = rayleigh_deviation_degrees(
                     quantile_d100=effect.dispersion_quantile_d100,
                     accuracy_points=accuracy_points)
+                untrained_bow = (profile.mechanism == 'hand-drawn'
+                    and actor.data['weapon_skills'].get(bow.obj_type, 0) == 0)
+                if untrained_bow:
+                    underdraw_valid = (
+                        effect.underdraw_quantile_d100 in range(1, 101)
+                        and math.isclose(effect.underdraw_fraction,
+                            half_normal_underdraw_fraction(
+                                quantile_d100=effect.underdraw_quantile_d100),
+                            rel_tol=1e-13, abs_tol=1e-13))
+                else:
+                    underdraw_valid = (effect.underdraw_quantile_d100 is None
+                        and effect.underdraw_fraction == 0)
                 dispersed = perturb_velocity_direction(projection.velocity_m_s,
                     angular_degrees=expected_angle,
                     heading_degrees=effect.dispersion_heading_degrees)
@@ -946,10 +963,7 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
                       and math.isclose(effect.dispersion_angle_degrees, expected_angle,
                           rel_tol=1e-13, abs_tol=1e-13)
                       and effect.dispersion_heading_degrees == int(effect.dispersion_heading_degrees)
-                      and (profile.mechanism == 'hand-drawn' or effect.underdraw_fraction == 0)
-                      and (profile.mechanism != 'hand-drawn'
-                           or actor.data['skills'].get('bow', 0) == 0
-                           or effect.underdraw_fraction == 0))
+                      and underdraw_valid)
                      or (not fixed_aim and target is not None
                       and target.category in ('being', 'object', 'weapon')
                       and effect.aim_mode == 'tracked'
@@ -964,6 +978,7 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
                       and math.isclose(effect.dispersion_angle_degrees, expected_angle,
                           rel_tol=1e-13, abs_tol=1e-13)
                       and effect.dispersion_heading_degrees == int(effect.dispersion_heading_degrees)
+                      and underdraw_valid
                       and effect.prediction_samples == samples
                       and effect.prediction_velocity == predicted_velocity
                       and effect.prediction_acceleration == predicted_acceleration

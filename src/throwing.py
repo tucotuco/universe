@@ -253,6 +253,7 @@ class ProjectileFlight:
     dispersion_heading_degrees: float | None = None
     underdraw_fraction: float = 0.0
     dispersion_quantile_d100: int | None = None
+    underdraw_quantile_d100: int | None = None
     # Piecewise ballistic motion after a committed subsecond redirection or
     # profile-supported collision. Rows are (start_time, x, y, z, vx, vy, vz).
     # The initial launch remains in the legacy fields above for provenance.
@@ -353,6 +354,13 @@ class ProjectileFlight:
                 and (type(self.dispersion_quantile_d100) is not int
                      or self.dispersion_quantile_d100 not in range(1, 101))):
             raise ValueError('projectile d100 dispersion quantile is invalid')
+        if (self.underdraw_quantile_d100 is not None
+                and (type(self.underdraw_quantile_d100) is not int
+                     or self.underdraw_quantile_d100 not in range(1, 101))):
+            raise ValueError('projectile d100 underdraw quantile is invalid')
+        if (self.underdraw_fraction > 0
+                and self.underdraw_quantile_d100 is None):
+            raise ValueError('untrained Bow underdraw lacks its d100 quantile')
         if (type(self.trajectory_segments) is not tuple
                 or any(type(row) is not tuple or len(row) != 7
                     or any(type(value) not in (int, float) or not math.isfinite(value)

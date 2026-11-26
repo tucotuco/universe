@@ -743,7 +743,8 @@ def _make_plan(encounter,candidate,rng_owner):
             dispersion_angle_degrees=effect.dispersion_angle_degrees,
             dispersion_heading_degrees=effect.dispersion_heading_degrees,
             underdraw_fraction=effect.underdraw_fraction,
-            dispersion_quantile_d100=effect.dispersion_quantile_d100)
+            dispersion_quantile_d100=effect.dispersion_quantile_d100,
+            underdraw_quantile_d100=effect.underdraw_quantile_d100)
         state=ProjectileBoundaryState(effect.source_action_id,candidate.boundary,
             release_position,'in_flight',effect.impact_time,identity)
         if obj.spatial_state is None:

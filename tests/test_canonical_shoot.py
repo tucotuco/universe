@@ -528,6 +528,11 @@ print(json.dumps({'weapon_id':weapon.id,'owner_id':record['owner_id'],
         self.assertEqual(archer.get_weapon_skill_level('Longbow'), 0)
         self.assertGreater(flight.underdraw_fraction, 0.0)
         self.assertLessEqual(flight.underdraw_fraction, .10)
+        from projectile_physics import half_normal_underdraw_fraction
+        self.assertIn(flight.underdraw_quantile_d100, range(1, 101))
+        self.assertEqual(flight.underdraw_fraction,
+            half_normal_underdraw_fraction(
+                quantile_d100=flight.underdraw_quantile_d100))
         mass = missile.current.weight * POUNDS_TO_KILOGRAMS
         self.assertAlmostEqual(math.sqrt(sum(v*v for v in flight.velocity_m_s)),
             launch_speed_m_s(effective_energy_j=PROFILES['Longbow'].energy_j,
@@ -540,6 +545,8 @@ print(json.dumps({'weapon_id':weapon.id,'owner_id':record['owner_id'],
         restored_encounter.step(1)
         restored_flight = restored_missile.__dict__['_projectile_flight']
         self.assertEqual(restored_flight.source_action_id, shot.id)
+        self.assertEqual(restored_flight.underdraw_quantile_d100,
+            flight.underdraw_quantile_d100)
         self.assertIn(restored_flight.impact_outcome,
                       ('hit', 'feature_miss_incidental', 'object_contact',
                        'terminal_surface_contact', 'location_reached',
@@ -562,6 +569,7 @@ a=w.get_object_by_id(sys.argv[2]);t=w.get_object_by_id(sys.argv[3])
 e.step(1);f=a.__dict__['_projectile_flight']
 print(json.dumps({'action':f.source_action_id,'status':f.status,
  'outcome':f.impact_outcome,'target_hp':t.current.hit_points,
+ 'underdraw_quantile_d100':f.underdraw_quantile_d100,
  'arrow_id':a.id},sort_keys=True))'''
         with tempfile.TemporaryDirectory(prefix='shoot-flight-') as directory:
             save_path = Path(directory) / 'shoot.native.json'
@@ -575,6 +583,8 @@ print(json.dumps({'action':f.source_action_id,'status':f.status,
         continued = json.loads(result.stdout)
         self.assertEqual(continued['action'], shot.id)
         self.assertEqual(continued['arrow_id'], missile.id)
+        self.assertEqual(continued['underdraw_quantile_d100'],
+            flight.underdraw_quantile_d100)
         self.assertEqual(continued['outcome'], restored_flight.impact_outcome)
         self.assertEqual(continued['target_hp'], restored_target.current.hit_points)
 
