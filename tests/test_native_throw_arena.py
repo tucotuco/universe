@@ -27,6 +27,30 @@ from throwing import ProjectileFlight, ProjectileBoundaryState
 
 
 class NativeThrowTests(unittest.TestCase):
+    def test_initial_passive_perception_seeds_every_native_participant(self):
+        from arena_perception import initialize_arena_perception
+        world, encounter, first, _projectile, _rng, _action = build_native_scene(seed=141)
+        definition = world.library.being_dictionary.get_object_definition('Human')
+        additional = []
+        for index, x in ((2, 10.0), (3, 20.0)):
+            being = BeingInstance(definition, f'Observer {index}',
+                id=f'throw-demo/observer-{index}')
+            being.set_position(CartesianPosition(x, 0.0, 0.0))
+            world.add_object(being)
+            encounter.add_being(being.id)
+            additional.append(being)
+
+        ledgers = initialize_arena_perception(encounter)
+        identities = {first.id, *(being.id for being in additional)}
+        self.assertEqual({ledger.observer_id for ledger in ledgers}, identities)
+        for being in (first, *additional):
+            ledger = object.__getattribute__(being, '__dict__')[
+                '_arena_perception_ledger']
+            visible_beings = {row.entity_id for row in ledger.current
+                if row.category == 'being'}
+            self.assertEqual(visible_beings, identities - {being.id})
+            self.assertNotIn(being.id, {row.entity_id for row in ledger.current})
+
     def test_explicit_unsupported_collision_profile_refuses_instead_of_falling_through(self):
         from types import SimpleNamespace
         from action_evaluation import UnsupportedEvaluation

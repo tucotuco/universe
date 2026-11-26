@@ -525,6 +525,9 @@ print(json.dumps({'weapon_id':weapon.id,'owner_id':record['owner_id'],
         flight = missile.__dict__['_projectile_flight']
         self.assertEqual(flight.source_action_id, shot.id)
         self.assertEqual(flight.attacker_id, archer.id)
+        self.assertEqual(archer.get_weapon_skill_level('Longbow'), 0)
+        self.assertGreater(flight.underdraw_fraction, 0.0)
+        self.assertLessEqual(flight.underdraw_fraction, .10)
         mass = missile.current.weight * POUNDS_TO_KILOGRAMS
         self.assertAlmostEqual(math.sqrt(sum(v*v for v in flight.velocity_m_s)),
             launch_speed_m_s(effective_energy_j=PROFILES['Longbow'].energy_j,

@@ -173,9 +173,9 @@ def initialize_arena_perception(encounter):
         raise ValueError("initial Arena perception is authorized only at native time zero")
     observers = tuple(encounter.being_list)
     entities = tuple(encounter.entity_ids())
-    if len(observers) != 2 or any(type(encounter.get_being(key)) is not BeingInstance
-                                  for key in observers):
-        raise ValueError("revision-65 passive perception requires the native two-Being Arena")
+    if len(observers) < 2 or any(type(encounter.get_being(key)) is not BeingInstance
+                                 for key in observers):
+        raise ValueError("revision-65 passive perception requires at least two native Beings")
     for observer_id in observers:
         observer = encounter.get_being(observer_id)
         ledger = ArenaPerceptionLedger(observer_id)
