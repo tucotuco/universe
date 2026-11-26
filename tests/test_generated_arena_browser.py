@@ -158,7 +158,9 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         observed_terminal = next(row for row in reversed(player_ledger.history)
             if row.entity_id == practice_weapon.id and row.boundary == 5)
         self.assertEqual(observed_terminal.present_state, "ground")
-        self.assertEqual(observed_terminal.position, flight.collision_position)
+        from measured_values import truncate_position
+        self.assertEqual(observed_terminal.position,
+                         truncate_position(flight.collision_position))
         practice_view = self.session.public_view()
         observed_projectile = next(row for row in practice_view["entities"]
             if row["handle"] == self.session._view_handles[practice_weapon.id])

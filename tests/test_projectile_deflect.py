@@ -573,7 +573,7 @@ print(json.dumps({'time':enc.time,'outcome':action.resolution.outcome,
         # Native standing Being envelopes start at the ground plane and extend
         # upward. Place the represented Being so its torso encloses the
         # predicted outgoing projectile point.
-        later.set_position(CartesianPosition(projectile_contact.x,
+        later.set_position(CartesianPosition(projectile_contact.x-.125,
             projectile_contact.y, projectile_contact.z-.75))
         later_hp_before = later.get_hit_points()
         world.add_object(later)
@@ -594,11 +594,12 @@ from dataclasses import asdict
 from pathlib import Path
 from native_persistence import load_save
 world,enc,_rng=load_save(Path(sys.argv[1]).read_bytes())
-enc.step(1)
+enc.step(1,velocities={sys.argv[3]:(.25,0.,0.)})
 obj=world.get_object_by_id(sys.argv[2])
 projectile=obj.__dict__['_projectile_flight']
 print(json.dumps({'flight':asdict(obj.__dict__['_projectile_flight']),
  'position':obj.get_position().as_tuple(),
+ 'later_position':world.get_object_by_id(sys.argv[3]).get_position().as_tuple(),
  'target_hp':world.get_object_by_id(sys.argv[3]).get_hit_points(),
  'rng':_rng.state},sort_keys=True))'''
             env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1',
@@ -608,7 +609,7 @@ print(json.dumps({'flight':asdict(obj.__dict__['_projectile_flight']),
                 str(save_path), projectile.id, later.id], cwd=Path(__file__).resolve().parents[1],
                 env=env, check=False, capture_output=True, text=True, timeout=60)
         self.assertEqual(restored.returncode, 0, restored.stderr)
-        encounter.step(1)
+        encounter.step(1, velocities={later.id: (.25, 0.0, 0.0)})
         continued = projectile.__dict__['_projectile_flight']
         self.assertEqual(continued.status, 'landed')
         self.assertEqual(continued.collision_object_id, later.id)
@@ -618,6 +619,7 @@ print(json.dumps({'flight':asdict(obj.__dict__['_projectile_flight']),
         expected = json.loads(json.dumps({
             'flight': asdict(projectile.__dict__['_projectile_flight']),
             'position': projectile.get_position().as_tuple(),
+            'later_position': later.get_position().as_tuple(),
             'target_hp': later.get_hit_points(),
             'rng': _rng.state}))
         self.assertEqual(json.loads(restored.stdout), expected)
