@@ -1265,15 +1265,18 @@ print(json.dumps({'time':enc.time,'outcome':d.__dict__['_projectile_flight'].imp
         world.add_object(target)
         enc.add_being(target.id)
         shield_ids = []
-        for hand, name in (('left hand', 'First simultaneous shield'),
-                           ('right hand', 'Second simultaneous shield')):
-            shield_id = world.make_weapon_for_being(target.id, 'Small shield', name)
+        shield_rows = []
+        for hand, shield_type, name, magic_bonus, size_points in (
+                ('left hand', 'Small shield', 'First simultaneous shield', 0, 0),
+                ('right hand', 'Large shield', 'Second simultaneous shield', 5, 5)):
+            shield_id = world.make_weapon_for_being(target.id, shield_type, name)
             shield = world.get_object_by_id(shield_id)
-            shield.current.is_magical = True
-            shield.current.magic_bonus = 5
+            shield.current.is_magical = magic_bonus > 0
+            shield.current.magic_bonus = (magic_bonus if magic_bonus > 0 else None)
             world.arm_being(target.id, shield_id, hand)
             enc.add_object(shield_id)
             shield_ids.append(shield_id)
+            shield_rows.append((shield_id, size_points))
 
         second_thrower = BeingInstance(definition, 'Second simultaneous thrower',
             id='throw-demo/second-simultaneous-thrower')
@@ -1316,13 +1319,14 @@ print(json.dumps({'time':enc.time,'outcome':d.__dict__['_projectile_flight'].imp
                 and row.present_state == 'in_flight'
                 and row.motion_interval is not None
                 and row.time < enc.time for row in target._arena_perception_ledger.history))
-        for shield_id, projectile_id in zip(shield_ids, projectile_ids):
+        for (shield_id, size_points), projectile_id in zip(
+                shield_rows, projectile_ids):
             enc.allocate_passive_shield_coverage(target.id, shield_id,
-                (projectile_id,), size_points=5)
+                (projectile_id,), size_points=size_points)
         allocations = [row for row in enc._shield_allocation_choices
             if row[2] in shield_ids]
         self.assertEqual([(row[2], row[3]) for row in allocations],
-            [(shield_ids[0], ((projectile_ids[0], 5, 0),)),
+            [(shield_ids[0], (projectile_ids[0],)),
              (shield_ids[1], ((projectile_ids[1], 5, 0),))])
         from dataclasses import asdict
         from native_persistence import export_save
