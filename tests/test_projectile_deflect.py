@@ -684,6 +684,40 @@ print(json.dumps({'flight':asdict(obj.__dict__['_projectile_flight']),
             'rng': _rng.state}))
         self.assertEqual(json.loads(restored.stdout), expected)
 
+        # Also restore a checkpoint taken after the later physical contact has
+        # committed. This closes the post-contact state, rather than only
+        # proving that a pre-contact redirect can continue into that state.
+        contact_save = export_save(encounter)
+        with tempfile.TemporaryDirectory(prefix='native-deflect-contact-save-') as folder:
+            save_path = Path(folder) / 'contact.json'
+            save_path.write_bytes(contact_save)
+            child = r'''import json,sys
+from dataclasses import asdict
+from pathlib import Path
+from native_persistence import load_save
+world,enc,rng=load_save(Path(sys.argv[1]).read_bytes())
+obj=world.get_object_by_id(sys.argv[2])
+target=world.get_object_by_id(sys.argv[3])
+print(json.dumps({'time':enc.time,'object_ids':sorted(world.object_registry.object_instances),
+ 'flight':asdict(obj.__dict__['_projectile_flight']),
+ 'position':obj.get_position().as_tuple(),
+ 'target_position':target.get_position().as_tuple(),
+ 'target_hp':target.get_hit_points(),'rng':rng.state},sort_keys=True))'''
+            restored_contact = subprocess.run([sys.executable, '-B', '-c', child,
+                str(save_path), projectile.id, later.id],
+                cwd=Path(__file__).resolve().parents[1], env=env,
+                check=False, capture_output=True, text=True, timeout=60)
+        self.assertEqual(restored_contact.returncode, 0, restored_contact.stderr)
+        contact_expected = json.loads(json.dumps({
+            'time': encounter.time,
+            'object_ids': sorted(world.object_registry.object_instances),
+            'flight': asdict(projectile.__dict__['_projectile_flight']),
+            'position': projectile.get_position().as_tuple(),
+            'target_position': later.get_position().as_tuple(),
+            'target_hp': later.get_hit_points(),
+            'rng': _rng.state}))
+        self.assertEqual(json.loads(restored_contact.stdout), contact_expected)
+
 
 if __name__ == '__main__':
     unittest.main()
