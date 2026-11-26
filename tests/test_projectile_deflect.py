@@ -156,6 +156,37 @@ class ProjectileDeflectTests(unittest.TestCase):
         self.assertEqual([row.object_id for row in ordered],
             ['projectile', later_id])
 
+    def test_equal_time_deflect_events_use_stable_projectile_identity(self):
+        snapshot, first, movement = self.scene()
+        second_id = 'second-projectile'
+        first = replace(first, source_action_id='z-release',
+            source_effect_identity=('test', 'projectile', 'z-release', 0, 1))
+        second = replace(first, source_action_id='a-release',
+            source_effect_identity=('test', second_id, 'a-release', 0, 1))
+        actor = snapshot.entities['defender']
+        actor.data['target_awareness_history'] = ((1,
+            ('projectile', second_id)),)
+        snapshot.awareness['defender'] = ('projectile', second_id)
+        snapshot.entities[second_id] = SimpleNamespace(id=second_id,
+            category='weapon', position=second.release_position,
+            geometry=None, data={'weight': .25})
+
+        def update(identity, flight):
+            state = ProjectileBoundaryState(flight.source_action_id, 2,
+                flight.position_at(2), 'in_flight', flight.impact_time,
+                flight.source_effect_identity)
+            return ProjectileMotionUpdate(identity, flight, flight, state)
+
+        rows = (update('projectile', first), update(second_id, second))
+        forward = _order_projectile_updates_by_deflect_event(
+            snapshot, rows, movement, set())
+        reverse = _order_projectile_updates_by_deflect_event(
+            snapshot, tuple(reversed(rows)), movement, set())
+        self.assertEqual([row.object_id for row in forward],
+                         ['projectile', second_id])
+        self.assertEqual([row.object_id for row in reverse],
+                         ['projectile', second_id])
+
     def test_real_native_encounter_redirects_at_margins_zero_through_five(self):
         from being import BeingInstance
         from melee_defense import MeleeDefense
