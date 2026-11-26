@@ -861,6 +861,40 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
             outcomes.append(flight.impact_outcome)
         self.assertEqual(outcomes, ['feature_miss_incidental', 'feature_miss_incidental'])
 
+    def test_tracked_shot_physically_contacts_an_authored_tiny_being_feature(self):
+        from archery_features import define_archery_feature
+        from arena_perception import ArenaPerceptionEvidence, ArenaPerceptionLedger
+
+        world, encounter, archer, target, bow, missile = self._scene(
+            seed=5, strategy_pool=50)
+        target.current.height = 6.0
+        target.size_category = 'tiny'
+        target.set_position(CartesianPosition(5.0, 0.0, 0.0))
+        world.get_object_by_id('archery/cover-bearer').set_position(
+            CartesianPosition(0.0, 10.0, 0.0))
+        ledger = ArenaPerceptionLedger(archer.id)
+        archer._arena_perception_ledger = ledger
+        evidence = ArenaPerceptionEvidence(archer.id, target.id, 'being',
+            target.name, target.current.obj_type, target.get_position(),
+            'present', encounter.time, time=encounter.time)
+        ledger._current[target.id] = evidence
+        ledger._history.append(evidence)
+        define_archery_feature(target, 'tiny_center',
+            offset_m=(-.27, 0.0, .14), radius_m=.08,
+            observer_ids=(archer.id,))
+        shot = ShootAction(world, archer.id, target.id, bow.id, missile.id,
+            encounter.time, aim_feature_id='tiny_center',
+            strategy=Strategy(attack=50), id='shoot/tiny-being-feature')
+        self._fund_bow_strategy(encounter, shot)
+        encounter.schedule_choice((shot,))
+        encounter.step(shot.end_time - encounter.time + 1)
+
+        flight = missile.__dict__['_projectile_flight']
+        self.assertEqual(flight.aim_feature_id, 'tiny_center')
+        self.assertEqual(flight.impact_outcome, 'hit')
+        self.assertEqual(flight.collision_object_id, target.id)
+        self.assertLess(target.current.hit_points, 10)
+
     def test_fixed_location_aim_is_motion_independent_but_contact_is_physical(self):
         outcomes = []
         for label, start_y in (('arrives', 1.0), ('late', 10.0)):
@@ -1996,7 +2030,7 @@ print(json.dumps({'flight':asdict(arrow.__dict__['_projectile_flight']),
         world, encounter, archer, being_target, bow, missile = self._scene(seed=11, strategy_pool=10)
         world.get_object_by_id('archery/cover-bearer').set_position(
             CartesianPosition(0.0, 10.0, 0.0))
-        being_target.set_position(CartesianPosition(20.0, 10.0, 0.0))
+        being_target.set_position(CartesianPosition(20.0, 1.0, 0.0))
         apple = ObjectInstance(world.library.object_dictionary
             .get_object_definition('Rock'), 'Apple feature proxy', id='shoot/apple-feature')
         apple.set_position(CartesianPosition(20.0, 0.0, 1.0))
