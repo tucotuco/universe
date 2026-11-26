@@ -316,6 +316,17 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
         self.assertIsNone(flight.collision_object_id)
         self.assertEqual(candidate.encounter.time, 5)
         self.assertLessEqual(flight.impact_time, candidate.encounter.time)
+        ledger = object.__getattribute__(player, "__dict__")[
+            "_arena_perception_ledger"]
+        boundary_rows = {row.boundary: row for row in ledger.history
+            if row.entity_id == practice_weapon.id and row.boundary in (4, 5)}
+        self.assertEqual(boundary_rows[4].present_state, "in_flight")
+        self.assertTrue(boundary_rows[4].currently_observable)
+        self.assertEqual(boundary_rows[5].present_state, "ground")
+        self.assertTrue(boundary_rows[5].currently_observable)
+        from measured_values import truncate_position
+        self.assertEqual(boundary_rows[5].position,
+            truncate_position(flight.landing_position))
         saved = self.session.save_encounter_bytes()
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "deflected.arena"
