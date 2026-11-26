@@ -658,6 +658,9 @@ print(json.dumps({'action':f.source_action_id,'status':f.status,
                 id='shoot/impact-blocker')
             blocker.set_position(CartesianPosition(10.0, 0.0, 1.0))
             blocker.set_geometry(AxisAlignedBox(1.0, 3.0, 2.0))
+            from projectile_physics import COLLISION_PROFILE_TAG
+            blocker.current.tags[COLLISION_PROFILE_TAG] = (
+                'arrow_masonry_no_penetration')
             world.add_object(blocker); encounter.add_object(blocker.id)
             missile = ObjectInstance(world.library.object_dictionary
                 .get_object_definition('Arrow (war)'), 'Rollback impact arrow',
@@ -702,8 +705,10 @@ print(json.dumps({'action':f.source_action_id,'status':f.status,
         expected = (base_missile.__dict__['_projectile_flight'],
                     base_blocker.current.hit_points, base_rng.state)
         self.assertEqual(retried, expected)
-        self.assertEqual(retried[0].collision_object_id, blocker.id)
         self.assertEqual(retried[0].impact_outcome, 'object_contact')
+        self.assertIsNone(retried[0].collision_object_id)
+        self.assertTrue(any(row[2] == blocker.id and row[1] == 'rebound'
+            for row in retried[0].collision_receipts))
 
     def test_pending_and_post_impact_shoot_restore_in_fresh_processes(self):
         from spatial.geometry import AxisAlignedBox
@@ -720,6 +725,9 @@ print(json.dumps({'action':f.source_action_id,'status':f.status,
             id='shoot/fresh-process-blocker')
         blocker.set_position(CartesianPosition(10.0, 0.0, 1.2))
         blocker.set_geometry(AxisAlignedBox(1.0, 2.0, 2.0))
+        from projectile_physics import COLLISION_PROFILE_TAG
+        blocker.current.tags[COLLISION_PROFILE_TAG] = (
+            'arrow_masonry_no_penetration')
         world.add_object(blocker); encounter.add_object(blocker.id)
         missile = ObjectInstance(world.library.object_dictionary
             .get_object_definition('Arrow (war)'), 'Fresh process arrow',
@@ -745,23 +753,23 @@ action=world.get_event_by_id(action_id)
 assert action is not None and action.resolution is not None
 missile=world.get_object_by_id(missile_id)
 flight=missile.__dict__['_projectile_flight']
-assert flight.impact_outcome=='object_contact' and flight.collision_object_id==blocker_id
+assert flight.impact_outcome=='object_contact' and any(row[2]==blocker_id and row[1]=='rebound' for row in flight.collision_receipts)
 Path(out_path).write_bytes(export_save(enc))
 print(json.dumps({'time':enc.time,'action_outcome':action.resolution.outcome,
  'missile_id':missile.id,'status':flight.status,'impact':flight.impact_outcome,
- 'blocker_id':flight.collision_object_id,'collision_time':flight.collision_time,
- 'collision_position':flight.collision_position.as_tuple()}))'''
+ 'blocker_id':flight.collision_receipts[-1][2],'collision_time':flight.collision_receipts[-1][3],
+ 'collision_position':flight.collision_receipts[-1][5:8]}))'''
         restore_child = r'''import json,sys
 from pathlib import Path
 from native_persistence import load_save
 world,enc,rng=load_save(Path(sys.argv[1]).read_bytes())
 missile=world.get_object_by_id(sys.argv[2])
 flight=missile.__dict__['_projectile_flight']
-assert flight.status=='landed' and flight.impact_outcome=='object_contact'
+assert flight.status=='landed' and flight.impact_outcome=='object_contact' and any(row[2]==sys.argv[3] and row[1]=='rebound' for row in flight.collision_receipts)
 print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status,
- 'impact':flight.impact_outcome,'blocker_id':flight.collision_object_id,
- 'collision_time':flight.collision_time,
- 'collision_position':flight.collision_position.as_tuple()}))'''
+ 'impact':flight.impact_outcome,'blocker_id':flight.collision_receipts[-1][2],
+ 'collision_time':flight.collision_receipts[-1][3],
+ 'collision_position':flight.collision_receipts[-1][5:8]}))'''
         with tempfile.TemporaryDirectory(prefix='native-shoot-persistence-') as directory:
             pending_path=Path(directory)/'pending.native.json'
             terminal_path=Path(directory)/'terminal.native.json'
@@ -774,7 +782,7 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
             self.assertEqual(continued.returncode,0,continued.stderr)
             first=json.loads(continued.stdout)
             restored=subprocess.run([sys.executable,'-B','-c',restore_child,
-                str(terminal_path),missile.id],cwd=ROOT,env=env,
+                str(terminal_path),missile.id,blocker.id],cwd=ROOT,env=env,
                 capture_output=True,text=True,timeout=45,check=False)
         self.assertEqual(restored.returncode,0,restored.stderr)
         terminal=json.loads(restored.stdout)
@@ -2112,7 +2120,7 @@ print(json.dumps({'flight':asdict(arrow.__dict__['_projectile_flight']),
         self.assertEqual(restored_encounter.map["terminal_surfaces"][0]["surface_id"],
             surface_id)
 
-    def test_earlier_object_geometry_stops_shoot_before_nominal_target(self):
+    def test_earlier_profiled_object_rebounds_shoot_before_nominal_target(self):
         from measured_values import truncate_position
         from spatial.geometry import AxisAlignedBox
         world, encounter, archer, target, bow, missile = self._scene(seed=5, strategy_pool=10)
@@ -2123,6 +2131,9 @@ print(json.dumps({'flight':asdict(arrow.__dict__['_projectile_flight']),
             id='shoot/path-obstruction')
         blocker.set_position(CartesianPosition(10.0, 0.0, 1.0))
         blocker.set_geometry(AxisAlignedBox(1.0, 4.0, 2.0))
+        from projectile_physics import COLLISION_PROFILE_TAG
+        blocker.current.tags[COLLISION_PROFILE_TAG] = (
+            'arrow_masonry_no_penetration')
         world.add_object(blocker); encounter.add_object(blocker.id)
         shot = ShootAction(world, archer.id, None, bow.id, missile.id,
             encounter.time, aim_mode='fixed', aim_position=(20.0, 0.0, 1.2),
@@ -2132,18 +2143,20 @@ print(json.dumps({'flight':asdict(arrow.__dict__['_projectile_flight']),
         encounter.step(shot.end_time-encounter.time+1)
         flight = missile.__dict__['_projectile_flight']
         self.assertEqual(flight.impact_outcome, 'object_contact')
-        self.assertEqual(flight.collision_object_id, blocker.id)
-        self.assertLess(flight.collision_time, flight.impact_time)
+        receipt = next(row for row in flight.collision_receipts
+                       if row[2] == blocker.id)
+        self.assertEqual(receipt[1], 'rebound')
+        self.assertLess(receipt[3], flight.impact_time)
+        self.assertIsNone(flight.collision_object_id)
         self.assertEqual(missile.get_position(),
-                         truncate_position(flight.collision_position))
+            truncate_position(flight.position_at(encounter.time)))
         self.assertEqual(target.current.hit_points, 10)
         restored_world, restored_encounter, _rng = load_save(export_save(encounter))
         restored_flight = restored_world.get_object_by_id(missile.id).__dict__['_projectile_flight']
-        self.assertEqual(restored_flight.collision_object_id, blocker.id)
-        self.assertEqual(restored_flight.collision_position, flight.collision_position)
+        self.assertEqual(restored_flight.collision_receipts, flight.collision_receipts)
         restored_encounter.step(1)
         self.assertEqual(restored_world.get_object_by_id(missile.id).get_position(),
-                         truncate_position(flight.collision_position))
+            truncate_position(flight.position_at(restored_encounter.time)))
 
     def test_fixed_small_region_reaches_spherical_object_through_real_contact(self):
         from spatial.geometry import Sphere

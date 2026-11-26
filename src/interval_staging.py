@@ -208,17 +208,22 @@ def _profile_supported_collision(snapshot, flight, projectile_id, contact,
         if (target is not None and flight.aim_mode == 'fixed'
                 and flight.aim_position is not None
                 and flight.aim_radius_m is not None):
+            from spatial.state import CartesianPosition
+            aim_point = CartesianPosition(*flight.aim_position)
             intended_endpoint_contact = intended_endpoint_contact or (
                 math.dist(contact.entry_position.as_tuple(),
                     flight.aim_position) <= flight.aim_radius_m + 1e-9)
+            if (target.category != 'being' and target.geometry is not None
+                    and target.geometry.contains(aim_point, target.position)):
+                intended_endpoint_contact = True
         if (target is not None and projectile is not None
                 and target.category != 'being'
                 and target.data.get('collision_profile_id') is None
                 and not intended_endpoint_contact
                 and contact.entry_time < flight.impact_time - 1e-9):
             raise UnsupportedEvaluation(
-                'incidental Object contact before the declared projectile '
-                'endpoint requires an explicit supported collision profile')
+                f'incidental Object {target.id} contact before the declared '
+                'projectile endpoint requires an explicit supported collision profile')
         return None
     profile_id = target.data['collision_profile_id']
     from projectile_physics import (COLLISION_PROFILES, projectile_mass_kg,
@@ -1949,6 +1954,16 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
                             and shield.data.get('collision_profile_id') is not None):
                         physical_contact = replace(geometry_contact,
                             object_id=shield.id)
+            if physical_contact is not None and len(contact_ids) == 1:
+                contact_entity = context.snapshot.entities.get(
+                    physical_contact.object_id)
+                # A planted tower panel is already resolved by the adopted
+                # shield interception path above. It is not an incidental
+                # material contact that requires a projectile collision
+                # profile.
+                if (contact_entity is not None
+                        and contact_entity.data.get('tower_shield_plant') is not None):
+                    physical_contact = None
             if physical_contact is not None and len(contact_ids) == 1:
                 physical = _profile_supported_collision(context.snapshot,
                     flight, update.object_id, physical_contact, movement)
