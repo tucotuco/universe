@@ -1248,6 +1248,87 @@ print(json.dumps({'time':enc.time,'outcome':d.__dict__['_projectile_flight'].imp
             self.assertEqual(shield_hp_after[1], shield_hp_before[1])
         self.assertNotEqual(rng.state, random.Random(116).getstate())
 
+    def test_two_simultaneous_projectiles_allocate_distinct_carried_shields(self):
+        from arena_perception import initialize_arena_perception
+        from activities import DelayAction
+
+        world, enc, first_thrower, _stone, rng, original = build_native_scene(
+            seed=116)
+        enc._choice_book.undo(enc._choice_book.for_action(original.id).id)
+        definition = world.library.being_dictionary.get_object_definition('Human')
+        target = BeingInstance(definition, 'Two-shield simultaneous target',
+            id='throw-demo/two-shield-simultaneous-target')
+        target.set_position(CartesianPosition(16.0, 0.0, 0.0))
+        target.current.hit_points = 100
+        world.add_object(target)
+        enc.add_being(target.id)
+        shield_ids = []
+        for hand, name in (('left hand', 'First simultaneous shield'),
+                           ('right hand', 'Second simultaneous shield')):
+            shield_id = world.make_weapon_for_being(target.id, 'Small shield', name)
+            world.arm_being(target.id, shield_id, hand)
+            enc.add_object(shield_id)
+            shield_ids.append(shield_id)
+
+        second_thrower = BeingInstance(definition, 'Second simultaneous thrower',
+            id='throw-demo/second-simultaneous-thrower')
+        second_thrower.set_position(CartesianPosition(0.0, 2.0, 0.0))
+        second_thrower.set_skill_level(world.library.skill_dictionary, 'throw', 1)
+        world.add_object(second_thrower)
+        enc.add_being(second_thrower.id)
+        throwers = (first_thrower, second_thrower)
+        projectile_ids = []
+        for index, thrower in enumerate(throwers, 1):
+            dagger_id = world.make_weapon_for_being(thrower.id, 'Dagger',
+                f'Simultaneous projectile {index}')
+            thrower.set_body_part_holds_object('right hand', dagger_id)
+            enc.add_object(dagger_id)
+            projectile_ids.append(dagger_id)
+        projectile_ids = tuple(projectile_ids)
+
+        initialize_arena_perception(enc)
+        enc.initiated = False
+        enc.arena_activation_enabled = True
+        enc.activate_arena_for_player_action(target.id,
+            DelayAction(enc, target.id, defense=0, start_time=enc.time),
+            rng_owner=rng)
+        actions = tuple(ThrowAction(world, thrower.id, projectile_id, enc.time,
+            heavy_load_reference_lb=100.0, elevation_degrees=45.0,
+            target_id=target.id, id=f'throw-demo/simultaneous-action-{index}')
+            for index, (thrower, projectile_id) in enumerate(
+                zip(throwers, projectile_ids), 1))
+        enc.schedule_choice(actions)
+        rng.state = random.Random(116).getstate()
+        enc.step(4)
+        flights = tuple(world.get_object_by_id(projectile_id)
+            .__dict__['_projectile_flight'] for projectile_id in projectile_ids)
+        arrival_boundaries = tuple(math.ceil(flight.impact_time) for flight in flights)
+        self.assertEqual(arrival_boundaries[0], arrival_boundaries[1])
+        while enc.time + 1 < arrival_boundaries[0]:
+            enc.step(1)
+        for projectile_id in projectile_ids:
+            self.assertTrue(any(row.entity_id == projectile_id
+                and row.present_state == 'in_flight'
+                and row.motion_interval is not None
+                and row.time < enc.time for row in target._arena_perception_ledger.history))
+        for shield_id, projectile_id in zip(shield_ids, projectile_ids):
+            enc.allocate_passive_shield_coverage(target.id, shield_id,
+                (projectile_id,))
+        allocations = [row for row in enc._shield_allocation_choices
+            if row[2] in shield_ids]
+        self.assertEqual([(row[2], row[3]) for row in allocations],
+            [(shield_ids[0], (projectile_ids[0],)),
+             (shield_ids[1], (projectile_ids[1],))])
+        from native_persistence import export_save, load_save
+        restored_world, restored_encounter, _restored_rng = load_save(
+            export_save(enc))
+        self.assertEqual(restored_encounter._shield_allocation_choices,
+            enc._shield_allocation_choices)
+        for projectile_id, expected in zip(projectile_ids, flights):
+            restored_flight = restored_world.get_object_by_id(projectile_id)
+            self.assertEqual(restored_flight.__dict__['_projectile_flight'],
+                expected)
+
     def test_targeted_throw_aims_at_explicit_being_point_without_body_geometry(self):
         world, enc, actor, projectile, _rng, original = build_native_scene()
         book = object.__getattribute__(enc, '__dict__')['_choice_book']
