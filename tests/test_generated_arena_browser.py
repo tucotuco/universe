@@ -333,6 +333,33 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
             "target": None, "outcome": "accurate_no_contact",
             "object_id": practice_weapon.id, "receipt": "deflected"})
 
+    def test_deflect_can_extend_flight_past_prior_impact_boundary(self):
+        from arena_authored_deflect_scenario import weapon_source
+        self.session.generate({"starting_experience": "10000",
+            "width_cells": "30", "height_cells": "5",
+            "root_seed": "20262005", "equipment_mode": "unequipped",
+            "opponent_strategy": "none", "encounter_mode": "player_vs_arena",
+            "authored_scenario": "physical-projectile-deflect-demo"})
+        candidate = self.session.active_candidate
+        self.assertEqual(self.request("/api/generated/run", {})[0], 200)
+        self.session.advance_one_second()
+        status, result = self.request("/api/generated/action-program", {
+            "components": [{"kind": "deflect", "handle": None,
+                "deflect_polar_degrees": 180,
+                "deflect_azimuth_degrees": 0}]})
+        self.assertEqual(status, 200, result)
+        for expected_time in range(2, 6):
+            self.session.advance_one_second()
+            self.assertEqual(candidate.encounter.time, expected_time)
+        projectile = next(candidate.universe.get_object_by_id(identity)
+            for identity in candidate.encounter.non_being_object_list
+            if weapon_source(candidate.universe.get_object_by_id(identity)) is not None)
+        flight = projectile.__dict__["_projectile_flight"]
+        self.assertEqual(flight.status, "in_flight")
+        self.assertGreater(flight.impact_time, candidate.encounter.time)
+        self.assertEqual(next(row[1] for row in flight.collision_receipts
+            if row[0] == "deflect"), "deflected")
+
     def test_served_action_program_readies_native_block_against_observed_throw(self):
         from melee_defense import MeleeDefense
         from arena_authored_deflect_scenario import weapon_source

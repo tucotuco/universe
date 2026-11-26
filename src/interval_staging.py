@@ -1426,7 +1426,7 @@ def _validate_closure(candidate):
             and update.state.collision_object_id==update.next_flight.collision_object_id
             and collision_ids_valid
             and ((update.state.status in ('landed','miss_unresolved'))
-                 == (update.prior_flight.impact_time<=candidate.boundary
+                 == (update.next_flight.impact_time<=candidate.boundary
                      or update.next_flight.collision_time is not None
                         and update.next_flight.collision_time<=candidate.boundary)
                  if not (update.next_flight.is_missile
