@@ -1119,6 +1119,33 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
         self.assertLess(flight.collision_time, flight.impact_time)
         self.assertEqual(target.current.hit_points, 10)
 
+    def test_stationary_projectile_contact_is_defense_level_independent(self):
+        contacts = []
+        for label, dexterity, armor_class in (
+                ('low-defense', 1, 2), ('high-defense', 100, 99)):
+            world, encounter, archer, target, bow, missile = self._scene(
+                seed=23, strategy_pool=10)
+            world.get_object_by_id('archery/cover-bearer').set_position(
+                CartesianPosition(0.0, 20.0, 0.0))
+            target.current.abilities.set_ability('DEX', dexterity)
+            target.current.armor_class = armor_class
+            shot = ShootAction(world, archer.id, None, bow.id, missile.id,
+                encounter.time, aim_mode='fixed',
+                aim_position=(20.0, 0.0, 1.2), aim_radius_m=1.0,
+                strategy=Strategy(attack=10), id=f'shoot/defense-level-{label}')
+            self._fund_bow_strategy(encounter, shot)
+            encounter.schedule_choice((shot,))
+            encounter.step(shot.end_time - encounter.time)
+            while missile.__dict__['_projectile_flight'].impact_outcome is None:
+                encounter.step(1)
+            flight = missile.__dict__['_projectile_flight']
+            contacts.append((flight.impact_outcome, flight.collision_object_id,
+                flight.collision_time, flight.collision_position,
+                target.current.hit_points))
+        self.assertEqual(contacts[0], contacts[1])
+        self.assertEqual(contacts[0][0], 'hit')
+        self.assertEqual(contacts[0][1], 'shoot/target')
+
     def test_planted_tower_intercepts_before_shot_target(self):
         world, encounter, archer, bow, _old_arrow, _tower, _rng, _ = build_scene(seed=5)
         target_definition = world.library.being_dictionary.get_object_definition('Human')
