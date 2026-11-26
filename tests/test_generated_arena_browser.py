@@ -358,6 +358,9 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
         self.assertIsNone(flight.collision_object_id)
         self.assertEqual(candidate.encounter.time, 5)
         self.assertLessEqual(flight.impact_time, candidate.encounter.time)
+        self.assertEqual(advanced["defense_action"]["status"], "completed")
+        self.assertEqual(advanced["defense_action"]["outcome"], "deflected")
+        self.assertIsNone(self.session._retained_defense(candidate, player, "deflect"))
         ledger = object.__getattribute__(player, "__dict__")[
             "_arena_perception_ledger"]
         boundary_rows = {row.boundary: row for row in ledger.history

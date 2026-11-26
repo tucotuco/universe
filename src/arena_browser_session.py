@@ -2005,6 +2005,8 @@ class GeneratedArenaSession:
         used = {action.prepared_defense_action_id
                 for action in GeneratedArenaSession._all_melee_defenses(candidate)
                 if action.prepared_defense_action_id is not None}
+        if kind == "deflect":
+            used.update(GeneratedArenaSession._spent_deflect_sources(candidate))
         ready = []
         for action in GeneratedArenaSession._all_melee_defenses(candidate):
             if (action.actor_id != actor.id or action.kind != kind
@@ -2021,6 +2023,18 @@ class GeneratedArenaSession:
                 ready.append(action)
         return max(ready, key=lambda action: (action.ready_at, action.start_time, action.id),
                    default=None)
+
+    @staticmethod
+    def _spent_deflect_sources(candidate):
+        spent = set()
+        registry = candidate.universe.object_registry
+        for obj in registry.object_instances.values():
+            flight = object.__getattribute__(obj, "__dict__").get("_projectile_flight")
+            for receipt in getattr(flight, "collision_receipts", ()):
+                if (type(receipt) is tuple and len(receipt) >= 3
+                        and receipt[0] == "deflect" and type(receipt[2]) is str):
+                    spent.add(receipt[2])
+        return spent
 
     @staticmethod
     def _visible_incoming_strike(candidate, defender, attacker, ledger):
@@ -2078,6 +2092,19 @@ class GeneratedArenaSession:
             return {"name": name, "status": "cancelled", "outcome": None,
                     "duration_seconds": end_time - action.start_time,
                     "seconds_remaining": 0, "preparation_ready_at": ready_at}
+        if action.kind == "deflect":
+            spent_receipt = next((receipt for obj in
+                candidate.universe.object_registry.object_instances.values()
+                for receipt in getattr(object.__getattribute__(obj, "__dict__")
+                    .get("_projectile_flight"), "collision_receipts", ())
+                if type(receipt) is tuple and len(receipt) >= 3
+                and receipt[0] == "deflect" and receipt[2] == action.id), None)
+            if spent_receipt is not None:
+                return {"name": name, "status": "completed",
+                        "outcome": spent_receipt[1],
+                        "duration_seconds": end_time - action.start_time,
+                        "seconds_remaining": 0,
+                        "preparation_ready_at": ready_at}
         try:
             result = encounter.inspect_committed(int(math.ceil(end_time))).action(action.id)
         except (ValueError, KeyError, AttributeError):
