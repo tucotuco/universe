@@ -1351,6 +1351,39 @@ print(json.dumps({'receipt':flight.collision_receipts,'segments':flight.trajecto
             outcomes[profile_id] = flight.collision_receipts[0]
         self.assertEqual(set(outcomes), set(expected))
 
+    def test_80g_115j_canonical_shoot_uses_supported_unarmored_being_profile(self):
+        from archery_physics import ARCHERY_PROFILE_TAG
+        from projectile_physics import COLLISION_PROFILE_TAG
+        world, encounter, archer, target, bow, arrow = self._scene(
+            seed=116, strategy_pool=50)
+        world.get_object_by_id('archery/cover-bearer').set_position(
+            CartesianPosition(0.0, 10.0, 0.0))
+        target.current.hit_points = 100
+        target.current.tags[COLLISION_PROFILE_TAG] = 'arrow_soft_tissue_030m'
+        arrow.current.weight = .18  # nearest native 0.01 lb mass resolution to 80 g
+        profile = dict(bow.current.tags[ARCHERY_PROFILE_TAG])
+        profile.update(effective_energy_j=115.0, elevation_degrees=10.0)
+        bow.current.tags[ARCHERY_PROFILE_TAG] = profile
+        shot = ShootAction(world, archer.id, None, bow.id, arrow.id,
+            encounter.time, aim_mode='fixed', aim_position=(20.0, 0.0, 1.2),
+            aim_radius_m=1.0, strategy=Strategy(attack=50),
+            id='shoot/115j-profiled-being')
+        self._fund_bow_strategy(encounter, shot)
+        encounter.schedule_choice((shot,))
+        hp_before = target.current.hit_points
+        encounter.step(shot.end_time-encounter.time+1)
+
+        flight = arrow.__dict__['_projectile_flight']
+        self.assertEqual(flight.collision_receipts[0][2], target.id,
+                         repr(flight))
+        self.assertEqual(flight.collision_receipts[0][0],
+                         'arrow_soft_tissue_030m')
+        self.assertEqual(flight.collision_receipts[0][1], 'pass_through')
+        self.assertEqual(arrow.id, 'shoot/arrow')
+        self.assertEqual(flight.impact_outcome, 'hit')
+        self.assertGreater(len(flight.trajectory_segments), 0)
+        self.assertLess(target.current.hit_points, hp_before)
+
     def test_simultaneous_object_contacts_resolve_against_one_snapshot(self):
         from spatial.geometry import Sphere
         world, encounter, archer, target, bow, missile = self._scene(seed=5, strategy_pool=50)

@@ -328,6 +328,20 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 PYTHONPATH=tests:src:examples .venv
 
 This closes the multi-Shoot/shared-shield/armor simultaneous contact path. It does not combine Deflect and Block with that shield allocation in the same Encounter boundary; the accepted multi-projectile + Deflect + Block + movement chronology remains open. No broad suite was run after this narrow test change.
 
+## Canonical Shoot profile-backed Being contact repair
+
+**Verified defect:** A new fixed-world-aim 80 g / 115 J canonical Shoot contacted an explicitly profiled unarmored Being, recorded `arrow_soft_tissue_030m / pass_through` and a later physical trajectory segment, but left the flight `impact_outcome` unset and the Being at its original 100 HP. The focused reproducer failed its target-HP assertion before the fix. Root cause: after the first collision, the one-interval contact-chain loop continued from `physical_continuation`, which did not carry the first contact's adopted `hit` outcome; the final staged boundary therefore omitted the ordinary damage/outcome publication even though the physical pass receipt existed.
+
+**Repair:** `src/interval_staging.py` now continues subsequent contact search from the already resolved flight record, preserving the first impact outcome and miss direction through later passage. `test_80g_115j_canonical_shoot_uses_supported_unarmored_being_profile` asserts the same Arrow ID, profile receipt, `pass_through`, nonempty post-contact trajectory, final `hit`, and Being HP loss. This is a native canonical Shoot path with an actual Being contact; it does not infer HP from physical joules.
+
+The command below passed **5 tests in 14.013 s**, including the new regression, profile-backed Arrow continuation through a second board, the 115 J wood/leather/supported-steel impacts, and Throw-to-Being tissue plus embedded Object routes:
+
+```text
+PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 PYTHONPATH=tests:src:examples .venv/bin/python -B -m unittest tests.test_canonical_shoot.CanonicalShootTests.test_80g_115j_canonical_shoot_uses_supported_unarmored_being_profile tests.test_canonical_shoot.CanonicalShootTests.test_profile_supported_native_contact_continues_same_arrow_through_board tests.test_canonical_shoot.CanonicalShootTests.test_115_j_native_impacts_cover_wood_leather_and_supported_steel_profiles tests.test_native_throw_arena.NativeThrowTests.test_native_throw_uses_explicit_soft_tissue_profile_on_being_contact tests.test_native_throw_arena.NativeThrowTests.test_native_throw_embeds_same_arrow_in_profiled_object_contact
+```
+
+This measured interval began `2026-11-26T03:13:17Z`; its end and elapsed will be recorded at the next verified checkpoint. At interval start the checkout was `1980cf0`, local `main` 158 commits ahead of local `origin/main`. The unrelated README edit, staged CAP deletions and Throw report rename, and untracked documents remain outside this change. The defects repair is committed separately from those user paths; no push or history rewrite occurred. Root `AGENTS.md` was loaded in this fresh conversation. The previous execution's stop cause remains **unknown**. Continue the original assignment; the combined Deflect/Block/shield tie, material/armor variants and destroyed-aggregate on-demand behavior remain open.
+
 ## Exact tie chronology and unchanged regression checks — 2026-11-26
 
 **Chronology behavior now covered:** For one projectile with an unprofiled physical geometry contact at the exact same computed instant as a readied hand's reach entry, the geometry contact owns the event. The Deflect helper refuses the attempt and consumes no RNG, since the hand did not enter reach before the collision. A separate tied-flight regression confirms that equal Deflect reach times order by the persistent projectile source identity, independent of input/declaration order. This records the implementation's chronology consequence; it does not resolve the broader shared-boundary tie set across multiple missiles, Deflect, carried shields, Block and simultaneous movement.

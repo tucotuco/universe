@@ -1961,7 +1961,12 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
             if physical_continuation is not None:
                 all_resolved_effects = list(resolved_effects)
                 total_impact_damage = damage
-                continuing = physical_continuation
+                # Keep the first contact's adopted HP outcome on the moving
+                # flight record as it traverses later geometry. Otherwise a
+                # clean pass-through could publish its solver receipt and
+                # trajectory while dropping the Being damage and leaving the
+                # eventual projectile impact outcome unset.
+                continuing = resolved_flight
                 for contact_count in range(16):
                     contacts = _first_geometry_contact(context.snapshot,
                         continuing, update.object_id, movement,
