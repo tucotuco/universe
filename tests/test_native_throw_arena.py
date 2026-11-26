@@ -1322,15 +1322,34 @@ print(json.dumps({'time':enc.time,'outcome':d.__dict__['_projectile_flight'].imp
         self.assertEqual([(row[2], row[3]) for row in allocations],
             [(shield_ids[0], ((projectile_ids[0], 1, 0),)),
              (shield_ids[1], ((projectile_ids[1], 1, 0),))])
-        from native_persistence import export_save, load_save
-        restored_world, restored_encounter, _restored_rng = load_save(
-            export_save(enc))
-        self.assertEqual(restored_encounter._shield_allocation_choices,
-            enc._shield_allocation_choices)
-        for projectile_id, expected in zip(projectile_ids, flights):
-            restored_flight = restored_world.get_object_by_id(projectile_id)
-            self.assertEqual(restored_flight.__dict__['_projectile_flight'],
-                expected)
+        from dataclasses import asdict
+        from native_persistence import export_save
+        with tempfile.TemporaryDirectory(prefix='simultaneous-shield-save-') as folder:
+            save_path = Path(folder) / 'two-allocated-projectiles.json'
+            save_path.write_bytes(export_save(enc))
+            child = r'''import json,sys
+from pathlib import Path
+from dataclasses import asdict
+from native_persistence import load_save
+world,enc,rng=load_save(Path(sys.argv[1]).read_bytes())
+print(json.dumps({'allocations':enc._shield_allocation_choices,
+ 'flights':[asdict(world.get_object_by_id(identity).__dict__['_projectile_flight'])
+            for identity in sys.argv[2:]], 'rng':rng.state},sort_keys=True))'''
+            env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1',
+                PYTHONNOUSERSITE='1', PYTHONPATH=str(
+                    Path(__file__).resolve().parents[1] / 'src'))
+            restored = subprocess.run([sys.executable, '-B', '-c', child,
+                str(save_path), *projectile_ids],
+                cwd=Path(__file__).resolve().parents[1], env=env,
+                check=False, capture_output=True, text=True, timeout=60)
+        self.assertEqual(restored.returncode, 0, restored.stderr)
+        fresh_state = json.loads(restored.stdout)
+        self.assertEqual(fresh_state['allocations'], json.loads(json.dumps(
+            enc._shield_allocation_choices)))
+        self.assertEqual(fresh_state['flights'], json.loads(json.dumps(
+            [asdict(world.get_object_by_id(identity).__dict__['_projectile_flight'])
+             for identity in projectile_ids])))
+        self.assertEqual(fresh_state['rng'], json.loads(json.dumps(rng.state)))
 
     def test_targeted_throw_aims_at_explicit_being_point_without_body_geometry(self):
         world, enc, actor, projectile, _rng, original = build_native_scene()
