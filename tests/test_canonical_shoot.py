@@ -1293,7 +1293,9 @@ print(json.dumps({'receipt':flight.collision_receipts,'segments':flight.trajecto
         flight = arrow.__dict__['_projectile_flight']
         self.assertEqual(flight.collision_receipts[0][1], 'embedded')
         self.assertEqual(flight.embedded_in_target_id, board.id)
-        self.assertEqual(arrow.get_position(), flight.collision_position)
+        from measured_values import truncate_position
+        self.assertEqual(arrow.get_position(),
+                         truncate_position(flight.collision_position))
         encounter.step(1, velocities={board.id: (1.0, 0.0, 0.0)})
         self.assertEqual(arrow.get_position(), board.get_position())
         restored_world, restored_encounter, _ = load_save(export_save(encounter))
@@ -1643,7 +1645,9 @@ print(json.dumps({'flight':asdict(arrow.__dict__['_projectile_flight']),
         self.assertEqual(flight.collision_object_id, surface_id)
         self.assertEqual(flight.collision_object_ids, (surface_id,))
         self.assertIsNone(missile.parent_container_id)
-        self.assertEqual(missile.get_position(), flight.collision_position)
+        from measured_values import truncate_position
+        self.assertEqual(missile.get_position(),
+            truncate_position(flight.collision_position))
         self.assertIs(world.get_object_by_id(missile.id), missile)
         restored_world, restored_encounter, _ = load_save(export_save(encounter))
         restored = restored_world.get_object_by_id(missile.id)
@@ -1652,11 +1656,13 @@ print(json.dumps({'flight':asdict(arrow.__dict__['_projectile_flight']),
         self.assertEqual(restored_flight.collision_object_id, surface_id)
         self.assertEqual(restored_flight.collision_object_ids, (surface_id,))
         self.assertEqual(restored_flight.collision_position, flight.collision_position)
-        self.assertEqual(restored.get_position(), flight.collision_position)
+        self.assertEqual(restored.get_position(),
+                         truncate_position(flight.collision_position))
         self.assertEqual(restored_encounter.map["terminal_surfaces"][0]["surface_id"],
             surface_id)
 
     def test_earlier_object_geometry_stops_shoot_before_nominal_target(self):
+        from measured_values import truncate_position
         from spatial.geometry import AxisAlignedBox
         world, encounter, archer, target, bow, missile = self._scene(seed=5, strategy_pool=10)
         world.get_object_by_id('archery/cover-bearer').set_position(
@@ -1677,7 +1683,8 @@ print(json.dumps({'flight':asdict(arrow.__dict__['_projectile_flight']),
         self.assertEqual(flight.impact_outcome, 'object_contact')
         self.assertEqual(flight.collision_object_id, blocker.id)
         self.assertLess(flight.collision_time, flight.impact_time)
-        self.assertEqual(missile.get_position(), flight.collision_position)
+        self.assertEqual(missile.get_position(),
+                         truncate_position(flight.collision_position))
         self.assertEqual(target.current.hit_points, 10)
         restored_world, restored_encounter, _rng = load_save(export_save(encounter))
         restored_flight = restored_world.get_object_by_id(missile.id).__dict__['_projectile_flight']
@@ -1685,7 +1692,7 @@ print(json.dumps({'flight':asdict(arrow.__dict__['_projectile_flight']),
         self.assertEqual(restored_flight.collision_position, flight.collision_position)
         restored_encounter.step(1)
         self.assertEqual(restored_world.get_object_by_id(missile.id).get_position(),
-                         flight.collision_position)
+                         truncate_position(flight.collision_position))
 
     def test_fixed_small_region_reaches_spherical_object_through_real_contact(self):
         from spatial.geometry import Sphere

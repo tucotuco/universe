@@ -1539,8 +1539,10 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
                 and prior_state.boundary==ed['time']
                 and prior_state.source_action_id==flight.source_action_id
                 and prior_state.source_effect_identity==flight.source_effect_identity
-                and prior_state.position==flight.position_at(ed['time'])
-                and prior_state.position==positions[key],
+                and truncate_position(prior_state.position)==truncate_position(
+                    flight.position_at(ed['time']))
+                and truncate_position(prior_state.position)==truncate_position(
+                    positions[key]),
                 'projectile starting position disagrees with its committed boundary state')
             continuing_miss = (flight.is_missile and flight.impact_outcome in ('miss','location_reached','accurate_no_contact')
                 and flight.collision_object_id is None)
@@ -1552,11 +1554,13 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
                     impact_time=float(next_boundary+1),landing_recorded_at=None)
                 next_flight=replace(next_flight,
                     landing_position=next_flight.position_at(next_flight.impact_time))
-                target_position=next_flight.position_at(next_boundary)
+                target_position=truncate_position(
+                    next_flight.position_at(next_boundary))
                 landed=False
             else:
                 landed=flight.impact_time<=next_boundary
-                target_position=flight.landing_position if landed else flight.position_at(next_boundary)
+                target_position=truncate_position(flight.landing_position if landed
+                    else flight.position_at(next_boundary))
                 next_flight=replace(flight,status='landed' if landed else 'in_flight',
                     landing_recorded_at=float(next_boundary) if landed else None)
             state=ProjectileBoundaryState(flight.source_action_id,next_boundary,target_position,
@@ -1625,25 +1629,10 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
                 positions[key] = positions[next(iter(owners))]
             else:
                 positions[key] = positions[target_id]
-        # Preserve the adopted full precision of each projectile boundary.
-        # Other spatial positions keep the established hundredth-unit commit
-        # representation.
-        exact_projectile_positions={key:value for key,value in positions.items()
-            if type(object.__getattribute__(objects[key],'__dict__').get('_projectile_flight'))
-            is ProjectileFlight}
-        for key, value in tuple(exact_projectile_positions.items()):
-            flight = object.__getattribute__(objects[key], '__dict__').get(
-                '_projectile_flight')
-            if (type(flight) is ProjectileFlight
-                    and flight.embedded_in_target_id is not None):
-                exact_projectile_positions[key] = truncate_position(
-                    positions[key])
-        exact_projectile_positions.update({update.object_id:update.state.position
-            for update in projectile_updates
-            if (update.next_flight.embedded_in_target_id is None
-                or update.prior_flight.embedded_in_target_id is None)})
-        positions={key:(None if value is None else
-                        exact_projectile_positions.get(key,truncate_position(value)))
+        # Native Object positions use centimeter precision, including moving
+        # projectiles. Their subsecond path and contact coordinates remain at
+        # full precision in ProjectileFlight and its receipts.
+        positions={key:(None if value is None else truncate_position(value))
                    for key,value in positions.items()}
         boundary_motion = {key: vector for key, vector in motion.items()
                            if key not in movement_stop_times
@@ -2140,7 +2129,12 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
                 effects=boundary_candidate.effects)
         # Position/status transitions also publish when no damage outcome was
         # produced (for example, a fixed physical ray reaching its endpoint).
-        projectile_updates = updated_projectiles
+        projectile_updates = [replace(update,
+            state=replace(update.state,
+                position=truncate_position(update.state.position)))
+            for update in updated_projectiles]
+        for update in projectile_updates:
+            positions[update.object_id] = update.state.position
         # Derive adopted interruptions from the complete successful proposal
         # batch before building queue changes. These cancellations share the
         # Trip/release publication boundary and never rewrite same-boundary
@@ -2217,11 +2211,10 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
                 choice_states[cid]='finished'
         # Physical profile reactions are applied at their actual subsecond
         # contact after the initial movement-position quantization. Reapply the
-        # native centimeter storage rule to Beings/Objects at final settlement;
-        # mobile projectile Object positions retain their trajectory precision.
-        projectile_update_ids = {row.object_id for row in projectile_updates}
+        # native centimeter storage rule at final settlement; trajectory and
+        # collision receipts retain their own full precision.
         for identity, final_position in tuple(positions.items()):
-            if final_position is not None and identity not in projectile_update_ids:
+            if final_position is not None:
                 positions[identity] = truncate_position(final_position)
         start(next_boundary,'after_settlement')
         revision=wd['_schedule_revision']+sum(len(f.published_choices) for f in fences)+sum(

@@ -393,7 +393,9 @@ print(json.dumps({'flight':asdict(arrow.__dict__['_projectile_flight']),
         self.assertEqual(flight.embedded_in_target_id, target.id)
         self.assertAlmostEqual(flight.collision_receipts[-1][13],
                                flight.collision_receipts[-1][14], places=9)
-        self.assertEqual(arrow.get_position(), flight.collision_position)
+        from measured_values import truncate_position
+        self.assertEqual(arrow.get_position(),
+                         truncate_position(flight.collision_position))
         self.assertLess(target.current.hit_points, original_target_hp)
         self.assertEqual(arrow.id, 'throw-demo/profile-being-arrow')
         unimpeded_target_x = target_before_contact.x + .5
@@ -884,8 +886,11 @@ print(json.dumps({'time':enc.time,
             contact = projectile.__dict__['_atomic_projectile_history'][-1]
             if flight.collision_object_id is not None:
                 self.assertIsNotNone(flight.collision_time)
-                self.assertEqual(flight.collision_position, projectile.get_position())
-                self.assertEqual(flight.collision_position, contact.position)
+                from measured_values import truncate_position
+                self.assertEqual(truncate_position(flight.collision_position),
+                                 projectile.get_position())
+                self.assertEqual(truncate_position(flight.collision_position),
+                                 contact.position)
                 self.assertLess(flight.collision_time, flight.impact_time)
         self.assertEqual(target.current.hit_points, fresh['target_hp'])
         first_panel_losses = [sum(row.effect.amount for row in
@@ -1097,6 +1102,7 @@ print(json.dumps({'time':enc.time,'outcome':d.__dict__['_projectile_flight'].imp
         self.assertEqual(results[0], results[1])
 
     def test_native_release_and_each_integer_flight_boundary(self):
+        from measured_values import truncate_position
         world, enc, actor, projectile, rng, action = build_native_scene()
         initial_rng = rng.state
         authored_position = projectile.get_position()
@@ -1151,9 +1157,8 @@ print(json.dumps({'time':enc.time,'outcome':d.__dict__['_projectile_flight'].imp
             self.assertEqual(committed_flight.status, 'in_flight')
             self.assertEqual(state.impact_time, committed_flight.impact_time)
             expected = committed_flight.position_at(boundary)
-            self.assertAlmostEqual(projectile.get_position().x, expected.x)
-            self.assertAlmostEqual(projectile.get_position().y, expected.y)
-            self.assertAlmostEqual(projectile.get_position().z, expected.z)
+            self.assertEqual(projectile.get_position(),
+                             truncate_position(expected))
             positions.append(projectile.get_position())
             previous_states.append(state)
         self.assertEqual(projectile.__dict__['_projectile_flight'].status, 'in_flight')
