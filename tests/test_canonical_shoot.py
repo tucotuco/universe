@@ -903,6 +903,32 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
                             flight.dispersion_angle_degrees))
         self.assertGreater(results[0][0], results[1][0])
 
+    def test_native_accuracy_allocation_sweep_covers_zero_through_twenty(self):
+        observed = []
+        for allocation in range(21):
+            with self.subTest(accuracy_points=allocation):
+                world, encounter, archer, _target, bow, missile = self._scene(
+                    seed=800+allocation, strategy_pool=50)
+                archer.current.skills.weapon_skills['Longbow'] = 20
+                world.get_object_by_id('archery/cover-bearer').set_position(
+                    CartesianPosition(0.0, 20.0, 0.0))
+                shot = ShootAction(world, archer.id, None, bow.id, missile.id,
+                    encounter.time, aim_mode='fixed',
+                    aim_position=(10.0, 0.0, 1.2), aim_radius_m=.05,
+                    strategy=Strategy(attack=allocation),
+                    id=f'shoot/accuracy-sweep-{allocation}')
+                self._fund_bow_strategy(encounter, shot)
+                encounter.schedule_choice((shot,))
+                encounter.step(shot.end_time-encounter.time)
+                flight = missile.__dict__['_projectile_flight']
+                expected_sigma = .43 * 2.0 ** (-allocation/4.0)
+                self.assertEqual(flight.dispersion_sigma_degrees,
+                                 expected_sigma)
+                self.assertGreaterEqual(flight.dispersion_angle_degrees, 0)
+                self.assertIsNone(flight.accuracy_success)
+                observed.append(flight.dispersion_sigma_degrees)
+        self.assertEqual(observed, sorted(observed, reverse=True))
+
     def test_tracked_aim_predicts_only_from_observed_position_history(self):
         from action_evaluation import _tracked_observation_prediction
         accelerating = ((0.0, 20.0, 0.0, 0.0), (1.0, 21.0, 0.0, 0.0),

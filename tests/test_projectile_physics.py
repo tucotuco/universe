@@ -74,6 +74,48 @@ class ProjectilePhysicsTests(unittest.TestCase):
         self.assertEqual(above.mode, 'pass_through')
         self.assertGreater(above.outgoing_relative_speed_m_s, 0)
 
+    def test_low_speed_supported_nonpenetrating_pairs_apply_explicit_restitution(self):
+        for profile_id in ('wood_wood', 'metal_metal', 'stone_stone',
+                           'elastic_ball_rigid'):
+            with self.subTest(profile=profile_id):
+                profile = COLLISION_PROFILES[profile_id]
+                result = resolve_collision_1d(projectile_mass=1.25,
+                    target_mass=None, projectile_velocity=2.2,
+                    target_velocity=0, profile=profile)
+                self.assertEqual(result.mode, 'rebound')
+                self.assertAlmostEqual(result.projectile_velocity_after_m_s,
+                    -profile.restitution*2.2)
+                expected_loss = .5*1.25*2.2**2*(1-profile.restitution**2)
+                self.assertAlmostEqual(result.dissipated_energy_j, expected_loss)
+                self.assertGreaterEqual(result.dissipated_energy_j, 0)
+
+    def test_sensitivity_profiles_change_outcomes_without_changing_base_data(self):
+        base = COLLISION_PROFILES['arrow_bare_limewood_9mm']
+        half = sensitivity_profile(base, work_scale=.5)
+        double = sensitivity_profile(base, work_scale=2)
+        plus_restitution = sensitivity_profile(base, restitution_delta=.15)
+        zero_restitution = sensitivity_profile(base, restitution_delta=-.15)
+
+        def anchored_result(energy_j, profile):
+            return resolve_collision_1d(projectile_mass=.08, target_mass=None,
+                projectile_velocity=math.sqrt(2*energy_j/.08),
+                target_velocity=0, profile=profile)
+
+        self.assertEqual(anchored_result(75, base).mode, 'embedded')
+        self.assertEqual(anchored_result(75, half).mode, 'pass_through')
+        self.assertEqual(anchored_result(15, base).mode, 'embedded')
+        self.assertEqual(anchored_result(15, double).mode, 'rebound')
+        ordinary_rebound = anchored_result(5, base)
+        higher_restitution = anchored_result(5, plus_restitution)
+        zero_restitution_result = anchored_result(5, zero_restitution)
+        self.assertEqual((ordinary_rebound.mode, higher_restitution.mode,
+                          zero_restitution_result.mode),
+                         ('rebound', 'rebound', 'stop'))
+        self.assertNotEqual(ordinary_rebound.projectile_velocity_after_m_s,
+                            higher_restitution.projectile_velocity_after_m_s)
+        self.assertEqual(base.traverse_j, 100)
+        self.assertEqual(base.restitution, .10)
+
     def test_nonapproaching_zero_and_unsupported_profiles_fail_closed(self):
         with self.assertRaises(ValueError):
             resolve_collision_1d(projectile_mass=1, target_mass=1,
