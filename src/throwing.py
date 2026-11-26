@@ -358,9 +358,6 @@ class ProjectileFlight:
                 and (type(self.underdraw_quantile_d100) is not int
                      or self.underdraw_quantile_d100 not in range(1, 101))):
             raise ValueError('projectile d100 underdraw quantile is invalid')
-        if (self.underdraw_fraction > 0
-                and self.underdraw_quantile_d100 is None):
-            raise ValueError('untrained Bow underdraw lacks its d100 quantile')
         if (type(self.trajectory_segments) is not tuple
                 or any(type(row) is not tuple or len(row) != 7
                     or any(type(value) not in (int, float) or not math.isfinite(value)

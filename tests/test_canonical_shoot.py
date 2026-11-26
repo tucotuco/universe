@@ -533,6 +533,10 @@ print(json.dumps({'weapon_id':weapon.id,'owner_id':record['owner_id'],
         self.assertEqual(flight.underdraw_fraction,
             half_normal_underdraw_fraction(
                 quantile_d100=flight.underdraw_quantile_d100))
+        from dataclasses import replace
+        legacy_flight = replace(flight, underdraw_quantile_d100=None)
+        self.assertEqual(legacy_flight.underdraw_fraction,
+            flight.underdraw_fraction)
         mass = missile.current.weight * POUNDS_TO_KILOGRAMS
         self.assertAlmostEqual(math.sqrt(sum(v*v for v in flight.velocity_m_s)),
             launch_speed_m_s(effective_energy_j=PROFILES['Longbow'].energy_j,
