@@ -1382,6 +1382,74 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
         self.assertTrue(any(row.effect.__class__.__name__ == 'ProtectionEffect'
             and row.effect.layer == 'armor' for row in armor_effects))
 
+    def test_native_shoot_block_rebounds_from_supported_steel_shield(self):
+        from archery_physics import ARCHERY_PROFILE_TAG
+        from arena_perception import initialize_arena_perception
+        from melee_defense import MeleeDefense
+        import atomic_publication
+
+        world, encounter, archer, bow, _old_arrow, _tower, _rng, _ = build_scene(
+            seed=116)
+        encounter._choice_book.undo(encounter._choice_book.for_action(
+            'archery/plant').id)
+        target = encounter.get_being('archery/cover-bearer')
+        target.set_position(CartesianPosition(20.0, 0.0, 0.0))
+        target.current.height = 69
+        shield_id = world.make_weapon_for_being(target.id, 'Buckler',
+            'Shoot Block steel buckler')
+        from projectile_physics import COLLISION_PROFILE_TAG
+        world.get_object_by_id(shield_id).current.tags[COLLISION_PROFILE_TAG] = (
+            'arrow_supported_steel_1mm')
+        world.arm_being(target.id, shield_id, 'shield hand')
+        armor_id = world.make_armor_for_being(target.id, 'Leather armor',
+            'Shoot Block steel armor')
+        encounter.add_object(shield_id)
+        encounter.add_object(armor_id)
+        archer.current.skills.weapon_skills['Longbow'] = 50
+        archer.weapons.append(bow.id)
+        archer.set_body_part_holds_object('right hand', bow.id)
+        missile = ObjectInstance(world.library.object_dictionary
+            .get_object_definition('Arrow (war)'), 'Block steel test arrow',
+            id='shoot/block-steel-arrow')
+        world.add_object(missile)
+        encounter.add_object(missile.id)
+        archer.add_possession(missile.id)
+        missile.parent_container_id = archer.id
+        initialize_arena_perception(encounter)
+        self._nock_bow(encounter, archer, bow, missile)
+        missile.current.weight = .18
+        archery_profile = dict(bow.current.tags[ARCHERY_PROFILE_TAG])
+        archery_profile.update(effective_energy_j=115.0, elevation_degrees=10.0)
+        bow.current.tags[ARCHERY_PROFILE_TAG] = archery_profile
+
+        shot = ShootAction(world, archer.id, target.id, bow.id, missile.id,
+            encounter.time, aim_mode='tracked', strategy=Strategy(attack=50),
+            id='shoot/block-steel-arrow-action')
+        self._fund_bow_strategy(encounter, shot)
+        encounter.schedule_choice((shot,))
+        encounter.step(shot.end_time-encounter.time)
+        block = MeleeDefense(encounter, target.id, archer.id, kind='block',
+            target_action_id=missile.id, weapon_id=shield_id,
+            id='shoot/block-steel-arrow-response')
+        encounter.schedule_choice((block,))
+        encounter.step(1)
+
+        flight = missile.__dict__['_projectile_flight']
+        self.assertEqual(block.resolution.outcome, 'blocked')
+        self.assertEqual(flight.collision_receipts[-1][0],
+            'arrow_supported_steel_1mm')
+        self.assertEqual(flight.collision_receipts[-1][1], 'rebound')
+        self.assertEqual(flight.collision_receipts[-1][2], shield_id)
+        self.assertIsNone(flight.embedded_in_target_id)
+        shield_effects = atomic_publication.target_effects_from(
+            world.get_object_by_id(shield_id), shot.id)
+        shield_losses = [row.effect.amount for row in shield_effects
+            if row.effect.__class__.__name__ == 'DamageEffect'
+            and row.effect.component == 'shield']
+        self.assertEqual(shield_losses, [])
+        self.assertEqual(missile.id, 'shoot/block-steel-arrow')
+        self.assertTrue(flight.trajectory_segments)
+
     def test_authored_object_box_contact_applies_hardness_damage(self):
         from spatial.geometry import AxisAlignedBox
         world, encounter, archer, bow, _old_arrow, _tower, _rng, _ = build_scene(seed=5)
