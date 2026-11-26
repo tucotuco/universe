@@ -187,6 +187,48 @@ class ProjectileDeflectTests(unittest.TestCase):
         self.assertEqual([row.object_id for row in reverse],
                          ['projectile', second_id])
 
+    def test_one_readied_deflect_is_allocated_once_for_same_boundary_missiles(self):
+        snapshot, first, movement = self.scene()
+        second_id = 'second-projectile'
+        first = replace(first, source_action_id='z-release',
+            source_effect_identity=('test', 'projectile', 'z-release', 0, 1))
+        second = replace(first, source_action_id='a-release',
+            source_effect_identity=('test', second_id, 'a-release', 0, 1))
+        actor = snapshot.entities['defender']
+        actor.data['target_awareness_history'] = ((1,
+            ('projectile', second_id)),)
+        snapshot.awareness['defender'] = ('projectile', second_id)
+        snapshot.entities[second_id] = SimpleNamespace(id=second_id,
+            category='weapon', position=second.release_position,
+            geometry=None, data={'weight': .25})
+
+        def update(identity, flight):
+            state = ProjectileBoundaryState(flight.source_action_id, 2,
+                flight.position_at(2), 'in_flight', flight.impact_time,
+                flight.source_effect_identity)
+            return ProjectileMotionUpdate(identity, flight, flight, state)
+
+        incoming = (update(second_id, second), update('projectile', first))
+        ordered = _order_projectile_updates_by_deflect_event(
+            snapshot, incoming, movement, set())
+        rng = _ProvisionalRandom(random.Random(3).getstate())
+        spent = set()
+        redirected = []
+        for row in ordered:
+            result = _first_deflect_interception(snapshot, row.next_flight,
+                row.object_id, movement, rng, spent)
+            if result is not None:
+                flight, action_id = result
+                redirected.append((row.object_id, flight, action_id))
+                spent.add(action_id)
+
+        self.assertEqual([row[0] for row in redirected], ['projectile'])
+        self.assertEqual(redirected[0][2], 'deflect/ready')
+        self.assertEqual(redirected[0][1].collision_receipts[-1][1],
+                         'deflected')
+        self.assertEqual([draw.purpose for draw in rng.trace],
+            ['1d6', '1d6', '1d6', '1d100', '1d100'])
+
     def test_real_native_encounter_redirects_at_margins_zero_through_five(self):
         from being import BeingInstance
         from melee_defense import MeleeDefense

@@ -304,7 +304,19 @@ The post-Deflect contact test also verifies the same projectile identity, Being 
 
 **Current checkpoint:** `main` began this interval at `d57a72f`, 155 commits ahead of the existing `origin/main`; the user's staged CAP deletions and Throw archive rename, modified `README.md`, and unrelated untracked files remain preserved. No push or history rewrite occurred. `TASKS.md` now reconciles to that verified starting HEAD; it remains the sole register and keeps U-ACT-FULL-003 as the only ACTIVE program. The ideas inbox was rechecked before this task-state update and contained no Markdown submissions.
 
-**Exact next work:** Continue from the integrated native and Arena paths by adding/closing the remaining simultaneous incoming-missile + Deflect/Block/shield same-boundary allocation cases, then expand canonical Throw and shield/material/armor phase coverage and Save/Load fault boundaries. Preserve actual browser and fresh-process evidence as distinct categories. Do not treat this checkpoint or this report as acceptance.
+**Next work at the time of the browser checkpoint:** Continue the integrated native and Arena paths by closing same-boundary missile/Deflect allocation and expanding shield/material/armor and Save/Load fault-boundary coverage. The Deflect-use allocation check is now covered below; the combined missile/Deflect/Block/shield Encounter integration and the other original matrix gaps remain open. Preserve actual browser and fresh-process evidence as distinct categories. Do not treat this checkpoint or this report as acceptance.
+
+**Same-boundary Deflect allocation regression:** Added `test_one_readied_deflect_is_allocated_once_for_same_boundary_missiles`. Two projectiles are ordered by equal subsecond reach time and stable persisted source identity; only the first eligible projectile spends the ready Deflect, the second gets no second roll, and the RNG trace contains exactly one 3d6 check plus one spherical-cap sample (`1d100`, `1d100`). Together with the equal-time identity and earliest-reach tests, the focused command below passed **3 tests in 0.018 s**:
+
+```text
+PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 PYTHONPATH=tests:src:examples .venv/bin/python -B -m unittest tests.test_projectile_deflect.ProjectileDeflectTests.test_one_readied_deflect_is_allocated_once_for_same_boundary_missiles tests.test_projectile_deflect.ProjectileDeflectTests.test_equal_time_deflect_events_use_stable_projectile_identity tests.test_projectile_deflect.ProjectileDeflectTests.test_multiple_projectiles_prioritize_earliest_deflect_over_identity
+```
+
+This closes only one-use Deflect allocation across a same-boundary missile set at the interval-staging level. The end-to-end native combination of concurrent missiles with physical shield allocation, Block, and movement remains open, as do full material/shield/armor and additional save-fault cases.
+
+**Additional focused verification:** The four native projectile modules passed **88 tests in 267.192 s**. A nine-case served-Arena command passed **9 tests in 65.540 s**, covering lawful Deflect readiness and direction-control route, authored Deflect success, observed Throw Block, authored Throw controls and Save/Load, and fixed Shoot/crossbow readiness. Its first invocation used an incorrect unittest class name and returned nine loader errors with zero tests run; the corrected `TestGeneratedArenaBrowser` command passed. No broad repository suite was run.
+
+**Continuation endpoint:** This measured segment ended `2026-11-26T03:13:17Z`; elapsed from the recorded start `2026-11-26T03:02:33Z` is `PT10M44S`. The documentation checkpoint is `ab16d10` (`Record Arena projectile Save Open evidence`). The Deflect allocation test and this report/register reconciliation are the next independently audited milestone.
 
 ## Exact tie chronology and unchanged regression checks — 2026-11-26
 
