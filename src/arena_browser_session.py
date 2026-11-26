@@ -1180,6 +1180,11 @@ class GeneratedArenaSession:
             })
         active_owned_projectile = any(row["status"] == "in_flight"
                                        for row in owned_projectiles)
+        active_observed_projectile = any(
+            row["category"] == "object"
+            and row["present_state"] == "in_flight"
+            and row["currently_observable"] is True
+            for row in perceived)
         action_program_pending = any(
             program["status"] in ("accepted", "executing")
             and any(component["seconds_remaining"] > 0
@@ -1310,6 +1315,7 @@ class GeneratedArenaSession:
                                        and opponent_defense_action["status"] in ("accepted", "preparing", "committed"))
                                    or opponent_can_act
                                    or active_owned_projectile
+                                   or active_observed_projectile
                                    or movement_plan is not None))),
             "movement_available": movement_available,
             "movement_reason": None if movement_available else _MOVEMENT_DISABLED,

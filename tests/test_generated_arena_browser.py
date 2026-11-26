@@ -206,7 +206,13 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         self.session.advance_one_second()
         self.assertEqual(action.resolution.outcome, "ready")
         for _ in range(7):
-            self.session.advance_one_second()
+            advanced = self.session.advance_one_second()
+            if candidate.encounter.time == 4:
+                incoming = next(row for row in advanced["entities"]
+                    if row["category"] == "object"
+                    and row["present_state"] == "in_flight")
+                self.assertTrue(incoming["currently_observable"])
+                self.assertTrue(advanced["advance_available"])
         practice_weapon = next(candidate.universe.get_object_by_id(identity)
             for identity in candidate.encounter.non_being_object_list
             if weapon_source(candidate.universe.get_object_by_id(identity)) is not None)
