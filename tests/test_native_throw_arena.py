@@ -441,7 +441,7 @@ print(json.dumps({'time':enc.time,'block':world.get_event_by_id(block_id).resolu
         from spatial.geometry import AxisAlignedBox
         from throwing import project_drag_free_trajectory, release_velocity_yd_s
 
-        world, enc, actor, _stone, _rng, original = build_native_scene(seed=141)
+        world, enc, actor, _stone, rng, original = build_native_scene(seed=141)
         enc._choice_book.undo(enc._choice_book.for_action(original.id).id)
         arrow = ObjectInstance(ObjectDefinition('Arrow (war)', 1.0, .05, .05,
             1.0, 0.0, 0.0, 4.0), 'Thrown war arrow', id='throw-demo/profile-arrow')
@@ -480,6 +480,27 @@ print(json.dumps({'time':enc.time,'block':world.get_event_by_id(block_id).resolu
         self.assertTrue(flight.is_missile)
         self.assertEqual(flight.accuracy_model, 'estimated-throw-rayleigh-d100-v1')
         self.assertEqual(flight.status, 'in_flight')
+        prior = (rng.state, flight, arrow.get_position(), board.current.hit_points,
+            tuple(arrow.__dict__['_atomic_projectile_history']),
+            tuple(enc.__dict__['_atomic_interval_history']))
+        publish = atomic_publication.publish_interval_candidate
+        def fail_after_impact_targets(encounter, candidate, **kwargs):
+            if candidate.boundary == 5:
+                kwargs['_fail_after'] = 'targets'
+            return publish(encounter, candidate, **kwargs)
+        with patch('atomic_publication.publish_interval_candidate',
+                   fail_after_impact_targets):
+            with self.assertRaises(PublicationFailure) as failed:
+                enc.step(1)
+        self.assertEqual(enc.time, 4)
+        self.assertEqual(rng.state, prior[0])
+        self.assertIs(arrow.__dict__['_projectile_flight'], prior[1])
+        self.assertEqual(arrow.get_position(), prior[2])
+        self.assertEqual(board.current.hit_points, prior[3])
+        self.assertEqual(tuple(arrow.__dict__['_atomic_projectile_history']), prior[4])
+        self.assertEqual(tuple(enc.__dict__['_atomic_interval_history']), prior[5])
+        self.assertFalse(failed.exception.rollback_errors)
+        enc.recover_transactional_progression(failed.exception.recovery_token)
         enc.step(1)
 
         flight = arrow.__dict__['_projectile_flight']
@@ -522,7 +543,7 @@ print(json.dumps({'flight':asdict(arrow.__dict__['_projectile_flight']),
                          list(arrow.get_position().as_tuple()))
         self.assertEqual(fresh_process_result['board'],
                          list(board.get_position().as_tuple()))
-        self.assertEqual(fresh_process_result['rng'], json.loads(json.dumps(_rng.state)))
+        self.assertEqual(fresh_process_result['rng'], json.loads(json.dumps(rng.state)))
 
     def test_native_throw_uses_explicit_soft_tissue_profile_on_being_contact(self):
         from object import ObjectDefinition, ObjectInstance

@@ -547,3 +547,16 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 PYTHONPATH=tests:src:examples .venv
 **Legacy projectile compatibility follow-up:** The new untrained-Bow receipt is required by native settlement for newly released arrows, but its `ProjectileFlight` checkpoint field remains optional so older saved projectile states that recorded only the fraction remain readable. The focused Shoot test validates both the new quantile-backed state and construction of a legacy shape with the quantile absent; it also verifies current fresh-process save/continuation with the quantile present. After adding that compatibility assertion, the all-ten-launcher, Shoot replay and three-Throw integrated chronology group passed **3 tests in 44.996 s**. The focused Throw release/interception rollback group separately passed **4 tests in 5.681 s**.
 
 **Latest local commits:** `fc6095d` (multi-participant awareness), `0b02f06` (auditable Bow underdraw quantile), `bc367db` (combined chronology fresh-process replay), and `513f020` (legacy saved-flight compatibility). Each commit passed its scoped staged-content safety audit with **0 findings**. The branch is local `main` at `513f020`, **173 ahead** of the unchanged `origin/main` ref; no push or history rewrite occurred.
+
+
+## Fresh continuation — native Throw impact rollback
+
+**Verified gap:** Throw release rollback and flight-boundary rollback were covered, and Shoot had release/impact fault injection, but an actual profile-backed native Throw impact had not been faulted after its target effects were staged.
+
+**Implemented evidence:** Extended `test_native_throw_embeds_same_arrow_in_profiled_object_contact` to inject publication failure at the profile-supported Arrow/wood impact. The failed transaction leaves Encounter time, RNG, the same Arrow flight object and position, projectile boundary history, board HP and interval history unchanged. After recovery, deterministic retry embeds that same Arrow in the same board; its saved fresh-process continuation still matches flight, Arrow/board positions and RNG. This adds a direct native Throw impact rollback route without changing physical profiles or outcomes.
+
+**Verification:** The focused Throw profile embed + injected impact fault + retry + fresh-process continuation passed **1 test in 3.126 s**. The separate native Throw release/flight rollback and Deflect rollback/awareness command passed **4 tests in 5.681 s**. `git diff --check` and syntax compilation pass.
+
+**State:** This advances U-ACT-022 and the assignment's fault-injection matrix. Remaining Throw/Shoot integration, complete carried-shield/material/armor variants, exact multi-projectile contact ties, further persistence phases, terminal custody/on-demand aggregate separation, and actual browser Save/Open continuation remain. Root `AGENTS.md` was loaded in this conversation; the preceding execution's stop cause remains **unknown**. Recommendation remains **NOT YET ACCEPTED**.
+
+Execution interval Start `2026-11-26T04:47:23Z`; End and elapsed will be recorded at closeout.
