@@ -841,3 +841,14 @@ At this audit, the active branch is local `main`, commit `dbc2b97`, 224 commits 
 The Chrome extension local-file permission confirmation is pending. No permission change has been made. If approved, the exact continuation is: enable `Allow access to file URLs` for the existing Chrome extension, open the already downloaded t=2 `universe-arena (3).uarena` in the served Arena, verify restored time/posture/Deflect readiness, then continue the lawful scenario. If declined, leave manual Open at VERIFY; native and served HTTP Save/Load remain the tested evidence.
 
 **Execution interval:** Exact start time was not captured. End: `2026-11-26T16:48:03Z`; elapsed duration is unknown.
+
+
+### Full native Throw/Deflect gate (2026-11-26)
+
+`PYTHONPATH=src:examples:tests:../npc-generator python -m unittest tests.test_native_throw_arena` passed the complete focused native Throw/Arena integration module: **28 tests in 71.746 s**. This includes the mixed passive-shield/active-Block allocation, three-Throw/two-Deflect/Block/movement chronology, post-Deflect Being contact, rollback/retry, supported impact profiles and deterministic persistence. This is a focused domain module, not a repository-wide regression suite.
+
+Current local HEAD is `e6cba8e` on `main`, 225 commits ahead of unchanged `origin/main`; no push or history rewrite. The full matrix remains unaccepted only with `COL-09 PARTIAL` (no adopted constituent-composition/piece-realization contract) and `ARENA-01 PARTIAL` (complete manual served walkthrough, especially downloaded-file Open, is not verified). `SHD-02` and `REG-01` are PASS per the prior section. The required permission confirmation is pending; do not change Chrome's `Allow access to file URLs` setting until the user approves. If approved, resume by loading ``~/Downloads/universe-arena (3).uarena`` in the served Arena and checking native t=2, kneeling posture and ready Deflect; if declined, leave manual Open at VERIFY and continue the remaining non-browser acceptance matrix.
+
+The last check of `docs/ideas/inbox/` returned no files. Existing unrelated staged deletions/rename, modified README and supplied untracked artifacts remain untouched.
+
+**Execution interval:** Exact start time was not captured. End: `2026-11-26T16:51:00Z`; elapsed duration is unknown.
