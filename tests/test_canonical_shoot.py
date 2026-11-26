@@ -1062,6 +1062,47 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
         self.assertEqual(len(results[0].prediction_samples), 3)
         self.assertEqual(len(results[1].prediction_samples), 3)
 
+    def test_tracked_shot_uses_observed_motion_for_later_physical_contact(self):
+        from arena_perception import ArenaPerceptionEvidence, ArenaPerceptionLedger
+
+        world, encounter, archer, target, bow, missile = self._scene(
+            seed=41, strategy_pool=50)
+        world.get_object_by_id('archery/cover-bearer').set_position(
+            CartesianPosition(0.0, 20.0, 0.0))
+        target.set_position(CartesianPosition(20.0, 0.0, 0.0))
+        encounter.step(2)
+        ledger = ArenaPerceptionLedger(archer.id)
+        archer._arena_perception_ledger = ledger
+        samples = []
+        for boundary, x in enumerate((17.0, 18.0, 19.0)):
+            evidence = ArenaPerceptionEvidence(archer.id, target.id,
+                'being', target.name, target.current.obj_type,
+                CartesianPosition(x, 0.0, 0.0), 'present', boundary,
+                time=float(boundary))
+            samples.append(evidence)
+            ledger._history.append(evidence)
+        ledger._current[target.id] = samples[-1]
+        shot = ShootAction(world, archer.id, target.id, bow.id, missile.id,
+            encounter.time, strategy=Strategy(attack=50),
+            id='shoot/tracked-moving-contact')
+        self._fund_bow_strategy(encounter, shot)
+        encounter.schedule_choice((shot,))
+        encounter.step(shot.end_time - encounter.time,
+            velocities={target.id: (1.0, 0.0, 0.0)})
+        flight = missile.__dict__['_projectile_flight']
+        self.assertEqual(flight.aim_mode, 'tracked')
+        self.assertEqual(flight.prediction_samples,
+            ((5.0, 21.0, 0.0, 0.0), (6.0, 22.0, 0.0, 0.0),
+             (7.0, 23.0, 0.0, 0.0)))
+        self.assertGreater(flight.release_aim_position[0],
+                           target.get_position().x)
+
+        encounter.step(1, velocities={target.id: (1.0, 0.0, 0.0)})
+        resolved = missile.__dict__['_projectile_flight']
+        self.assertEqual(resolved.impact_outcome, 'hit')
+        self.assertEqual(resolved.collision_object_id, target.id)
+        self.assertLess(target.current.hit_points, 10)
+
     def test_continuous_being_capsule_contact_stops_shoot(self):
         world, encounter, archer, target, bow, missile = self._scene(seed=5, strategy_pool=10)
         from strategy import Strategy
