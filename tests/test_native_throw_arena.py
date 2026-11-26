@@ -1266,6 +1266,9 @@ print(json.dumps({'time':enc.time,'outcome':d.__dict__['_projectile_flight'].imp
         for hand, name in (('left hand', 'First simultaneous shield'),
                            ('right hand', 'Second simultaneous shield')):
             shield_id = world.make_weapon_for_being(target.id, 'Small shield', name)
+            shield = world.get_object_by_id(shield_id)
+            shield.current.is_magical = True
+            shield.current.magic_bonus = 1
             world.arm_being(target.id, shield_id, hand)
             enc.add_object(shield_id)
             shield_ids.append(shield_id)
@@ -1313,12 +1316,12 @@ print(json.dumps({'time':enc.time,'outcome':d.__dict__['_projectile_flight'].imp
                 and row.time < enc.time for row in target._arena_perception_ledger.history))
         for shield_id, projectile_id in zip(shield_ids, projectile_ids):
             enc.allocate_passive_shield_coverage(target.id, shield_id,
-                (projectile_id,))
+                (projectile_id,), size_points=1)
         allocations = [row for row in enc._shield_allocation_choices
             if row[2] in shield_ids]
         self.assertEqual([(row[2], row[3]) for row in allocations],
-            [(shield_ids[0], (projectile_ids[0],)),
-             (shield_ids[1], (projectile_ids[1],))])
+            [(shield_ids[0], ((projectile_ids[0], 1, 0),)),
+             (shield_ids[1], ((projectile_ids[1], 1, 0),))])
         from native_persistence import export_save, load_save
         restored_world, restored_encounter, _restored_rng = load_save(
             export_save(enc))
