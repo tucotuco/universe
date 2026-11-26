@@ -434,6 +434,37 @@ print(json.dumps({'time':enc.time,'block':world.get_event_by_id(block_id).resolu
         self.assertEqual(restored.returncode, 0, restored.stderr)
         fresh_process_result = json.loads(restored.stdout)
 
+        # Reproduce the pending impact in the live process with a fault after
+        # the supported carried-shield consequence has staged, then compare
+        # recovery/retry against the already-running fresh-process branch.
+        preimpact_flight = arrow.__dict__['_projectile_flight']
+        preimpact_rng = rng.state
+        preimpact_hp = defender.get_hit_points()
+        preimpact_shield_hp = world.get_object_by_id(shield_id).hit_points()
+        preimpact_armor_hp = world.get_object_by_id(armor_id).hit_points()
+        publish = atomic_publication.publish_interval_candidate
+
+        def fail_after_leather_impact(candidate_encounter, candidate, **kwargs):
+            if any(any(row[0] == 'arrow_leather_limewood_9mm'
+                       and row[2] == shield_id
+                       for row in update.next_flight.collision_receipts)
+                   for update in candidate.projectile_updates):
+                kwargs['_fail_after'] = 'targets'
+            return publish(candidate_encounter, candidate, **kwargs)
+
+        with patch('atomic_publication.publish_interval_candidate',
+                   fail_after_leather_impact):
+            with self.assertRaises(atomic_publication.PublicationFailure) as failed:
+                enc.step(1)
+        self.assertIs(arrow.__dict__['_projectile_flight'], preimpact_flight)
+        self.assertEqual(rng.state, preimpact_rng)
+        self.assertEqual(defender.get_hit_points(), preimpact_hp)
+        self.assertEqual(world.get_object_by_id(shield_id).hit_points(),
+                         preimpact_shield_hp)
+        self.assertEqual(world.get_object_by_id(armor_id).hit_points(),
+                         preimpact_armor_hp)
+        self.assertIsNone(block.resolution)
+        enc.recover_transactional_progression(failed.exception.recovery_token)
         enc.step(1)
         enc.step(1, velocities={defender.id: (.25, 0.0, 0.0)})
 
