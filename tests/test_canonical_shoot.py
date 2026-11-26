@@ -1323,6 +1323,7 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
         import atomic_publication
         from arena_perception import initialize_arena_perception
         from melee_defense import MeleeDefense
+        from unittest.mock import patch
         world, encounter, archer, bow, _old_arrow, _tower, _rng, _ = build_scene(seed=116)
         encounter._choice_book.undo(encounter._choice_book.for_action('archery/plant').id)
         target = encounter.get_being('archery/cover-bearer')
@@ -1365,6 +1366,33 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
             target_action_id=missile.id, weapon_id=shield_id,
             id='shoot/block-arrow-action-response')
         encounter.schedule_choice((block,))
+        preimpact_flight = missile.__dict__['_projectile_flight']
+        preimpact_rng = _rng.state
+        preimpact_hp = target.get_hit_points()
+        preimpact_shield_hp = world.get_object_by_id(shield_id).hit_points()
+        publish = atomic_publication.publish_interval_candidate
+
+        def fail_after_block_impact(enc, candidate, **kwargs):
+            if any(any(row[0] == 'arrow_leather_limewood_9mm'
+                       and row[2] == shield_id
+                       for row in update.next_flight.collision_receipts)
+                   for update in candidate.projectile_updates):
+                kwargs['_fail_after'] = 'targets'
+            return publish(enc, candidate, **kwargs)
+
+        with patch('atomic_publication.publish_interval_candidate',
+                   fail_after_block_impact):
+            with self.assertRaises(atomic_publication.PublicationFailure) as failed:
+                encounter.step(1)
+        self.assertEqual(encounter.time, shot.end_time)
+        self.assertIs(missile.__dict__['_projectile_flight'], preimpact_flight)
+        self.assertEqual(_rng.state, preimpact_rng)
+        self.assertEqual(target.get_hit_points(), preimpact_hp)
+        self.assertEqual(world.get_object_by_id(shield_id).hit_points(),
+                         preimpact_shield_hp)
+        self.assertIsNone(block.resolution)
+        encounter.recover_transactional_progression(
+            failed.exception.recovery_token)
         encounter.step(1)
 
         self.assertEqual(block.resolution.outcome, 'blocked')
