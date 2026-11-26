@@ -1400,6 +1400,8 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
         from projectile_physics import COLLISION_PROFILE_TAG
         world.get_object_by_id(shield_id).current.tags[COLLISION_PROFILE_TAG] = (
             'arrow_supported_steel_1mm')
+        world.get_object_by_id(shield_id).current.is_magical = True
+        world.get_object_by_id(shield_id).current.magic_bonus = 3
         world.arm_being(target.id, shield_id, 'shield hand')
         armor_id = world.make_armor_for_being(target.id, 'Leather armor',
             'Shoot Block steel armor')
@@ -1421,6 +1423,8 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
         archery_profile = dict(bow.current.tags[ARCHERY_PROFILE_TAG])
         archery_profile.update(effective_energy_j=115.0, elevation_degrees=10.0)
         bow.current.tags[ARCHERY_PROFILE_TAG] = archery_profile
+        bow.current.is_magical = True
+        bow.current.magic_bonus = 3
 
         shot = ShootAction(world, archer.id, target.id, bow.id, missile.id,
             encounter.time, aim_mode='tracked', strategy=Strategy(attack=50),
@@ -1430,12 +1434,15 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
         encounter.step(shot.end_time-encounter.time)
         block = MeleeDefense(encounter, target.id, archer.id, kind='block',
             target_action_id=missile.id, weapon_id=shield_id,
+            shield_size_points=1, shield_timing_points=2,
             id='shoot/block-steel-arrow-response')
         encounter.schedule_choice((block,))
         encounter.step(1)
 
         flight = missile.__dict__['_projectile_flight']
         self.assertEqual(block.resolution.outcome, 'blocked')
+        self.assertEqual((block.shield_size_points, block.shield_timing_points),
+            (1, 2))
         self.assertEqual(flight.collision_receipts[-1][0],
             'arrow_supported_steel_1mm')
         self.assertEqual(flight.collision_receipts[-1][1], 'rebound')
