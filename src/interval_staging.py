@@ -222,8 +222,8 @@ def _profile_supported_collision(snapshot, flight, projectile_id, contact,
                 and not intended_endpoint_contact
                 and contact.entry_time < flight.impact_time - 1e-9):
             raise UnsupportedEvaluation(
-                f'incidental Object {target.id} contact before the declared '
-                'projectile endpoint requires an explicit supported collision profile')
+                'incidental Object contact before the declared projectile '
+                f'endpoint ({target.id}) requires an explicit supported collision profile')
         return None
     profile_id = target.data['collision_profile_id']
     from projectile_physics import (COLLISION_PROFILES, projectile_mass_kg,
