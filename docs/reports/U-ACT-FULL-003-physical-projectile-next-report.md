@@ -287,3 +287,27 @@ This covers two canonical fixed-aim Shots contacting a shared Being in one bound
 **Timing:** This resumed interval's exact start time is unavailable; it cannot be calculated. Latest UTC observation while preparing this section was `2026-11-26T02:36:22Z`.
 
 **Recommendation: NOT YET ACCEPTED.** The original comprehensive assignment remains ACTIVE / PARTIAL.
+
+## Exact tie chronology and unchanged regression checks — 2026-11-26
+
+**Chronology behavior now covered:** For one projectile with an unprofiled physical geometry contact at the exact same computed instant as a readied hand's reach entry, the geometry contact owns the event. The Deflect helper refuses the attempt and consumes no RNG, since the hand did not enter reach before the collision. A separate tied-flight regression confirms that equal Deflect reach times order by the persistent projectile source identity, independent of input/declaration order. This records the implementation's chronology consequence; it does not resolve the broader shared-boundary tie set across multiple missiles, Deflect, carried shields, Block and simultaneous movement.
+
+**Focused tests and commits:** `tests.test_projectile_deflect` passed **17 tests in 13.378 s**, covering the exact geometry/Deflect tie, stable identity ordering for equal-time Deflect opportunities, preceding-contact refusal, earliest-event priority and the prior readied Deflect cases. The chronology comment and exact contact regression are in `0775917` (`Define exact projectile contact and Deflect tie`); stable equal-time flight order is in `7fd0165` (`Verify stable order for tied Deflect events`). A preliminary assertion expected the second projectile to win the stable ordering; the focused run showed the actual documented key sorts the full persisted source identity, so the assertion was corrected to that stable order. The final module passed.
+
+The focused unchanged-melee / readiness boundary, run from `tests/` with absolute import paths, passed **49 tests in 116.310 s**:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 PYTHONPATH="$PWD:$(pwd)/../src:$(pwd)/../examples" ../.venv/bin/python -B -m unittest test_melee_combat test_arena_ready_weapon
+```
+
+An initial invocation from repository root failed 11 melee fixtures because those tests resolve `../src/config` relative to the expected `tests/` working directory. A first `tests/` rerun with relative `PYTHONPATH` reached the fixtures but four fresh-process tests could not import `arena_browser_session` because those child processes run from the repository root. Rerunning from `tests/` with absolute paths fixed both harness assumptions; all 49 passed. These were test-environment invocation failures, not product failures.
+
+**Manual browser continuation limit:** After the verified t=1 manual Save/Open, I began another browser attempt to reach the in-flight Save/Open phase. The saved player inspector exposed the carried Dagger and native Draw option. On the next Advance call, the CUA tool reported `native pipe closed before response`; its subsequent state query reported `Browser is not available: 2`. No in-flight Save/Open result was produced in that attempt. The CUA surface becoming unavailable did not stop the overall engineering work; native and test work continued. The t=1 file-chooser smoke and native in-flight/post-hit Save/Load regression remain valid, while actual browser Save/Open during projectile flight or after contact remains open.
+
+**Current checkout and task state:** The original U-ACT-FULL-003 remains the only ACTIVE program and NOT YET ACCEPTED. `TASKS.md` has been reconciled to `7fd0165` (154 commits ahead at that verified boundary), retains U-PER-003 as bounded DONE, and keeps the aggregate plus U-ACT-017/U-ACT-022 PARTIAL. The current code commits add exact single-contact tie behavior and stable same-time Deflect-flight order; they do not close end-to-end multi-missile/shield tie allocation. The remaining full material/shield/Block/armor matrix, wider modifiers/launchers, additional persistence and fault phases, and gameplay-requested destroyed-aggregate custody/separation remain independently executable. `docs/ideas/inbox/` had no Markdown submissions at the required pre-closeout check.
+
+**Next executable outcomes:** Continue from HEAD `7fd0165`; next exercise the exact tie through native boundary publication with multiple missiles, then continue the supported material × shield/Block × armor integration cases and remaining projectile Save/Load/fault phases. No external dependency or missing adopted rule is identified.
+
+**Timing:** The exact start timestamp remains unavailable for this resumed execution; no start-based elapsed time is claimed. Latest UTC observation while preparing this section: `2026-11-26T02:55:01Z`.
+
+**Recommendation remains NOT YET ACCEPTED.**
