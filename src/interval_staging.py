@@ -753,13 +753,9 @@ def _first_deflect_interception(snapshot, flight, projectile_id, movement,
     elapsed = contact.entry_time-incoming_start
     incoming = (base_velocity[0], base_velocity[1], base_velocity[2]-10.0*elapsed)
     penalty = deflect_short_flight_penalty(contact.entry_time-flight.release_time)
-    armor_penalty = 0
-    armor_id = actor.data.get('armor_id')
-    if armor_id is not None:
-        armor = snapshot.entities.get(armor_id)
-        if armor is None or type(armor.data.get('armor_check_penalty')) is not int:
-            raise UnsupportedEvaluation('Deflect armor check penalty is unavailable')
-        armor_penalty = armor.data['armor_check_penalty']
+    armor_penalty = actor.data.get('armor_check_penalty')
+    if type(armor_penalty) is not int:
+        raise UnsupportedEvaluation('Deflect armor check penalty is unavailable')
     threshold = actor.data.get('abilities', {}).get('DEX')
     if type(threshold) is not int:
         raise UnsupportedEvaluation('Deflect Dexterity is unavailable')

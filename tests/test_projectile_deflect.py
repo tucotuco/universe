@@ -27,6 +27,8 @@ class ProjectileDeflectTests(unittest.TestCase):
                     'skills': {'unarmed combat': 1}, 'height': 68,
                     'length': 72, 'weight': 150, 'posture': 'standing',
                     'armor_id': armor_id,
+                    'armor_check_penalty': 0 if armor_penalty is None
+                        else armor_penalty,
                 'abilities': {'DEX': dexterity, 'STR': 10},
                     'body_parts': hands,
                     'states': {},
@@ -35,7 +37,7 @@ class ProjectileDeflectTests(unittest.TestCase):
         if armor_id:
             entities[armor_id] = SimpleNamespace(id=armor_id,
                 category='armor', position=None,
-                data={'armor_check_penalty': armor_penalty, 'weight': 0})
+                data={'weight': 0})
         entities['projectile'] = SimpleNamespace(id='projectile',
             category='weapon', position=CartesianPosition(0, 0, .5),
             geometry=None,
