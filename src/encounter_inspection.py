@@ -333,6 +333,14 @@ def prepare_record(encounter, candidate, anchors, events):
         elif type(effect) is DropObjectEffect:
             entities[effect.target_id]=replace(entities[effect.target_id],
                 position=CartesianPosition(*effect.position))
+    # A profile-backed Being collision can change the remaining within-second
+    # movement path. The committed boundary record must describe the final
+    # settled positions so inspection and Save/Load validate the same state
+    # that atomic publication installs, rather than treating the impulse as an
+    # unreceipted external position mutation.
+    for key, position in candidate.proposed_authoritative_changes['positions'].items():
+        if key in entities:
+            entities[key] = replace(entities[key], position=position)
     for update in candidate.projectile_updates:
         projectile_states[update.object_id]=update.state
     record = detached(CommittedBoundaryRecord(candidate.start_checkpoint.start, candidate.boundary,

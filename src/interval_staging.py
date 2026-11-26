@@ -2215,6 +2215,14 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
         for cid,r in records.items():
             if choice_states[cid]=='executing' and all(states.get(aid) in ('finished','cancelled') for aid in r.view.action_ids):
                 choice_states[cid]='finished'
+        # Physical profile reactions are applied at their actual subsecond
+        # contact after the initial movement-position quantization. Reapply the
+        # native centimeter storage rule to Beings/Objects at final settlement;
+        # mobile projectile Object positions retain their trajectory precision.
+        projectile_update_ids = {row.object_id for row in projectile_updates}
+        for identity, final_position in tuple(positions.items()):
+            if final_position is not None and identity not in projectile_update_ids:
+                positions[identity] = truncate_position(final_position)
         start(next_boundary,'after_settlement')
         revision=wd['_schedule_revision']+sum(len(f.published_choices) for f in fences)+sum(
             a.lifecycle!='cancelled' for a in context.snapshot.actions.values() if a.boundary==next_boundary)+1

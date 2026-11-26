@@ -1384,6 +1384,80 @@ print(json.dumps({'receipt':flight.collision_receipts,'segments':flight.trajecto
         self.assertGreater(len(flight.trajectory_segments), 0)
         self.assertLess(target.current.hit_points, hp_before)
 
+    def test_80g_115j_canonical_shoot_resolves_moving_profiled_being_response(self):
+        from archery_physics import ARCHERY_PROFILE_TAG
+        from projectile_physics import COLLISION_PROFILE_TAG
+        world, encounter, archer, target, bow, arrow = self._scene(
+            seed=116, strategy_pool=50)
+        world.get_object_by_id('archery/cover-bearer').set_position(
+            CartesianPosition(0.0, 10.0, 0.0))
+        target.set_position(CartesianPosition(20.25, 0.0, 0.0))
+        target.current.hit_points = 100
+        target.current.tags[COLLISION_PROFILE_TAG] = 'arrow_soft_tissue_030m'
+        arrow.current.weight = .18
+        profile = dict(bow.current.tags[ARCHERY_PROFILE_TAG])
+        profile.update(effective_energy_j=115.0, elevation_degrees=10.0)
+        bow.current.tags[ARCHERY_PROFILE_TAG] = profile
+        shot = ShootAction(world, archer.id, None, bow.id, arrow.id,
+            encounter.time, aim_mode='fixed', aim_position=(20.0, 0.0, 1.2),
+            aim_radius_m=1.0, strategy=Strategy(attack=50),
+            id='shoot/115j-moving-profiled-being')
+        self._fund_bow_strategy(encounter, shot)
+        encounter.schedule_choice((shot,))
+        hp_before = target.current.hit_points
+        encounter.step(shot.end_time-encounter.time)
+        target_before_contact_interval = target.get_position()
+        encounter.step(1, velocities={target.id: (-.5, 0.0, 0.0)})
+
+        flight = arrow.__dict__['_projectile_flight']
+        self.assertEqual(flight.collision_receipts[0][2], target.id,
+                         repr(flight))
+        self.assertEqual(flight.collision_receipts[0][0],
+                         'arrow_soft_tissue_030m')
+        self.assertEqual(flight.collision_receipts[0][1], 'pass_through')
+        self.assertEqual(flight.impact_outcome, 'hit')
+        self.assertEqual(arrow.id, 'shoot/arrow')
+        self.assertLess(target.current.hit_points, hp_before)
+        self.assertNotAlmostEqual(target.get_position().x,
+            target_before_contact_interval.x-.5, places=7,
+            msg='the Being receives the projectile impulse during movement')
+        self.assertGreater(len(flight.trajectory_segments), 0)
+        from measured_values import is_truncated_measurement
+        uncanonical_positions = [(obj.id, obj.spatial_state.position.as_tuple())
+            for obj in world.object_registry.object_instances.values()
+            if (obj.spatial_state is not None
+                and obj.__dict__.get('_projectile_flight') is None
+                and any(not is_truncated_measurement(value)
+                for value in obj.spatial_state.position.as_tuple()))]
+        self.assertEqual(uncanonical_positions, [])
+        child = r'''import json,sys
+from dataclasses import asdict
+from pathlib import Path
+from native_persistence import load_save
+world,enc,_rng=load_save(Path(sys.argv[1]).read_bytes())
+arrow=world.get_object_by_id(sys.argv[2]);target=world.get_object_by_id(sys.argv[3])
+enc.step(1,velocities={target.id:(-.25,0.,0.)})
+print(json.dumps({'flight':asdict(arrow.__dict__['_projectile_flight']),
+ 'arrow':arrow.get_position().as_tuple(),'target':target.get_position().as_tuple(),
+ 'hp':target.get_hit_points()},sort_keys=True))'''
+        env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1', PYTHONNOUSERSITE='1',
+            PYTHONPATH=os.pathsep.join((str(ROOT / 'src'), str(ROOT / 'examples'))))
+        with tempfile.TemporaryDirectory(prefix='moving-shoot-being-') as temp:
+            save_path = Path(temp) / 'state.json'
+            save_path.write_bytes(export_save(encounter))
+            restored = subprocess.run([sys.executable, '-B', '-c', child,
+                str(save_path), arrow.id, target.id], cwd=ROOT, env=env,
+                check=False, capture_output=True, text=True, timeout=60)
+            self.assertEqual(restored.returncode, 0, restored.stderr)
+            encounter.step(1, velocities={target.id: (-.25, 0.0, 0.0)})
+            from dataclasses import asdict
+            expected = json.loads(json.dumps({
+                'flight': asdict(arrow.__dict__['_projectile_flight']),
+                'arrow': arrow.get_position().as_tuple(),
+                'target': target.get_position().as_tuple(),
+                'hp': target.get_hit_points()}))
+            self.assertEqual(json.loads(restored.stdout), expected)
+
     def test_simultaneous_object_contacts_resolve_against_one_snapshot(self):
         from spatial.geometry import Sphere
         world, encounter, archer, target, bow, missile = self._scene(seed=5, strategy_pool=50)
