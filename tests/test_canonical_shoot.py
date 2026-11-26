@@ -992,10 +992,16 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
         self.assertEqual(target.current.hit_points, 10)
 
     def test_shoot_contact_applies_ordinary_shield_durability_and_armor(self):
+        from archery_physics import (ARCHERY_PROFILE_TAG, POUNDS_TO_KILOGRAMS,
+                                     launch_speed_m_s)
         import atomic_publication
         world, encounter, archer, target, bow, missile = self._scene(seed=116, strategy_pool=50)
         world.get_object_by_id('archery/cover-bearer').set_position(
             CartesianPosition(0.0, 10.0, 0.0))
+        missile.current.weight = .18  # nearest native 0.01 lb mass resolution to 80 g
+        profile = dict(bow.current.tags[ARCHERY_PROFILE_TAG])
+        profile.update(effective_energy_j=115.0, elevation_degrees=10.0)
+        bow.current.tags[ARCHERY_PROFILE_TAG] = profile
         shield_id = world.make_weapon_for_being(target.id, 'Small shield', 'Shoot Target Shield')
         from projectile_physics import COLLISION_PROFILE_TAG
         world.get_object_by_id(shield_id).current.tags[COLLISION_PROFILE_TAG] = (
@@ -1010,6 +1016,10 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
         self._fund_bow_strategy(encounter, shot); encounter.schedule_choice((shot,))
         encounter.step(shot.end_time - encounter.time + 2)
         flight = missile.__dict__['_projectile_flight']
+        expected_speed = launch_speed_m_s(effective_energy_j=115.0,
+            projectile_mass_kg_value=missile.current.weight*POUNDS_TO_KILOGRAMS)
+        self.assertAlmostEqual(math.sqrt(sum(value*value
+            for value in flight.velocity_m_s)), expected_speed, places=8)
         self.assertEqual(flight.impact_outcome, 'hit')
         shield_effects = atomic_publication.target_effects_from(
             world.get_object_by_id(shield_id), shot.id)
@@ -1040,6 +1050,8 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
             restored_target.get_position())
 
     def test_native_shoot_can_be_blocked_from_same_boundary_observation(self):
+        from archery_physics import (ARCHERY_PROFILE_TAG, POUNDS_TO_KILOGRAMS,
+                                     launch_speed_m_s)
         import atomic_publication
         from arena_perception import initialize_arena_perception
         from melee_defense import MeleeDefense
@@ -1064,6 +1076,10 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
         archer.add_possession(missile.id); missile.parent_container_id = archer.id
         initialize_arena_perception(encounter)
         self._nock_bow(encounter, archer, bow, missile)
+        missile.current.weight = .18
+        archery_profile = dict(bow.current.tags[ARCHERY_PROFILE_TAG])
+        archery_profile.update(effective_energy_j=115.0, elevation_degrees=10.0)
+        bow.current.tags[ARCHERY_PROFILE_TAG] = archery_profile
 
         shot = ShootAction(world, archer.id, target.id, bow.id, missile.id,
             encounter.time, aim_mode='tracked', strategy=Strategy(attack=50),
@@ -1095,6 +1111,10 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
         self.assertEqual(len(protections), 1)
         self.assertTrue(protections[0].intercepted)
         physical_flight = missile.__dict__['_projectile_flight']
+        expected_speed = launch_speed_m_s(effective_energy_j=115.0,
+            projectile_mass_kg_value=missile.current.weight*POUNDS_TO_KILOGRAMS)
+        self.assertAlmostEqual(math.sqrt(sum(value*value
+            for value in physical_flight.velocity_m_s)), expected_speed, places=8)
         self.assertEqual(physical_flight.collision_receipts[-1][0],
             'arrow_leather_limewood_9mm')
         self.assertEqual(physical_flight.collision_receipts[-1][2], shield_id)
