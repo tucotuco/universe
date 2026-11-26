@@ -138,6 +138,11 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         self.assertEqual(practice_weapon.current.obj_type, "Dagger")
         self.assertEqual(practice_weapon.parent_container_id, opponent.id)
         self.assertIn(practice_weapon.id, opponent.current.body_parts.values())
+        from spatial.geometry import Sphere
+        from projectile_physics import COLLISION_PROFILE_TAG
+        self.assertEqual(opponent.geometry, Sphere(.5))
+        self.assertEqual(opponent.current.tags[COLLISION_PROFILE_TAG],
+            "arrow_soft_tissue_030m")
         self.assertEqual(player.current.skills.get_skill_level("unarmed combat"), 1)
         self.assertEqual(player.posture, "kneeling")
         self.assertTrue(any(player.current.body_parts.get(hand) is None

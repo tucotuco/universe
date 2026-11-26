@@ -55,13 +55,20 @@ def author_scenario(candidate):
         raise ArenaDeflectScenarioRefusal(
             "Deflect practice requires one generated opposing Being")
     opponent = opponents[0]
-    if opponent.get_hit_points() <= 0 or opponent.is_helpless():
+    if (opponent.get_hit_points() <= 0 or opponent.is_helpless()
+            or opponent.current.armor_id is not None):
         raise ArenaDeflectScenarioRefusal(
-            "Deflect practice opponent must be able to throw")
-    # Wide maps provide a deliberately reproducible, long incoming flight. The
+            "Deflect practice opponent must be able to throw without armor")
+    # The Dagger thrower is also an explicit, supported possible second
+    # collision after a successful return Deflect. These fixture facts are
+    # authored here; they are not inferred from generated anatomy.
+    from spatial.geometry import Sphere
+    from projectile_physics import COLLISION_PROFILE_TAG
+    opponent.set_geometry(Sphere(.5))
+    opponent.current.tags[COLLISION_PROFILE_TAG] = "arrow_soft_tissue_030m"
+    # Wide maps provide a deliberately reproducible incoming flight. The
     # generated participants and weapon remain native; only their lawful
     # starting positions are authored, then observer evidence is refreshed.
-    # Short maps retain their generated positions and the original exercise.
     if candidate.arena_map.width_cells >= 30:
         layout = candidate.arena_map.layout
         from arena_hex_map import HexAddress
