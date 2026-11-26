@@ -1264,6 +1264,51 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
         self.assertEqual(restored_arrow.get_position(),
             restored_target.get_position())
 
+    def test_80g_115j_shoot_rebounds_from_profiled_carried_steel_shield(self):
+        from archery_physics import ARCHERY_PROFILE_TAG
+        from projectile_physics import COLLISION_PROFILE_TAG
+
+        world, encounter, archer, target, bow, missile = self._scene(
+            seed=116, strategy_pool=50)
+        world.get_object_by_id('archery/cover-bearer').set_position(
+            CartesianPosition(0.0, 10.0, 0.0))
+        missile.current.weight = .18
+        profile = dict(bow.current.tags[ARCHERY_PROFILE_TAG])
+        profile.update(effective_energy_j=115.0, elevation_degrees=10.0)
+        bow.current.tags[ARCHERY_PROFILE_TAG] = profile
+        shield_id = world.make_weapon_for_being(target.id, 'Small shield',
+            'Shoot Target Steel Shield')
+        world.get_object_by_id(shield_id).current.tags[COLLISION_PROFILE_TAG] = (
+            'arrow_supported_steel_1mm')
+        world.arm_being(target.id, shield_id, 'shield hand')
+        armor_id = world.make_armor_for_being(target.id, 'Leather armor',
+            'Shoot Target Steel Shield Armor')
+        encounter.add_object(shield_id)
+        encounter.add_object(armor_id)
+        shot = ShootAction(world, archer.id, None, bow.id, missile.id,
+            encounter.time, aim_mode='fixed', aim_position=(20.0, 0.0, 1.2),
+            aim_radius_m=1.0, strategy=Strategy(attack=50),
+            id='shoot/protected-steel-shield')
+        self._fund_bow_strategy(encounter, shot)
+        encounter.schedule_choice((shot,))
+        encounter.step(shot.end_time-encounter.time+2)
+
+        flight = missile.__dict__['_projectile_flight']
+        self.assertEqual(flight.collision_object_id, None)
+        self.assertEqual(flight.collision_receipts[-1][0],
+            'arrow_supported_steel_1mm')
+        self.assertEqual(flight.collision_receipts[-1][2], shield_id)
+        self.assertEqual(flight.collision_receipts[-1][1], 'rebound')
+        self.assertTrue(flight.trajectory_segments)
+        self.assertIsNone(flight.embedded_in_target_id)
+        self.assertEqual(missile.id, 'shoot/arrow')
+        self.assertEqual(flight.status, 'landed')
+        restored_world, _restored_encounter, _restored_rng = load_save(
+            export_save(encounter))
+        restored_missile = restored_world.get_object_by_id(missile.id)
+        self.assertEqual(restored_missile.id, missile.id)
+        self.assertEqual(restored_missile.__dict__['_projectile_flight'], flight)
+
     def test_native_shoot_can_be_blocked_from_same_boundary_observation(self):
         from archery_physics import (ARCHERY_PROFILE_TAG, POUNDS_TO_KILOGRAMS,
                                      launch_speed_m_s)
