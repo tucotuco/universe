@@ -1368,6 +1368,34 @@ print(json.dumps({'receipt':flight.collision_receipts,'segments':flight.trajecto
             self.assertEqual(flight.collision_receipts[0][0], profile_id)
             self.assertEqual(flight.collision_receipts[0][1], mode)
             outcomes[profile_id] = flight.collision_receipts[0]
+            if profile_id == 'arrow_supported_steel_1mm':
+                from dataclasses import asdict
+                self.assertEqual(flight.status, 'in_flight')
+                self.assertEqual(flight.collision_object_id, None)
+                with tempfile.NamedTemporaryFile() as stream:
+                    stream.write(export_save(encounter)); stream.flush()
+                    child = r'''import json,sys
+from dataclasses import asdict
+from native_persistence import load_save
+world,enc,rng=load_save(open(sys.argv[1],'rb').read())
+enc.step(1)
+arrow=world.get_object_by_id('archery/arrow')
+print(json.dumps({'flight':asdict(arrow.__dict__['_projectile_flight']),
+ 'position':arrow.get_position().as_tuple(),'time':enc.time,
+ 'rng':repr(rng.state)},sort_keys=True))'''
+                    environment = dict(os.environ, PYTHONDONTWRITEBYTECODE='1',
+                        PYTHONNOUSERSITE='1',
+                        PYTHONPATH=str(ROOT/'src')+os.pathsep+str(ROOT/'examples'))
+                    restored = subprocess.run([sys.executable, '-B', '-c',
+                        child, stream.name], cwd=ROOT, env=environment,
+                        check=False, capture_output=True, text=True, timeout=60)
+                self.assertEqual(restored.returncode, 0, restored.stderr)
+                encounter.step(1)
+                expected_continuation = {'flight': asdict(arrow.__dict__['_projectile_flight']),
+                    'position': arrow.get_position().as_tuple(),
+                    'time': encounter.time, 'rng': repr(_rng.state)}
+                self.assertEqual(json.loads(restored.stdout),
+                    json.loads(json.dumps(expected_continuation, sort_keys=True)))
         self.assertEqual(set(outcomes), set(expected))
 
     def test_80g_115j_canonical_shoot_uses_supported_unarmored_being_profile(self):
