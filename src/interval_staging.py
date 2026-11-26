@@ -203,6 +203,22 @@ def _profile_supported_collision(snapshot, flight, projectile_id, contact,
     projectile = snapshot.entities.get(projectile_id)
     if (target is None or projectile is None
             or target.data.get('collision_profile_id') is None):
+        intended_endpoint_contact = (target is not None
+            and flight.target_id == target.id)
+        if (target is not None and flight.aim_mode == 'fixed'
+                and flight.aim_position is not None
+                and flight.aim_radius_m is not None):
+            intended_endpoint_contact = intended_endpoint_contact or (
+                math.dist(contact.entry_position.as_tuple(),
+                    flight.aim_position) <= flight.aim_radius_m + 1e-9)
+        if (target is not None and projectile is not None
+                and target.category != 'being'
+                and target.data.get('collision_profile_id') is None
+                and not intended_endpoint_contact
+                and contact.entry_time < flight.impact_time - 1e-9):
+            raise UnsupportedEvaluation(
+                'incidental Object contact before the declared projectile '
+                'endpoint requires an explicit supported collision profile')
         return None
     profile_id = target.data['collision_profile_id']
     from projectile_physics import (COLLISION_PROFILES, projectile_mass_kg,

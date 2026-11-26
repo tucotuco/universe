@@ -1264,6 +1264,41 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
         self.assertEqual(flight.status, 'landed')
         self.assertEqual(target.current.hit_points, 4)
 
+    def test_incidental_unprofiled_object_contact_refuses_atomically(self):
+        from action_evaluation import UnsupportedEvaluation
+        from spatial.geometry import AxisAlignedBox
+
+        world, encounter, archer, _target, bow, missile, rng = self._scene(
+            seed=23, strategy_pool=50, include_rng=True)
+        world.get_object_by_id('archery/cover-bearer').set_position(
+            CartesianPosition(0.0, 20.0, 0.0))
+        obstacle = ObjectInstance(
+            world.library.object_dictionary.get_object_definition('Rock'),
+            'Unprofiled incidental obstacle', id='shoot/unprofiled-obstacle')
+        obstacle.set_position(CartesianPosition(10.0, 0.0, 1.0))
+        obstacle.set_geometry(AxisAlignedBox(2.0, 5.0, 5.0))
+        world.add_object(obstacle)
+        encounter.add_object(obstacle.id)
+        shot = ShootAction(world, archer.id, None, bow.id, missile.id,
+            encounter.time, aim_mode='fixed', aim_position=(20.0, 0.0, 1.0),
+            aim_radius_m=1.0, strategy=Strategy(attack=50),
+            id='shoot/unprofiled-incidental-object')
+        self._fund_bow_strategy(encounter, shot)
+        encounter.schedule_choice((shot,))
+        encounter.step(shot.end_time - encounter.time)
+
+        prior_flight = missile.__dict__['_projectile_flight']
+        prior = (encounter.time, rng.state, missile.get_position(),
+                 obstacle.current.hit_points, prior_flight)
+        with self.assertRaisesRegex(UnsupportedEvaluation,
+                'incidental Object contact before the declared projectile endpoint'):
+            encounter.step(1)
+        self.assertEqual(encounter.time, prior[0])
+        self.assertEqual(rng.state, prior[1])
+        self.assertEqual(missile.get_position(), prior[2])
+        self.assertEqual(obstacle.current.hit_points, prior[3])
+        self.assertIs(missile.__dict__['_projectile_flight'], prior[4])
+
     def test_destroyed_object_contact_retains_identity_without_fragments(self):
         from spatial.geometry import AxisAlignedBox
         from object import ObjectDefinition, ObjectInstance
