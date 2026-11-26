@@ -504,11 +504,20 @@ class GeneratedArenaSession:
                             and practice_weapon.id in opponent.weapons)
                         or (practice_flight is not None
                             and practice_flight.attacker_id == opponent.id
-                            and practice_flight.status in ("in_flight", "landed"))))
+                            and practice_flight.status in ("in_flight", "landed")
+                            and practice_weapon.parent_container_id in
+                                (None, opponent.id, player.id))))
+                recovered_practice_weapon = (practice_weapon is not None
+                    and practice_weapon.parent_container_id == player.id
+                    and practice_weapon.id in player.possessions
+                    and set(player.possessions) == {practice_weapon.id}
+                    and set(player.weapons).issubset({practice_weapon.id}))
+                player_loadout_valid = ((not player.possessions and not player.weapons)
+                    or recovered_practice_weapon)
                 valid = (scenario_source(player) is not None
                     and any(player.current.body_parts.get(hand) is None
                             for hand in ('left hand', 'right hand'))
-                    and not player.possessions and not player.weapons
+                    and player_loadout_valid
                     and player.current.armor_id is None
                     and type(opponent) is BeingInstance
                     and len(practice_weapons) == 1

@@ -1660,7 +1660,8 @@ def _make_plan(encounter,candidate,rng_owner):
                      'carried' if carried else 'ground' if position is not None else 'unplaced')
             if active_flight is not None and active_flight.status == 'in_flight':
                 state = 'in_flight'
-            elif active_flight is not None and active_flight.status == 'landed':
+            elif (active_flight is not None and active_flight.status == 'landed'
+                    and not carried):
                 state = 'ground'
             if released is not None:
                 position = CartesianPosition(*released.release_position)

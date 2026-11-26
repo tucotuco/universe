@@ -178,6 +178,94 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         restored_player = restored.active_candidate.participants[0].native.being
         self.assertIsNotNone(scenario_source(restored_player))
 
+    def test_deflect_scenario_projectile_can_be_recovered_after_terminal_hit(self):
+        from arena_authored_deflect_scenario import weapon_source
+
+        self.session = GeneratedArenaSession(root_seed_factory=lambda: 1)
+        self.session.generate({"starting_experience": "10000",
+            "width_cells": "30", "height_cells": "5",
+            "root_seed": "20261129", "equipment_mode": "unequipped",
+            "opponent_strategy": "none", "encounter_mode": "player_vs_arena",
+            "authored_scenario": "physical-projectile-deflect-demo"})
+        candidate = self.session.active_candidate
+        player = candidate.participants[0].native.being
+        opponent = candidate.participants[1].native.being
+        practice_weapon = next(candidate.universe.get_object_by_id(identity)
+            for identity in opponent.weapons
+            if weapon_source(candidate.universe.get_object_by_id(identity)) is not None)
+        object_id = practice_weapon.id
+
+        self.session.choose_run()
+        for _ in range(5):
+            view = self.session.advance_one_second()
+        flight = practice_weapon.__dict__["_projectile_flight"]
+        self.assertEqual(flight.status, "landed")
+        self.assertEqual(flight.impact_outcome, "hit")
+        self.assertEqual(flight.collision_object_id, player.id)
+        evidence = next(row for row in view["entities"]
+            if row["category"] == "object" and row["present_state"] == "ground")
+        self.assertEqual(evidence["handle"], self.session._view_handles[object_id])
+
+        accepted = self.session.choose_pickup({"handle": evidence["handle"]})
+        self.assertTrue(accepted["advance_available"])
+        picked_up = self.session.advance_one_second()
+        restored = self.session.active_candidate.universe.get_object_by_id(object_id)
+        self.assertIs(restored, practice_weapon)
+        self.assertEqual(restored.parent_container_id, player.id)
+        self.assertIn(object_id, player.possessions)
+        self.assertEqual(restored.__dict__["_projectile_flight"], flight)
+        ledger = player.__dict__["_arena_perception_ledger"]
+        current = next(row for row in ledger.current if row.entity_id == object_id)
+        self.assertEqual(current.present_state, "carried")
+        self.assertEqual(current.owner_id, player.id)
+        self.assertIsNone(current.position)
+        self.assertEqual(picked_up["time_seconds"], 6)
+
+        save = self.session.save_encounter_bytes()
+        fresh = GeneratedArenaSession(root_seed_factory=lambda: 2)
+        fresh.load_encounter_bytes(save)
+        fresh_world = fresh.active_candidate.universe
+        fresh_player = fresh.active_candidate.participants[0].native.being
+        fresh_weapon = fresh_world.get_object_by_id(object_id)
+        self.assertEqual(fresh_weapon.parent_container_id, fresh_player.id)
+        self.assertIn(object_id, fresh_player.possessions)
+        self.assertEqual(fresh_weapon.__dict__["_projectile_flight"], flight)
+        fresh_evidence = next(row for row in
+            fresh_player.__dict__["_arena_perception_ledger"].current
+            if row.entity_id == object_id)
+        self.assertEqual(fresh_evidence.present_state, "carried")
+        self.assertIsNone(fresh_evidence.position)
+        with tempfile.NamedTemporaryFile() as stream:
+            stream.write(save)
+            stream.flush()
+            child = r'''import json,sys
+from arena_browser_session import GeneratedArenaSession
+s=GeneratedArenaSession(root_seed_factory=lambda:3)
+s.load_encounter_bytes(open(sys.argv[1],'rb').read())
+c=s.active_candidate
+p=c.participants[0].native.being
+a=c.universe.get_object_by_id(sys.argv[2])
+e=next(row for row in p.__dict__['_arena_perception_ledger'].current
+ if row.entity_id==a.id)
+f=a.__dict__['_projectile_flight']
+print(json.dumps({'time':c.encounter.time,'object_id':a.id,
+ 'owner':a.parent_container_id,'possessed':a.id in p.possessions,
+ 'flight_status':f.status,'collision':f.collision_object_id,
+ 'perceived_state':e.present_state,'perceived_owner':e.owner_id}))'''
+            environment = dict(os.environ)
+            environment["PYTHONPATH"] = os.pathsep.join(
+                str(path) for path in (ROOT / "src", ROOT / "examples",
+                                       ROOT / "tests", ROOT.parent / "npc-generator"))
+            result = subprocess.run([sys.executable, "-B", "-c", child,
+                stream.name, object_id], cwd=ROOT, env=environment,
+                check=False, text=True, capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        facts = json.loads(result.stdout)
+        self.assertEqual(facts, {"time": 6, "object_id": object_id,
+            "owner": player.id, "possessed": True, "flight_status": "landed",
+            "collision": player.id, "perceived_state": "carried",
+            "perceived_owner": player.id})
+
     def test_wide_authored_deflect_scenario_succeeds_and_persists_target_clear(self):
         from arena_authored_deflect_scenario import weapon_source
         self.session.generate({"starting_experience": "10000",
