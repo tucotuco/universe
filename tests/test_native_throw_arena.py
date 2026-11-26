@@ -51,6 +51,163 @@ class NativeThrowTests(unittest.TestCase):
             self.assertEqual(visible_beings, identities - {being.id})
             self.assertNotIn(being.id, {row.entity_id for row in ledger.current})
 
+    def test_three_simultaneous_throws_combine_observed_deflect_block_and_movement(self):
+        from arena_perception import initialize_arena_perception
+        from activities import DelayAction
+        from melee_defense import MeleeDefense
+        from object import ObjectDefinition, ObjectInstance
+        from projectile_physics import COLLISION_PROFILE_TAG
+
+        world, encounter, first_thrower, _stone, _rng, initial = build_native_scene(seed=141)
+        encounter._choice_book.undo(encounter._choice_book.for_action(initial.id).id)
+        definition = world.library.being_dictionary.get_object_definition('Human')
+        throwers = [first_thrower]
+        for index, y in ((2, 10.0), (3, 20.0)):
+            thrower = BeingInstance(definition, f'Chronology thrower {index}',
+                id=f'throw-demo/chronology-thrower-{index}')
+            world.add_object(thrower)
+            encounter.add_being(thrower.id)
+            throwers.append(thrower)
+        for thrower, y in zip(throwers, (0.0, 10.0, 20.0)):
+            thrower.current.height = 69.0
+            thrower.current.weight = 150.0
+            thrower.current.abilities.set_ability('STR', 10)
+            thrower.set_skill_level(world.library.skill_dictionary, 'throw', 1)
+            thrower.set_position(CartesianPosition(0.0, y, 0.0))
+
+        defenders = []
+        for index, y in enumerate((0.0, 10.0, 20.0), 1):
+            defender = BeingInstance(definition, f'Chronology defender {index}',
+                id=f'throw-demo/chronology-defender-{index}')
+            defender.current.height = 69.0
+            defender.current.weight = 150.0
+            defender.current.abilities.set_ability('DEX', 25)
+            defender.set_position(CartesianPosition(16.0, y, 0.0))
+            world.add_object(defender)
+            encounter.add_being(defender.id)
+            defenders.append(defender)
+
+        arrows = []
+        for index, (thrower, defender) in enumerate(zip(throwers, defenders), 1):
+            arrow = ObjectInstance(ObjectDefinition('Arrow (war)', 1.0,
+                .05, .05, 1.0, 0.0, 0.0, 4.0), f'Chronology arrow {index}',
+                id=f'throw-demo/chronology-arrow-{index}')
+            world.add_object(arrow)
+            encounter.add_object(arrow.id)
+            thrower.add_possession(arrow.id)
+            arrow.parent_container_id = thrower.id
+            thrower.set_body_part_holds_object('right hand', arrow.id)
+            arrows.append(arrow)
+
+        deflector = defenders[1]
+        deflector.set_skill_level(world.library.skill_dictionary,
+            'unarmed combat', 1)
+        shield_id = world.make_weapon_for_being(defenders[2].id, 'Buckler',
+            'Chronology Block buckler')
+        world.get_object_by_id(shield_id).current.tags[COLLISION_PROFILE_TAG] = (
+            'arrow_leather_limewood_9mm')
+        world.arm_being(defenders[2].id, shield_id, 'shield hand')
+        encounter.add_object(shield_id)
+        armor_id = world.make_armor_for_being(defenders[2].id, 'Leather armor',
+            'Chronology Block armor')
+        encounter.add_object(armor_id)
+
+        ledgers = initialize_arena_perception(encounter)
+        encounter.initiated = False
+        encounter.arena_activation_enabled = True
+        encounter.activate_arena_for_player_action(first_thrower.id,
+            DelayAction(encounter, first_thrower.id, defense=0,
+                start_time=encounter.time), rng_owner=_rng)
+        ready = MeleeDefense(encounter, deflector.id, kind='deflect',
+            deflect_polar_degrees=90.0, deflect_azimuth_degrees=90.0,
+            id='throw-demo/chronology-deflect')
+        encounter.schedule_choice((ready,))
+        encounter.step(1)
+        self.assertEqual(ready.resolution.outcome, 'ready')
+
+        throws = []
+        for index, (thrower, defender, arrow) in enumerate(
+                zip(throwers, defenders, arrows), 1):
+            throw = ThrowAction(world, thrower.id, arrow.id, encounter.time,
+                heavy_load_reference_lb=100.0, elevation_degrees=45.0,
+                target_id=defender.id, id=f'throw-demo/chronology-throw-{index}')
+            encounter.schedule_choice((throw,))
+            throws.append(throw)
+        encounter.step(4)
+        self.assertEqual(encounter.time, 5)
+        for defender, arrow in zip(defenders, arrows):
+            ledger = object.__getattribute__(defender, '__dict__')[
+                '_arena_perception_ledger']
+            self.assertTrue(any(row.entity_id == arrow.id and row.boundary == 5
+                and row.present_state == 'in_flight' and row.currently_observable
+                for row in ledger.history))
+
+        block_flight = arrows[2].__dict__['_projectile_flight']
+        block_preparation = max(1, int(
+            world.get_object_by_id(shield_id).get_weapon_size()))
+        block_arrival = math.ceil(block_flight.impact_time)
+        block_start = block_arrival - block_preparation
+        self.assertGreaterEqual(block_start, encounter.time)
+        if block_start > encounter.time:
+            encounter.step(block_start - encounter.time)
+        block = MeleeDefense(encounter, defenders[2].id, throwers[2].id,
+            kind='block', target_action_id=arrows[2].id, weapon_id=shield_id,
+            id='throw-demo/chronology-block')
+        encounter.schedule_choice((block,))
+        from dataclasses import asdict
+        from native_persistence import export_save
+        wire = export_save(encounter)
+        with tempfile.TemporaryDirectory(prefix='three-projectile-resume-') as temp:
+            save_path = Path(temp) / 'three-projectile.native.json'
+            save_path.write_bytes(wire)
+            child = r'''import json,sys
+from dataclasses import asdict
+from pathlib import Path
+from native_persistence import load_save
+w,e,rng=load_save(Path(sys.argv[1]).read_bytes())
+prep=int(sys.argv[2]); block_id=sys.argv[3]
+arrows=sys.argv[4:7]; shield=sys.argv[7]; defenders=sys.argv[8:11]
+if prep>1:e.step(prep-1)
+e.step(1,velocities={key:(0.,.05,0.) for key in defenders})
+flights=[asdict(w.get_object_by_id(key).__dict__['_projectile_flight']) for key in arrows]
+print(json.dumps({'time':e.time,'block':w.get_event_by_id(block_id).resolution.outcome,
+ 'flights':flights,'positions':[w.get_object_by_id(key).get_position().as_tuple() for key in defenders],
+ 'shield_hp':w.get_object_by_id(shield).hit_points(),'rng':rng.state},sort_keys=True))'''
+            env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1', PYTHONNOUSERSITE='1',
+                PYTHONPATH=str(Path(__file__).resolve().parents[1] / 'src'))
+            resumed = subprocess.run([sys.executable, '-B', '-c', child,
+                str(save_path), str(block_preparation), block.id,
+                *(arrow.id for arrow in arrows), shield_id,
+                *(defender.id for defender in defenders)], cwd=Path(__file__).resolve().parents[1],
+                env=env, check=False, capture_output=True, text=True, timeout=60)
+        self.assertEqual(resumed.returncode, 0, resumed.stderr)
+        resumed_state = json.loads(resumed.stdout)
+        if block_preparation > 1:
+            encounter.step(block_preparation - 1)
+        before_positions = tuple(defender.get_position() for defender in defenders)
+        encounter.step(1, velocities={row.id: (0.0, 0.05, 0.0)
+            for row in defenders})
+
+        self.assertEqual(block.resolution.outcome, 'blocked')
+        flight = arrows[1].__dict__['_projectile_flight']
+        self.assertTrue(any(receipt[0] == 'deflect' and receipt[1] == 'deflected'
+            for receipt in flight.collision_receipts))
+        self.assertEqual(arrows[2].__dict__['_projectile_flight']
+            .collision_receipts[-1][0], 'arrow_leather_limewood_9mm')
+        self.assertEqual(arrows[2].__dict__['_projectile_flight']
+            .embedded_in_target_id, shield_id)
+        self.assertNotEqual(tuple(defender.get_position() for defender in defenders),
+            before_positions)
+        self.assertEqual(len(ledgers), 6)
+        expected_state = json.loads(json.dumps({
+            'time': encounter.time,
+            'block': block.resolution.outcome,
+            'flights': [asdict(arrow.__dict__['_projectile_flight']) for arrow in arrows],
+            'positions': [defender.get_position().as_tuple() for defender in defenders],
+            'shield_hp': world.get_object_by_id(shield_id).hit_points(),
+            'rng': _rng.state}, sort_keys=True))
+        self.assertEqual(resumed_state, expected_state)
+
     def test_explicit_unsupported_collision_profile_refuses_instead_of_falling_through(self):
         from types import SimpleNamespace
         from action_evaluation import UnsupportedEvaluation
