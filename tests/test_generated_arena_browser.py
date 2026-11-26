@@ -4832,9 +4832,23 @@ print(json.dumps({'encounter_id':e.id,
         source_flight = projectile.__dict__["_projectile_flight"]
         restored_flight = restored_projectile.__dict__["_projectile_flight"]
         self.assertEqual(restored_flight, source_flight)
+        self.assertEqual(source_flight.status, "landed")
+        self.assertEqual(source_flight.impact_outcome, "hit")
         restored_opponent = restored.active_candidate.universe.get_object_by_id(opponent.id)
         self.assertEqual(restored_opponent.get_hit_points(), opponent.get_hit_points())
         self.assertEqual(restored._rng_cursor.state, self.session._rng_cursor.state)
+
+        post_impact_saved = self.session.save_encounter_bytes()
+        post_impact_restored = GeneratedArenaSession()
+        post_impact_view = post_impact_restored.load_encounter_bytes(post_impact_saved)
+        self.assertEqual(post_impact_view["time_seconds"], 8)
+        post_impact_projectile = post_impact_restored.active_candidate.universe.get_object_by_id(
+            projectile.id)
+        self.assertEqual(post_impact_projectile.__dict__["_projectile_flight"], source_flight)
+        post_impact_opponent = post_impact_restored.active_candidate.universe.get_object_by_id(
+            opponent.id)
+        self.assertEqual(post_impact_opponent.get_hit_points(), opponent.get_hit_points())
+        self.assertEqual(post_impact_restored._rng_cursor.state, self.session._rng_cursor.state)
 
     def test_fixed_shoot_catalog_follows_the_native_bow_nock_state(self):
         self.session.generate({"starting_experience": "10000",
