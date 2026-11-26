@@ -61,8 +61,8 @@ class NativeThrowTests(unittest.TestCase):
         world, encounter, first_thrower, _stone, _rng, initial = build_native_scene(seed=141)
         encounter._choice_book.undo(encounter._choice_book.for_action(initial.id).id)
         definition = world.library.being_dictionary.get_object_definition('Human')
-        throwers = [first_thrower]
-        for index, y in ((2, 10.0), (3, 20.0)):
+        throwers = []
+        for index, y in ((1, 0.0), (2, 10.0), (3, 20.0)):
             thrower = BeingInstance(definition, f'Chronology thrower {index}',
                 id=f'throw-demo/chronology-thrower-{index}')
             world.add_object(thrower)
@@ -99,9 +99,14 @@ class NativeThrowTests(unittest.TestCase):
             thrower.set_body_part_holds_object('right hand', arrow.id)
             arrows.append(arrow)
 
-        deflector = defenders[1]
-        deflector.set_skill_level(world.library.skill_dictionary,
-            'unarmed combat', 1)
+        deflectors = (defenders[0], defenders[1])
+        # The lying defender's lower represented center makes the first
+        # deterministic lane enter their hand envelope before body contact.
+        deflectors[0].set_hex_facing(0)
+        deflectors[0].set_posture('lying')
+        for deflector in deflectors:
+            deflector.set_skill_level(world.library.skill_dictionary,
+                'unarmed combat', 1)
         shield_id = world.make_weapon_for_being(defenders[2].id, 'Buckler',
             'Chronology Block buckler')
         world.get_object_by_id(shield_id).current.tags[COLLISION_PROFILE_TAG] = (
@@ -118,12 +123,16 @@ class NativeThrowTests(unittest.TestCase):
         encounter.activate_arena_for_player_action(first_thrower.id,
             DelayAction(encounter, first_thrower.id, defense=0,
                 start_time=encounter.time), rng_owner=_rng)
-        ready = MeleeDefense(encounter, deflector.id, kind='deflect',
-            deflect_polar_degrees=90.0, deflect_azimuth_degrees=90.0,
-            id='throw-demo/chronology-deflect')
-        encounter.schedule_choice((ready,))
+        ready_actions = tuple(MeleeDefense(encounter, deflector.id,
+            kind='deflect', deflect_polar_degrees=90.0,
+            deflect_azimuth_degrees=90.0,
+            id=f'throw-demo/chronology-deflect-{index}')
+            for index, deflector in enumerate(deflectors, 1))
+        for ready in ready_actions:
+            encounter.schedule_choice((ready,))
         encounter.step(1)
-        self.assertEqual(ready.resolution.outcome, 'ready')
+        self.assertEqual([ready.resolution.outcome for ready in ready_actions],
+            ['ready', 'ready'])
 
         throws = []
         for index, (thrower, defender, arrow) in enumerate(
@@ -199,16 +208,21 @@ print(json.dumps({'time':e.time,'block':w.get_event_by_id(block_id).resolution.o
             for row in defenders})
 
         self.assertEqual(block.resolution.outcome, 'blocked')
-        flight = arrows[1].__dict__['_projectile_flight']
-        self.assertTrue(any(receipt[0] == 'deflect' and receipt[1] == 'deflected'
-            for receipt in flight.collision_receipts))
+        deflect_receipts = [receipt for arrow in arrows
+            for receipt in arrow.__dict__['_projectile_flight'].collision_receipts
+            if receipt[0] == 'deflect' and receipt[1] == 'deflected']
+        self.assertEqual(len(deflect_receipts), 2)
+        self.assertEqual({receipt[2] for receipt in deflect_receipts},
+            {ready.id for ready in ready_actions})
+        self.assertEqual({receipt[3] for receipt in deflect_receipts},
+            {deflector.id for deflector in deflectors})
         self.assertEqual(arrows[2].__dict__['_projectile_flight']
             .collision_receipts[-1][0], 'arrow_leather_limewood_9mm')
         self.assertEqual(arrows[2].__dict__['_projectile_flight']
             .embedded_in_target_id, shield_id)
         self.assertNotEqual(tuple(defender.get_position() for defender in defenders),
             before_positions)
-        self.assertEqual(len(ledgers), 6)
+        self.assertEqual(len(ledgers), 7)
         expected_state = json.loads(json.dumps({
             'time': encounter.time,
             'block': block.resolution.outcome,
