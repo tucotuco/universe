@@ -87,6 +87,34 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         self.session.advance_one_second()
         self.assertEqual(action.resolution.outcome, "ready")
 
+    def test_object_inspector_connects_native_nock_action_catalog(self):
+        _, page = self.request("/")
+        self.assertIn("renderActionSelector(s.action_catalog,`Your Actions using ${e.name}`)",
+            page)
+        self.assertIn("delete item.timing_strategy_pool", page)
+        self.session.generate({"starting_experience": "10000",
+            "width_cells": "10", "height_cells": "5",
+            "root_seed": "20261126", "equipment_mode": "unequipped",
+            "opponent_strategy": "none",
+            "authored_scenario": "physical-archery-shortbow"})
+        candidate = self.session.active_candidate
+        player = next(row.native.being for row in candidate.participants
+            if row.role == "player_controlled")
+        launcher = candidate.universe.get_object_by_id(player.weapons[0])
+        self.assertEqual(launcher.current.obj_type, "Shortbow")
+        self.assertEqual(self.request("/api/generated/run", {})[0], 200)
+        self.session.advance_one_second()
+        handle = self.session._view_handles[launcher.id]
+        status, inspected = self.request("/api/generated/inspect",
+            {"handle": handle})
+        self.assertEqual(status, 200, inspected)
+        ready = next(row for row in inspected["action_catalog"]["entries"]
+            if row["name"] == "ready object")
+        nock = next(row for row in ready["motions"] if row["motion"] == "nock")
+        self.assertEqual(ready["status"], "available", ready["reason"])
+        self.assertEqual(nock["duration_seconds"], 2)
+        self.assertEqual(len(nock["ammunition"]), 1)
+
     def test_authored_deflect_practice_scenario_is_lawful_and_uses_native_readiness(self):
         from melee_defense import MeleeDefense
         from arena_authored_deflect_scenario import scenario_source
