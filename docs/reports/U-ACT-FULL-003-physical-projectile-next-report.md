@@ -560,3 +560,6 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 PYTHONPATH=tests:src:examples .venv
 **State:** This advances U-ACT-022 and the assignment's fault-injection matrix. Remaining Throw/Shoot integration, complete carried-shield/material/armor variants, exact multi-projectile contact ties, further persistence phases, terminal custody/on-demand aggregate separation, and actual browser Save/Open continuation remain. Root `AGENTS.md` was loaded in this conversation; the preceding execution's stop cause remains **unknown**. Recommendation remains **NOT YET ACCEPTED**.
 
 Execution interval Start `2026-11-26T04:47:23Z`; End and elapsed will be recorded at closeout.
+
+
+**Current served-path verification:** The direction selector/native readiness, lawful opt-in Deflect scenario, wide-map successful/persistent native route, and extension beyond a prior landing boundary were rerun against this checkout; **4 served HTTP/JavaScript tests passed in 10.219 s**. This is distinct from browser UI interaction: this execution's real Chrome pass generated and activated the lawful wide-map encounter, but did not expose a Deflect receipt; prior actual Chrome successful and failed Deflect walkthroughs remain documented. The native impact fault regression is `c803294` (`Verify Throw impact rollback and retry`); its staged audit found 0 issues.
