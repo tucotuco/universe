@@ -507,7 +507,8 @@ print(json.dumps({'time':enc.time,'outcome':action.resolution.outcome,
             'projectile', movement, rng, set()))
         self.assertEqual((rng.rng.getstate(), tuple(rng.trace)), before)
 
-    def test_contact_before_reach_prevents_retroactive_deflect_without_rng(self):
+    def test_unprofiled_incidental_contact_refuses_deflect_without_rng(self):
+        from action_evaluation import UnsupportedEvaluation
         from spatial.geometry import Sphere
         snapshot, flight, movement = self.scene()
         snapshot.entities['earlier-object'] = SimpleNamespace(
@@ -520,11 +521,14 @@ print(json.dumps({'time':enc.time,'outcome':action.resolution.outcome,
         self.assertEqual(physical_contact[0].object_id, 'earlier-object')
         rng = _ProvisionalRandom(random.Random(3).getstate())
         before = (rng.rng.getstate(), tuple(rng.trace))
-        self.assertIsNone(_first_deflect_interception(snapshot, flight,
-            'projectile', movement, rng, set()))
+        with self.assertRaisesRegex(UnsupportedEvaluation,
+                'incidental Object contact before the declared projectile endpoint'):
+            _first_deflect_interception(snapshot, flight,
+                'projectile', movement, rng, set())
         self.assertEqual((rng.rng.getstate(), tuple(rng.trace)), before)
 
-    def test_exact_geometry_contact_tie_prevents_retroactive_deflect_without_rng(self):
+    def test_unprofiled_exact_contact_refuses_deflect_without_rng(self):
+        from action_evaluation import UnsupportedEvaluation
         from spatial.geometry import Sphere
         snapshot, flight, movement = self.scene()
         reach_time, _action_id = _first_deflect_interception(snapshot, flight,
@@ -544,8 +548,10 @@ print(json.dumps({'time':enc.time,'outcome':action.resolution.outcome,
         self.assertAlmostEqual(contact[0].entry_time, reach_time, places=12)
         rng = _ProvisionalRandom(random.Random(3).getstate())
         before = (rng.rng.getstate(), tuple(rng.trace))
-        self.assertIsNone(_first_deflect_interception(snapshot, flight,
-            'projectile', movement, rng, set()))
+        with self.assertRaisesRegex(UnsupportedEvaluation,
+                'incidental Object contact before the declared projectile endpoint'):
+            _first_deflect_interception(snapshot, flight,
+                'projectile', movement, rng, set())
         self.assertEqual((rng.rng.getstate(), tuple(rng.trace)), before)
 
     def test_overweight_projectile_is_ineligible_without_rng_use(self):
