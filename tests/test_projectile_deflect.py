@@ -663,6 +663,31 @@ print(json.dumps({'flight':asdict(obj.__dict__['_projectile_flight']),
                 str(save_path), projectile.id, later.id], cwd=Path(__file__).resolve().parents[1],
                 env=env, check=False, capture_output=True, text=True, timeout=60)
         self.assertEqual(restored.returncode, 0, restored.stderr)
+        precontact_flight = projectile.__dict__['_projectile_flight']
+        precontact_rng = _rng.state
+        precontact_hp = later.get_hit_points()
+        precontact_positions = (projectile.get_position(), later.get_position())
+
+        def fail_after_profiled_being_contact(enc, candidate, **kwargs):
+            has_tissue_contact = any(
+                any(row[0] == 'arrow_soft_tissue_030m'
+                    for row in update.next_flight.collision_receipts)
+                for update in candidate.projectile_updates)
+            if has_tissue_contact:
+                kwargs['_fail_after'] = 'targets'
+            return publish(enc, candidate, **kwargs)
+        with patch('atomic_publication.publish_interval_candidate',
+                   fail_after_profiled_being_contact):
+            with self.assertRaises(PublicationFailure) as contact_failure:
+                encounter.step(1, velocities={later.id: (.25, 0.0, 0.0)})
+        self.assertEqual(encounter.time, 5)
+        self.assertEqual(_rng.state, precontact_rng)
+        self.assertIs(projectile.__dict__['_projectile_flight'], precontact_flight)
+        self.assertEqual(later.get_hit_points(), precontact_hp)
+        self.assertEqual((projectile.get_position(), later.get_position()),
+                         precontact_positions)
+        encounter.recover_transactional_progression(
+            contact_failure.exception.recovery_token)
         encounter.step(1, velocities={later.id: (.25, 0.0, 0.0)})
         continued = projectile.__dict__['_projectile_flight']
         self.assertEqual(continued.status, 'landed')
