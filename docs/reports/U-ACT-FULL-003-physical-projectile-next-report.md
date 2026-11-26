@@ -387,3 +387,27 @@ An initial invocation from repository root failed 11 melee fixtures because thos
 **Timing:** The exact start of this resumed execution was not captured, so elapsed duration cannot be calculated. This checkpoint was recorded at `2026-11-26T03:45:16Z`; work continues on the same assignment.
 
 **Recommendation remains NOT YET ACCEPTED.**
+
+## Canonical Shoot through a moving Being — physical response and fresh-process resume
+
+**Verified gap:** The accepted 80 g / 115 J canonical Shoot example only contacted a stationary unarmored Being. A profile-backed Throw test already moved a Being through the flight path and verified its physical response. The analogous canonical Shoot route had not been exercised.
+
+**Implemented outcome:** Added `test_80g_115j_canonical_shoot_resolves_moving_profiled_being_response`. The real canonical Shoot passes through an explicitly unarmored `arrow_soft_tissue_030m` Being as it moves across the fixed world-space trajectory; the Being loses ordinary HP, receives the solver's physical impulse in its remaining movement, and the same Arrow continues flight. The regression saves after this moving contact, restores in a fresh interpreter, advances both original and restored Encounters, and compares flight receipt/trajectory, projectile and Being positions, and HP.
+
+**Two persistence defects found and repaired:** First, `prepare_record` retained the pre-contact boundary position after the projectile's physical impulse changed the Being's final within-second movement; `export_save` then refused the state as `unreceipted position change`. The boundary record now captures final settled positions. Second, profile reactions occur after the ordinary movement quantization pass; the live Being position retained sub-centimeter precision and fresh-process Load refused it with `ArenaNativeSnapshotRejected: native Cartesian position is not canonically truncated`. Final interval settlement now reapplies the established centimeter precision to nonprojectile positions after physical contacts while preserving projectile trajectory precision. The new fresh-process regression passes only after both fixes.
+
+**Focused verification:** The group below passed **4 tests in 12.403 s** after both fixes: canonical moving-Being Shoot with fresh-process continuation; native Throw through a moving, explicitly profiled Being with impulse, same-ID embed and fresh-process parent movement; stationary 80 g / 115 J canonical Shoot into Being tissue; and actual 115 J native wood/leather/supported-steel impacts.
+
+```text
+PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 PYTHONPATH=tests:src:examples .venv/bin/python -B -m unittest tests.test_canonical_shoot.CanonicalShootTests.test_80g_115j_canonical_shoot_resolves_moving_profiled_being_response tests.test_native_throw_arena.NativeThrowTests.test_native_throw_uses_explicit_soft_tissue_profile_on_being_contact tests.test_canonical_shoot.CanonicalShootTests.test_80g_115j_canonical_shoot_uses_supported_unarmored_being_profile tests.test_canonical_shoot.CanonicalShootTests.test_115_j_native_impacts_cover_wood_leather_and_supported_steel_profiles
+```
+
+The earlier Deflect focused group also passed 20 tests in 12.981 s, including armor-penalty use from the Being snapshot. The rollback/Deflect/Block/Being and material group passed 4 tests in 12.203 s. The lawful Arena Deflect route, scenario and successful wide-map direction test passed 3 served tests in 8.240 s. These are native or HTTP/session tests, not fresh actual-browser results.
+
+**Actual browser status:** This execution's fresh visible browser accepted the reproducible seed-20262004 scenario settings but Generate did not update the page through the available click controls. I make no new browser claim from that attempt. The earlier genuine Chrome failed and successful Deflect walkthroughs (seeds `20262004` and `20262005`, respectively) remain the actual-browser evidence; the CUA action interruption is not treated as a code or rule blocker.
+
+**Commit and state:** Commit `082b4d6` (`Persist moving Being projectile response`) contains the final-position inspection/precision repair and moving-profiled-Being Shoot regression. `TASKS.md` now reconciles to this commit (`main`, 162 commits ahead of unchanged `origin/main`), removes moving-Being tissue response from the open list, and keeps modeled armor response and combined Deflect/Block/shield/movement chronology open. `docs/ideas/inbox/` was empty at this task-state checkpoint. No push or history rewrite occurred; unrelated staged and untracked user work remains untouched.
+
+**Timing:** This continuation's exact start was not captured; elapsed duration cannot be calculated. Checkpoint recorded `2026-11-26T03:55:30Z`; work continues under the same ACTIVE assignment.
+
+**Recommendation remains NOT YET ACCEPTED.**
