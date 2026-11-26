@@ -1376,10 +1376,19 @@ print(json.dumps({'receipt':flight.collision_receipts,'segments':flight.trajecto
         self.assertTrue(all(blocker.current.hit_points < 10 for blocker in blockers))
 
     def test_two_canonical_shots_contact_one_being_in_the_same_boundary(self):
+        import atomic_publication
         from archery_physics import ARCHERY_PROFILE_TAG
         world, encounter, archer, target, bow, first_arrow = self._scene(
-            seed=306, strategy_pool=50)
+            seed=116, strategy_pool=50)
         target.set_position(CartesianPosition(8.0, 0.0, 0.0))
+        target.current.hit_points = 100
+        shield_id = world.make_weapon_for_being(target.id, 'Small shield',
+            'Same-boundary Shoot shield')
+        world.arm_being(target.id, shield_id, 'shield hand')
+        shield_hp_before = world.get_object_by_id(shield_id).hit_points()
+        armor_id = world.make_armor_for_being(target.id, 'Leather armor',
+            'Same-boundary Shoot armor')
+        encounter.add_object(shield_id); encounter.add_object(armor_id)
         world.get_object_by_id('archery/cover-bearer').set_position(
             CartesianPosition(0.0, 10.0, 0.0))
         archer.current.skills.weapon_skills['Longbow'] = 20
@@ -1413,6 +1422,8 @@ print(json.dumps({'receipt':flight.collision_receipts,'segments':flight.trajecto
             for index, (owner, launcher, arrow) in enumerate((
                 (archer, bow, first_arrow),
                 (second_archer, second_bow, second_arrow)), start=1))
+        interceptions = []
+        durability_losses = []
         for shot in shots:
             self._fund_bow_strategy(encounter, shot)
         encounter.schedule_choice(shots)
@@ -1428,10 +1439,32 @@ print(json.dumps({'receipt':flight.collision_receipts,'segments':flight.trajecto
         self.assertTrue(all(flight.impact_outcome == 'hit' for flight in flights),
             repr(flights))
         self.assertLess(target.current.hit_points, hp_before)
+        for shot in shots:
+            shield_effects = atomic_publication.target_effects_from(
+                world.get_object_by_id(shield_id), shot.id)
+            armor_effects = atomic_publication.target_effects_from(
+                world.get_object_by_id(armor_id), shot.id)
+            protections = [row.effect for row in shield_effects
+                if row.effect.__class__.__name__ == 'ProtectionEffect'
+                and row.effect.layer == 'shield']
+            self.assertEqual(len(protections), 1, repr((shot.id, shield_effects)))
+            interceptions.append(protections[0].intercepted)
+            durability_losses.extend(row.effect.amount for row in shield_effects
+                if row.effect.__class__.__name__ == 'DamageEffect'
+                and row.effect.component == 'shield')
+            self.assertTrue(any(row.effect.__class__.__name__ == 'ProtectionEffect'
+                and row.effect.layer == 'armor' for row in armor_effects))
+        self.assertTrue(any(interceptions), repr(interceptions))
+        self.assertEqual(shield_hp_before -
+            world.get_object_by_id(shield_id).hit_points(), sum(durability_losses))
         self.assertEqual(first_arrow.id, 'shoot/arrow')
         self.assertEqual(second_arrow.id, 'shoot/same-boundary-second-arrow')
         restored_world, restored_encounter, _ = load_save(export_save(encounter))
         restored_target = restored_world.get_object_by_id(target.id)
+        self.assertEqual(restored_world.get_object_by_id(shield_id).hit_points(),
+            world.get_object_by_id(shield_id).hit_points())
+        self.assertEqual(restored_world.get_object_by_id(armor_id).hit_points(),
+            world.get_object_by_id(armor_id).hit_points())
         for arrow, expected in zip((first_arrow, second_arrow), flights):
             restored = restored_world.get_object_by_id(arrow.id).__dict__['_projectile_flight']
             self.assertEqual(restored.source_action_id, expected.source_action_id)

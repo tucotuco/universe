@@ -318,6 +318,16 @@ This closes only one-use Deflect allocation across a same-boundary missile set a
 
 **Continuation endpoint:** This measured segment ended `2026-11-26T03:13:17Z`; elapsed from the recorded start `2026-11-26T03:02:33Z` is `PT10M44S`. The documentation checkpoint is `ab16d10` (`Record Arena projectile Save Open evidence`). The Deflect allocation test and this report/register reconciliation are the next independently audited milestone.
 
+## Shared-target simultaneous Shoot shield and armor
+
+Extended `test_two_canonical_shots_contact_one_being_in_the_same_boundary` into an integrated native case: two independently identified canonical Shots reach the same Being in one boundary; a single carried shield is considered once per attack; the d10 interception result is observed for both; armor effects resolve; actual shield durability loss equals the summed emitted shield-damage effects; and native Save/Load retains both missile receipts, Being HP, shield HP and armor HP. Seed `116` produces at least one intercepted shield event while preserving both physical Being hits. The focused command passed **2 tests in 7.590 s**, including the same-boundary single-use Deflect missile-order test:
+
+```text
+PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 PYTHONPATH=tests:src:examples .venv/bin/python -B -m unittest tests.test_canonical_shoot.CanonicalShootTests.test_two_canonical_shots_contact_one_being_in_the_same_boundary tests.test_projectile_deflect.ProjectileDeflectTests.test_one_readied_deflect_is_allocated_once_for_same_boundary_missiles
+```
+
+This closes the multi-Shoot/shared-shield/armor simultaneous contact path. It does not combine Deflect and Block with that shield allocation in the same Encounter boundary; the accepted multi-projectile + Deflect + Block + movement chronology remains open. No broad suite was run after this narrow test change.
+
 ## Exact tie chronology and unchanged regression checks — 2026-11-26
 
 **Chronology behavior now covered:** For one projectile with an unprofiled physical geometry contact at the exact same computed instant as a readied hand's reach entry, the geometry contact owns the event. The Deflect helper refuses the attempt and consumes no RNG, since the hand did not enter reach before the collision. A separate tied-flight regression confirms that equal Deflect reach times order by the persistent projectile source identity, independent of input/declaration order. This records the implementation's chronology consequence; it does not resolve the broader shared-boundary tie set across multiple missiles, Deflect, carried shields, Block and simultaneous movement.
