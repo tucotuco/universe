@@ -997,6 +997,9 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
         world.get_object_by_id('archery/cover-bearer').set_position(
             CartesianPosition(0.0, 10.0, 0.0))
         shield_id = world.make_weapon_for_being(target.id, 'Small shield', 'Shoot Target Shield')
+        from projectile_physics import COLLISION_PROFILE_TAG
+        world.get_object_by_id(shield_id).current.tags[COLLISION_PROFILE_TAG] = (
+            'arrow_leather_limewood_9mm')
         world.arm_being(target.id, shield_id, 'shield hand')
         armor_id = world.make_armor_for_being(target.id, 'Leather armor', 'Shoot Target Armor')
         encounter.add_object(shield_id)
@@ -1022,6 +1025,19 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
         self.assertEqual(durability, [])
         self.assertTrue(any(row.effect.__class__.__name__ == 'ProtectionEffect'
             and row.effect.layer == 'armor' for row in armor_effects))
+        self.assertEqual(flight.collision_receipts[-1][0],
+            'arrow_leather_limewood_9mm')
+        self.assertEqual(flight.embedded_in_target_id, shield_id)
+        encounter.step(1, velocities={target.id: (.25, 0.0, 0.0)})
+        self.assertEqual(missile.get_position(), target.get_position())
+        restored_world, _restored_encounter, _restored_rng = load_save(
+            export_save(encounter))
+        restored_arrow = restored_world.get_object_by_id(missile.id)
+        restored_target = restored_world.get_object_by_id(target.id)
+        self.assertEqual(restored_arrow.__dict__['_projectile_flight'],
+            missile.__dict__['_projectile_flight'])
+        self.assertEqual(restored_arrow.get_position(),
+            restored_target.get_position())
 
     def test_native_shoot_can_be_blocked_from_same_boundary_observation(self):
         import atomic_publication
