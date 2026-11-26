@@ -154,7 +154,8 @@ class TacticalDuel:
             raise ValueError('No currently perceived incoming attack to defend against')
         defense = MeleeDefense(self.encounter, self.player.id, self.foe.id,
                                kind=kind, target_action_id=incoming.id,
-                               weapon_id=self.player_weapon if kind == 'parry' else None)
+                               weapon_id=self.player_weapon if kind == 'parry' else None,
+                               parry_motion='swing' if kind == 'parry' else None)
         interrupted = self._pending(self.player)
         self.encounter.schedule_action(defense,
             interrupt_action_id=None if interrupted is None else interrupted.id)

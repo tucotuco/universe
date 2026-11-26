@@ -78,6 +78,7 @@ class TestCombatReactions(unittest.TestCase):
         before = game.player.get_hit_points()
         state = game.choose('parry')
         defense = game._pending(game.player)
+        self.assertEqual(defense.parry_motion, 'swing')
         self.assertEqual(defense.ready_at, 5)
         self.assertEqual(defense.end_time, 6)
         self.assertEqual(defense.target_action_id, game._pending(game.foe).id)
