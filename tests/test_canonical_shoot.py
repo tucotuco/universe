@@ -924,6 +924,13 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
                 expected_sigma = .43 * 2.0 ** (-allocation/4.0)
                 self.assertEqual(flight.dispersion_sigma_degrees,
                                  expected_sigma)
+                self.assertIn(flight.dispersion_quantile_d100, range(1, 101))
+                from projectile_physics import rayleigh_deviation_degrees
+                expected_angle = rayleigh_deviation_degrees(
+                    quantile_d100=flight.dispersion_quantile_d100,
+                    accuracy_points=allocation)
+                self.assertEqual(flight.dispersion_angle_degrees,
+                                 expected_angle)
                 self.assertGreaterEqual(flight.dispersion_angle_degrees, 0)
                 self.assertIsNone(flight.accuracy_success)
                 observed.append(flight.dispersion_sigma_degrees)
