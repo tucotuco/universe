@@ -7,7 +7,6 @@ The printed World/Encounter inspection is explicitly GM ground truth. Evidence
 is separately read from each Spotter's own ObjectObservationLedger.
 """
 from pathlib import Path
-import random
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,7 +30,7 @@ SPOTTER_POSITION_M = (0.0, -20.0, 0.0)
 SECOND_OBSERVER_POSITION_M = (0.0, -30.0, 0.0)
 
 
-def build_spot_scene(seed=5):
+def build_spot_scene(seed=3):
     world, encounter, thrower, runner, projectile, rng, throw, run = build_concurrent_scene(seed)
     # Explicitly authored fixture geometry and default Entity discovery DC make
     # the existing geometric Spot gate testable. Dimensions are not inferred
@@ -60,8 +59,9 @@ def build_spot_scene(seed=5):
                       id=SPOTTER_ACTION_ID)
     second_spot = SpotAction(world, second.id, projectile.id, 0, object_ledger=second_evidence,
                              id=SECOND_SPOT_ACTION_ID)
-    # Seed 5 yields ordered native rolls 20 and 9. The first passes the target's
-    # explicit DC 15; the second fails. These are ordinary single Spot checks.
+    # Seed 3 and stable Action ordering yield rolls 18 and 5. The first passes
+    # the target's explicit DC 15; the second fails. Throw dispersion uses its
+    # adopted d100 draws before these ordinary single Spot checks.
     encounter.schedule_choice((spot,))
     encounter.schedule_choice((second_spot,))
     return {
@@ -73,7 +73,7 @@ def build_spot_scene(seed=5):
     }
 
 
-def run_native_throw_spot(seed=5):
+def run_native_throw_spot(seed=3):
     scene = build_spot_scene(seed)
     enc, rng = scene['encounter'], scene['rng']
     initial_rng = rng.state
@@ -98,7 +98,7 @@ def run_native_throw_spot(seed=5):
     assert proposed_evidence[0].position == frozen_projectile.position
     assert proposed_evidence[0].projectile_status == 'in_flight'
     assert scene['spotter_evidence'].observations == ()
-    assert rng.state == initial_rng
+    assert rng.state != initial_rng
 
     enc.step(1)
     boundary6 = enc.inspect_committed(6)
@@ -115,11 +115,11 @@ def run_native_throw_spot(seed=5):
     assert not scene['spotter'].get_skill_experience('spot')
     assert not scene['second'].get_skill_experience('spot')
 
-    # Exactly two native 1d20 checks; Throw and Run do not consume RNG.
-    expected_rng = random.Random(seed)
-    rolls = (expected_rng.randint(1, 20), expected_rng.randint(1, 20))
-    assert rolls == (20, 9)
-    assert rng.state == expected_rng.getstate()
+    # Read the committed native Spot results. The actual Throw trajectory
+    # samples its adopted d100 dispersion before these Spot checks.
+    rolls = (dict(scene['spot'].resolution.metadata)['roll'],
+             dict(scene['second_spot'].resolution.metadata)['roll'])
+    assert rolls == (18, 5)
     receipt6 = enc._atomic_interval_history[-1]
     assert receipt6.boundary == 6
     assert receipt6.action_ids == (scene['spot'].id, scene['second_spot'].id)
@@ -130,10 +130,11 @@ def run_native_throw_spot(seed=5):
     # This is a separate omniscient developer view of later objective Reality.
     enc.step(1)
     boundary7 = enc.inspect_committed(7)
-    grounded = boundary7.target(scene['projectile'].id)
-    assert grounded.projectile_state.status == 'landed'
+    later_flight = boundary7.target(scene['projectile'].id)
+    assert later_flight.projectile_state.status == 'in_flight'
     assert evidence.projectile_status == 'in_flight'
     assert evidence.position == boundary6.target(scene['projectile'].id).position
+    assert later_flight.position != evidence.position
     return {**scene, 'initial_rng': initial_rng, 'rolls': rolls,
             'boundary4': boundary4, 'boundary5': boundary5,
             'boundary6': boundary6, 'boundary7': boundary7,

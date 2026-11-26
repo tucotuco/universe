@@ -1,6 +1,5 @@
 """U-THROW-006: ordinary native Spot observes a flying Object at its boundary."""
 from pathlib import Path
-import random
 import sys
 import unittest
 from unittest.mock import patch
@@ -18,7 +17,7 @@ from spatial import CartesianPosition
 
 class NativeThrowSpotTests(unittest.TestCase):
     def test_successful_spot_records_committed_airborne_boundary_six_state(self):
-        scene = run_native_throw_spot(seed=5)
+        scene = run_native_throw_spot(seed=3)
         enc = scene['encounter']
         evidence = scene['evidence']
         boundary6 = scene['boundary6']
@@ -33,8 +32,9 @@ class NativeThrowSpotTests(unittest.TestCase):
                          (scene['spot'].id, scene['second_spot'].id))
         self.assertEqual(enc.inspect_committed(6).target(scene['projectile'].id).projectile_state.status,
                          'in_flight')
-        self.assertEqual(enc.inspect_committed(7).target(scene['projectile'].id).projectile_state.status,
-                         'landed')
+        later_flight = enc.inspect_committed(7).target(scene['projectile'].id)
+        self.assertEqual(later_flight.projectile_state.status, 'in_flight')
+        self.assertNotEqual(later_flight.position, evidence.position)
         self.assertEqual(evidence.position, boundary6.target(scene['projectile'].id).position)
         self.assertEqual(evidence.projectile_status, 'in_flight')
         self.assertEqual((evidence.observer_id, evidence.object_id, evidence.source_action_id,
@@ -50,10 +50,10 @@ class NativeThrowSpotTests(unittest.TestCase):
         self.assertEqual(scene['second_spot'].resolution.outcome, 'failure')
         self.assertFalse(scene['spotter'].get_skill_experience('spot'))
         self.assertFalse(scene['second'].get_skill_experience('spot'))
-        self.assertEqual(scene['rolls'], (20, 9))
+        self.assertEqual(scene['rolls'], (18, 5))
 
     def test_failed_spot_publishes_no_object_evidence_or_awareness(self):
-        scene = build_spot_scene(seed=5)
+        scene = build_spot_scene(seed=3)
         enc = scene['encounter']
         enc.step(4)
         enc.step(1, velocities={scene['runner'].id: (1.25, 0.0, 0.0)})
@@ -69,7 +69,7 @@ class NativeThrowSpotTests(unittest.TestCase):
         self.assertFalse(scene['second'].get_skill_experience('spot'))
 
     def test_publication_rollback_restores_object_evidence_and_retry_is_deterministic(self):
-        scene = build_spot_scene(seed=5)
+        scene = build_spot_scene(seed=3)
         enc, rng = scene['encounter'], scene['rng']
         enc.step(4)
         enc.step(1, velocities={scene['runner'].id: (1.25, 0.0, 0.0)})
@@ -124,14 +124,13 @@ class NativeThrowSpotTests(unittest.TestCase):
         self.assertEqual(enc._atomic_interval_history[-1].boundary, 6)
         self.assertEqual(enc._atomic_interval_history[-1].action_ids,
                          (scene['spot'].id, scene['second_spot'].id))
-        expected = random.Random(5)
-        expected.randint(1, 20)
-        expected.randint(1, 20)
-        self.assertEqual(rng.state, expected.getstate())
+        control = build_spot_scene(seed=3)
+        control['encounter'].step(6)
+        self.assertEqual(rng.state, control['rng'].state)
         self.assertEqual(spotter.get_skill_experience('spot'), 0)
 
     def test_evidence_record_is_detached_immutable_and_last_seen_is_not_live(self):
-        scene = run_native_throw_spot(seed=5)
+        scene = run_native_throw_spot(seed=3)
         ledger = scene['spotter_evidence']
         evidence = ledger.last_observation(scene['projectile'].id)
         self.assertIsInstance(evidence, ObjectObservation)
@@ -146,7 +145,7 @@ class NativeThrowSpotTests(unittest.TestCase):
         self.assertIs(again, evidence)
         self.assertEqual(again.boundary, 6)
         self.assertEqual(again.position, scene['boundary6'].target(scene['projectile'].id).position)
-        self.assertEqual(scene['boundary7'].target(scene['projectile'].id).projectile_state.status, 'landed')
+        self.assertEqual(scene['boundary7'].target(scene['projectile'].id).projectile_state.status, 'in_flight')
         self.assertEqual(ledger.last_observation(scene['projectile'].id), evidence)
         self.assertEqual(scene['projectile'].get_position(), current_position)
         self.assertEqual(scene['projectile'].__dict__['_projectile_flight'].status, current_status)

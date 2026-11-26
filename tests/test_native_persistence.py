@@ -1576,8 +1576,8 @@ print(json.dumps({'time':encounter.time,
         self.assertIs(restored_world.event_history[restored.id], restored)
         self.assertEqual(export_save(restored), current_wire)
 
-    def test_missed_projectile_continues_with_native_unresolved_destination(self):
-        """A miss preserves its adopted direction and unresolved landing in Load."""
+    def test_no_contact_projectile_continues_with_native_unresolved_destination(self):
+        """A physical no-contact Throw remains mobile and unresolved in Load."""
         import random
         from being import BeingInstance
         from activities import ThrowAction
@@ -1588,7 +1588,10 @@ print(json.dumps({'time':encounter.time,
         definition = world.library.being_dictionary.get_object_definition("Human")
         target = BeingInstance(definition, "Native Miss Target",
                               id="native-persist/miss-target")
-        target.set_position(CartesianPosition(8.0, 0.0, 0.0))
+        # Keep a known tracked target beyond this projectile's represented
+        # flight. R72 preserves the actual trajectory; it does not invent a
+        # d8 miss offset or land at the target plane.
+        target.set_position(CartesianPosition(30.0, 0.0, 0.0))
         world.add_object(target)
         encounter.add_being(target.id)
         encounter.mark_aware(actor.id, target.id)
@@ -1610,7 +1613,7 @@ print(json.dumps({'time':encounter.time,
         self.assertEqual(native_history.capture(encounter), prior_history)
         wire = export_save(encounter)
 
-        def continue_to_miss(enc, saved_world, cursor):
+        def continue_without_contact(enc, saved_world, cursor):
             thrown = saved_world.get_object_by_id(projectile.id)
             victim = saved_world.get_object_by_id(target.id)
             for _ in range(6):
@@ -1644,11 +1647,12 @@ print(json.dumps({'time':encounter.time,
                 "history": hashlib.sha256(native_history.encode(log)).hexdigest(),
             }
 
-        expected = continue_to_miss(encounter, world, rng)
-        self.assertEqual(expected["outcome"], "miss")
-        self.assertIn(expected["miss_direction"], range(1, 9))
-        self.assertEqual(expected["state_status"], "miss_unresolved")
-        self.assertEqual(expected["state_direction"], expected["miss_direction"])
+        expected = continue_without_contact(encounter, world, rng)
+        self.assertEqual(expected["outcome"], "accurate_no_contact")
+        self.assertIsNone(expected["miss_direction"])
+        self.assertEqual(expected["status"], "in_flight")
+        self.assertEqual(expected["state_status"], "in_flight")
+        self.assertIsNone(expected["state_direction"])
         self.assertEqual(expected["impact_damage"], 0)
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "native-missed-projectile.json"
@@ -1711,8 +1715,9 @@ print(json.dumps({'time':enc.time,'outcome':flight.impact_outcome,
         encounter.schedule_choice((action,))
         encounter.step(4)
         self.assertEqual(action.resolution.outcome, "released")
-        self.assertGreater(projectile.__dict__["_projectile_flight"].impact_time, 7)
-        self.assertLess(projectile.__dict__["_projectile_flight"].impact_time, 8)
+        flight_at_release = projectile.__dict__["_projectile_flight"]
+        self.assertGreater(flight_at_release.impact_time, encounter.time)
+        self.assertLess(flight_at_release.impact_time, encounter.time + 1)
         wire = export_save(encounter)
 
         def continue_movement_and_impact(enc, saved_world, cursor):
@@ -1747,8 +1752,8 @@ print(json.dumps({'time':enc.time,'outcome':flight.impact_outcome,
             }
 
         expected = continue_movement_and_impact(encounter, world, rng)
-        self.assertEqual(expected["outcome"], "target_moved")
-        self.assertEqual(expected["status"], "landed")
+        self.assertEqual(expected["outcome"], "accurate_no_contact")
+        self.assertEqual(expected["status"], "in_flight")
         self.assertEqual(expected["target_position"], (8.0, 0.6, 0.0))
         self.assertEqual(expected["target_hp"], expected["initial_target_hp"])
         self.assertEqual(expected["impact_damage"], 0)
@@ -2080,8 +2085,8 @@ print(json.dumps({'time':enc.time,'action_id':event.id,
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), json.loads(json.dumps(expected)))
 
-    def test_simultaneous_projectile_arrivals_restore_as_one_native_boundary(self):
-        """A saved in-flight batch keeps both causal arrivals in one atomic cut."""
+    def test_simultaneous_projectile_flights_restore_hit_and_continuing_no_contact(self):
+        """A saved simultaneous flight batch retains one hit and one miss."""
         import random
         from being import BeingInstance
         from activities import ThrowAction
@@ -2111,8 +2116,9 @@ print(json.dumps({'time':enc.time,'action_id':event.id,
             encounter.time, heavy_load_reference_lb=100.0, elevation_degrees=45,
             target_id=target.id, id="native-persist/simultaneous-second-throw")
         encounter.schedule_choice((first, second))
-        # The established seed gives this represented target one native hit
-        # while both projectiles resolve from the same integer-boundary cut.
+        # This seed gives the first missile an actual Being contact while both
+        # flights advance from the same integer-boundary snapshot. The second
+        # missile's physical path misses and must continue unresolved.
         rng.state = random.Random(116).getstate()
         encounter.step(4)
         self.assertTrue(all(world.get_object_by_id(object_id).__dict__.get(
@@ -2137,6 +2143,8 @@ print(json.dumps({'time':enc.time,'action_id':event.id,
                                  native_history._plain(receipt.timeline))
             impact = next(row for row in enc._atomic_interval_history
                           if row.boundary == 7)
+            flight_batch = next(row for row in enc._atomic_interval_history
+                                if row.boundary == 5)
             impact_states = [saved_world.get_object_by_id(object_id).__dict__[
                 "_atomic_projectile_history"][-1]
                 for object_id in (first_projectile.id, second_projectile_id)]
@@ -2148,6 +2156,7 @@ print(json.dumps({'time':enc.time,'action_id':event.id,
                 "target_hp": victim.get_hit_points(),
                 "impact_actions": [row.action_id for row in impact.inspection.actions],
                 "impact_projectiles": sorted(impact.inspection.projectile_states),
+                "flight_batch": sorted(flight_batch.inspection.projectile_states),
                 "impact_effects": [native_history._plain(row)
                                     for row in impact.inspection.effects],
                 "rng": native_history._plain(cursor.state),
@@ -2155,8 +2164,10 @@ print(json.dumps({'time':enc.time,'action_id':event.id,
             }
 
         expected = continue_batch(encounter, world, rng)
-        self.assertIn("hit", expected["outcomes"])
-        self.assertEqual(len(expected["impact_projectiles"]), 2)
+        self.assertEqual(expected["outcomes"], ["hit", "accurate_no_contact"])
+        self.assertEqual(expected["impact_projectiles"], [second_projectile_id])
+        self.assertEqual(expected["flight_batch"],
+                         sorted((first_projectile.id, second_projectile_id)))
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "native-simultaneous-projectiles.json"
             path.write_bytes(wire)
@@ -2174,6 +2185,7 @@ for boundary in range(1,enc.last_processed_boundary+1):
  assert committed['effects']==native_history._plain(receipt.effects)
  assert query.timeline_at(boundary)==native_history._plain(receipt.timeline)
 impact=next(row for row in enc._atomic_interval_history if row.boundary==7)
+flight_batch=next(row for row in enc._atomic_interval_history if row.boundary==5)
 states=[world.get_object_by_id(key).__dict__['_atomic_projectile_history'][-1]
  for key in objects]
 print(json.dumps({'time':enc.time,'last_boundary':enc.last_processed_boundary,
@@ -2182,6 +2194,7 @@ print(json.dumps({'time':enc.time,'last_boundary':enc.last_processed_boundary,
  'target_hp':target.get_hit_points(),
  'impact_actions':[row.action_id for row in impact.inspection.actions],
  'impact_projectiles':sorted(impact.inspection.projectile_states),
+ 'flight_batch':sorted(flight_batch.inspection.projectile_states),
  'impact_effects':[native_history._plain(row) for row in impact.inspection.effects],
  'rng':native_history._plain(rng.state),
  'history':hashlib.sha256(native_history.encode(log)).hexdigest()},sort_keys=True))'''
@@ -5280,7 +5293,7 @@ print(json.dumps({'time':enc.time,'rng':rng.state,
 
     def test_object_spot_ledgers_restore_distinct_evidence_and_projectile_continuation(self):
         from native_throw_spot import build_spot_scene
-        scene = build_spot_scene(seed=5)
+        scene = build_spot_scene(seed=3)
         world, encounter, rng = scene['world'], scene['encounter'], scene['rng']
         encounter.step(6)
         self.assertEqual(len(scene['spotter_evidence'].observations), 1)
