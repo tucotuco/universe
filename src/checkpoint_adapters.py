@@ -855,7 +855,7 @@ class NativeInventory(_Inventory):
             _require(_movement_activation_state(self.encounter, allow_first_choice=self.full_native) is item,
                      'Arena movement activation field differs from its owning Encounter state')
         if tag=='being.BeingInstance' and field=='_posture':
-            _require(item is None or type(item) is str and item in ('standing', 'crouching', 'lying'),
+            _require(item is None or type(item) is str and item in ('standing', 'crouching', 'kneeling', 'lying'),
                      'native Being posture must be unknown or a supported posture string')
         if tag=='being.BeingInstance' and field=='_arena_initial_profile' and item is not None:
             from npcgen_arena_adapter import validate_arena_initial_profile_record

@@ -165,6 +165,15 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
                           action.deflect_azimuth_degrees), (65.0, 210.0))
         self.session.advance_one_second()
         self.assertEqual(action.resolution.outcome, "ready")
+        # The authored Deflect scene uses a supported kneeling posture. Save
+        # the native ready state and restore it before any projectile contact.
+        ready_save = self.session.save_encounter_bytes()
+        ready_restored = GeneratedArenaSession(root_seed_factory=lambda: 9)
+        ready_restored.load_encounter_bytes(ready_save)
+        ready_candidate = ready_restored.active_candidate
+        self.assertEqual(ready_candidate.encounter.time, 2)
+        self.assertEqual(ready_candidate.participants[0].native.being.posture,
+            "kneeling")
         for _ in range(3):
             self.session.advance_one_second()
         flight = practice_weapon.__dict__["_projectile_flight"]

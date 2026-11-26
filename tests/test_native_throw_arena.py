@@ -1321,13 +1321,19 @@ print(json.dumps({'time':enc.time,'outcome':d.__dict__['_projectile_flight'].imp
                 and row.time < enc.time for row in target._arena_perception_ledger.history))
         for (shield_id, size_points), projectile_id in zip(
                 shield_rows, projectile_ids):
-            enc.allocate_passive_shield_coverage(target.id, shield_id,
-                (projectile_id,), size_points=size_points)
+            if projectile_id == projectile_ids[0]:
+                enc.allocate_passive_shield_coverage(target.id, shield_id,
+                    (projectile_id,), size_points=size_points)
+        from melee_defense import MeleeDefense
+        block = MeleeDefense(enc, target.id, throwers[1].id, kind='block',
+            target_action_id=projectile_ids[1], weapon_id=shield_ids[1],
+            shield_size_points=5, shield_timing_points=0,
+            id='throw-demo/two-shield-simultaneous-block')
+        enc.schedule_choice((block,))
         allocations = [row for row in enc._shield_allocation_choices
             if row[2] in shield_ids]
         self.assertEqual([(row[2], row[3]) for row in allocations],
-            [(shield_ids[0], (projectile_ids[0],)),
-             (shield_ids[1], ((projectile_ids[1], 5, 0),))])
+            [(shield_ids[0], (projectile_ids[0],))])
         from dataclasses import asdict
         from native_persistence import export_save
         with tempfile.TemporaryDirectory(prefix='simultaneous-shield-save-') as folder:
@@ -1365,6 +1371,7 @@ print(json.dumps({'allocations':enc._shield_allocation_choices,
         enc.step(1)
         resolved_flights = tuple(world.get_object_by_id(identity)
             .__dict__['_projectile_flight'] for identity in projectile_ids)
+        self.assertEqual(block.resolution.outcome, 'blocked')
         for flight, shield_id, action in zip(
                 resolved_flights, shield_ids, actions):
             self.assertEqual(flight.impact_outcome, 'hit', repr(flight))
@@ -1380,6 +1387,8 @@ print(json.dumps({'allocations':enc._shield_allocation_choices,
             self.assertNotEqual(flight.status, 'in_flight')
         shield_hp_after = tuple(world.get_object_by_id(identity).hit_points()
                                 for identity in shield_ids)
+        self.assertEqual(block.instrument_id, shield_ids[1])
+        self.assertLessEqual(shield_hp_after[1], shield_hp_before[1])
         post_impact = export_save(enc)
         with tempfile.TemporaryDirectory(prefix='simultaneous-shield-impact-') as folder:
             save_path = Path(folder) / 'two-impacts.json'
