@@ -1,0 +1,13 @@
+{
+  "format": "universe-arena-ground-loadout-profile",
+  "schema_version": 1,
+  "profile_id": "projectile-playtest-single-buckler",
+  "title": "Projectile playtest · one native buckler",
+  "mode": "explicit_items",
+  "items": [
+    {
+      "category": "shield",
+      "native_type_key": "Buckler"
+    }
+  ]
+}
