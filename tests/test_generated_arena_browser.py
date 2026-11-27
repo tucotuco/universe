@@ -59,6 +59,25 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         self.assertEqual(result["catalog_refresh"]["refreshedVisible"], 2)
         self.assertEqual(result["catalog_refresh"]["storedPreference"], "true")
 
+    def test_action_catalog_reconciles_native_controls_without_duplicate_rows(self):
+        _, page = self.request("/")
+        self.assertIn(".action-row[hidden],.action-list h4[hidden]{display:none}", page)
+        self.session.generate({"starting_experience": "10000",
+            "width_cells": "10", "height_cells": "5", "root_seed": "20261130",
+            "equipment_mode": "unequipped", "opponent_strategy": "none",
+            "authored_scenario": "physical-archery-shortbow"})
+        entries = self.session.public_view()["action_catalog"]["entries"]
+        names = [row["name"].casefold() for row in entries]
+        self.assertEqual(len(names), len(set(names)), names)
+        self.assertEqual(len(entries), 65)
+        rows = {row["name"].casefold(): row for row in entries}
+        for name in ("block", "charge", "dodge", "stun", "subdue", "yield"):
+            self.assertNotEqual(rows[name]["status"], "not_implemented", rows[name])
+        self.assertEqual(rows["dodge"]["status"], "available")
+        self.assertEqual(rows["block"]["status"], "unavailable")
+        self.assertIn("equipped", rows["block"]["reason"])
+        self.assertIn("TODO", rows["break weapon (unarmed)"]["reason"])
+
     def request(self, path, payload=None, headers=None):
         handler_type = make_handler(self.session)
         handler = object.__new__(handler_type)
@@ -3780,9 +3799,9 @@ print(json.dumps({'encounter_id':e.id,
         handler.end_headers = lambda: None
         handler.do_GET()
         self.assertEqual(response_headers["cache-control"], "no-store")
-        self.assertEqual(response_headers["x-arena-ui-generation"], "010")
+        self.assertEqual(response_headers["x-arena-ui-generation"], "011")
         page = handler.wfile.getvalue().decode("utf-8")
-        self.assertIn('<meta name="arena-ui-generation" content="010">', page)
+        self.assertIn('<meta name="arena-ui-generation" content="011">', page)
 
     def test_trace_off_is_quiet_and_diagnostic_route_is_unavailable(self):
         import io
@@ -3804,7 +3823,7 @@ print(json.dumps({'encounter_id':e.id,
         stream = self.enable_trace()
         status, page = self.request("/")
         self.assertEqual(status, 200)
-        self.assertIn('<meta name="arena-ui-generation" content="010">', page)
+        self.assertIn('<meta name="arena-ui-generation" content="011">', page)
         self.assertIn("Close this dialog to return to the map and movement controls.", page)
         self.assertIn("const traceEnabled=true", page)
         # This source-level contract verifies that shipped handlers correlate a
@@ -3935,7 +3954,7 @@ print(json.dumps({'encounter_id':e.id,
 
     def test_map_click_trace_is_fixed_schema_and_contains_no_entity_identity(self):
         stream = self.enable_trace()
-        self.assertIn('<meta name="arena-ui-generation" content="010">',
+        self.assertIn('<meta name="arena-ui-generation" content="011">',
                       self.request("/")[1])
         events = [
             {"event": "page_script_ready"},

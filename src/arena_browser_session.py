@@ -4833,6 +4833,16 @@ class GeneratedArenaSession:
             elif name.casefold().startswith("shoot"):
                 reason = ("Unavailable: adopted bow data provide timing, range, and damage but no arrow "
                           "velocity/flight-time or native ammunition release profile.")
+            elif name.casefold() == "break weapon (unarmed)":
+                reason = ("Unarmed Break weapon remains an explicit native TODO; the Arena has no "
+                          "unarmed weapon-damage Choice or resolver route.")
+            elif name.casefold() == "multiple action":
+                reason = ("The Arena supports ordered multi-Action programs through the composer and "
+                          "specific native program routes; there is no standalone Multiple Action Choice.")
+            elif name.casefold().startswith("two-handed "):
+                reason = ("This named two-handed variant has no separate Arena Choice route. Supported "
+                          "Swing/Thrust entries can offer two-handed grip only when a held weapon and "
+                          "native preflight allow it.")
             else:
                 reason = ("No reviewed native generated-Arena submission and resolution contract is "
                           "connected to this catalog Action.")
@@ -5306,6 +5316,32 @@ class GeneratedArenaSession:
             "dexterity_points": max(0, (player.DEX() - 10) // 2),
             "skill_ranks": [{"name": name, "rank": rank} for name, rank in skill_ranks],
             "weapon_ranks": [{"name": name, "rank": rank} for name, rank in weapon_ranks]}
+        # These native Actions were also emitted as Arena supplements. Keep one
+        # catalog entry per selectable Action and let the native preflight row
+        # supply its eligibility, details, and composer name.
+        native_supplements = {
+            "block": "Block", "charge": "Charge", "dodge": "Dodge",
+            "stun": "Stun", "subdue": "Subdue", "yield": "Yield",
+        }
+        for source_name, canonical_name in native_supplements.items():
+            source = next(row for row in catalog_rows
+                          if row["name"].casefold() == source_name)
+            supplements = ((row, rows) for rows in (catalog_rows, arena_rows)
+                           for row in rows
+                           if row is not source and row["name"] == canonical_name)
+            supplement_match = next(supplements, None)
+            if supplement_match is not None:
+                supplement, supplement_rows = supplement_match
+                source.clear()
+                source.update(supplement)
+                supplement_rows.remove(supplement)
+            else:
+                source.update({"name": canonical_name,
+                    "group": "Being targets" if source_name == "charge" else
+                             "Attack responses" if source_name in ("block", "dodge", "yield") else
+                             "Being targets",
+                    "display_name": canonical_name, "status": "unavailable",
+                    "reason": "Select a currently perceived opposing Being first."})
         return {"catalog_source": "native Action catalog",
                 "entries": catalog_rows + arena_rows,
                 "program_resources": resources}
