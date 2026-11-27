@@ -70,6 +70,53 @@ def _native_action_catalog():
         raise ArenaBrowserRequestError("native Action catalog is unavailable") from exc
 
 
+@lru_cache(maxsize=1)
+def _arena_action_inventory():
+    """Return the complete stable set of selectable Arena Action variants."""
+    path = Path(__file__).resolve().parent / "config" / "arena_action_inventory.tsv"
+    try:
+        with path.open(encoding="utf-8", newline="") as stream:
+            reader = csv.DictReader(stream, delimiter="\t")
+            if tuple(reader.fieldnames or ()) != ("action_id", "name", "group"):
+                raise ValueError("Arena Action inventory schema is not supported")
+            rows = []
+            names = set()
+            identifiers = set()
+            for row in reader:
+                action_id, name, group = (row["action_id"], row["name"], row["group"])
+                if (not action_id or not name or not group
+                        or action_id in identifiers or name.casefold() in names):
+                    raise ValueError("Arena Action inventory row is malformed or duplicated")
+                identifiers.add(action_id)
+                names.add(name.casefold())
+                rows.append({"action_id": action_id, "name": name, "group": group})
+            if len(rows) != 65:
+                raise ValueError("Arena Action inventory does not match its reviewed R73 65 variants")
+            arena_only = {"run", "search", "listen", "spot", "pick up",
+                "shield bash", "plant tower shield", "orient tower shield"}
+            aliases = {"deflect (unarmed)": "deflect", "ready weapon": "draw",
+                       "shoot being": "shoot at object", "shoot object": "shoot at object",
+                       "shoot fixed location": "shoot at location",
+                       "touch being": "touch", "touch object": "touch"}
+            retired = {"disengage", "dismount rider", "escape", "hold being",
+                       "hold object", "launch at being", "launch at object"}
+            non_actions = {"multiple action", "undefended attack"}
+            adopted_rule_actions = {"pull", "nock", "drop", "regrip", "move",
+                "change facing", "change posture", "span crossbow", "load crossbow"}
+            configured = set()
+            for source in _native_action_catalog():
+                source_name = source["name"].casefold()
+                if source_name in non_actions or source_name in retired:
+                    continue
+                configured.add(aliases.get(source_name, source_name))
+            inventory_names = {row["name"].casefold() for row in rows}
+            if configured != inventory_names - arena_only - adopted_rule_actions:
+                raise ValueError("Arena Action inventory does not reconcile with native Action configuration")
+            return tuple(rows)
+    except (OSError, csv.Error, KeyError, ValueError) as exc:
+        raise ArenaBrowserRequestError("Arena Action inventory is unavailable") from exc
+
+
 @lru_cache(maxsize=None)
 def _has_native_transactional_action_contract(action_type):
     """Confirm exact scheduler-preparer and resolver registrations read-only."""
@@ -1175,7 +1222,8 @@ class GeneratedArenaSession:
                 player.native.being.id, sense)) == 1
             for sense in ('search', 'spot', 'listen')}
         action_catalog = self._action_catalog_unlocked(
-            candidate, player.native.being, selected, supported_actions)
+            candidate, player.native.being, selected, supported_actions,
+            movement_available=movement_available)
         action_programs = self._action_program_views(
             candidate, player.native.being, ledger)
         discovery_action_pending = any(row.get('status') in ('accepted', 'executing')
@@ -1517,8 +1565,8 @@ class GeneratedArenaSession:
                             held_ammunition.append({"handle": ammo_handle,
                                 "name": ammunition.name or ammunition.current.obj_type})
                     if held_ammunition:
-                        return ({"motion": "load", "duration_seconds": 1,
-                                 "ammunition": held_ammunition},), "Load this spanned launcher with one exact held bolt."
+                        return (), ("A single-bolt crossbow Load duration is not specified by the adopted rules; "
+                                    "R73 keeps the Load Action separate without inventing a timing split.")
             return (), "This Weapon already has completed preparation; use it or wait without re-readying."
         options = []
         reasons = []
@@ -1558,11 +1606,10 @@ class GeneratedArenaSession:
                 options.append({"motion": "nock", "duration_seconds": 2,
                                 "timing_strategy_pool": max(0, timing_pool or 0),
                                 "ammunition": held_ammunition})
-        span_seconds = {'Hand crossbow': 3, 'Light crossbow': 4,
-                        'Heavy crossbow': 6}.get(weapon.current.obj_type)
-        if (archery is not None and archery.mechanism in
-                ('manual-spanning', 'mechanical-spanning') and span_seconds is not None):
-            options.append({"motion": "span", "duration_seconds": span_seconds})
+        # R73 makes Span a separate Action, but the adopted rules do not
+        # allocate R61 between-shot T across Span/Load/Shoot. The 3/4/6-second
+        # values came only from a pending proposal, so no Span Choice is
+        # offered until its duration is adopted.
         if archery is not None and archery.mechanism == 'six-bolt-magazine':
             from object import ObjectInstance
             from weapon import native_repeating_crossbow_magazine
@@ -4165,7 +4212,8 @@ class GeneratedArenaSession:
                 f"{prepared.end_time-prepared.start_time:g}s movement=destination-away")
             return self._view_unlocked()
 
-    def _action_catalog_unlocked(self, candidate, player, selected, supported_actions):
+    def _action_catalog_unlocked(self, candidate, player, selected, supported_actions,
+                                 movement_available=None):
         from activities import PickUpAction, RunAction, SpotAction, ReadyPreparationAction, DelayAction
         from archery_catalog import PROFILES
         from weapon import WeaponInstance
@@ -4181,9 +4229,41 @@ class GeneratedArenaSession:
             candidate, player, entity_id, evidence)
         ready_available = ready_target is not None and supported_actions.get(ReadyWeaponAction, False)
         catalog_rows = []
+        retired_rule_actions = {"disengage", "dismount rider", "escape", "hold being",
+                                "hold object", "launch at being", "launch at object",
+                                "multiple action", "undefended attack"}
+        normalized_names = {
+            "ready weapon": "Draw",
+            "shoot fixed location": "Shoot at Location",
+            "shoot being": "Shoot at Object",
+            "shoot object": "Shoot at Object",
+            "touch being": "Touch",
+            "touch object": "Touch",
+            "parry (armed)": "Parry (armed)",
+            "parry (unarmed)": "Parry (unarmed)",
+            "deflect (unarmed)": "Deflect",
+        }
+        emitted_normalized = set()
         for source_row in _native_action_catalog():
-            name = source_row["name"]
-            if name.casefold() == "touch being":
+            source_name = source_row["name"].casefold()
+            if source_name in retired_rule_actions:
+                continue
+            name = normalized_names.get(source_name, source_row["name"])
+            canonical = name.casefold()
+            if canonical in emitted_normalized:
+                continue
+            emitted_normalized.add(canonical)
+            if canonical == "touch":
+                if selected is not None and selected.get("category") == "object":
+                    catalog_rows.append({"name": name, "group": "Physical contact",
+                        "target_type": "object", "required_skill": source_row["required_skill"],
+                        "is_melee": False, "status": "not_implemented",
+                        "display_name": "Touch", "target": {"handle": handle,
+                            "name": selected["name"], "type": selected["type"],
+                            "present_state": selected["present_state"]},
+                        "reason": ("The adopted Being Touch route does not define contact checks for "
+                            "moving or protected non-Being Objects; this Arena has no native Object Touch resolver.")})
+                    continue
                 status, reason, duration = "unavailable", "Select a perceived opposing Being first.", None
                 target_view = (None if selected is None else {"handle": handle,
                     "name": selected["name"], "type": selected["type"],
@@ -4202,7 +4282,7 @@ class GeneratedArenaSession:
                 else:
                     reason = "The native Action scheduler or Touch resolver contract is unavailable."
                 catalog_rows.append({
-                    "name": name, "group": "Being targets", "target_type": "being",
+                    "name": name, "group": "Physical contact", "target_type": "object",
                     "required_skill": source_row["required_skill"],
                     "is_melee": source_row["is_melee"], "status": status,
                     "display_name": f"Touch ({duration:g} s)" if duration is not None else "Touch",
@@ -4334,6 +4414,42 @@ class GeneratedArenaSession:
                     "target": target_view, "motion": motion,
                     "duration_seconds": duration, "weapon_options": weapon_options,
                 })
+                continue
+            if name.casefold() in (
+                    "two-handed swing at being", "two-handed thrust at being"):
+                motion = "swing" if "swing" in name.casefold() else "thrust"
+                target_view = (None if selected is None or selected.get("category") != "being"
+                    else {"handle": handle, "name": selected["name"],
+                          "type": selected["type"], "present_state": selected["present_state"]})
+                options = ([option for option in self._melee_weapon_options(
+                    candidate, player, entity_id, evidence, motion)
+                    if option["grip"] == "two-handed"] if target_view is not None else [])
+                pending = self._melee_action_pending(candidate,
+                    self._player_melee_action(candidate, player))
+                status = "available" if options and not pending else "unavailable"
+                reason = ("Choose a native weapon with both functional hands, no incompatible shield, "
+                    "and the adopted two-handed damage rule." if status == "available" else
+                    "Select an aware opposing Being and a held weapon that passes the native two-handed hand, shield, timing, reach and skill checks.")
+                catalog_rows.append({"name": name, "group": "Being targets",
+                    "target_type": "being", "required_skill": source_row["required_skill"],
+                    "is_melee": source_row["is_melee"], "status": status,
+                    "display_name": (f"{options[0]['type']} two-handed {motion.title()} ({options[0]['duration_seconds']:g} s)"
+                        if options else name), "reason": reason, "target": target_view,
+                    "motion": motion, "two_handed": True, "weapon_options": options})
+                continue
+            if name.casefold() in (
+                    "two-handed swing at object", "two-handed thrust at object"):
+                motion = "swing" if "swing" in name.casefold() else "thrust"
+                target_view = (None if selected is None or selected.get("category") != "object"
+                    else {"handle": handle, "name": selected["name"],
+                          "type": selected["type"], "present_state": selected["present_state"]})
+                catalog_rows.append({"name": name, "group": "Object targets",
+                    "target_type": "object", "required_skill": source_row["required_skill"],
+                    "is_melee": source_row["is_melee"], "status": "not_implemented",
+                    "display_name": name, "reason": (
+                        "The native Object-strike resolver does not yet carry the adopted two-handed "
+                        "grip and damage multiplier through evaluation and settlement."),
+                    "target": target_view, "motion": motion, "two_handed": True})
                 continue
             if name.casefold() in ("swing at object", "thrust at object"):
                 motion = "swing" if name.casefold().startswith("swing") else "thrust"
@@ -4552,11 +4668,11 @@ class GeneratedArenaSession:
                         f' ({duration:g} s)','reason':reason,'target':target_view,'hands':hands,
                     'duration_seconds':duration,'event_type':event_type})
                 continue
-            elif name.casefold() == "ready weapon":
+            elif name.casefold() == "draw":
                 reason = (ready_reason if supported_actions.get(ReadyWeaponAction, False)
                           else "The native Ready weapon scheduler or resolver contract is unavailable.")
                 catalog_rows.append({
-                    "name": name, "group": "Arena Actions",
+                    "name": name, "group": "Equipment",
                     "display_name": "Draw (2 s)",
                     "target_type": target_type, "required_skill": source_row["required_skill"],
                     "is_melee": source_row["is_melee"],
@@ -4668,7 +4784,7 @@ class GeneratedArenaSession:
                     "reason": reason, "target": target_view,
                     "projectiles": list(projectiles), "duration_seconds": duration})
                 continue
-            elif name.casefold() == "shoot fixed location":
+            elif name.casefold() == "shoot at location":
                 from archery_catalog import PROFILES, archery_strategy_pool
                 launchers, ammunition = self._shoot_equipment_options(candidate, player)
                 shoot_options = []
@@ -4696,30 +4812,33 @@ class GeneratedArenaSession:
                 catalog_rows.append({"name": name, "group": "Arena Actions",
                     "target_type": "none", "required_skill": source_row["required_skill"],
                     "is_melee": False, "status": "available" if available else "unavailable",
-                    "display_name": "Shoot fixed location",
+                    "display_name": "Shoot at Location",
                     "reason": ("Choose a fixed world-space point and region; the declared point is not a physical surface."
                         if available else reason),
                     "target": None, "shoot_options": shoot_options})
                 continue
-            elif name.casefold() == "shoot being":
-                target_view = (None if selected is None or selected.get("category") != "being"
+            elif name.casefold() == "shoot at object":
+                target_view = (None if selected is None or selected.get("category") not in ("being", "object")
                     else {"handle": handle, "name": selected["name"],
                           "type": selected["type"], "present_state": selected["present_state"]})
                 launchers, ammunition = self._shoot_equipment_options(candidate, player)
-                status, reason, duration = "unavailable", "Select an observed opposing Being.", None
+                status, reason, duration = "unavailable", "Select an observed Being or non-Being Object.", None
                 shoot_options = []
-                if target_view is not None and launchers and ammunition and supported_actions.get(ShootAction, False):
+                if (target_view is not None and launchers and ammunition
+                        and supported_actions.get(ShootAction, False)):
                     matching = [(launcher, ammo) for launcher in launchers for ammo in ammunition
                         if ammo["type"] in PROFILES[launcher["type"]].ammunition]
-                    from archery_features import validate_feature_regions, FEATURE_REGIONS_TAG
-                    from being import BeingInstance
-                    selected_object = candidate.universe.get_object_by_id(entity_id)
-                    authored_features = (validate_feature_regions(
-                        selected_object.current.tags.get(FEATURE_REGIONS_TAG, {}))
-                        if type(selected_object) is BeingInstance else {})
-                    authored_features = {feature_id: region
-                        for feature_id, region in authored_features.items()
-                        if player.id in region['observer_ids']}
+                    authored_features = {}
+                    if evidence.category == "being":
+                        from archery_features import validate_feature_regions, FEATURE_REGIONS_TAG
+                        from being import BeingInstance
+                        selected_object = candidate.universe.get_object_by_id(entity_id)
+                        authored_features = (validate_feature_regions(
+                            selected_object.current.tags.get(FEATURE_REGIONS_TAG, {}))
+                            if type(selected_object) is BeingInstance else {})
+                        authored_features = {feature_id: region
+                            for feature_id, region in authored_features.items()
+                            if player.id in region['observer_ids']}
                     for launcher, ammo in matching:
                         for feature_id in (None, *authored_features.keys()):
                             try:
@@ -4748,49 +4867,10 @@ class GeneratedArenaSession:
                         reason = "No held launcher has compatible carried ammunition."
                 elif target_view is not None and not launchers:
                     reason = "No held bow or crossbow and compatible ammunition are currently available."
-                catalog_rows.append({"name": name, "group": "Being targets",
-                    "target_type": "being", "required_skill": source_row["required_skill"],
-                    "is_melee": False, "status": status,
-                    "display_name": f"Shoot ({duration:g} s)" if duration is not None else "Shoot",
-                    "reason": reason, "target": target_view,
-                    "launchers": list(launchers), "ammunition": list(ammunition),
-                    "shoot_options": shoot_options,
-                    "duration_seconds": duration})
-                continue
-            elif name.casefold() == "shoot object":
-                target_view = (None if selected is None or selected.get("category") != "object"
-                    else {"handle": handle, "name": selected["name"],
-                          "type": selected["type"], "present_state": selected["present_state"]})
-                launchers, ammunition = self._shoot_equipment_options(candidate, player)
-                status, reason, duration = "unavailable", "Select a currently observed Object with authored box geometry.", None
-                shoot_options = []
-                if target_view is not None and launchers and ammunition and supported_actions.get(ShootAction, False):
-                    matching = [(launcher, ammo) for launcher in launchers for ammo in ammunition
-                        if ammo["type"] in PROFILES[launcher["type"]].ammunition]
-                    for launcher, ammo in matching:
-                        try:
-                            _action, prepared = self._shoot_preflight(candidate, player,
-                                entity_id, evidence, launcher["handle"], ammo["handle"])
-                            duration = prepared.end_time-prepared.start_time
-                            shoot_options.append({"launcher_handle": launcher["handle"],
-                                "launcher_name": launcher["name"],
-                                "ammunition_handle": ammo["handle"],
-                                "ammunition_name": ammo["name"],
-                                "duration_seconds": duration})
-                        except ArenaBrowserRequestError as exc:
-                            reason = str(exc)
-                    if shoot_options:
-                        status = "available"
-                        duration = shoot_options[0]["duration_seconds"]
-                        reason = "Shoot at the observed Object's represented box center. A hit stops the same missile; this candidate does not add Object damage."
-                    elif matching:
-                        reason = "No compatible launcher and ammunition pair is currently usable. " + reason
-                    else:
-                        reason = "No held launcher has compatible carried ammunition."
-                catalog_rows.append({"name": name, "group": "Object targets",
+                catalog_rows.append({"name": name, "group": "Ranged Actions",
                     "target_type": "object", "required_skill": source_row["required_skill"],
                     "is_melee": False, "status": status,
-                    "display_name": f"Shoot Object ({duration:g} s)" if duration is not None else "Shoot Object",
+                    "display_name": f"Shoot at Object ({duration:g} s)" if duration is not None else "Shoot at Object",
                     "reason": reason, "target": target_view,
                     "launchers": list(launchers), "ammunition": list(ammunition),
                     "shoot_options": shoot_options,
@@ -4840,9 +4920,7 @@ class GeneratedArenaSession:
                 reason = ("The Arena supports ordered multi-Action programs through the composer and "
                           "specific native program routes; there is no standalone Multiple Action Choice.")
             elif name.casefold().startswith("two-handed "):
-                reason = ("This named two-handed variant has no separate Arena Choice route. Supported "
-                          "Swing/Thrust entries can offer two-handed grip only when a held weapon and "
-                          "native preflight allow it.")
+                reason = ("The specific two-handed native route is not available in this context.")
             else:
                 reason = ("No reviewed native generated-Arena submission and resolution contract is "
                           "connected to this catalog Action.")
@@ -4947,6 +5025,19 @@ class GeneratedArenaSession:
             run_reason = "The native Run scheduler or resolver contract is unavailable."
         arena_rows = [{"name": "Run", "group": "Arena Actions", "status": run_status,
                        "reason": run_reason}]
+        movement_ready = (movement_available if movement_available is not None else
+            (player.posture in ("standing", "crouching", "lying")
+             and player.hex_facing is not None and player.get_position() is not None))
+        arena_rows.append({"name": "Move", "group": "Movement",
+            "status": "available" if movement_ready else "unavailable",
+            "reason": ("Choose a destination hex and lawful rate in the map Movement control; "
+                "ordinary translational movement is independent of the Run skill Action."
+                if movement_ready else _MOVEMENT_DISABLED)})
+        for action_name, detail in (
+                ("Change facing", "R61 supplies a one-second facing change and allows it to coincide with other Actions, but the Arena has no separate in-situ native transaction route."),
+                ("Change posture", "R61 supplies one-second posture transitions and the prone-to-kneeling prerequisite, but the Arena has no native posture-change transaction route.")):
+            arena_rows.append({"name": action_name, "group": "Movement",
+                "status": "not_implemented", "reason": detail})
         for sense in ('search', 'listen'):
             sense_eligible = len(eligible_discovery_targets(
                 candidate.encounter, player.id, sense)) == 1
@@ -5116,10 +5207,15 @@ class GeneratedArenaSession:
                     if parry_options:
                         parry_status = "available"
                         parry_reason = "Prepare Parry target-free with an actually held, advanced-skill weapon; choose its swing or thrust timing."
-        arena_rows.append({"name": "Parry", "group": "Attack responses",
+        arena_rows.append({"name": "Parry (armed)", "group": "Attack responses",
                            "status": parry_status, "reason": parry_reason,
                            "target": parry_target if parry_mode == "use" else None,
                            "parry_mode": parry_mode, "parry_options": parry_options})
+        arena_rows.append({"name": "Parry (unarmed)", "group": "Attack responses",
+            "status": "not_implemented",
+            "reason": ("R61 names Unarmed skill as an eligible Parry skill, but defines the timing "
+                "relative to an instrument's weapon timing and does not specify an unarmed instrument "
+                "or defense resolver. The Arena preserves the distinct Action without inventing those rules.")})
         shield_options = []
         block_status, block_reason = "unavailable", "No native shield is equipped in a functioning arm."
         shields = player.shielded_with(candidate.universe)
@@ -5342,8 +5438,199 @@ class GeneratedArenaSession:
                              "Being targets",
                     "display_name": canonical_name, "status": "unavailable",
                     "reason": "Select a currently perceived opposing Being first."})
+        ready_object = next((row for row in catalog_rows
+                             if row.get("name", "").casefold() == "ready object"), None)
+        nock_options = []
+        nock_reason = "Select a held ordinary Bow and compatible held Arrow."
+        from weapon import WeaponInstance
+        if supported_actions.get(ReadyPreparationAction, False):
+            for held_weapon_id in dict.fromkeys(player.current.body_parts.values()):
+                if held_weapon_id is None:
+                    continue
+                held_weapon = candidate.universe.get_object_by_id(held_weapon_id)
+                held_handle = self._view_handles.get(held_weapon_id)
+                if type(held_weapon) is not WeaponInstance or held_handle is None:
+                    continue
+                held_evidence = next((row for row in ledger.current
+                    if row.entity_id == held_weapon_id), None)
+                options, option_reason = self._ready_preparation_options_unlocked(
+                    candidate, player, held_weapon_id, held_evidence)
+                nock_reason = option_reason
+                for option in options:
+                    if option.get("motion") != "nock":
+                        continue
+                    for ammunition in option.get("ammunition", ()):
+                        nock_options.append({
+                            "launcher_handle": held_handle,
+                            "launcher_name": held_weapon.name or held_weapon.current.obj_type,
+                            "ammunition_handle": ammunition["handle"],
+                            "ammunition_name": ammunition["name"],
+                            "duration_seconds": option["duration_seconds"],
+                            "timing_strategy_pool": option.get("timing_strategy_pool", 0),
+                        })
+        if ready_object is not None:
+            ready_motions = list(ready_object.get("motions", ()))
+            ready_object["motions"] = [option for option in ready_motions
+                if option.get("motion") not in ("nock", "span", "load", "reload")]
+            reload_options = [{**option, "launcher_handle": handle,
+                "launcher_name": ready_object.get("target", {}).get("name", "Repeating crossbow")}
+                for option in ready_motions if option.get("motion") == "reload"]
+            if not ready_object["motions"]:
+                ready_object["status"] = "unavailable"
+                ready_object["reason"] = "No other native Ready Object motion is currently available."
+            else:
+                ready_object["status"] = "available"
+                ready_object["reason"] = "Ready prepares the selected motion; Nock/Span/Load are separate Actions."
+        pending_nock = any(
+            action_id in candidate.encounter.pending_action_list
+            and type(candidate.universe.event_history.get(action_id)) is ReadyPreparationAction
+            and candidate.universe.event_history[action_id].actor_id == player.id
+            and candidate.universe.event_history[action_id].ready_motion == "nock"
+            for action_id in candidate.universe.event_history)
+        nock_available = (bool(nock_options) and not pending_nock
+                          and supported_actions.get(ReadyPreparationAction, False)
+                          and not candidate.encounter._choice_book.actor_planned_now(player.id))
+        if nock_available:
+            nock_reason = ("Native Bow Nock uses the selected compatible held Arrow and its own legal "
+                           "timing allocation; the same missile remains identified through Shoot.")
+        elif pending_nock:
+            nock_reason = "A native Nock Action is already pending for this Being."
+        catalog_rows.append({
+            "name": "Nock", "group": "Preparation", "target_type": "object",
+            "required_skill": "bow", "is_melee": False,
+            "status": "available" if nock_available else "unavailable",
+            "display_name": (f"Nock ({nock_options[0]['duration_seconds']:g} s)"
+                             if nock_available else "Nock"),
+            "reason": nock_reason,
+            "target": (None if not nock_options else {
+                "handle": nock_options[0]["launcher_handle"],
+                "name": nock_options[0]["launcher_name"],
+                "type": candidate.universe.get_object_by_id(next(
+                    key for key, value in self._view_handles.items()
+                    if value == nock_options[0]["launcher_handle"])).current.obj_type,
+                "present_state": "carried"}),
+            "nock_options": nock_options,
+        })
+        catalog_rows.append({"name": "Span crossbow", "group": "Preparation",
+            "status": "not_implemented",
+            "reason": ("R71 requires two functional hands and preserves spanned state, but adopted rules do not "
+                "specify a separate Span duration. R61 between-shot T is not divided into Span/Load/Shoot; "
+                "the 3/4/6-second values came from an unadopted proposal.")})
+        reload_options = []
+        # Reconstruct the existing native repeating-crossbow 30-second
+        # cartridge reload from the selected launcher's validated Ready options.
+        if ready_object is not None:
+            selected_ready, _selected_ready_reason = self._ready_preparation_options_unlocked(
+                candidate, player, entity_id, evidence)
+            reload_options = [option for option in selected_ready
+                              if option.get("motion") == "reload"]
+        load_status = "not_implemented"
+        load_reason = ("R71 establishes two-functional-hand crossbow loading and persistent ammunition state. "
+            "No adopted duration is available for ordinary single-bolt Load; the Arena will not use the "
+            "unadopted one-second split.")
+        if (reload_options and supported_actions.get(ReadyPreparationAction, False)
+                and not candidate.encounter._choice_book.actor_planned_now(player.id)):
+            load_status = "available"
+            load_reason = ("Native Repeating crossbow cartridge Load uses the adopted R61 30-second reload "
+                "and requires six compatible, distinct carried bolts.")
+        catalog_rows.append({"name": "Load crossbow", "group": "Preparation",
+            "status": load_status, "reason": load_reason,
+            "display_name": (f"Load crossbow ({reload_options[0]['duration_seconds']:g} s)"
+                if reload_options else "Load crossbow"),
+            "target": (None if selected is None else {"handle": handle,
+                "name": selected["name"], "type": selected["type"],
+                "present_state": selected["present_state"]}),
+            "load_options": reload_options})
+
+        # Drop and Regrip use the exact same native state predicates as their
+        # existing HTTP Choices. Ask the native scheduler to prepare each
+        # candidate before advertising it as selectable.
+        drop_status, drop_reason = "unavailable", "Select an Object held in your functional hand."
+        regrip_status, regrip_reason, regrip_hands = (
+            "unavailable", "Select a held Object and an empty functional hand.", [])
+        held_object = (entity_id is not None
+            and entity_id in player.possessions
+            and entity_id in tuple(player.current.body_parts.values()))
+        selected_view = (None if selected is None else {"handle": handle,
+            "name": selected["name"], "type": selected["type"],
+            "present_state": selected["present_state"]})
+        if held_object and evidence is not None and evidence.category == "object":
+            from hand_resources import functional_hands
+            obj = candidate.universe.get_object_by_id(entity_id)
+            if obj is not None and obj.parent_container_id == player.id:
+                try:
+                    drop_action = Action(candidate.universe, candidate.encounter.time,
+                        candidate.encounter.time + 1, "drop object", player.id, entity_id, None)
+                    candidate.encounter.prepare_action(drop_action)
+                    drop_status, drop_reason = "available", "Drop this exact held Object as a native one-second Action."
+                except (TypeError, ValueError, RuntimeError) as exc:
+                    drop_reason = str(exc)
+                source_hand = next((slot for slot, identity in player.current.body_parts.items()
+                                    if slot in ("left hand", "right hand")
+                                    and identity == entity_id), None)
+                states = getattr(getattr(player.current, "states", None), "states", {})
+                regrip_hands = [hand for hand in ("left hand", "right hand")
+                    if source_hand is not None and hand != source_hand
+                    and hand in functional_hands(player.current.body_parts, states)
+                    and player.current.body_parts.get(hand) is None]
+                if source_hand is not None and entity_id in player.possessions:
+                    for destination in regrip_hands:
+                        try:
+                            regrip_action = Action(candidate.universe,
+                                candidate.encounter.time, candidate.encounter.time + 1,
+                                "regrip object", player.id, entity_id, None)
+                            regrip_action.holder_hand = source_hand
+                            regrip_action.grab_hand = destination
+                            candidate.encounter.prepare_action(regrip_action)
+                            regrip_status = "available"
+                            regrip_reason = ("Regrip this Object to the selected empty functional hand "
+                                             "as a native one-second Action.")
+                            break
+                        except (TypeError, ValueError, RuntimeError) as exc:
+                            regrip_reason = str(exc)
+        arena_rows.extend((
+            {"name": "Drop", "group": "Equipment", "status": drop_status,
+             "reason": drop_reason, "target": selected_view},
+            {"name": "Regrip", "group": "Equipment", "status": regrip_status,
+             "reason": regrip_reason, "target": selected_view, "hands": regrip_hands},
+            {"name": "Pull", "group": "Physical contact", "status": "not_implemented",
+             "reason": "R72 recognizes Pull, but this Arena has no native Pull submission and resolution route.",
+             "target": selected_view},
+        ))
+        # The display catalog is an invariant inventory. Contextual rows above
+        # remain the sole source of eligibility and explanations; this final
+        # projection supplies unavailable placeholders for recognized Actions
+        # whose route-specific row is absent in the current context.
+        contextual = {}
+        for row in (*catalog_rows, *arena_rows):
+            name = row.get("name")
+            if type(name) is str and name.casefold() not in contextual:
+                contextual[name.casefold()] = row
+        inventory_rows = []
+        contextual_aliases = {"draw": "ready weapon"}
+        for definition in _arena_action_inventory():
+            lookup_name = definition["name"].casefold()
+            row = contextual.get(lookup_name)
+            if row is None and definition["action_id"] in contextual_aliases:
+                row = contextual.get(contextual_aliases[definition["action_id"]])
+            if row is None:
+                reason = "This Action is currently unavailable in the selected context."
+                if definition["action_id"] == "shield-bash":
+                    reason = "Select a perceived Being; Shield Bash requires a supported equipped shield and native attack motion."
+                elif definition["action_id"] == "plant-tower-shield":
+                    reason = "Select a carried, unborne Tower shield to plant it at the current location."
+                elif definition["action_id"] == "orient-tower-shield":
+                    reason = "Select an owned planted Tower shield to choose its facing."
+                row = {"name": definition["name"], "group": definition["group"],
+                       "status": "unavailable", "reason": reason}
+            else:
+                row = dict(row)
+            row["action_id"] = definition["action_id"]
+            row["name"] = definition["name"]
+            row["group"] = definition["group"]
+            inventory_rows.append(row)
         return {"catalog_source": "native Action catalog",
-                "entries": catalog_rows + arena_rows,
+                "entries": inventory_rows,
                 "program_resources": resources}
 
     def _throw_projectile_options(self, candidate, player, target_id):

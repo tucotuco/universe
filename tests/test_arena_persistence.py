@@ -63,6 +63,36 @@ class TestArenaPersistence(unittest.TestCase):
                                    "rate": "walk", "facing_policy": "turn"})
         return session
 
+    def test_segmented_reader_migrates_only_exact_pre_catalog_fingerprint(self):
+        from arena_history_segments import split, reassemble
+        from arena_persistence import decode
+        from checkpoint_inventory import _compatibility
+        from native_graph_snapshot import _LEGACY_NATIVE_GRAPH_V2_ARENA_CATALOG_COMPATIBILITY
+
+        source = GeneratedArenaSession(root_seed_factory=lambda: 20261130)
+        source.generate({"starting_experience": "10000", "width_cells": "10",
+                         "height_cells": "5", "root_seed": "20261130",
+                         "equipment_mode": "unequipped", "opponent_strategy": "none",
+                         "authored_scenario": "physical-archery-shortbow"})
+        inventory = decode(source.save_encounter_bytes())["decoded_native"]
+
+        def roundtrip_with(compatibility):
+            snapshot, definitions, segments, _ = split((compatibility, inventory[1]))
+            return reassemble(snapshot, segments, snapshot_value=json.loads(snapshot),
+                              definitions_wire=definitions)
+
+        migrated = roundtrip_with(_LEGACY_NATIVE_GRAPH_V2_ARENA_CATALOG_COMPATIBILITY)
+        self.assertEqual(migrated[0], _compatibility())
+        self.assertEqual(migrated[1], inventory[1])
+        unknown = (*_LEGACY_NATIVE_GRAPH_V2_ARENA_CATALOG_COMPATIBILITY[:2],
+                   ("implementation-source", "0" * 64),
+                   *_LEGACY_NATIVE_GRAPH_V2_ARENA_CATALOG_COMPATIBILITY[3:])
+        unrecognized = roundtrip_with(unknown)
+        self.assertEqual(unrecognized[0], unknown)
+        from arena_native_snapshot import _validate_inventory
+        with self.assertRaisesRegex(ValueError, "native inventory compatibility mismatch"):
+            _validate_inventory(unrecognized)
+
     def test_current_snapshot_requires_reviewed_per_type_field_schemas(self):
         from arena_native_snapshot import ArenaNativeSnapshotRejected, encode, restore
         from arena_persistence import decode

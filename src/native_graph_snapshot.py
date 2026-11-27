@@ -139,10 +139,26 @@ _LEGACY_NATIVE_GRAPH_V2_RECEIPT_FACTS_COMPATIBILITY = (
     ('python-native-rng', 'MT19937-state-v3'),
     ('restore-adapters', 'not-implemented'),
 )
+# Exact native graph /2 fingerprint used by the original projectile-playtest
+# archives. Commit c1d6051 changed the Arena Action catalog projection (which
+# participates in the whole-source fingerprint) without adding this reviewed
+# compatibility migration. The graph and Arena field adapters remain the
+# authority; accepting this exact producer version migrates only its envelope.
+_LEGACY_NATIVE_GRAPH_V2_ARENA_CATALOG_COMPATIBILITY = (
+    'compatibility-draft', 'universe.checkpoint-inventory-draft/1',
+    ('implementation-source', 'f73442039b0945456d5da839a93529534e926c96fa68b8af19d5a3a39423f6e2'),
+    ('rule-kernel-source', '8066f109b596e10d184e21eff4d769aea81a6d9943d9bdc2538e663cd91f7b24'),
+    ('authoritative-decisions', '65539e8eef0e4a56601f0811ca2c1d262c696fbc7372d17335510f73e749ee44'),
+    ('python-runtime', 'cpython', (3, 14, 3, 'final', 0)),
+    ('numeric', 'IEEE754-binary64-hex'),
+    ('python-native-rng', 'MT19937-state-v3'),
+    ('restore-adapters', 'not-implemented'),
+)
 _LEGACY_NATIVE_GRAPH_V2_COMPATIBILITIES = (
     _LEGACY_NATIVE_GRAPH_V2_TARGET_COMPATIBILITY,
     _LEGACY_NATIVE_GRAPH_V2_ENTITY_COMPATIBILITY,
     _LEGACY_NATIVE_GRAPH_V2_RECEIPT_FACTS_COMPATIBILITY,
+    _LEGACY_NATIVE_GRAPH_V2_ARENA_CATALOG_COMPATIBILITY,
 )
 _LEGACY_NATIVE_GRAPH_V1_COMPATIBILITIES = (
     _LEGACY_NATIVE_GRAPH_V1_COMPATIBILITY,

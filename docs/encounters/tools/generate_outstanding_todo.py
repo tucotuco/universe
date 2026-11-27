@@ -47,7 +47,7 @@ def generate(reg:str)->str:
         else: key='Other documentation and source checks'
         groups[key].append((id,title,action))
     out=['# Encounters — outstanding to-do (open items only)',
-         '', '**Current adopted baseline: revision 61, supplemented on the listed subjects by revision 62.** This outstanding-only list is generated from the historical [revision-60 issue register](encounters-rule-issues-r60.md); the [revision-62 issue supplement](encounters-rule-issues-r62.md) records current throwing-status changes. This list contains **only work not yet completed**.',
+         '', '**Current operative baseline: R61 plus effective supplements through R73.** This outstanding-only list is generated from the historical [revision-60 issue register](encounters-rule-issues-r60.md); later adopted rule decisions are linked from the [operative R73 read](operative-encounter-rules-r73.md) and do not disappear from this historical issue queue. This list contains **only work not yet completed**.',
          '', 'The list is generated from active issue statuses. Update the issue register first, then run `python tools/generate_outstanding_todo.py`. No entries here constitute an adopted rule.', '']
     for label,items in groups.items():
         if not items: continue

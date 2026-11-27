@@ -36,6 +36,9 @@ func context(savedPreference: String? = nil) -> JSContext {
     let actionSelectorOpen=false;
     function renderActionProgramComposer(){}
     function chooseRunAction(){}
+    function conciseEntityLabel(entity){return entity.name||entity.type||'Object'}
+    var __nockSubmission=null;
+    function submitReadyPreparation(...args){__nockSubmission=args}
     function __find(root,predicate){if(predicate(root))return root;for(const child of root.children||[]){const found=__find(child,predicate);if(found)return found}return null}
     function __text(root){return [root.textContent||'',...(root.children||[]).map(__text)].join(' ')}
     """#.replacingOccurrences(of: "__PREFERENCE__", with: initialPreference)
@@ -58,26 +61,34 @@ let rows=__find(details,e=>e.className==='action-list').children.filter(e=>e.cla
 if(!checkbox.checked||checkbox.attrs['aria-label']!=='Show only currently actionable Actions')throw Error('filter checkbox is not checked by default or lacks its accessible label');
 if(count.textContent!=='1 / 3 actionable')throw Error('initial Action count is incorrect: '+count.textContent);
 if(rows.length!==3||rows[0].hidden||!rows[1].hidden||!rows[2].hidden)throw Error('default filter did not hide every non-actionable native catalog entry');
+let groups=__find(details,e=>e.className==='action-list').children.filter(e=>e.tagName==='H4');if(groups.filter(e=>!e.hidden).map(e=>e.textContent).join(',')!=='Ready')throw Error('default filter left an empty category heading');if(rows.filter(e=>!e.hidden&&e.children.find(c=>c.tagName==='BUTTON'&&!c.disabled)).length!==1)throw Error('actionable count did not equal selectable rows');
 checkbox.checked=false;checkbox.listeners.change();
 details=__body.children[0];checkbox=__find(details,e=>e.tagName==='INPUT');count=__find(details,e=>e.className==='action-count');
 rows=__find(details,e=>e.className==='action-list').children.filter(e=>e.className==='action-row');
 if(checkbox.checked||sessionStorage.values['universe-arena-show-only-actionable']!=='false')throw Error('unchecked preference was not stored for this browser session');
-if(rows.some(e=>e.hidden)||rows[1].children.find(e=>e.tagName==='BUTTON').disabled!==true||rows[2].children.find(e=>e.tagName==='BUTTON').disabled!==true||!__text(rows[1]).includes('No equipped shield')||!__text(rows[2]).includes('No Arena Action contract'))throw Error('unfiltered catalog lost disabled state or native explanations');
+if(rows.some(e=>e.hidden)||rows[1].children.find(e=>e.tagName==='BUTTON').disabled!==true||rows[2].children.find(e=>e.tagName==='BUTTON').disabled!==true||!__text(rows[1]).includes('No equipped shield')||!__text(rows[2]).includes('No Arena Action contract'))throw Error('unfiltered catalog lost disabled state or native explanations');if(groups.some(e=>e.hidden))throw Error('unfiltered catalog hid a category heading');
 __body.replaceChildren();
 const refreshed={entries:[
   {name:'Run',display_name:'Run',group:'Movement',status:'available',reason:'Native Run is eligible.'},
   {name:'Dodge',display_name:'Dodge',group:'Defense',status:'unavailable',reason:'No retained Dodge is ready.'},
-  {name:'Draw',display_name:'Draw',group:'Ready',status:'available',reason:'Native Draw is eligible.'},
+  {name:'Draw',action_id:'draw',display_name:'Draw',group:'Ready',status:'available',reason:'Native Draw is eligible.',target:{handle:'bow-1'},hands:['right hand']},
+  {name:'Nock',action_id:'nock',display_name:'Nock (2 s)',group:'Preparation',status:'available',reason:'Native Nock is eligible.',target:{handle:'bow-1'},nock_options:[{launcher_handle:'bow-1',ammunition_handle:'arrow-1',duration_seconds:2,timing_strategy_pool:1}]},
   {name:'Parry',display_name:'Parry',group:'Defense',status:'not_implemented',reason:'Not implemented in this Arena route.'}
 ]};
 renderActionSelector(refreshed,'Your Actions after refresh');
+const nockButton=__find(__body,e=>e.id==='actionNock');
+if(!nockButton||nockButton.disabled)throw Error('available Nock did not render as a selectable Action');
+const nockRow=nockButton.parentNode,choice=nockRow.children.find(e=>e.attrs['aria-label']==='Bow and held arrow to nock');
+const timing=nockRow.children.find(e=>e.attrs['aria-label']==='Nock timing points');
+choice.value='0';timing.value='1';nockButton.listeners.click();
+if(JSON.stringify(__nockSubmission)!==JSON.stringify(['bow-1','nock','arrow-1',1,1]))throw Error('Nock button did not submit the native launcher/ammunition selection');
 details=__body.children[0];checkbox=__find(details,e=>e.tagName==='INPUT');count=__find(details,e=>e.className==='action-count');
 rows=__find(details,e=>e.className==='action-list').children.filter(e=>e.className==='action-row');
-if(checkbox.checked||count.textContent!=='2 / 4 actionable'||rows.some(e=>e.hidden))throw Error('catalog refresh failed to recalculate count or preserve unchecked filter preference');
+if(checkbox.checked||count.textContent!=='3 / 5 actionable'||rows.filter(e=>!e.hidden).length!==5)throw Error('catalog refresh failed to recalculate count or preserve unchecked filter preference');groups=__find(details,e=>e.className==='action-list').children.filter(e=>e.tagName==='H4');if(groups.some(e=>e.hidden))throw Error('unchecked refreshed catalog hid a category heading');
 checkbox.checked=true;checkbox.listeners.change();details=__body.children[0];
 rows=__find(details,e=>e.className==='action-list').children.filter(e=>e.className==='action-row');
-if(rows.filter(e=>!e.hidden).length!==2||rows.filter(e=>e.hidden).length!==2)throw Error('checking the filter did not update rows in place');
-globalThis.__result=JSON.stringify({defaultChecked:true,initialCount:'1 / 3 actionable',unfilteredRows:3,refreshedCount:count.textContent,refreshedVisible:rows.filter(e=>!e.hidden).length,storedPreference:sessionStorage.values['universe-arena-show-only-actionable']});
+if(rows.filter(e=>!e.hidden).length!==3||rows.filter(e=>e.hidden).length!==2)throw Error('checking the filter did not update rows in place');groups=__find(details,e=>e.className==='action-list').children.filter(e=>e.tagName==='H4');if(groups.filter(e=>!e.hidden).map(e=>e.textContent).join(',')!=='Movement,Ready,Preparation')throw Error('refreshed filter left an empty category heading');if(rows.filter(e=>!e.hidden&&e.children.find(c=>c.tagName==='BUTTON'&&!c.disabled)).length!==3)throw Error('refreshed actionable count did not match selectable rows');
+globalThis.__result=JSON.stringify({defaultChecked:true,initialCount:'1 / 3 actionable',unfilteredRows:3,refreshedCount:count.textContent,refreshedVisible:rows.filter(e=>!e.hidden).length,nockSubmission:__nockSubmission,storedPreference:sessionStorage.values['universe-arena-show-only-actionable']});
 """#
 first.evaluateScript(firstTest)
 if let exception = first.exception?.toString(), !exception.isEmpty {

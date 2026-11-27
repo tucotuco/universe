@@ -707,6 +707,21 @@ def reassemble(snapshot_wire, segment_wires, *, snapshot_value=None,
     result = (compatibility, (body[0], *rebuilt_body))
     from arena_native_snapshot import _validate_inventory
     _validate_inventory(result, expected_compatibility=compatibility)
+    # Segmented /12 archives bypass native_graph_snapshot.decode(), so apply
+    # its exact, fail-closed graph compatibility migrations here as well.
+    # This producer fingerprint is the known pre-Arena-catalog revision; only
+    # the already validated envelope is rebound. Graph, history, IDs, pending
+    # Actions and RNG remain byte-for-byte represented by the restored body.
+    from checkpoint_inventory import _compatibility as current_compatibility
+    from arena_native_snapshot import (
+        _LEGACY_NATIVE_GRAPH_V2_ARENA_CATALOG_COMPATIBILITY,
+        _validate_arena_field_schema,
+    )
+    if compatibility == _LEGACY_NATIVE_GRAPH_V2_ARENA_CATALOG_COMPATIBILITY:
+        _validate_arena_field_schema(result, require_required=False)
+        result = (current_compatibility(), result[1])
+        _validate_inventory(result)
+        _validate_arena_field_schema(result, require_required=False)
     metrics = {'snapshot_nodes': snapshot_nodes, 'snapshot_depth': snapshot_depth,
         'definition_nodes': definition_wire_nodes, 'definition_depth': definition_depth,
         'history_wire_nodes': history_wire_nodes, 'history_max_depth': history_max_depth,

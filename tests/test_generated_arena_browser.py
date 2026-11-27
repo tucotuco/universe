@@ -18,7 +18,10 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "examples"))
 sys.path.insert(0, str(ROOT / "src"))
 
-from arena_browser_session import ArenaBrowserRequestError, GeneratedArenaSession
+from arena_browser_session import (ArenaBrowserRequestError, GeneratedArenaSession,
+                                   _arena_action_inventory,
+                                   _native_action_catalog,
+                                   _has_native_transactional_action_contract)
 from action import Action
 from activities import DelayAction, ThrowAction
 from melee_defense import MeleeDefense
@@ -55,8 +58,10 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         self.assertEqual(result["catalog_refresh"]["defaultChecked"], True)
         self.assertEqual(result["catalog_refresh"]["initialCount"], "1 / 3 actionable")
         self.assertEqual(result["catalog_refresh"]["unfilteredRows"], 3)
-        self.assertEqual(result["catalog_refresh"]["refreshedCount"], "2 / 4 actionable")
-        self.assertEqual(result["catalog_refresh"]["refreshedVisible"], 2)
+        self.assertEqual(result["catalog_refresh"]["refreshedCount"], "3 / 5 actionable")
+        self.assertEqual(result["catalog_refresh"]["refreshedVisible"], 3)
+        self.assertEqual(result["catalog_refresh"]["nockSubmission"],
+            ["bow-1", "nock", "arrow-1", 1, 1])
         self.assertEqual(result["catalog_refresh"]["storedPreference"], "true")
 
     def test_action_catalog_reconciles_native_controls_without_duplicate_rows(self):
@@ -70,6 +75,7 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         names = [row["name"].casefold() for row in entries]
         self.assertEqual(len(names), len(set(names)), names)
         self.assertEqual(len(entries), 65)
+        self.assertEqual(len({row["action_id"] for row in entries}), 65)
         rows = {row["name"].casefold(): row for row in entries}
         for name in ("block", "charge", "dodge", "stun", "subdue", "yield"):
             self.assertNotEqual(rows[name]["status"], "not_implemented", rows[name])
@@ -77,6 +83,90 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         self.assertEqual(rows["block"]["status"], "unavailable")
         self.assertIn("equipped", rows["block"]["reason"])
         self.assertIn("TODO", rows["break weapon (unarmed)"]["reason"])
+        self.assertNotIn("undefended attack", rows)  # defense condition, not an Action
+        self.assertNotIn("multiple action", rows)  # composition/resource label, not an Action
+        self.assertEqual((rows["draw"]["action_id"], rows["nock"]["action_id"],
+                          rows["drop"]["action_id"], rows["regrip"]["action_id"],
+                          rows["pull"]["action_id"]),
+                         ("draw", "nock", "drop", "regrip", "pull"))
+        self.assertEqual(rows["pull"]["status"], "not_implemented")
+
+    def test_complete_inventory_reconciles_config_and_adopted_appendix_actions(self):
+        aliases = {"deflect (unarmed)": "deflect", "ready weapon": "draw",
+                   "shoot being": "shoot at object", "shoot object": "shoot at object",
+                   "shoot fixed location": "shoot at location",
+                   "touch being": "touch", "touch object": "touch"}
+        retired = {"disengage", "dismount rider", "escape", "hold being",
+                   "hold object", "launch at being", "launch at object"}
+        non_actions = {"multiple action", "undefended attack"}
+        configured = {aliases.get(row["name"].casefold(), row["name"].casefold())
+                      for row in _native_action_catalog()
+                      if row["name"].casefold() not in non_actions | retired}
+        arena_only = {"run", "search", "listen", "spot", "pick up", "shield bash",
+                      "plant tower shield", "orient tower shield"}
+        adopted_rule_actions = {"pull", "nock", "drop", "regrip", "move",
+            "change facing", "change posture", "span crossbow", "load crossbow"}
+        inventory = _arena_action_inventory()
+        self.assertEqual({row["name"].casefold() for row in inventory},
+                         configured | arena_only | adopted_rule_actions)
+        self.assertEqual(len(inventory), 65)
+        names_by_id = {row["action_id"]: row["name"] for row in inventory}
+        self.assertEqual(names_by_id["shoot-object"], "Shoot at Object")
+        self.assertEqual(names_by_id["shoot-fixed-location"], "Shoot at Location")
+        self.assertEqual(names_by_id["touch"], "Touch")
+        self.assertEqual(names_by_id["parry"], "Parry (armed)")
+        self.assertEqual(names_by_id["parry-unarmed"], "Parry (unarmed)")
+        self.assertFalse(retired & {row["name"].casefold() for row in inventory})
+        self.assertEqual({"multiple action", "undefended attack"} &
+                         {row["name"].casefold() for row in inventory}, set())
+        rules = (ROOT / "docs/encounters/operative-encounter-rules-r73.md").read_text(
+            encoding="utf-8")
+        for heading in ("Shoot", "Touch", "Parry", "Pull", "Movement", "Facing"):
+            self.assertIn(f"### {heading}", rules)
+
+    def test_action_inventory_is_invariant_across_beings_targets_time_and_save_load(self):
+        from activities import (RunAction, SpotAction, PickUpAction,
+            ReadyWeaponAction, ShieldEquipmentAction, ReadyPreparationAction,
+            DelayAction, ThrowAction, ShootAction)
+        from melee_combat import MeleeStrike
+        from melee_defense import MeleeDefense
+        action_types = (Action, RunAction, SpotAction, PickUpAction,
+            ReadyWeaponAction, ShieldEquipmentAction, ReadyPreparationAction,
+            DelayAction, ThrowAction, ShootAction, MeleeStrike, MeleeDefense)
+        expected = tuple(row["action_id"] for row in _arena_action_inventory())
+        self.assertEqual(len(expected), 65)
+        self.session.generate({"starting_experience": "10000",
+            "width_cells": "10", "height_cells": "5", "root_seed": "20261130",
+            "equipment_mode": "unequipped", "opponent_strategy": "none",
+            "authored_scenario": "physical-archery-shortbow"})
+        candidate = self.session.active_candidate
+
+        def ids(view):
+            result = tuple(row["action_id"] for row in view["action_catalog"]["entries"])
+            self.assertEqual(result, expected)
+            return result
+
+        view = self.session.public_view()
+        ids(view)
+        # Observer-visible Being and Object selection changes eligibility data,
+        # but never changes the per-Being catalog membership.
+        for entity in view["entities"]:
+            try:
+                ids(self.session.inspect_entity({"handle": entity["handle"]}))
+            except ArenaBrowserRequestError:
+                continue
+        second_being = candidate.participants[1].native.being
+        second_catalog = self.session._action_catalog_unlocked(candidate,
+            second_being, None, {kind: _has_native_transactional_action_contract(kind)
+                                 for kind in action_types})
+        self.assertEqual(tuple(row["action_id"] for row in second_catalog["entries"]), expected)
+
+        self.session.choose_run()
+        ids(self.session.advance_one_second())
+        wire = self.session.save_encounter_bytes()
+        restored = GeneratedArenaSession(root_seed_factory=lambda: 17)
+        ids(restored.load_encounter_bytes(wire))
+        self.assertEqual(restored._rng_cursor.state, self.session._rng_cursor.state)
 
     def request(self, path, payload=None, headers=None):
         handler_type = make_handler(self.session)
@@ -151,12 +241,15 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         status, inspected = self.request("/api/generated/inspect",
             {"handle": handle})
         self.assertEqual(status, 200, inspected)
-        ready = next(row for row in inspected["action_catalog"]["entries"]
-            if row["name"] == "ready object")
-        nock = next(row for row in ready["motions"] if row["motion"] == "nock")
-        self.assertEqual(ready["status"], "available", ready["reason"])
-        self.assertEqual(nock["duration_seconds"], 2)
-        self.assertEqual(len(nock["ammunition"]), 1)
+        entries = inspected["action_catalog"]["entries"]
+        ready = next(row for row in entries if row["name"] == "ready object")
+        nock = next(row for row in entries if row["name"] == "Nock")
+        self.assertEqual(nock["status"], "available", nock["reason"])
+        self.assertEqual(ready["status"], "unavailable", ready["reason"])
+        self.assertEqual(nock["nock_options"][0]["duration_seconds"], 2)
+        self.assertEqual(nock["nock_options"][0]["ammunition_name"], "Arena archery · Arrow (war) 1")
+        self.assertEqual(sum(row["status"] == "available" for row in entries),
+            sum(row["status"] == "available" for row in inspected["action_catalog"]["entries"]))
 
     def test_authored_deflect_practice_scenario_is_lawful_and_uses_native_readiness(self):
         from melee_defense import MeleeDefense
@@ -1753,12 +1846,10 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
         status, selected = self.request("/api/generated/inspect", {"handle": target["handle"]})
         self.assertEqual(status, 200)
         touch = next(row for row in selected["action_catalog"]["entries"]
-                     if row["name"] == "touch being")
+                     if row["name"] == "Touch")
         self.assertEqual(touch["status"], "available")
-        multiple_touch = next(row for row in selected["action_catalog"]["entries"]
-                              if row["name"] == "Multiple Touch")
-        self.assertEqual(multiple_touch["status"], "unavailable")
-        self.assertIn("acquired Multi-action skill", multiple_touch["reason"])
+        self.assertNotIn("Multiple Touch", {row["name"]
+            for row in selected["action_catalog"]["entries"]})
         choices_before = self.session.active_candidate.encounter.choice_state
         rng_before = self.session._rng_cursor.state
         multiple_status, multiple_refusal = self.request("/api/generated/multiple-touch", {
@@ -4511,8 +4602,8 @@ print(json.dumps({'encounter_id':e.id,
         self.assertEqual(action_entries["Spot"]["status"], "unavailable")
         self.assertEqual(action_entries["Pick up"]["status"], "unavailable")
         self.assertIn("perceived ground Object", action_entries["Pick up"]["reason"])
-        self.assertEqual(action_entries["ready weapon"]["status"], "unavailable")
-        self.assertIn("carried Weapon", action_entries["ready weapon"]["reason"])
+        self.assertEqual(action_entries["Draw"]["status"], "unavailable")
+        self.assertIn("carried Weapon", action_entries["Draw"]["reason"])
         self.assertEqual(action_entries["grab object"]["status"], "unavailable")
         self.assertIn("Select a currently perceived weapon held by an opposing Being",
                       action_entries["grab object"]["reason"])
@@ -4626,7 +4717,7 @@ print(json.dumps({'encounter_id':e.id,
         self.assertNotIn(native.id, json.dumps(inventory))
         self.assertIsNone(player.current.armor_id)
         ready_entry = next(row for row in settled["action_catalog"]["entries"]
-                           if row["name"] == "ready weapon")
+                           if row["name"] == "Draw")
         self.assertEqual(ready_entry["status"], "unavailable")
         self.assertEqual(ready_entry["hands"], [])
         self.assertIn("already held/readied", ready_entry["reason"])
@@ -4734,7 +4825,7 @@ print(json.dumps({'encounter_id':e.id,
         status, inspected = self.request("/api/generated/inspect", {"handle": handle})
         self.assertEqual(status, 200)
         draw = next(row for row in inspected["action_catalog"]["entries"]
-                    if row["name"] == "ready weapon")
+                    if row["name"] == "Draw")
         self.assertEqual((draw["status"], draw["display_name"], draw["hands"]),
                          ("available", "Draw (2 s)", ["left hand", "right hand"]))
         status, accepted = self.request("/api/generated/ready-weapon",
@@ -4970,8 +5061,11 @@ print(json.dumps({'encounter_id':e.id,
         launcher_handle = self.session._view_handles[launcher.id]
         ammunition_handle = self.session._view_handles[ammunition_id]
 
-        fixed = next(row for row in self.session.public_view()["action_catalog"]["entries"]
-            if row["name"] == "Shoot fixed location")
+        initial_entries = self.session.public_view()["action_catalog"]["entries"]
+        nock = next(row for row in initial_entries if row["name"] == "Nock")
+        self.assertEqual(nock["status"], "available", nock["reason"])
+        fixed = next(row for row in initial_entries if row["name"] == "Shoot at Location")
+        self.assertEqual(nock["status"], "available", nock["reason"])
         self.assertEqual(fixed["status"], "unavailable")
         self.assertIn("nocked", fixed["reason"])
 
@@ -4979,13 +5073,68 @@ print(json.dumps({'encounter_id':e.id,
             "handle": launcher_handle, "motion": "nock",
             "ammunition_handle": ammunition_handle})
         self.assertEqual(status, 200, accepted)
+        pending_nock = next(row for row in accepted["action_catalog"]["entries"]
+                            if row["name"] == "Nock")
+        self.assertEqual(pending_nock["status"], "unavailable", pending_nock["reason"])
         for _ in range(2):
             status, advanced = self.request("/api/generated/advance", {"seconds": 1})
             self.assertEqual(status, 200, advanced)
         fixed = next(row for row in self.session.public_view()["action_catalog"]["entries"]
-            if row["name"] == "Shoot fixed location")
+            if row["name"] == "Shoot at Location")
         self.assertEqual(fixed["status"], "available", fixed["reason"])
+        completed_nock = next(row for row in self.session.public_view()["action_catalog"]["entries"]
+                              if row["name"] == "Nock")
+        self.assertEqual(completed_nock["status"], "unavailable", completed_nock["reason"])
         self.assertEqual(fixed["shoot_options"][0]["ammunition_handle"], ammunition_handle)
+
+    def test_action_catalog_exposes_draw_drop_and_regrip_from_native_choices(self):
+        scenario = json.loads((ROOT / "examples/arena_scenarios/ordinary-dagger-draw.json")
+                              .read_text(encoding="utf-8"))
+        self.session = GeneratedArenaSession(authored_draw_scenario=scenario,
+            root_seed_factory=lambda: 20261130)
+        status, state = self.request("/api/generated/generate", {
+            "starting_experience": "10000", "width_cells": "10", "height_cells": "5",
+            "root_seed": "20261130", "equipment_mode": "unequipped",
+            "opponent_strategy": "none", "authored_scenario": "ordinary-dagger-draw"})
+        self.assertEqual(status, 200, state)
+        candidate = self.session.active_candidate
+        player = candidate.participants[0].native.being
+        weapon = next(candidate.universe.get_object_by_id(identity)
+                      for identity in player.possessions
+                      if getattr(candidate.universe.get_object_by_id(identity), "current", None)
+                      and candidate.universe.get_object_by_id(identity).current.obj_type == "Dagger")
+        handle = self.session._view_handles[weapon.id]
+        state = self.request("/api/generated/inspect", {"handle": handle})[1]
+        entries = state["action_catalog"]["entries"]
+        draw = next(row for row in entries if row["name"] == "Draw")
+        self.assertEqual(draw["status"], "available", draw["reason"])
+        status, accepted = self.request("/api/generated/ready-weapon", {
+            "handle": handle, "hand": "right hand"})
+        self.assertEqual(status, 200, accepted)
+        for _ in range(2):
+            status, advanced = self.request("/api/generated/advance", {"seconds": 1})
+            self.assertEqual(status, 200, advanced)
+        inspected = self.request("/api/generated/inspect", {"handle": handle})[1]
+        rows = {row["name"]: row for row in inspected["action_catalog"]["entries"]}
+        self.assertEqual(rows["Draw"]["status"], "unavailable")
+        self.assertEqual(rows["Drop"]["status"], "available", rows["Drop"]["reason"])
+        self.assertEqual(rows["Regrip"]["status"], "available", rows["Regrip"]["reason"])
+        status, accepted = self.request("/api/generated/regrip", {
+            "handle": handle, "hand": "left hand"})
+        self.assertEqual(status, 200, accepted)
+        self.assertEqual(len(accepted["action_catalog"]["entries"]), 65)
+        status, advanced = self.request("/api/generated/advance", {"seconds": 1})
+        self.assertEqual(status, 200, advanced)
+        self.assertEqual(player.current.body_parts["left hand"], weapon.id)
+        status, accepted = self.request("/api/generated/drop", {"handle": handle})
+        self.assertEqual(status, 200, accepted)
+        status, advanced = self.request("/api/generated/advance", {"seconds": 1})
+        self.assertEqual(status, 200, advanced)
+        self.assertIsNone(weapon.parent_container_id)
+        self.assertEqual(weapon.get_position(), player.get_position())
+        final_rows = {row["name"]: row for row in advanced["action_catalog"]["entries"]}
+        self.assertEqual(final_rows["Drop"]["status"], "unavailable")
+        self.assertEqual(final_rows["Regrip"]["status"], "unavailable")
 
     def test_authored_archery_loadouts_expose_real_native_shoot_and_crossbow_ready(self):
         from weapon import WeaponInstance
@@ -5044,27 +5193,28 @@ print(json.dumps({'encounter_id':e.id,
                 self.assertEqual({item.current.obj_type for item in missiles},
                     {SCENARIO_IDS[scenario_id][1]})
                 launcher_handle = self.session._view_handles[launcher.id]
-                if launcher_type in ("Shortbow", "Light crossbow"):
+                if launcher_type == "Shortbow":
                     weapon_view = self.request("/api/generated/inspect",
                         {"handle":launcher_handle})[1]
-                    ready = next(row for row in weapon_view["action_catalog"]["entries"]
-                        if row["name"] == "ready object")
-                    motion = "nock" if launcher_type == "Shortbow" else "span"
-                    self.assertEqual(next(row for row in ready["motions"]
-                        if row["motion"] == motion)["duration_seconds"], 2 if motion == "nock" else 4)
+                    nock = next(row for row in weapon_view["action_catalog"]["entries"]
+                        if row["name"] == "Nock")
+                    self.assertEqual(nock["status"], "available", nock["reason"])
                     status, accepted = self.request("/api/generated/ready-preparation", {
-                        "handle":launcher_handle,"motion":motion,
+                        "handle":launcher_handle,"motion":"nock",
                         "ammunition_handle":self.session._view_handles[missiles[0].id]})
                     self.assertEqual(status,200,accepted)
-                    for _ in range(2 if motion == "nock" else 4):
+                    for _ in range(2):
                         self.assertEqual(self.request("/api/generated/advance",{"seconds":1})[0],200)
-                    if launcher_type == "Light crossbow":
-                        status, accepted = self.request("/api/generated/ready-preparation", {
-                            "handle":launcher_handle,"motion":"load",
-                            "ammunition_handle":self.session._view_handles[missiles[0].id]})
-                        self.assertEqual(status,200,accepted)
-                        status, loaded = self.request("/api/generated/advance",{"seconds":1})
-                        self.assertEqual(status,200,loaded)
+                elif launcher_type == "Light crossbow":
+                    weapon_view = self.request("/api/generated/inspect",
+                        {"handle":launcher_handle})[1]
+                    span = next(row for row in weapon_view["action_catalog"]["entries"]
+                        if row["name"] == "Span crossbow")
+                    load = next(row for row in weapon_view["action_catalog"]["entries"]
+                        if row["name"] == "Load crossbow")
+                    self.assertEqual(span["status"], "not_implemented")
+                    self.assertEqual(load["status"], "not_implemented")
+                    continue
                 elif launcher_type == "Repeating crossbow":
                     self.assertEqual(self.request("/api/generated/run",{})[0],200)
                     status, advanced = self.request("/api/generated/advance",{"seconds":1})
@@ -5074,7 +5224,7 @@ print(json.dumps({'encounter_id':e.id,
                     {"handle":target_handle})
                 self.assertEqual(inspected_status,200,inspected)
                 shoot = next(row for row in inspected["action_catalog"]["entries"]
-                    if row["name"] == "shoot being")
+                    if row["name"] == "Shoot at Object")
                 self.assertNotIn(launcher.id,json.dumps(inspected))
                 for item in missiles:
                     self.assertNotIn(item.id,json.dumps(inspected))
@@ -5324,7 +5474,7 @@ print(json.dumps({'missile_id':missile.id,'status':flight.status,
         status, inspected = self.request("/api/generated/inspect", {"handle": row["handle"]})
         self.assertEqual(status, 200)
         action = next(item for item in inspected["action_catalog"]["entries"]
-                      if item["name"] == "ready weapon")
+                      if item["name"] == "Draw")
         self.assertEqual((action["status"], action["display_name"], action["hands"]),
                          ("available", "Draw (2 s)", ["left hand", "right hand"]))
         self.assertEqual(inspected["character"]["inventory"]["items"][0]["status"],
@@ -6096,7 +6246,7 @@ print(json.dumps({'missile_id':missile.id,'status':flight.status,
             {"handle": target_row["handle"]})
         self.assertEqual(status, 200, inspected)
         shoot = next(row for row in inspected["action_catalog"]["entries"]
-            if row["name"] == "shoot being")
+            if row["name"] == "Shoot at Object")
         self.assertEqual(shoot["status"], "available", shoot["reason"])
         option = shoot["shoot_options"][0]
         self.assertNotIn(launcher_id, json.dumps(inspected))
@@ -6193,7 +6343,7 @@ print(json.dumps({'time':candidate.encounter.time,'aim_mode':flight.aim_mode,
         self.assertEqual(terminal_view["projectiles"][0]["outcome"],
                          continued["projectiles"][0]["outcome"])
         from examples.arena_web import _GENERATED_PAGE
-        self.assertIn("shoot being", _GENERATED_PAGE)
+        self.assertIn("Shoot at Object", _GENERATED_PAGE)
         self.assertIn("shoot_options?.length", _GENERATED_PAGE)
         self.assertIn("Fixed location", _GENERATED_PAGE)
         fresh_view = self.session.public_view()

@@ -1,0 +1,39 @@
+# U-ACT-FULL-003 — Action inventory reconciliation and completion planning
+
+## Objective
+Deliver a complete, invariant current-Encounter Action catalog, reconciled to operative R72 as amended by the owner decisions below (R73), with a current Action coverage matrix and lawful native/Arena routes. This is a continuation of the sole ACTIVE program, not a second active program. Do not reopen accepted projectile aggregate identity criteria.
+
+## Adopted owner directions (2026-11-27)
+- Treat retrieve item at hand as Pick up under equivalent physical conditions; defer other newly identified timed activities to their future subsystems. Retain deferred rules in the coverage register, distinguish them from the current Encounter catalog.
+- Span crossbow and Load crossbow are separate selectable Actions. Preserve weapon-specific prerequisites, hand occupancy and physical loaded/spanned state. Do not invent missing timing splits or require redundant preparation.
+- Change facing and Change posture are in situ operations, distinct from translational movement. Audit existing native support and rules before changing mechanics.
+- Merge Shoot being and Shoot object into Shoot at Object (Being is an Object); retain Shoot at Location as distinct. Preserve fixed versus tracked aim and physical trajectory semantics.
+- Keep Swing and Thrust at Being versus non-Being Object distinct, and retain all four explicit two-handed Swing/Thrust at Being/Object entries. Reuse common native mechanisms where correct; verify actual two-hand eligibility, damage, shield exclusions, weapon-specific design and target consequences.
+- Retain distinct Escape and Grapple escape; defer general Escape. Defer Dismount rider. Remove Disengage as an independent Action; spatial movement determines engagement/disengagement.
+- Restore separate armed and unarmed Parry entries and complete missing supported mechanics. Implement Break weapon (unarmed) to the extent adopted physical/damage rules determine outcomes; identify any body injury/durability gap rather than inventing it.
+- Complete Pull when its remaining physical force model is adopted. Identify exact missing quantitative inputs, existing calibration evidence, and a concrete bounded proposal; implement independently determined parts without inventing Strength-to-force or roll-to-force mappings.
+- Defer the remaining future-subsystem operations identified in the owner discussion (including armor handling, mount operations, general restraints, container retrieval, magic, mapping, recovery, riding/tumbling specialties). Do not erase rules or outstanding coverage records.
+
+## Further adopted owner decisions (2026-11-27; supersede earlier pending recommendations)
+- Deprecate Quick-draw and its exceptional timing rule; existing Draw timing and applicable ordinary timing mechanics suffice. Preserve historical provenance and handle legacy skill/save data compatibly. Do not introduce a zero-time or special one-second Quick-draw operation.
+- Remove both Hold Being and Hold Object from the selectable catalog. Preserve all native Hold state, automatic maintenance, custody, grip identity, release and movement constraints under R67 and other adopted rules.
+- Consolidate Touch Being and Touch Object into one Touch Action. The selected target and physical circumstances determine applicable rules. Preserve existing willing/unwilling Being rules; do not invent numerical checks for moving or protected non-Being Objects where rules remain unspecified. Identify genuine missing rules and implement determinate cases.
+- Consolidate Launch into Shoot. Shoot at Object includes Beings and other Objects; Shoot at Location is fixed spatial aim. Preserve launcher-specific skill, crew, preparation, timing and physical release characteristics. Catapults (including trebuchets) may ONLY target a Location, permanently, not merely as a provisional implementation restriction. This restriction does not prevent incidental physical contact with any Object or Being. Reconcile historical catapult scatter/repeat-fire rules with R72; flag genuinely unresolved mechanics rather than inventing them.
+- Restore distinct Parry (armed) and Parry (unarmed) catalog entries; preserve shared native code where appropriate and verify each lawful pathway.
+- Record all adopted owner decisions in a revision-73 decision supplement, reconcile affected rule passages and regenerate the operative reading copy and linked rule inventories. Preserve prior revision sources and provenance. Do not change unrelated rules.
+
+## Remaining questions and constraints
+- Move: preserve independent translational movement and distinct Run skill Action; reconcile catalog/control classification. Do not introduce exclusivity or timing changes.
+- Facing/posture timing and concurrency: report unresolved adopted details only if they prevent implementation.
+- Pull: quantitative force and displacement model remains unadopted; provide the bounded proposal described above.
+- Crossbow Span/Load timing splits, specialized launcher mechanics and Touch cases: identify any actual rule gaps; do not infer arbitrary mechanics.
+
+## Required deliverables
+1. Reconcile the existing Action coverage matrix and TASKS.md against all operative R73 rules (R72 plus these adopted decisions), including rules outside Appendices III/IV, and the directions above. Each independently selectable current-scope Action has stable ID, name, rule reference, native route, Arena route, completeness (FULL/PARTIAL/OPEN/BLOCKED/VERIFY), specific missing functionality and actual blocker if any. Classify aliases, parameter variants, composition controls, automatic events and deferred future subsystem activities explicitly. No duplicate competing register.
+2. Implement authorized catalog changes and independently executable missing mechanics in coherent bounded increments, prioritizing playable Encounter and projectile paths. Do not expand unrelated subsystems. For larger missing mechanics, report exact remaining work and rule dependencies rather than claiming completeness. Maintain invariant catalog membership and denominator; current eligibility alone controls numerator and visibility. Report definitive count for the implemented catalog and explain any remaining genuine rule-decision items.
+3. Preserve all seven original playtest archives and strict compatibility validation; verify production HTTP Load and deterministic continuation. Use native/HTTP/shipped JavaScript focused tests; interactive browser authorization is not required and must not be requested for routine testing. Owner performs manual UI verification at a consolidated milestone.
+4. Diagnose Git write restriction: owner confirmed the actual Git directory is writable in their Terminal. Identify effective Codex sandbox restriction and minimum repository-scoped permission/approval configuration for audited local commits. Do not chmod, bypass sandbox, push, rewrite history, or include unrelated staged work. Commit scoped changes when authorized and feasible; report any remaining blocker.
+5. Use isolated temporary HTTP test listeners and terminate only processes created for the tests on completion. Do not terminate owner's unidentified or unsaved Arena server. Document a predictable launch command/port for owner testing.
+
+## Reporting
+Use established five-section current assessment, problems first after overarching objective progress, accomplishments, explicit verdict, Where we stand. Provide full exact catalog and comprehensive outstanding coverage by current scope and deferred subsystem; distinguish verified defects from hypotheses. Keep U-ACT-FULL-003 sole ACTIVE; do not equate catalog presence with completeness. Use permanent four-line chat response with actual Start/End/Elapsed. Preserve prior work and Git safety. No push.

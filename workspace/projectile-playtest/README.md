@@ -7,10 +7,10 @@ These seven `.uarena` files are native production-Arena saves at Encounter time 
 From the repository root, start the current generated Arena application:
 
 ```sh
-PYTHONPATH=../npc-generator .venv/bin/python examples/generated_arena_browser.py --port 8050
+PYTHONPATH=../npc-generator .venv/bin/python examples/generated_arena_browser.py --port 8053
 ```
 
-Open [http://127.0.0.1:8050/](http://127.0.0.1:8050/). Use **Load Encounter** to select a `.uarena` file in this folder. The archives were each submitted to the running application's native Load endpoint and returned an active time-zero Encounter. The saved files are initial states; perform the actions below after loading.
+Open [http://127.0.0.1:8053/](http://127.0.0.1:8053/). Use **Load Encounter** to select a `.uarena` file in this folder. The archives were each submitted to the running application's native Load endpoint and returned an active time-zero Encounter. The saved files are initial states; perform the actions below after loading.
 
 ## Reproduce with Generate Encounter
 

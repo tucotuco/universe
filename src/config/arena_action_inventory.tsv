@@ -1,0 +1,66 @@
+action_id	name	group
+deflect	Deflect	Arena Actions
+delay	delay	Arena Actions
+pick-up	Pick up	Arena Actions
+ready-object	ready object	Arena Actions
+run	Run	Arena Actions
+shoot-fixed-location	Shoot at Location	Ranged Actions
+spot	Spot	Arena Actions
+block	Block	Attack responses
+dodge	Dodge	Attack responses
+parry	Parry (armed)	Attack responses
+parry-unarmed	Parry (unarmed)	Attack responses
+yield	Yield	Attack responses
+charge	Charge	Being targets
+coup-de-grace	coup de grace	Being targets
+feint-armed	feint (armed)	Being targets
+feint-unarmed	feint (unarmed)	Being targets
+shield-bash	Shield bash	Being targets
+shoot-object	Shoot at Object	Ranged Actions
+stun	Stun	Being targets
+subdue	Subdue	Being targets
+swing-at-being	swing at being	Being targets
+throw	throw	Being targets
+thrust-at-being	thrust at being	Being targets
+touch	Touch	Physical contact
+two-handed-swing-at-being	two-handed swing at being	Being targets
+two-handed-thrust-at-being	two-handed thrust at being	Being targets
+listen	Listen	Discovery Actions
+search	Search	Discovery Actions
+don-shield	don shield	Equipment
+draw	Draw	Equipment
+drop	Drop	Equipment
+orient-tower-shield	Orient Tower Shield	Equipment
+plant-tower-shield	Plant Tower Shield	Equipment
+regrip	Regrip	Equipment
+remove-shield	remove shield	Equipment
+break-weapon-armed	break weapon (armed)	Held Object actions
+disarm-armed	disarm (armed)	Held Object actions
+disarm-unarmed	disarm (unarmed)	Held Object actions
+swing-at-object	swing at object	Object targets
+thrust-at-object	thrust at object	Object targets
+two-handed-swing-at-object	two-handed swing at object	Object targets
+two-handed-thrust-at-object	two-handed thrust at object	Object targets
+break-hold	break hold	Physical contact
+bull-rush	bull rush	Physical contact
+end-run	end-run	Physical contact
+grab-being	grab being	Physical contact
+grab-object	grab object	Physical contact
+grapple	grapple	Physical contact
+grapple-escape	grapple escape	Physical contact
+overrun	overrun	Physical contact
+pin-from-above	pin from above	Physical contact
+pin-from-below	pin from below	Physical contact
+pull	Pull	Physical contact
+release-grip	release grip	Physical contact
+reverse	reverse	Physical contact
+takedown	takedown	Physical contact
+trip	trip	Physical contact
+wrest	wrest	Physical contact
+nock	Nock	Preparation
+break-weapon-unarmed	break weapon (unarmed)	Weapon targets
+move	Move	Movement
+change-facing	Change facing	Movement
+change-posture	Change posture	Movement
+span-crossbow	Span crossbow	Preparation
+load-crossbow	Load crossbow	Preparation
