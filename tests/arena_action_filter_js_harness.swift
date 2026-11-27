@@ -1,0 +1,101 @@
+import Foundation
+import JavaScriptCore
+
+guard CommandLine.arguments.count == 2 else {
+    fputs("usage: arena_action_filter_js_harness.swift PAGE_HTML\n", stderr)
+    exit(2)
+}
+let html = (try? String(contentsOfFile: CommandLine.arguments[1], encoding: .utf8)) ?? ""
+guard let start = html.range(of: "const ACTION_FILTER_STORAGE_KEY="),
+      let end = html.range(of: "\nfunction submitPickup", range: start.lowerBound..<html.endIndex) else {
+    fputs("shipped Action filter code was not found\n", stderr)
+    exit(2)
+}
+let shippedCode = String(html[start.lowerBound..<end.lowerBound])
+
+func context(savedPreference: String? = nil) -> JSContext {
+    let context = JSContext()!
+    context.exceptionHandler = { _, exception in
+        fputs("JavaScript error: \(exception?.toString() ?? "unknown")\n", stderr)
+    }
+    let initialPreference = savedPreference.map { "'\($0)'" } ?? "null"
+    let prelude = #"""
+    var __elements = Object.create(null);
+    function __element(tag){
+      return {tagName:tag.toUpperCase(),children:[],dataset:Object.create(null),attrs:Object.create(null),listeners:Object.create(null),hidden:false,
+        appendChild(child){this.children.push(child);child.parentNode=this;return child},
+        setAttribute(name,value){this.attrs[name]=String(value)},
+        addEventListener(name,fn){this.listeners[name]=fn},
+        replaceChildren(){this.children=[]}};
+    }
+    var __body=__element('div');
+    var document={createElement:__element,getElementById:id=>id==='dialogBody'?__body:null};
+    var __saved=__PREFERENCE__;
+    var sessionStorage={values:Object.create(null),getItem(key){return Object.prototype.hasOwnProperty.call(this.values,key)?this.values[key]:__saved},setItem(key,value){this.values[key]=String(value)}};
+    function $(id){if(id!=='dialogBody')throw Error('unexpected element '+id);return __body}
+    let actionSelectorOpen=false;
+    function renderActionProgramComposer(){}
+    function chooseRunAction(){}
+    function __find(root,predicate){if(predicate(root))return root;for(const child of root.children||[]){const found=__find(child,predicate);if(found)return found}return null}
+    function __text(root){return [root.textContent||'',...(root.children||[]).map(__text)].join(' ')}
+    """#.replacingOccurrences(of: "__PREFERENCE__", with: initialPreference)
+    context.evaluateScript(prelude)
+    context.evaluateScript(shippedCode)
+    return context
+}
+
+let first = context()
+let firstTest = #"""
+const initial={entries:[
+  {name:'Nock',display_name:'Nock',group:'Ready',status:'available',reason:'Native Nock is currently eligible.'},
+  {name:'Block',display_name:'Block',group:'Defense',status:'unavailable',reason:'No equipped shield is currently available.'},
+  {name:'Wrest',display_name:'Wrest',group:'Contact',status:'not_implemented',reason:'No Arena Action contract is connected.'}
+]};
+renderActionSelector(initial,'Your Actions');
+let details=__body.children[0],checkbox=__find(details,e=>e.tagName==='INPUT');
+let count=__find(details,e=>e.className==='action-count');
+let rows=__find(details,e=>e.className==='action-list').children.filter(e=>e.className==='action-row');
+if(!checkbox.checked||checkbox.attrs['aria-label']!=='Show only currently actionable Actions')throw Error('filter checkbox is not checked by default or lacks its accessible label');
+if(count.textContent!=='1 / 3 actionable')throw Error('initial Action count is incorrect: '+count.textContent);
+if(rows.length!==3||rows[0].hidden||!rows[1].hidden||!rows[2].hidden)throw Error('default filter did not hide every non-actionable native catalog entry');
+checkbox.checked=false;checkbox.listeners.change();
+details=__body.children[0];checkbox=__find(details,e=>e.tagName==='INPUT');count=__find(details,e=>e.className==='action-count');
+rows=__find(details,e=>e.className==='action-list').children.filter(e=>e.className==='action-row');
+if(checkbox.checked||sessionStorage.values['universe-arena-show-only-actionable']!=='false')throw Error('unchecked preference was not stored for this browser session');
+if(rows.some(e=>e.hidden)||rows[1].children.find(e=>e.tagName==='BUTTON').disabled!==true||rows[2].children.find(e=>e.tagName==='BUTTON').disabled!==true||!__text(rows[1]).includes('No equipped shield')||!__text(rows[2]).includes('No Arena Action contract'))throw Error('unfiltered catalog lost disabled state or native explanations');
+__body.replaceChildren();
+const refreshed={entries:[
+  {name:'Run',display_name:'Run',group:'Movement',status:'available',reason:'Native Run is eligible.'},
+  {name:'Dodge',display_name:'Dodge',group:'Defense',status:'unavailable',reason:'No retained Dodge is ready.'},
+  {name:'Draw',display_name:'Draw',group:'Ready',status:'available',reason:'Native Draw is eligible.'},
+  {name:'Parry',display_name:'Parry',group:'Defense',status:'not_implemented',reason:'Not implemented in this Arena route.'}
+]};
+renderActionSelector(refreshed,'Your Actions after refresh');
+details=__body.children[0];checkbox=__find(details,e=>e.tagName==='INPUT');count=__find(details,e=>e.className==='action-count');
+rows=__find(details,e=>e.className==='action-list').children.filter(e=>e.className==='action-row');
+if(checkbox.checked||count.textContent!=='2 / 4 actionable'||rows.some(e=>e.hidden))throw Error('catalog refresh failed to recalculate count or preserve unchecked filter preference');
+checkbox.checked=true;checkbox.listeners.change();details=__body.children[0];
+rows=__find(details,e=>e.className==='action-list').children.filter(e=>e.className==='action-row');
+if(rows.filter(e=>!e.hidden).length!==2||rows.filter(e=>e.hidden).length!==2)throw Error('checking the filter did not update rows in place');
+globalThis.__result=JSON.stringify({defaultChecked:true,initialCount:'1 / 3 actionable',unfilteredRows:3,refreshedCount:count.textContent,refreshedVisible:rows.filter(e=>!e.hidden).length,storedPreference:sessionStorage.values['universe-arena-show-only-actionable']});
+"""#
+first.evaluateScript(firstTest)
+if let exception = first.exception?.toString(), !exception.isEmpty {
+    fputs("Action filter JavaScript harness failed: \(exception)\n", stderr)
+    exit(1)
+}
+let firstResult = first.globalObject?.forProperty("__result")?.toString() ?? "{}"
+
+let restored = context(savedPreference: "false")
+restored.evaluateScript(#"""
+const restoredCatalog={entries:[{name:'Run',group:'Movement',status:'available',reason:'eligible'}]};
+renderActionSelector(restoredCatalog);
+const checkbox=__find(__body,e=>e.tagName==='INPUT');
+if(checkbox.checked)throw Error('sessionStorage preference was not restored after page reload');
+globalThis.__restored=true;
+"""#)
+if let exception = restored.exception?.toString(), !exception.isEmpty {
+    fputs("Action filter persistence harness failed: \(exception)\n", stderr)
+    exit(1)
+}
+print("{\"catalog_refresh\":\(firstResult),\"session_restore\":\(restored.globalObject?.forProperty("__restored")?.toBool() == true)}")

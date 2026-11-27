@@ -35,6 +35,30 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
     def setUp(self):
         self.session = GeneratedArenaSession(root_seed_factory=lambda: 20261107)
 
+    @unittest.skipUnless(sys.platform == "darwin" and shutil.which("swift"),
+                         "JavaScriptCore via Swift is available on macOS only")
+    def test_shipped_action_filter_counts_refreshes_and_restores_session_preference(self):
+        _, page = self.request("/")
+        with tempfile.TemporaryDirectory(prefix="arena-action-filter-") as directory:
+            page_path = Path(directory) / "page.html"
+            page_path.write_text(page, encoding="utf-8")
+            module_cache = Path(tempfile.gettempdir()) / "universe-arena-jsc-module-cache"
+            module_cache.mkdir(parents=True, exist_ok=True)
+            harness = ROOT / "tests" / "arena_action_filter_js_harness.swift"
+            run = subprocess.run(
+                [shutil.which("swift"), "-module-cache-path", str(module_cache),
+                 str(harness), str(page_path)],
+                check=False, capture_output=True, text=True, timeout=60)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        result = json.loads(run.stdout)
+        self.assertTrue(result["session_restore"])
+        self.assertEqual(result["catalog_refresh"]["defaultChecked"], True)
+        self.assertEqual(result["catalog_refresh"]["initialCount"], "1 / 3 actionable")
+        self.assertEqual(result["catalog_refresh"]["unfilteredRows"], 3)
+        self.assertEqual(result["catalog_refresh"]["refreshedCount"], "2 / 4 actionable")
+        self.assertEqual(result["catalog_refresh"]["refreshedVisible"], 2)
+        self.assertEqual(result["catalog_refresh"]["storedPreference"], "true")
+
     def request(self, path, payload=None, headers=None):
         handler_type = make_handler(self.session)
         handler = object.__new__(handler_type)
@@ -3756,9 +3780,9 @@ print(json.dumps({'encounter_id':e.id,
         handler.end_headers = lambda: None
         handler.do_GET()
         self.assertEqual(response_headers["cache-control"], "no-store")
-        self.assertEqual(response_headers["x-arena-ui-generation"], "009")
+        self.assertEqual(response_headers["x-arena-ui-generation"], "010")
         page = handler.wfile.getvalue().decode("utf-8")
-        self.assertIn('<meta name="arena-ui-generation" content="009">', page)
+        self.assertIn('<meta name="arena-ui-generation" content="010">', page)
 
     def test_trace_off_is_quiet_and_diagnostic_route_is_unavailable(self):
         import io
@@ -3780,7 +3804,7 @@ print(json.dumps({'encounter_id':e.id,
         stream = self.enable_trace()
         status, page = self.request("/")
         self.assertEqual(status, 200)
-        self.assertIn('<meta name="arena-ui-generation" content="009">', page)
+        self.assertIn('<meta name="arena-ui-generation" content="010">', page)
         self.assertIn("Close this dialog to return to the map and movement controls.", page)
         self.assertIn("const traceEnabled=true", page)
         # This source-level contract verifies that shipped handlers correlate a
@@ -3911,7 +3935,7 @@ print(json.dumps({'encounter_id':e.id,
 
     def test_map_click_trace_is_fixed_schema_and_contains_no_entity_identity(self):
         stream = self.enable_trace()
-        self.assertIn('<meta name="arena-ui-generation" content="009">',
+        self.assertIn('<meta name="arena-ui-generation" content="010">',
                       self.request("/")[1])
         events = [
             {"event": "page_script_ready"},
