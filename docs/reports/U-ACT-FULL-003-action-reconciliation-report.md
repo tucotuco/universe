@@ -1,84 +1,91 @@
-# U-ACT-FULL-003 R73 Action reconciliation — current engineering assessment
+# U-ACT-FULL-003 — R74 completion continuation report
 
-## 1. Progress toward the overall objective and problems first
+## 1. Status and outcome
 
-**Result: U-ACT-FULL-003 remains ACTIVE / NOT YET ACCEPTED.** The operative R73 rules now have one invariant 65-entry selectable Encounter catalog, distinct stable IDs, native-status projection, and an entry-by-entry coverage register. The revised catalog is verified through native/session tests, the shipped JavaScript, and production HTTP loads of the seven original playtest archives. This is catalog/rule reconciliation and bounded route work; it does not close the remaining Action-completeness gates.
+U-ACT-FULL-003 remains the sole ACTIVE program and is **NOT YET ACCEPTED**. Revision 74 decisions are adopted, generated into the operative reading copy, and linked from the Encounter rules README. This execution completed independently verifiable R74 scopes for crossbow cadence, two-handed Object strikes, represented Touch against Objects, and Unarmed Parry, restored durable status for previously accepted bounded Action scopes, and reverified the original projectile-playtest archives. It did not complete every R74 or original physical-projectile acceptance criterion.
 
-The material outstanding engineering gaps are concrete: native in-situ Change facing and Change posture transactions are absent; the two-handed Strike-at-Object route does not apply the adopted grip/damage rule; unarmed Break weapon lacks a body durability/damage contract; and catapult Shoot remains without its complete location-only native route and reconciled scatter/re-aim behavior. Unarmed Parry lacks a defined instrument/timing/resolver combination. Ordinary crossbow Span and single-bolt Load have no adopted operation durations. Pull has no adopted Strength/body-to-newton or net-force-to-displacement mapping. Touch against moving/protected non-Being Objects has no adopted check for unspecified cases. These are identified as OPEN or PARTIAL in the coverage register; no mechanics were inferred to fill them.
+Root `AGENTS.md` was present in this fresh Codex conversation and loaded. The prior execution ended with executable work outstanding; its report did not give a cause, so the reason remains **unknown**. This report distinguishes implemented engineering evidence from owner-led visual review, which remains **OWNER VERIFY** and is not an engineering blocker.
 
-**Fresh-session instructions and prior stop:** repository-root `AGENTS.md` was loaded from the checkout at the start of this fresh Codex conversation; the user also supplied its full contents in the opening message. The previous execution report did not record why execution ended while work remained. The cause is **unknown**; no interruption cause is inferred.
+## 2. R74 authority, Action inventory, and durable closure
 
-## 2. Repository, operative rules, and canonical catalog
+The owner-adopted source is [R74 consistency decisions](../encounters/encounters-consistency-decisions-r74.md). The generated [operative R74 rules](../encounters/operative-encounter-rules-r74.md) were rebuilt from 19 adopted sources. `docs/encounters/README.md` points to R74 as current. The adopted crossbow timing, Touch Object procedure, provisional Pull model, catapult/trebuchet physical profiles, Unarmed Parry/Break rules, and in-situ facing/posture rules now govern implementation; no mechanics were inferred to fill remaining data gaps.
 
-At start: branch `main`, HEAD `46addef7a53ff8fe403432bebad679e20a44af7d`, upstream `origin/main`. The checkout already contained substantial U-ACT-FULL-003 work and unrelated user changes. Pre-existing staged entries (CAP assignment/report deletions and the U-THROW report archive rename) were preserved. The modified root README and unrelated untracked assignments, designs, data and archives were not staged by this work. No push or history rewrite occurred. `npcgen` was imported through its public interface from the sibling repository; that repository was not modified.
+The [canonical Action inventory and implementation coverage](../encounters/action-implementation-coverage.md) retains the invariant 65-entry R73 catalog and reconciles its per-entry status through R74. The denominator remains fixed across Beings, gear, targets, Awareness, time, and persistence. Native eligibility remains the sole authority for selectable status.
 
-R73 is adopted by the owner through the current assignment and is recorded in `docs/encounters/encounters-consistency-decisions-r73.md`. The rule README points to the generated [operative R73 reading copy](../encounters/operative-encounter-rules-r73.md), built from 18 adopted sources. Its 303-heading TOC was regenerated and checked. The outstanding-issues generator remains tied to its historical R60 issue source, but its generated queue now identifies the R73 operative baseline and links the new read copy.
+`TASKS.md` restores accepted bounded closure rather than letting later variants reopen earlier scopes:
 
-The authoritative inventory is [`src/config/arena_action_inventory.tsv`](../../src/config/arena_action_inventory.tsv): **65 distinct IDs and 65 distinct names**. Its count is invariant across Being, equipment, target, Awareness, Encounter time and Save/Load; only native eligibility status changes. The composition is:
+- U-ACT-002 is DONE for accepted armed Break weapon branches; the newly adopted Unarmed Break variant is tracked separately as OPEN.
+- U-ACT-008 Disarm and U-ACT-010 Feint remain DONE for their accepted U-CAP-006/U-ARENA-018D forms.
+- U-ACT-023 Touch is DONE bounded for represented Being, unprotected Object, and protected-Object-by-Being cases; an absent magic Defense Level remains unavailable.
+- U-ACT-025 two-handed Being and Object strikes, U-ACT-039 catalog, crossbow Span/Load, and represented Unarmed Parry are DONE bounded.
+- U-CAP-006, U-ARENA-018, U-PER-SCALE-001 and U-SHIELD-001 retain their accepted DONE scopes. U-ACT-FULL-003 remains open.
 
-- 59 raw labels in `src/config/actions.tsv`.
-- Exclude seven retired/deferred selectable labels: Disengage, Dismount rider, general Escape, Hold Being, Hold Object, Launch at Being, and Launch at Object.
-- Exclude two non-Actions: Multiple Action composition and Undefended attack condition.
-- Normalize Shoot Being/Shoot Object to Shoot at Object; normalize Touch Being/Touch Object to Touch; keep armed/unarmed Parry separate; identify the existing Ready weapon route as Draw. This yields 48 configured selectable identities.
-- Add eight Arena-only Actions and nine current/adopted catalogued Actions, yielding **48 + 8 + 9 = 65**.
+## 3. Implementation and remaining deficiencies
 
-This also reconciles the previously reported counts. From the prior 68-entry normalization: remove seven retired forms, merge the two Shoot labels and two Touch labels (−2), restore the separate armed/unarmed Parry identity (+1), and add Move, Change facing, Change posture, Span crossbow and Load crossbow (+5): `68 − 7 − 2 + 1 + 5 = 65`. The old 64-entry inventory was incomplete; it omitted at least Draw, Nock and Drop, with Regrip/Pull also added by the later reconciliation. Earlier 65/66/67/70/72 figures were generated by differing contextual catalog revisions; old catalogs could change membership with target/context and could count aliases, duplicate controls, parameters or composition rows. The saved row snapshots required to assign an exact list of surplus rows to each old 66/67/70/72 number are not present in the preserved evidence. Their exact individual arithmetic is therefore **unverified**, rather than reconstructed by guesswork. The current 65-entry derivation is explicit and tested.
+Implemented in this continuation:
 
-The acceptance matrix now has one row per stable ID in its R73 section. It preserves the earlier U-ACT implementation audit, updates stale Deflect/Disengage/Parry/Quick-draw/Hold/retrieval statements, and lists aliases, parameters, automatic events, conditions, composition controls and deferred future subsystems separately. COL-09 is recorded PASS under the owner decision: destruction state persists on one unresolved identity-bearing aggregate; constituent realization is not required.
+- Crossbow Hand/Light/Heavy/Repeating Span, Load and Shoot timings; repeating crossbow per-bolt Span and twenty-second cartridge Load persist through Save/Load. Normal six-bolt cycle is 44 seconds.
+- Two-handed Swing and Thrust at Objects use native hand, shield/buckler, size and grip checks, hardness-adjusted Object damage, and the adopted 1.5 multiplier only where ordinary rules require it. The Arena selector carries the choice into native scheduling and persistence.
+- One-second Touch supports unprotected Objects as willing and carried Objects as unwilling against their protecting Being's Defense Level. Observer-aware selection and actual physical path/Reach checks remain in force.
+- Unarmed Parry uses a designated functional arm, positive Unarmed skill, arm Swing−1 timing (three seconds by default), the adopted 5%-body-weight/three-times eligibility limit, retained readiness and the existing +2 defense effect. The served catalog exposes preparation and assignment controls without a client-side eligibility rule.
+- The permanent process documents retain bounded DONE status and classify interactive UI checks as OWNER VERIFY.
 
-## 3. Implementation and remaining rule/engineering work
+Executable engineering work remains:
 
-Implemented/reconciled in this continuation:
+- Implement R74 Pull's adopted deterministic physical-force, traction/friction, continuous motion and bounded coupled tug model, with native Arena access and Save/Load continuation.
+- Implement the adopted Unarmed Break weapon variant, including arm-profile Swing damage, fist/covered-arm durability comparison and breaker damage. Native coverage facts do not yet identify arm-covering regions for arbitrary armor sets; only genuinely ambiguous multiple-armor selection should remain bounded.
+- Implement Catapult/Trebuchet Location-only Shoot using the adopted provisional profiles and existing physical-flight/collision pipeline. R74 leaves intermediate Heavy/Trebuchet crew counts and exact separate preparation/release split unspecified; full-crew and minimum-crew paths are adopted.
+- Implement the adopted one-second in-situ facing and posture Actions with no unintended translation, concurrency chronology, intermediate kneeling and the Tumble exception.
+- Continue the assignment's broader projectile combinations for Being/Object contact, materials, shields, active/passive Block, armor, simultaneous chronology, failure rollback, and phase-specific deterministic persistence.
 
-- Generated and linked the R73 operative rules, catalog and coverage matrix. The native inventory validator now reconciles the configured labels with the 65-ID manifest.
-- Merged Shoot at Object and Touch identities while preserving the separate Shoot at Location route and target-specific limitations. The shipped UI submission path now uses the R73 labels.
-- Preserved distinct armed and unarmed Parry entries. Armed Parry retains its existing native route; unarmed Parry remains visibly `not_implemented` with the missing instrument/timing/resolver explanation.
-- Added explicit separate two-handed Swing/Thrust-at-Being rows. These use native weapon/grip preflight and a dedicated Arena submit path. The Object variants remain disabled because the native Object-strike resolver does not carry the two-handed multiplier through evaluation/settlement.
-- Added Move to the invariant inventory and connected its control to the existing map destination workflow. Its catalog status uses the current native movement eligibility value. Nock and repeating-crossbow Load are suppressed while an actor already has a scheduled Action; Nock remains its own Action. The repeated six-bolt Load uses adopted R61’s 30-second rule. Ordinary crossbow Span/single-bolt Load remain unavailable because no separate adopted timing exists.
-- Updated the action-filter JavaScript harness to assert that filtering removes empty group headings and that enabled rows equal the actionable count in both refreshed catalog states.
+No newly identified R74 rule deficiency blocks these bounded implementations. The concrete data limitations remain: no represented Defense Level for some magically protected Objects, no explicit generic arm-region coverage for arbitrary armor combinations, and R74's stated intermediate crew/split-timing cases. These remain fail-closed or explicitly deferred, without invented facts. The owner-facing browser walkthrough and visual assessment remain OWNER VERIFY.
 
-R73 rule deficiencies are recorded without invented values. Pull’s existing lift/support and throwing tables offer calibration evidence only; they do not imply Pull force. R61’s unarmed Parry wording does not identify a timing instrument or body-defense procedure. The adopted two-handed rule supports the Being route, but the Object-strike resolver still needs its grip and damage multiplier. R73 explicitly declines to split crossbow interval `T`. The adopted Touch rule supplies Being cases but does not quantify moving/protected Object cases. Catapult restriction is adopted (Location only), while the old scatter/repeat-fire language cannot be carried over where it conflicts with R72 and lacks a replacement cadence/dispersion rule.
+## 4. Verification performed
 
-The exact current Action-by-Action `FULL/PARTIAL/OPEN` classifications and gaps are in [`action-implementation-coverage.md`](../encounters/action-implementation-coverage.md#revision-73-canonical-inventory-and-per-entry-status). Every current entry remains PARTIAL or OPEN; catalog inclusion is not an implementation-completeness claim.
+Focused native checks passed:
 
-## 4. Reproduction and verification
+```text
+python -m unittest \
+  tests.test_action_evaluation.TestActionEvaluation.test_r74_unarmed_parry_requires_functional_arm_skill_and_is_ready_after_three_seconds \
+  tests.test_action_evaluation.TestActionEvaluation.test_revision61_parry_uses_explicit_defender_weapon_motion_timing \
+  tests.test_action_evaluation.TestActionEvaluation.test_touch_unprotected_object_and_opposed_touch_of_being_protected_object \
+  tests.test_action_evaluation.TestActionEvaluation.test_two_handed_object_strike_uses_native_grip_and_damage_multiplier
+# 4 passed
+```
 
-Focused command (10 tests):
+The following shipped HTTP/JavaScript and persistence-focused tests passed:
 
-```sh
-PYTHONPATH=tests:src:examples:../npc-generator .venv/bin/python -m unittest \
+```text
+PYTHONPATH="../npc-generator:tests" python -m unittest \
+  test_generated_arena_browser.TestGeneratedArenaBrowser.test_r74_unarmed_parry_is_exposed_and_prepared_through_native_http_route \
+  test_generated_arena_browser.TestGeneratedArenaBrowser.test_object_strike_has_shipped_selector_and_native_http_choice
+# 2 passed
+
+python -m unittest \
+  tests.test_canonical_shoot.CanonicalShootTests.test_repeating_crossbow_uses_two_second_span_and_twenty_second_reload
+# 1 passed
+
+PYTHONPATH="../npc-generator:tests" python -m unittest \
   test_generated_arena_browser.TestGeneratedArenaBrowser.test_shipped_action_filter_counts_refreshes_and_restores_session_preference \
-  test_generated_arena_browser.TestGeneratedArenaBrowser.test_action_catalog_reconciles_native_controls_without_duplicate_rows \
-  test_generated_arena_browser.TestGeneratedArenaBrowser.test_complete_inventory_reconciles_config_and_adopted_appendix_actions \
-  test_generated_arena_browser.TestGeneratedArenaBrowser.test_action_inventory_is_invariant_across_beings_targets_time_and_save_load \
-  test_generated_arena_browser.TestGeneratedArenaBrowser.test_fixed_shoot_catalog_follows_the_native_bow_nock_state \
-  test_generated_arena_browser.TestGeneratedArenaBrowser.test_authored_archery_loadouts_expose_real_native_shoot_and_crossbow_ready \
-  test_generated_arena_browser.TestGeneratedArenaBrowser.test_touch_uses_native_choice_http_route_and_survives_pending_save_load \
-  test_arena_persistence.TestArenaPersistence.test_segmented_reader_migrates_only_exact_pre_catalog_fingerprint \
-  test_arena_persistence.TestArenaPersistence.test_repeatable_three_process_continuation_with_ground_objects \
-  test_arena_persistence.TestArenaPersistence.test_generated_throw_pending_and_in_flight_survive_fresh_process
+  test_generated_arena_browser.TestGeneratedArenaBrowser.test_r74_unarmed_parry_is_exposed_and_prepared_through_native_http_route \
+  test_generated_arena_browser.TestGeneratedArenaBrowser.test_authored_archery_loadouts_expose_real_native_shoot_and_crossbow_ready
+# 3 passed
 ```
 
-Result: **10 passed in 39.031 s**. This includes shipped-JavaScript count/filter/session-preference/category checks, invariant membership after inspection/time/Save/Load, lawful shortbow Nock→Shoot, R73 crossbow status, Touch persistence, exact legacy compatibility migration with strict unknown-fingerprint rejection, and deterministic fresh-process movement/projectile persistence.
-
-The actual production HTTP application was launched on the isolated loopback port `18053` with:
+`python docs/encounters/tools/build_operative_rules.py`, focused `py_compile`, and `git diff --check` passed. The production application was served at `http://127.0.0.1:18056/` with:
 
 ```sh
-PYTHONPATH=../npc-generator .venv/bin/python examples/generated_arena_browser.py --port 18053
+PYTHONPATH=../npc-generator .venv/bin/python examples/generated_arena_browser.py --port 18056
 ```
 
-Each unmodified archive in `workspace/projectile-playtest/01-shortbow-fixed-shoot.uarena` through `07-projectile-avoidance.uarena` was POSTed to `/api/generated/load`. All seven returned HTTP 200, active Encounter at `t=0`, exactly 65 unique catalog IDs, and the original file SHA-256 remained unchanged. The test server was stopped through its own process session. No other Arena process was terminated. Interactive browser walkthrough/visual acceptance was not performed; it remains **OWNER VERIFY** under the permanent process policy, not an engineering blocker.
+All seven original, unmodified `workspace/projectile-playtest/*.uarena` files returned HTTP 200 on Load, accepted Run and one-second Advance, and completed a Save/Load continuation. Each source archive's SHA-256 was checked before and after; all seven remained unchanged. The loaded/continued catalog had 65 distinct stable IDs. The temporary server started for this check was stopped. Shipped JavaScript was exercised through the focused generated-Arena harness; no interactive browser walkthrough was performed by Codex.
 
-A supplementary experiment compared two independently re-declared `Run` branches for byte-identical saves. It was not a valid deterministic-replay assertion: each new declaration receives a different native UUID for its Action identity, although their RNG state, time and event-history cardinality matched. Deterministic continuation evidence instead comes from saving/restoring the same pending/in-flight native state and the passing fresh-process tests above. No archives were overwritten.
+## 5. Repository safety and continuation
 
-Additional verification passed: `python docs/encounters/tools/build_operative_rules.py`; operative R73 TOC check (303 headings); `python docs/encounters/tools/generate_outstanding_todo.py --check`; `python -m py_compile src/arena_browser_session.py examples/arena_web.py tests/test_generated_arena_browser.py`; and worktree plus isolated-index `git diff --check`. The first isolated-index whitespace audit found trailing spaces on the two newly generated R73 decision-date lines; those spaces were removed and the repeat audit passed. `python tools/check_publication_safety.py --staged` on the isolated reviewed index reports `files=21 findings=0 result=PASS`.
+The working tree contains pre-existing unrelated staged CAP archive deletions and U-THROW report rename, plus unrelated README and untracked assignment/design/data/archive files. They were preserved and excluded from U-ACT-FULL-003 staging. Original playtest archives were preserved. The independent `npc-generator` repository was read-only. No push or history rewrite occurred.
 
-## 5. Verdict, task state, and Where we stand
+`TASKS.md` remains the sole live status register and records U-ACT-FULL-003 as the only ACTIVE program. `docs/ideas/inbox/` was checked and contained no entries. A scoped local commit is required for the reviewed R74 changes; its staged file list must exclude the preserved worktree/index entries, pass `python tools/check_publication_safety.py --staged`, and pass `git diff --cached --check` before commit.
 
-Engineering status: the R73 catalog identity/count and the bounded routes described here are reconciled and verified. Overall acceptance: **NOT YET ACCEPTED**. Genuine rule gaps remain for Pull force calibration, unarmed Parry details, ordinary crossbow timing, unspecified Touch Object circumstances and catapult miss/re-aim; independent engineering work remains for in-situ facing/posture, Object two-handed strikes, unarmed Break weapon, catapult route, and the larger original Shoot/Throw/Being/shield/Block/armor/chronology/persistence matrix. No browser permission is pending or requested.
+**Engineering status:** partial; the scopes listed above remain executable. **Owner acceptance:** NOT YET ACCEPTED. **Next continuation point:** implement the adopted one-second in-situ Change facing and Change posture transaction pathway, including simultaneous Action ordering and Save/Load, then continue Unarmed Break and the adopted Pull solver before Catapult/Trebuchet Shoot. Preserve the current R74 rules, accepted DONE scopes, all seven archives, and local Git safety boundaries.
 
-`TASKS.md` keeps U-ACT-FULL-003 as the sole ACTIVE program; U-ACT-039 is DONE for the bounded inventory only, and the overall program remains PARTIAL/OPEN. The future `U-IDEA-051` concern about presentation-source changes affecting native compatibility fingerprints remains recorded. The default Codex sandbox rejected object-database writes (`unable to create temporary file: Operation not permitted`) even with a dedicated `/private/tmp` index. The user-authorized escalation was accepted, allowing only 21 reviewed paths to be staged in that isolated index. Pre-existing staged CAP deletions and U-THROW rename were absent from the isolated staged list and remained untouched. No push or history rewrite occurred. The ideas inbox was checked at start and before closeout; it contained no files.
-
-**Local commit and continuation:** audited local commit `8d611a4e628a7734316f438def08dc18ab5cb48a` contains the reviewed 21-path R73 reconciliation; report assessment was recorded in `22412aad3bf27a571b8ca39021172034d90fe0e1`. The isolated-index commit initially made those paths appear as staged removals in the untouched real index; a path-scoped `git add` then synchronized only those same 21 committed paths. The original staged CAP deletions and U-THROW rename remain staged, with unrelated work intact. No push or history rewrite occurred. The assignment is not complete. The precise next implementation targets are the missing in-situ facing/posture transaction pathways, two-handed Swing/Thrust at Object native validation/damage settlement and Arena selector, unarmed Break weapon only after its adopted body/durability contract is supplied, and a catapult Location-only Shoot pathway with rules-consistent scatter/re-aim. Then continue the original Shoot/Throw/Being/shield/Block/armor, chronology and phase-specific persistence coverage listed in the assignment. Rule-dependent OPEN items remain Pull force calibration, unarmed Parry procedure/instrument/timing, ordinary crossbow Span/Load durations, unspecified moving/protected Object Touch checks, and catapult scatter/re-aim where R72/R73 provide no unambiguous operative rule. No value or mechanism was invented to close them.
-
-**Execution interval:** Start `2026-11-27T19:00:00-03:00` (`2026-11-27T22:00:00Z`). End `2026-11-27T19:42:48-03:00` (`2026-11-27T22:42:48Z`). Elapsed `PT42M48S`.
+**Execution interval:** Start `2026-11-27T23:38:21-03:00` (`2026-11-28T02:38:21Z`). End and elapsed time are recorded at engineering closeout.
