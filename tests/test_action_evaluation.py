@@ -3539,6 +3539,33 @@ class TestActionEvaluation(unittest.TestCase):
              tuple(member.spatial_state.velocity_m_s for member in members),
              repr(rng.state)))
 
+        # A coupled system cannot publish motion through an unknown physical
+        # Object, even though the rope itself has a clear one-axis solution.
+        self.a.set_position(CartesianPosition(-length / 2, 0, 0))
+        self.b.set_position(CartesianPosition(length / 2, 0, 0))
+        rope.set_position(CartesianPosition(0, 0, 0))
+        for member in (self.a, self.b, rope):
+            member.spatial_state.velocity_m_s = (0.0, 0.0, 0.0)
+        obstacle = ObjectInstance(ObjectDefinition('Unmodeled tug blocker',
+            0, 0, 0, 1, 0, 0, 1), name='Unmodeled tug blocker')
+        obstacle.set_position(rope.get_position())
+        self.world.add_object(obstacle)
+        self.enc.add_object(obstacle.id)
+        blocked_pulls = []
+        for actor, direction in ((self.a, (-1.0, 0.0, 0.0)),
+                                 (self.b, (1.0, 0.0, 0.0))):
+            action = Action(self.world, self.enc.time, self.enc.time + 1,
+                'pull', actor.id, rope.id, None)
+            action.pull_direction = direction
+            blocked_pulls.append(action)
+            self.enc.schedule_action(action)
+        old_rope_position = rope.get_position()
+        self.enc.step(1)
+        self.assertTrue(all(row.resolution.outcome == 'unavailable'
+                            for row in blocked_pulls))
+        self.assertEqual(rope.get_position(), old_rope_position)
+        self.assertEqual(rope.spatial_state.velocity_m_s, (0.0, 0.0, 0.0))
+
     def test_r74_simultaneous_cooperating_pullers_aggregate_before_motion(self):
         # Two independently established receipt-backed Grips pull the same
         # Being in the same direction and second. This exercises the native

@@ -1480,6 +1480,39 @@ def _pull_batch(snapshot, actions, rng):
                     rolling=rolling, friction_mass_kg=rope_mass,
                     duration_s=1.0)
                 velocity = rope_motion.velocity
+                displacement = tuple(rope_motion.position[i]
+                                    - target.position.as_tuple()[i]
+                                    for i in range(3))
+                connected_ids = {first.id, second.id, target_id}
+                from spatial.state import CartesianPosition
+                from spatial.visibility import trace_physical_path
+                from arena_hex_map import layout_from_encounter_map
+                layout = layout_from_encounter_map(snapshot.encounter_map)
+                obstructed = False
+                for mover in (first, second, target):
+                    if mover.position is None:
+                        obstructed = True
+                        break
+                    origin = CartesianPosition(*mover.position.as_tuple())
+                    destination = CartesianPosition(*(
+                        mover.position.as_tuple()[i] + displacement[i]
+                        for i in range(3)))
+                    candidates = ((identity, entity)
+                        for identity, entity in snapshot.entities.items()
+                        if identity not in connected_ids
+                        and entity.position is not None
+                        and entity.data.get('parent_container_id') is None)
+                    path = trace_physical_path(origin, destination, candidates)
+                    leaves_map = (layout is not None
+                        and layout.cell_at_position(destination) is None)
+                    if path.intersections or path.unmodeled_entity_ids or leaves_map:
+                        obstructed = True
+                        break
+                if obstructed:
+                    for action, _vector, _clipped in valid:
+                        proposals[action.id] = ActionProposal(action.id,
+                            action.actor_id, (target_id,), 'unavailable')
+                    continue
                 owner = min((row[0] for row in valid), key=lambda row: row.id)
                 coupled = tuple((member.id, velocity) for member in (first, second))
                 effect = PullMotionEffect(owner.id, target_id, velocity,
