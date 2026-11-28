@@ -67,7 +67,7 @@ _EMPTY_EVENTS = {"action_ids": [], "effect_ids": [], "actions": {},
                  "effects": {}, "starts": [], "participants": []}
 _RECIPIENT_BINDING_LOCK = RLock()
 _RECIPIENT_BINDING_IDS = WeakKeyDictionary()
-MAX_BYTES = 64 * 1024 * 1024
+MAX_BYTES = 128 * 1024 * 1024
 MAX_NODES = 10_000_000
 MAX_BOUNDARIES = 10_000_000
 MAX_DEPTH = 128
@@ -2209,7 +2209,7 @@ class NativeHistoryRecorder:
         self.failure = None
         self._full_chain_append = bool(full_chain_append)
         self._append_cache = None
-        self._log_digest = None
+        self._initial_digest = None
         if log is not None:
             self._initialize_append_cache(log)
 
@@ -2225,7 +2225,12 @@ class NativeHistoryRecorder:
             "entity_context": query.entity_context_at(boundary),
             "observer_knowledge": log["observer_knowledge"],
         }
-        self._log_digest = hashlib.sha256(_canonical(log)).digest()
+        # The immutable initial identity/state anchor is the only portion
+        # outside the recorder's append API. Hashing the complete growing log
+        # on every boundary made quiet Encounter time O(n²). Appended facts
+        # are validated by the append cache and the complete log is validated
+        # again at Save/export.
+        self._initial_digest = hashlib.sha256(_canonical(log["initial"])).digest()
 
     @property
     def encounter(self):
@@ -2379,8 +2384,8 @@ def record_committed_boundary(encounter, *, initial_schedule=None,
                               initial_entities=initial_entities)
             recorder._initialize_append_cache(updated)
         else:
-            current_digest = hashlib.sha256(_canonical(recorder._log)).digest()
-            if current_digest != recorder._log_digest:
+            current_digest = hashlib.sha256(_canonical(recorder._log["initial"])).digest()
+            if current_digest != recorder._initial_digest:
                 raise NativeHistoryRejected(
                     "native history recorder prefix changed outside its append API")
             if recorder._full_chain_append:
@@ -2391,14 +2396,14 @@ def record_committed_boundary(encounter, *, initial_schedule=None,
                 updated = _append_committed_from_recorder(
                     recorder._log, encounter, cache)
                 next_cache = cache
-            # Periodic full validation bounds the interval during which an
-            # internal construction defect could remain latent. Every Action
-            # boundary and each 32nd quiet boundary is checked; Save/export
-            # always validates the complete history before publication.
+            # Validate every Action boundary. Recorder-owned appends validate
+            # each new authenticated row and its anchors; a full-chain pass at
+            # every 32nd quiet second repeatedly rescanned the same factual
+            # prefix during long preparations. Save/export still validates
+            # the complete history before publication.
             expected = updated["latest_boundary"]
             if (not recorder._full_chain_append and
-                    (encounter.__dict__["_atomic_interval_history"][-1].action_ids
-                     or expected % 32 == 0)):
+                    encounter.__dict__["_atomic_interval_history"][-1].action_ids):
                 validate(updated)
             if recorder._full_chain_append:
                 recorder._initialize_append_cache(updated)
@@ -2406,11 +2411,8 @@ def record_committed_boundary(encounter, *, initial_schedule=None,
             else:
                 recorder._append_cache = next_cache
             recorder._log = updated
-            recorder._log_digest = hashlib.sha256(_canonical(updated)).digest()
         with _RECORDER_LOCK:
             recorder._log = updated
-            if recorder._log_digest is None:
-                recorder._log_digest = hashlib.sha256(_canonical(updated)).digest()
             recorder._initial_schedule = None
             _remember_record_initial_schedule(encounter, updated)
     except Exception as exc:

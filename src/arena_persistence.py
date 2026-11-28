@@ -16,6 +16,7 @@ from arena_native_snapshot import encode as encode_native, decode as decode_nati
 SCHEMA = 'universe.generated-arena-save/12'
 _PREVIOUS_SCHEMAS = frozenset(('universe.generated-arena-save/11', 'universe.generated-arena-save/10', 'universe.generated-arena-save/9', 'universe.generated-arena-save/8', 'universe.generated-arena-save/7', 'universe.generated-arena-save/6', 'universe.generated-arena-save/5', 'universe.generated-arena-save/4'))
 MAX_BYTES = 64 * 1024 * 1024
+MAX_NATIVE_STATE_BYTES = 128 * 1024 * 1024
 MAX_ARCHIVE_ENTRIES = 4098
 MAX_ARCHIVE_CONTENT_BYTES = 64 * 1024 * 1024
 _FIELDS = frozenset(('schema','native_state_base64','session','sha256'))
@@ -190,7 +191,7 @@ def encode_native_session(session, native_save_wire):
     """
     if type(native_save_wire) is not bytes or not native_save_wire:
         raise ArenaSaveRejected('native Save payload is empty or malformed')
-    if len(native_save_wire) > MAX_BYTES:
+    if len(native_save_wire) > MAX_NATIVE_STATE_BYTES:
         raise ArenaSaveRejected('native Save payload exceeds the Arena file size limit')
     session_record = _session_record(session, native_save_wire)
     _tree(session_record)
@@ -426,13 +427,13 @@ def decode(wire):
                 compressed = base64.b64decode(
                     data['native_state_zlib_base64'], validate=True)
                 decoder = zlib.decompressobj()
-                native_wire = decoder.decompress(compressed, MAX_BYTES + 1)
-                if (len(native_wire) > MAX_BYTES or decoder.unconsumed_tail
+                native_wire = decoder.decompress(compressed, MAX_NATIVE_STATE_BYTES + 1)
+                if (len(native_wire) > MAX_NATIVE_STATE_BYTES or decoder.unconsumed_tail
                         or decoder.unused_data or not decoder.eof):
                     raise ArenaSaveRejected(
                         'compressed native Save exceeds bounds or has trailing data')
                 native_wire += decoder.flush()
-                if len(native_wire) > MAX_BYTES:
+                if len(native_wire) > MAX_NATIVE_STATE_BYTES:
                     raise ArenaSaveRejected('decompressed native Save exceeds the file size limit')
             else:
                 native_wire=base64.b64decode(
@@ -476,7 +477,11 @@ def decode(wire):
     if type(s['display_names']) is not list or any(type(row) is not list or len(row)!=2
             or any(type(v) is not str or not v for v in row) for row in s['display_names']):
         raise ArenaSaveRejected('Arena display-name records are malformed')
-    if type(s['source_beings']) is not list or len(s['source_beings'])!=2:
+    scenario = s.get('authored_scenario_id')
+    expected_source_count = (5 if scenario in (
+        'physical-siege-heavy-catapult', 'physical-siege-trebuchet') else 2)
+    if (type(s['source_beings']) is not list
+            or len(s['source_beings']) != expected_source_count):
         raise ArenaSaveRejected('Arena source Being records are malformed')
     if type(s['ground_objects']) is not list:
         raise ArenaSaveRejected('Arena ground Object records are malformed')
@@ -502,7 +507,10 @@ def decode(wire):
     if s['authored_scenario_id'] not in (None, 'ordinary-dagger-draw', 'arena-spot-demo',
             'physical-archery-shortbow', 'physical-archery-light-crossbow',
             'physical-archery-repeating-crossbow',
-            'physical-projectile-deflect-demo'):
+            'physical-projectile-deflect-demo',
+            'physical-pull-object-demo',
+            'physical-siege-light-catapult', 'physical-siege-heavy-catapult',
+            'physical-siege-trebuchet'):
         raise ArenaSaveRejected('Arena authored scenario provenance is unsupported')
     if s['movement_plan_base64'] is not None:
         try:base64.b64decode(s['movement_plan_base64'],validate=True)

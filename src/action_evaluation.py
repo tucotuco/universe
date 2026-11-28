@@ -8,6 +8,7 @@ from dataclasses import dataclass, field, fields, replace
 import math
 import random
 from types import MappingProxyType
+from archery_catalog import siege_engine_profile_for
 
 from action_calculations import (attack_hits, saving_throw, hit_outcome,
     armor_impact, shield_impact, damage_path, check_succeeds, run_outcome,
@@ -151,6 +152,7 @@ class EvaluationSnapshot:
     physical_grips: tuple = ()
     grapple_controls: tuple = ()
     object_grips: tuple = ()
+    pull_object_grips: tuple = ()
     moving_ids: tuple = ()
     motion_velocities_m_s: object = field(default_factory=lambda: MappingProxyType({}))
     pole_weapon_names: frozenset = frozenset()
@@ -372,6 +374,13 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
                 else tuple(freeze(value) for value in ad['aim_position']))
             selected['aim_radius_m'] = freeze(ad.get('aim_radius_m', 0.05))
             selected['aim_feature_id'] = freeze(ad.get('aim_feature_id'))
+            from archery_catalog import siege_engine_profile_for, siege_shoot_plan
+            launcher_native = encounter.universe.get_object_by_id(ad['launcher_id'])
+            if (launcher_native is not None and siege_engine_profile_for(
+                    launcher_native.current.obj_type) is not None):
+                selected['siege_plan'] = freeze(siege_shoot_plan(
+                    encounter.universe, launcher_native, ad['aim_position'],
+                    len(ad.get('crew_ids', ()))))
             observed_samples = ()
             if ad.get('target_id') is not None:
                 actor_native = objects.get(ad['actor_id'])
@@ -387,8 +396,8 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
             selected['observed_target_samples'] = freeze(observed_samples)
         if multiple_action_priority is not None:
             selected['multiple_action_priority'] = multiple_action_priority
-        for key in ('reach','body_region','two_handed','shield_bash','shield_hand','motion','feint_motion','feint_source_action_id','coup_motion','object_motion','break_motion','break_weapon_id','break_target_action_id','break_unarmed','break_arm_hand','disarm_weapon_id','disarm_motion','disarm_hand','ready_motion','readying_seconds','nocked_ammunition_id','kind','target_action_id','ready_at','threat_at_schedule','pull_direction','pull_target_willing','shield_size_points','shield_timing_points',
-                    'minimum_distance','practice_experience','max_distance','spotting_conditions','declared_roll','episode_time','topic','experience_policy','canceled_at','cancellation_reason','parry_motion','parry_hand','prepared_defense_action_id','strategy_pool','deflect_polar_degrees','deflect_azimuth_degrees','grab_hand','touch_action_id','touch_willing','grip_id','grapple_id','grapple_position','trip_source_action_id','trip_defender_ability','trip_size_categories','holder_id','holder_hand','object_grip_id','charge','charge_continuation_source_id','bull_rush_target_willing','end_run_exit_position','end_run_movement_conditions','end_run_occupant_willing','end_run_rate','end_run_origin_position','end_run_target_position','end_run_origin_cell','end_run_target_cell','end_run_phase_result','new_facing','new_posture'):
+        for key in ('reach','body_region','two_handed','shield_bash','shield_hand','motion','feint_motion','feint_source_action_id','coup_motion','object_motion','break_motion','break_weapon_id','break_target_action_id','break_unarmed','break_arm_hand','disarm_weapon_id','disarm_motion','disarm_hand','ready_motion','readying_seconds','nocked_ammunition_id','kind','target_action_id','ready_at','threat_at_schedule','pull_direction','pull_target_willing','pull_object_anchor','grip_location_m','shield_size_points','shield_timing_points',
+                    'minimum_distance','practice_experience','max_distance','spotting_conditions','declared_roll','episode_time','topic','experience_policy','canceled_at','cancellation_reason','parry_motion','parry_hand','prepared_defense_action_id','strategy_pool','deflect_polar_degrees','deflect_azimuth_degrees','grab_hand','touch_action_id','touch_willing','grip_id','grapple_id','grapple_position','trip_source_action_id','trip_defender_ability','trip_size_categories','holder_id','holder_hand','object_grip_id','grip_location_m','charge','charge_continuation_source_id','bull_rush_target_willing','end_run_exit_position','end_run_movement_conditions','end_run_occupant_willing','end_run_rate','end_run_origin_position','end_run_target_position','end_run_origin_cell','end_run_target_cell','end_run_phase_result','new_facing','new_posture'):
             if key in ad:
                 selected[key] = (position(ad[key]) if key in (
                     'end_run_exit_position','end_run_origin_position',
@@ -590,7 +599,18 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
         optics = od['visual_occlusion']
         if optics is not None:
             optics = VisualOcclusion(**freeze(native_data(optics, (VisualOcclusion,))))
+        try:
+            object_size_category = freeze(
+                object.__getattribute__(obj, '__dict__').get('size_category')
+                if type(obj) is BeingInstance else obj.current.size_category())
+        except (AttributeError, TypeError, ValueError):
+            object_size_category = None
+        authored_size = cd.get('tags', {}).get('size_category')
+        if type(authored_size) is str:
+            object_size_category = freeze(authored_size)
         data = {'hardness': freeze(cd['hardness']), 'weight': freeze(cd.get('weight')),
+                'length_m': freeze((cd.get('length') or 0) * 0.0254),
+                'size_category': object_size_category,
                 'parent_container_id': freeze(od.get('parent_container_id')),
                 'discovery_dc': freeze(cd.get('discovery_dc')),
                 'name': freeze(od.get('name')),
@@ -903,9 +923,11 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
     if _objective:
         from objective_reality import capture_objective_inputs
         objective_inputs = capture_objective_inputs(objects, objective_actions, participants)
-    from physical_contact import active_contact_state, active_object_grip_state
+    from physical_contact import (active_contact_state, active_object_grip_state,
+        active_pull_object_grip_state)
     grips, controls = active_contact_state(encounter)
     object_grips=active_object_grip_state(encounter)
+    pull_object_grips=active_pull_object_grip_state(encounter)
     object_grip_hands={(row[2],row[4]) for row in object_grips}
     for key in tuple(entities):
         entity = entities[key]
@@ -918,10 +940,13 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
                                        if hand not in occupied)
             entities[key] = replace(entity, data=MappingProxyType(data))
     for key,entity in tuple(entities.items()):
-        if entity.category=='being' and any(owner_id==key for owner_id,_hand in object_grip_hands):
+        if entity.category=='being' and (
+                any(owner_id==key for owner_id,_hand in object_grip_hands)
+                or any(row[2]==key for row in pull_object_grips)):
             data=dict(entity.data)
             data['free_hands']=tuple(hand for hand in data.get('free_hands',())
-                if (key,hand) not in object_grip_hands)
+                if (key,hand) not in object_grip_hands
+                and not any(row[2]==key and row[3]==hand for row in pull_object_grips))
             entities[key]=replace(entity,data=MappingProxyType(data))
     moving_ids = set()
     if _stage is not None:
@@ -947,6 +972,7 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
         imported_practice_dependency=imported_dependency,
         encounter_map=freeze(ed.get('map')), physical_grips=grips,
         grapple_controls=controls, object_grips=object_grips,
+        pull_object_grips=pull_object_grips,
         moving_ids=tuple(sorted(moving_ids)),
         motion_velocities_m_s=MappingProxyType({} if _stage is None else
             {key: freeze(value) for key,value in _stage.motion_velocities_m_s.items()}),
@@ -1108,6 +1134,10 @@ class ProjectileReleaseEffect:
     underdraw_fraction: float = 0.0
     dispersion_quantile_d100: int | None = None
     underdraw_quantile_d100: int | None = None
+    # R74 siege energy sampling is retained as a shot fact for audit. The
+    # release velocity remains the authoritative persisted physical result.
+    sampled_launch_energy_j: float | None = None
+    energy_quantile_d100: int | None = None
 
 
 @dataclass(frozen=True)
@@ -1238,6 +1268,7 @@ class PullMotionEffect:
     target_id: str
     velocity_m_s: tuple
     clipped_action_ids: tuple
+    coupled_velocities: tuple = ()
 
 
 def _in_situ_position(snapshot, action):
@@ -1273,7 +1304,7 @@ def _in_situ_position(snapshot, action):
 
 
 def _pull_batch(snapshot, actions, rng):
-    """Resolve simultaneous established-grip Being Pulls on shared targets."""
+    """Resolve simultaneous established-grip Being/Object Pulls on shared targets."""
     from pull_physics import (combine_force_vectors, intrinsic_reference_force_n,
         sample_force_epsilon, supported_mass_kg, varied_pull_force,
         resolve_horizontal_pull)
@@ -1291,22 +1322,32 @@ def _pull_batch(snapshot, actions, rng):
         by_target.setdefault(action.target_id, []).append(action)
     for target_id, group in by_target.items():
         target = snapshot.entities.get(target_id)
+        if target is None:
+            for action in group:
+                proposals[action.id] = ActionProposal(action.id, action.actor_id,
+                    (target_id,), 'unavailable')
+            continue
+        object_target = target.category == 'object'
         valid = []
         for action in sorted(group, key=lambda row: row.id):
             actor = snapshot.entities.get(action.actor_id)
-            grip = next((row for row in snapshot.physical_grips
-                if row[1] == action.actor_id and row[2] == target_id), None)
-            if (actor is None or target is None or actor.category != 'being'
-                    or target.category != 'being' or grip is None
+            grip = (next((row for row in snapshot.pull_object_grips
+                if row[0] == target_id and row[2] == action.actor_id), None)
+                if object_target else next((row for row in snapshot.physical_grips
+                if row[1] == action.actor_id and row[2] == target_id), None))
+            if (actor is None or actor.category != 'being' or grip is None
                     or actor.hp <= 0 or actor.data.get('fatigue_level', 0) >= 5
-                    or actor.position is None or target.position is None):
+                    or actor.position is None or target.position is None
+                    or (not object_target and target.category != 'being')
+                    or (object_target and (target.data.get('parent_container_id') is not None
+                        or target.data.get('tags', {}).get('fixed') is True))):
                 proposals[action.id] = ActionProposal(action.id, action.actor_id,
                     (target_id,), 'unavailable')
                 continue
             try:
-                if type(action.data.get('pull_target_willing')) is not bool:
-                    raise EvaluationIntegrityError('Pull willingness must be an explicit snapshot fact')
-                if not action.data['pull_target_willing']:
+                if not object_target and type(action.data.get('pull_target_willing')) is not bool:
+                    raise EvaluationIntegrityError('Being Pull willingness must be an explicit snapshot fact')
+                if not object_target and not action.data['pull_target_willing']:
                     actor_total = sum(rng.roll('1d6') for _ in range(3)) + (
                         actor.data['abilities'].get('STR', 10) - 10) // 2
                     target_total = sum(rng.roll('1d6') for _ in range(3)) + (
@@ -1337,8 +1378,10 @@ def _pull_batch(snapshot, actions, rng):
         # force after the initiating contest succeeds. Their support limit is
         # a cap on that active force; it is not also subtracted as a second
         # copy of ground friction. Willing targets contribute no active force.
-        resisting = any(not row[0].data['pull_target_willing'] for row in valid)
-        mass = supported_mass(target)
+        resisting = (not object_target and
+            any(not row[0].data['pull_target_willing'] for row in valid))
+        mass = (supported_mass(target) if not object_target else
+            supported_mass_kg(target.data.get('weight')))
         if resisting:
             resultant_length = math.hypot(force[0], force[1])
             if resultant_length > 1e-12:
@@ -1353,14 +1396,121 @@ def _pull_batch(snapshot, actions, rng):
                     transmission_limit_n=.60 * mass * 10.0)
                 force = combine_force_vectors((force, target_force))
         velocity = snapshot.motion_velocities_m_s.get(target_id, (0.0, 0.0, 0.0))
-        motion = resolve_horizontal_pull(position=target.position.as_tuple(),
-            velocity=velocity, force=force, mass_kg=mass, support_mass_kg=mass,
-            # This is a Being Pull. R74 gives the target's resistance as an
-            # active, separately represented Being force; Object surface
-            # friction is not silently assigned to a Being.
-            gravity_m_s2=0.0, support_static_coefficient=None,
-            object_static_coefficient=0.0, object_kinetic_coefficient=0.0,
-            rolling_resistance_coefficient=0.0, duration_s=1.0)
+        if object_target:
+            profile = target.data.get('tags', {}).get('pull_profile', {})
+            if type(profile) not in (dict, MappingProxyType):
+                raise EvaluationIntegrityError('Object Pull profile must be a native mapping')
+            allowed = {'gravity_m_s2', 'static_friction', 'kinetic_friction',
+                       'rolling_resistance', 'rolling'}
+            if set(profile) - allowed:
+                raise EvaluationIntegrityError('Object Pull profile contains unsupported fields')
+            gravity = profile.get('gravity_m_s2', 10.0)
+            static = profile.get('static_friction', .50)
+            kinetic = profile.get('kinetic_friction', .35)
+            rolling_resistance = profile.get('rolling_resistance', .05)
+            rolling = profile.get('rolling', False)
+            if type(rolling) is not bool:
+                raise EvaluationIntegrityError('Object Pull rolling state must be explicit')
+            tensile = target.data.get('tags', {}).get('rope_tensile_strength_n')
+            if tensile is not None:
+                from pull_physics import resolve_one_axis_tug
+                anchors = sorted((row for row in snapshot.pull_object_grips
+                                  if row[0] == target_id),
+                                 key=lambda row: (row[4], row[2]))
+                if (len(anchors) != 2 or len(valid) != 2
+                        or {row[2] for row in anchors} != {row[0].actor_id for row in valid}
+                        or type(tensile) not in (int, float) or not math.isfinite(tensile)
+                        or tensile <= 0):
+                    for action, _vector, _clipped in valid:
+                        proposals[action.id] = ActionProposal(action.id,
+                            action.actor_id, (target_id,), 'unsupported_rope_state')
+                    continue
+                first, second = (snapshot.entity(row[2]) for row in anchors)
+                dx = second.position.x - first.position.x
+                dy = second.position.y - first.position.y
+                separation = math.hypot(dx, dy)
+                length = target.data.get('length_m')
+                locations = (anchors[1][4] - anchors[0][4])
+                if (type(length) not in (int, float) or length <= 0
+                        or abs(locations - length) > .001
+                        or abs(separation - length) > .001):
+                    for action, _vector, _clipped in valid:
+                        proposals[action.id] = ActionProposal(action.id,
+                            action.actor_id, (target_id,), 'rope_not_taut')
+                    continue
+                axis = (dx / separation, dy / separation, 0.0)
+                force_by_actor = {row[0].actor_id: row[1] for row in valid}
+                force_a = -(force_by_actor[first.id][0] * axis[0]
+                            + force_by_actor[first.id][1] * axis[1])
+                force_b = (force_by_actor[second.id][0] * axis[0]
+                           + force_by_actor[second.id][1] * axis[1])
+                if force_a < 0 or force_b < 0:
+                    for action, _vector, _clipped in valid:
+                        proposals[action.id] = ActionProposal(action.id,
+                            action.actor_id, (target_id,), 'rope_pull_direction')
+                    continue
+                mass_a = supported_mass(first)
+                mass_b = supported_mass(second)
+                rope_mass = supported_mass_kg(target.data.get('weight'))
+                tug = resolve_one_axis_tug(force_a_n=force_a, force_b_n=force_b,
+                    mass_a_kg=mass_a, mass_b_kg=mass_b, rope_mass_kg=rope_mass,
+                    grip_limit_a_n=tensile, grip_limit_b_n=tensile)
+                previous = snapshot.motion_velocities_m_s.get(first.id,
+                    (0.0, 0.0, 0.0))
+                other_previous = snapshot.motion_velocities_m_s.get(second.id,
+                    (0.0, 0.0, 0.0))
+                if math.dist(previous, other_previous) > 1e-9:
+                    for action, _vector, _clipped in valid:
+                        proposals[action.id] = ActionProposal(action.id,
+                            action.actor_id, (target_id,), 'rope_velocity_constraint')
+                    continue
+                acceleration = (-axis[0] * tug.acceleration_m_s2,
+                                -axis[1] * tug.acceleration_m_s2, 0.0)
+                velocity = tuple(previous[i] + acceleration[i] for i in range(3))
+                owner = min((row[0] for row in valid), key=lambda row: row.id)
+                coupled = tuple((member.id, velocity) for member in (first, second))
+                effect = PullMotionEffect(owner.id, target_id, velocity,
+                    tuple(row[0].id for row in valid if row[2]), coupled)
+                for action, _vector, _clipped in valid:
+                    proposals[action.id] = ActionProposal(action.id, action.actor_id,
+                        (target_id,), 'success', (effect,) if action.id == owner.id else ())
+                continue
+            motion = resolve_horizontal_pull(position=target.position.as_tuple(),
+                velocity=velocity, force=force, mass_kg=mass, support_mass_kg=0.0,
+                gravity_m_s2=gravity, support_static_coefficient=None,
+                object_static_coefficient=static, object_kinetic_coefficient=kinetic,
+                rolling_resistance_coefficient=rolling_resistance,
+                rolling=rolling, duration_s=1.0)
+        else:
+            motion = resolve_horizontal_pull(position=target.position.as_tuple(),
+                velocity=velocity, force=force, mass_kg=mass, support_mass_kg=mass,
+                # A resisting Being contributes its separately sampled force;
+                # Object surface friction is not assigned to Being targets.
+                gravity_m_s2=0.0, support_static_coefficient=None,
+                object_static_coefficient=0.0, object_kinetic_coefficient=0.0,
+                rolling_resistance_coefficient=0.0, duration_s=1.0)
+        if motion.position != target.position.as_tuple():
+            from spatial.state import CartesianPosition
+            from spatial.visibility import trace_physical_path
+            origin = CartesianPosition(*target.position.as_tuple())
+            destination = CartesianPosition(*motion.position)
+            candidates = ((identity, entity) for identity, entity in
+                snapshot.entities.items()
+                if identity != target_id and entity.position is not None
+                and entity.data.get('parent_container_id') is None)
+            path = trace_physical_path(origin, destination, candidates)
+            from arena_hex_map import layout_from_encounter_map
+            layout = layout_from_encounter_map(snapshot.encounter_map)
+            leaves_map = (layout is not None
+                and layout.cell_at_position(destination) is None)
+            if path.intersections or path.unmodeled_entity_ids or leaves_map:
+                # Do not publish velocity that would send an Object or Being
+                # through a represented blocker, an unmodeled physical Entity,
+                # or outside the adopted Arena footprint.
+                for action, _vector, _clipped in valid:
+                    proposals[action.id] = ActionProposal(action.id,
+                        action.actor_id, (target_id,), 'unavailable')
+                continue
         owner = min((row[0] for row in valid), key=lambda row: row.id)
         effect = PullMotionEffect(owner.id, target_id, motion.velocity,
             tuple(row[0].id for row in valid if row[2]))
@@ -1368,6 +1518,108 @@ def _pull_batch(snapshot, actions, rng):
             proposals[action.id] = ActionProposal(action.id, action.actor_id,
                 (target_id,), 'success', (effect,) if action.id == owner.id else ())
     return proposals
+
+
+def _siege_shoot(snapshot, action, rng):
+    """Resolve an R74 Location-only catapult/trebuchet physical release.
+
+    The energy dispersion uses a mean-corrected lognormal with the adopted
+    relative standard deviation, the simplest positive distribution matching
+    the stated R74 constraint. This is a distribution choice, not an adopted
+    extra aiming or miss rule.
+    """
+    from archery_catalog import siege_engine_profile_for
+    from archery_physics import POUNDS_TO_KILOGRAMS
+    from projectile_physics import perturb_velocity_direction, rayleigh_deviation_degrees
+    from spatial.state import CartesianPosition
+    from throwing import aim_drag_free_trajectory_at_point, project_trajectory_from_velocity
+    from statistics import NormalDist
+
+    actor = snapshot.entities.get(action.actor_id)
+    engine = snapshot.entities.get(action.data.get('launcher_id'))
+    payload = snapshot.entities.get(action.instrument_id)
+    profile = None if engine is None else siege_engine_profile_for(engine.obj_type)
+    aim_values = action.data.get('aim_position')
+    crew_ids = tuple(action.data.get('crew_ids', ()))
+    if (actor is None or engine is None or payload is None or profile is None
+            or actor.category != 'being' or engine.category != 'weapon'
+            or payload.category != 'object' or actor.position is None
+            or engine.position is None or payload.position is not None
+            or payload.data.get('parent_container_id') != engine.id
+            or action.target_id is not None or action.data.get('aim_mode') != 'fixed'
+            or type(aim_values) is not tuple or len(aim_values) != 3
+            or len(crew_ids) not in (profile.full_crew, profile.minimum_crew)
+            or len(set(crew_ids)) != len(crew_ids) or actor.id not in crew_ids):
+        return ActionProposal(action.id, action.actor_id,
+            tuple(crew_ids) + (action.instrument_id,), 'unavailable')
+    for identity in crew_ids:
+        member = snapshot.entities.get(identity)
+        if (member is None or member.category != 'being' or member.position is None
+                or _helpless(member) or math.dist(member.position.as_tuple(),
+                    engine.position.as_tuple()) > 1.5):
+            return ActionProposal(action.id, action.actor_id, tuple(crew_ids), 'unavailable')
+    try:
+        from archery_catalog import siege_shoot_plan
+        plan = action.data.get('siege_plan')
+        if plan is None:
+            raise ValueError('siege aim and crew plan was not frozen at the Encounter boundary')
+        if (plan['duration_seconds'] != action.nominal_end - action.start
+                or (not plan['same_aim'] and len(crew_ids) != profile.full_crew)):
+            raise ValueError('crew and aim schedule changed after preflight')
+        mass = payload.data['weight'] * POUNDS_TO_KILOGRAMS
+        if not math.isfinite(mass) or mass <= 0:
+            raise ValueError('siege payload must have a positive represented mass')
+        q_energy = rng.roll('1d100')
+        z = NormalDist().inv_cdf((q_energy - .5) / 100.0)
+        log_sigma = math.sqrt(math.log1p(profile.relative_energy_sigma ** 2))
+        energy = profile.reference_energy_j * math.exp(log_sigma * z - .5 * log_sigma ** 2)
+        speed = math.sqrt(2.0 * energy / mass)
+        bounds = engine.geometry.bounds(engine.position)
+        release = CartesianPosition(engine.position.x, engine.position.y,
+                                    bounds.maximum.z + .01)
+        aim = CartesianPosition(*aim_values)
+        _elevation, _azimuth, nominal = aim_drag_free_trajectory_at_point(
+            release_velocity_yd_s=speed / .9144, release_position=release,
+            target_position=aim)
+        lead_skill = actor.data.get('weapon_skills', {}).get('Catapult', 0) or 0
+        accuracy = max(0, int(lead_skill))
+        q_angle = rng.roll('1d100')
+        q_heading = rng.roll('1d360')
+        angle = rayleigh_deviation_degrees(quantile_d100=q_angle,
+            accuracy_points=accuracy) * (.25 / .43)
+        heading = q_heading - 1
+        velocity = perturb_velocity_direction(nominal.velocity_m_s,
+            angular_degrees=angle, heading_degrees=heading)
+        trajectory = project_trajectory_from_velocity(velocity_m_s=velocity,
+            release_position=release, landing_elevation_m=0.0)
+        damage = engine.data.get('attacks', {}).get('R', {}).get('d')
+        penetration = engine.data.get('attacks', {}).get('R', {}).get('p')
+        if type(damage) is not int or damage <= 0 or not penetration:
+            raise ValueError('siege engine lacks its configured ranged damage profile')
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+        return ActionProposal(action.id, action.actor_id,
+            (engine.id, action.instrument_id), 'unreachable')
+    effect = ProjectileReleaseEffect(action.id, payload.id, snapshot.boundary,
+        release.as_tuple(), trajectory.velocity_m_s,
+        snapshot.boundary + trajectory.flight_time_s,
+        trajectory.landing_position.as_tuple(), trajectory.landing_position.z,
+        None, int(lead_skill), 0, False, actor.id, 0, damage, penetration,
+        False, True, 'fixed', tuple(aim_values), tuple(aim_values),
+        action.data.get('aim_radius_m'), accuracy_model='rayleigh-d100-v1',
+        dispersion_sigma_degrees=.25 * 2.0 ** (-accuracy / 4.0),
+        dispersion_angle_degrees=angle, dispersion_heading_degrees=float(heading),
+        dispersion_quantile_d100=q_angle, sampled_launch_energy_j=energy,
+        energy_quantile_d100=q_energy)
+    return ActionProposal(action.id, actor.id, (payload.id,), 'released', (effect,),
+        metadata=(('effective_energy_j', energy), ('energy_quantile_d100', q_energy),
+                  ('projectile_mass_kg', mass),
+                  ('launch_speed_m_s', math.sqrt(sum(value * value for value in velocity))),
+                  ('impact_time', snapshot.boundary + trajectory.flight_time_s),
+                  ('accuracy_model', 'rayleigh-d100-v1'),
+                  ('dispersion_sigma_degrees', .25 * 2.0 ** (-accuracy / 4.0)),
+                  ('dispersion_angle_degrees', angle),
+                  ('dispersion_heading_degrees', float(heading)),
+                  ('dispersion_quantile_d100', q_angle)))
 
 
 @dataclass(frozen=True)
@@ -1381,6 +1633,7 @@ class ObjectGripEffect:
     operation: str
     actor_hand: str
     holder_hand: str
+    grip_location_m: float | None = None
 
 
 @dataclass(frozen=True)
@@ -2667,6 +2920,59 @@ def _grappling(snapshot, action, rng, dependencies=()):
             action.id, 'regrip', destination, source))
         return ActionProposal(action.id, actor.id, (target.id,),
                               'success', tuple(effects))
+    if event_type == 'grab object' and action.data.get('pull_object_anchor') is True:
+        hand = action.data.get('grab_hand')
+        grip_location = action.data.get('grip_location_m')
+        if (actor.hp <= 0 or actor.data.get('fatigue_level', 0) >= 5
+                or action.nominal_end-action.start != 1
+                or target.category not in ('object', 'weapon', 'armor')
+                or target.data.get('parent_container_id') is not None
+                or target.data.get('tags', {}).get('fixed') is True
+                or target.position is None or actor.position is None
+                or hand not in actor.data.get('free_hands', ())):
+            return ActionProposal(action.id, actor.id, (target.id,), 'unavailable')
+        if target.data.get('tags', {}).get('rope_tensile_strength_n') is not None:
+            if (type(grip_location) not in (int, float)
+                    or not math.isfinite(grip_location)
+                    or not 0 <= grip_location <= target.data.get('length_m', 0) + .001):
+                return ActionProposal(action.id, actor.id, (target.id,), 'unavailable')
+        if any(row[0] == target.id and row[2] == actor.id and row[3] == hand
+               for row in snapshot.pull_object_grips):
+            return ActionProposal(action.id, actor.id, (target.id,), 'unavailable')
+        from melee_combat import reference_arm_length_inches
+        try:
+            reach = reference_arm_length_inches(
+                height_inches=actor.data.get('height'),
+                length_inches=actor.data.get('length'),
+                size_category=actor.data.get('size_category')) * 0.0254
+        except ValueError:
+            return ActionProposal(action.id, actor.id, (target.id,), 'unavailable')
+        from arena_hex_map import layout_from_encounter_map
+        layout = layout_from_encounter_map(snapshot.encounter_map)
+        if layout is None:
+            status, _ = melee_path_status(
+                math.dist(actor.position.as_tuple(), target.position.as_tuple()),
+                reach, snapshot.physical_path(actor.id, target.id))
+        else:
+            from action_calculations import melee_hex_occupancy_path_status
+            status, _ = melee_hex_occupancy_path_status(actor.position,
+                target.position, reach, snapshot.physical_path(actor.id, target.id),
+                layout)
+        if status != 'in_reach':
+            return ActionProposal(action.id, actor.id, (target.id,), status)
+        size_mod = {'D': 12, 'T': 8, 'S': 4, 'M': 0,
+                    'L': -4, 'H': -8, 'G': -12, 'C': -16}.get(
+                        target.data.get('size_category'))
+        if size_mod is None:
+            return ActionProposal(action.id, actor.id, (target.id,), 'unavailable')
+        if not attack_hits(rng.roll('1d20'),
+                actor.data['strategy']['attack'] - priority_penalty,
+                0, snapshot.difficulty + 5 + size_mod):
+            return ActionProposal(action.id, actor.id, (target.id,), 'failed')
+        effect = ObjectGripEffect(action.id, target.id, actor.id, actor.id,
+            action.id, 'anchor', hand, hand, grip_location)
+        return ActionProposal(action.id, actor.id, (target.id,), 'success',
+                              (effect,))
     if event_type in ('grab object','wrest'):
         holder=snapshot.entity(action.data['holder_id'])
         if actor.hp<=0 or actor.data['fatigue_level']>=5 or holder.hp<=0:
@@ -2737,6 +3043,17 @@ def _grappling(snapshot, action, rng, dependencies=()):
         effects.append(ObjectGripEffect(action.id,target.id,actor.id,holder.id,
             grip_id,'transfer',hand,holder_hand))
         return ActionProposal(action.id,actor.id,(target.id,),'success',tuple(effects))
+    if (event_type == 'release grip'
+            and target.category in ('object', 'weapon', 'armor')):
+        grip = next((row for row in snapshot.pull_object_grips
+                     if row[0] == target.id and row[1] == action.data.get('grip_id')
+                     and row[2] == actor.id), None)
+        if grip is None:
+            return ActionProposal(action.id, actor.id, (target.id,), 'unavailable')
+        effect = ObjectGripEffect(action.id, target.id, actor.id, actor.id,
+            grip[1], 'release', grip[3], grip[3], grip[4])
+        return ActionProposal(action.id, actor.id, (target.id,), 'success',
+                              (effect,))
     if event_type in ('grab', 'hold', 'break hold', 'release grip', 'grapple','takedown','reverse','pin','trip','bull rush','overrun'):
         distance = snapshot.distance(actor.id, target.id)
         if actor.position is None or target.position is None or distance is None:
@@ -2919,6 +3236,16 @@ def _grappling(snapshot, action, rng, dependencies=()):
         return ActionProposal(action.id,actor.id,tuple(sorted((target.id,actor.id))),
             'success',tuple(effects))
     if event_type == 'release grip':
+        if target.category in ('object', 'weapon', 'armor'):
+            grip = next((row for row in snapshot.pull_object_grips
+                         if row[0] == target.id and row[1] == action.data.get('grip_id')
+                         and row[2] == actor.id), None)
+            if grip is None:
+                return ActionProposal(action.id, actor.id, (target.id,), 'unavailable')
+            effect = ObjectGripEffect(action.id, target.id, actor.id, actor.id,
+                grip[1], 'release', grip[3], grip[3], grip[4])
+            return ActionProposal(action.id, actor.id, (target.id,), 'success',
+                                  (effect,))
         grip = next((row for row in snapshot.physical_grips if row[0] == action.data['grip_id']
                      and row[1] == actor.id and row[2] == target.id),None)
         if grip is None:
@@ -4559,6 +4886,10 @@ def evaluate_snapshot(snapshot, action_ids=None):
                                          action.data['strategy'].get('defense', 0))
             proposal = ActionProposal(action.id, action.actor_id,
                 (action.actor_id,), 'success', (effect,))
+        elif (action.family == 'shoot'
+                and siege_engine_profile_for(snapshot.entity(
+                    action.data['launcher_id']).obj_type) is not None):
+            proposal = _siege_shoot(snapshot, action, rng)
         else:
             proposal = _activity(snapshot, action, rng)
         if (action.lifecycle == 'pending' and action.instrument_id is not None

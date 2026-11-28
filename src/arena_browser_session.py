@@ -477,7 +477,14 @@ class GeneratedArenaSession:
                 universe,encounter,rng_owner=restore_native(data['decoded_native'])
             else:
                 universe,encounter,rng_owner=roots
-            if (len(encounter.being_list)!=2 or meta['player_id']!=encounter.being_list[0]
+            siege_scenario = meta.get('authored_scenario_id') in (
+                'physical-siege-light-catapult',
+                'physical-siege-heavy-catapult', 'physical-siege-trebuchet')
+            expected_participants = (2 if not siege_scenario else
+                (2 if meta['authored_scenario_id'] == 'physical-siege-light-catapult'
+                 else 5))
+            if (len(encounter.being_list)!=expected_participants
+                    or meta['player_id']!=encounter.being_list[0]
                     or meta['opponent_id']!=encounter.being_list[1]
                     or meta['starting_experience']!=universe.get_object_by_id(meta['player_id']).original.experience):
                 raise ArenaBrowserRequestError(
@@ -497,8 +504,11 @@ class GeneratedArenaSession:
             source_rows={row[1]:row for row in meta['source_beings']}
             for index,being_id in enumerate(encounter.being_list):
                 row=source_rows.get(being_id)
+                expected_role = ('player_controlled' if index == 0 else
+                    'arena_controlled' if index == 1 else 'siege_crew')
                 if (type(row) is not list or len(row)!=6
-                        or row[0]!=('player_controlled' if index==0 else 'arena_controlled')):
+                        or row[0] != expected_role
+                        or index > 1 and not siege_scenario):
                     raise ArenaBrowserRequestError("Saved Arena source provenance is incomplete")
                 source=base64.b64decode(row[2],validate=True)
                 if hashlib.sha256(source).hexdigest()!=row[3]:
@@ -532,7 +542,14 @@ class GeneratedArenaSession:
                 layout,0,tuple(meta['ground_loadout_provenance']),
                 tuple(meta['initial_equipment_provenance']),meta['equipment_mode'])
             self._validate_initial_equipment_provenance(candidate)
-            if meta.get('authored_scenario_id') == 'physical-projectile-deflect-demo':
+            if siege_scenario:
+                from arena_authored_siege_scenario import validate_scenario
+                if (meta['equipment_mode'] != 'unequipped'
+                        or not validate_scenario(universe, encounter,
+                            meta['authored_scenario_id'])):
+                    raise ArenaBrowserRequestError(
+                        'Saved siege scenario engine, payload, or crew provenance is inconsistent')
+            elif meta.get('authored_scenario_id') == 'physical-projectile-deflect-demo':
                 from being import BeingInstance
                 from arena_authored_deflect_scenario import (scenario_source,
                     weapon_source)
@@ -573,6 +590,12 @@ class GeneratedArenaSession:
                 if not valid:
                     raise ArenaBrowserRequestError(
                         "Saved Deflect practice provenance is inconsistent")
+            elif meta.get('authored_scenario_id') == 'physical-pull-object-demo':
+                from arena_authored_pull_scenario import validate_scenario
+                if (meta['equipment_mode'] != 'unequipped'
+                        or not validate_scenario(universe, encounter)):
+                    raise ArenaBrowserRequestError(
+                        'Saved Object Pull scenario provenance is inconsistent')
             elif meta.get('authored_scenario_id') in (
                     'ordinary-dagger-draw', 'physical-archery-shortbow',
                     'physical-archery-light-crossbow',
@@ -817,6 +840,8 @@ class GeneratedArenaSession:
         candidate = self._active
         from activities import PickUpAction, RunAction, SpotAction, ReadyWeaponAction, ReadyPreparationAction, DelayAction
         player = candidate.participants[0]
+        self._view_handles.setdefault(player.native.being.id,
+            secrets.token_urlsafe(18))
         from arena_perception import ArenaPerceptionLedger
         ledger = object.__getattribute__(player.native.being, "__dict__").get("_arena_perception_ledger")
         if type(ledger) is not ArenaPerceptionLedger or ledger.observer_id != player.native.being.id:
@@ -2769,6 +2794,7 @@ class GeneratedArenaSession:
                    "shield_handle",
                    "weapon_handle",
                    "launcher_handle", "ammunition_handle",
+                   "crew_handles",
                    "aim_mode", "aim_position", "aim_radius_m", "aim_feature_id",
                    "body_region",
                    "projectile_handle",
@@ -2825,6 +2851,7 @@ class GeneratedArenaSession:
             ledger = object.__getattribute__(player, "__dict__").get("_arena_perception_ledger")
             if ledger is None or ledger.observer_id != player.id:
                 raise ArenaBrowserRequestError("Player-owned perception evidence is unavailable.")
+            start = encounter.time
             members = []
             selected_handles = []
             for index, component in enumerate(normalized):
@@ -2911,7 +2938,8 @@ class GeneratedArenaSession:
                         aim_mode=component.get("aim_mode", "tracked"),
                         aim_position=component.get("aim_position"),
                         aim_radius_m=component.get("aim_radius_m", .05),
-                        aim_feature_id=component.get("aim_feature_id"))
+                        aim_feature_id=component.get("aim_feature_id"),
+                        crew_handles=component.get("crew_handles", ()))
                 elif kind == "ready-weapon":
                     from activities import ReadyWeaponAction
                     if evidence is None or evidence.category not in ("object", "weapon"):
@@ -3264,15 +3292,43 @@ class GeneratedArenaSession:
             raise ArenaBrowserRequestError(str(exc)) from exc
         return action, prepared
 
-    def _object_grappling_preflight(self,candidate,player,object_id,evidence,event_type,hand=None):
+    def _object_grappling_preflight(self,candidate,player,object_id,evidence,event_type,hand=None,grip_location_m=None):
         from weapon import WeaponInstance
+        from object import ObjectInstance
         from physical_contact import active_object_grip_state
         encounter=candidate.encounter
         obj=candidate.universe.get_object_by_id(object_id) if type(object_id) is str else None
+        free_anchor = (event_type=='grab object' and evidence is not None
+            and evidence.category=='object' and evidence.present_state=='ground'
+            and type(obj) in (ObjectInstance,WeaponInstance)
+            and obj.parent_container_id is None and obj.get_position() is not None
+            and getattr(obj.current,'tags',{}).get('fixed') is not True)
+        if free_anchor:
+            hand=hand or next((name for name in ('left hand','right hand')
+                if name in player.current.body_parts and player.current.body_parts[name] is None),None)
+            if hand not in ('left hand','right hand') or player.current.body_parts.get(hand,'missing') is not None:
+                raise ArenaBrowserRequestError('Choose an explicitly represented free hand for the physical Grip.')
+            if player.get_position() is None:
+                raise ArenaBrowserRequestError('Object Grip requires a positioned player.')
+            from melee_combat import reference_arm_length_inches
+            from action_calculations import melee_hex_occupancy_path_status
+            reach=reference_arm_length_inches(height_inches=player.current.height,
+                length_inches=player.current.length,size_category=getattr(player,'size_category',None))*.0254
+            status,_=melee_hex_occupancy_path_status(player.get_position(),obj.get_position(),reach,
+                encounter.physical_path(player.id,obj.id),candidate.arena_map.layout)
+            if status!='in_reach':
+                raise ArenaBrowserRequestError('The Object is outside native arm reach or its physical path is blocked/uncertain.')
+            action=Action(candidate.universe,encounter.time,encounter.time+1,event_type,player.id,obj.id,None)
+            action.pull_object_anchor=True; action.grab_hand=hand
+            if grip_location_m is not None: action.grip_location_m=grip_location_m
+            try: prepared=encounter.prepare_action(action)
+            except (ValueError,TypeError,KeyError) as exc:
+                raise ArenaBrowserRequestError(str(exc)) from exc
+            return action,prepared
         if (evidence is None or evidence.category!='object' or evidence.present_state!='carried'
                 or evidence.owner_id is None or evidence.equipment_status not in
                 ('held in left hand','held in right hand') or type(obj) is not WeaponInstance):
-            raise ArenaBrowserRequestError('Select a currently perceived weapon held by an opposing Being.')
+            raise ArenaBrowserRequestError('Select a currently perceived free Object or weapon held by an opposing Being.')
         holder=encounter.get_being(evidence.owner_id)
         holder_hand=evidence.equipment_status.removeprefix('held in ')
         if (holder is None or holder.id==player.id or not encounter.is_aware(player.id,holder.id)
@@ -3313,12 +3369,14 @@ class GeneratedArenaSession:
         return action,prepared
 
     def choose_grappling(self, payload):
-        if (type(payload) is not dict or set(payload) - {"handle", "action", "hand", "position", "exit_cell"}
+        if (type(payload) is not dict or set(payload) - {"handle", "action", "hand", "position", "exit_cell", "grip_location_m"}
                 or not {"handle", "action"}.issubset(payload)
                 or type(payload.get("handle")) is not str
                 or payload.get("action") not in ("grab", "grab object", "wrest", "hold", "break hold", "release grip", "grapple", "grapple escape", "takedown", "reverse", "pin", "trip", "bull rush", "overrun", "end-run")
                 or ("position" in payload and payload["position"] not in ("kneeling","prone","pin_top","pin_bottom","STR","DEX"))
                 or ("hand" in payload and payload["hand"] not in ("left hand", "right hand"))
+                or ("grip_location_m" in payload and (type(payload["grip_location_m"]) not in (int,float)
+                    or not math.isfinite(payload["grip_location_m"]) or payload["grip_location_m"] < 0))
                 or ("exit_cell" in payload and (type(payload["exit_cell"]) is not dict
                     or set(payload["exit_cell"]) != {"column","row"}
                     or any(type(payload["exit_cell"][key]) is not int or payload["exit_cell"][key] < 0
@@ -3339,7 +3397,7 @@ class GeneratedArenaSession:
                 (row for row in ledger.current if row.entity_id == entity_id), None)
             if payload['action'] in ('grab object','wrest'):
                 action,prepared=self._object_grappling_preflight(candidate,player,entity_id,evidence,
-                    payload['action'],payload.get('hand'))
+                    payload['action'],payload.get('hand'),payload.get('grip_location_m'))
             else:
                 action, prepared = self._grappling_preflight(
                     candidate, player, entity_id, evidence, payload["action"], payload.get("hand"), payload.get("position"),
@@ -4926,25 +4984,37 @@ class GeneratedArenaSession:
                 target_view=(None if selected is None else {"handle":handle,"name":selected["name"],
                     "type":selected["type"],"present_state":selected["present_state"]})
                 status,reason='unavailable','Select a currently perceived weapon held by an opposing Being.'
-                hands=[];duration=1
+                hands=[];duration=1;grip_locations=[]
                 if selected is not None and selected.get('category')=='object':
                     try:
+                        if not candidate.encounter.initiated:
+                            raise ArenaBrowserRequestError(
+                                'Start the Encounter before selecting this Object Grip Action.')
+                        native_object=candidate.universe.get_object_by_id(entity_id)
+                        free_ground=(event_type=='grab object' and evidence is not None
+                            and evidence.present_state=='ground'
+                            and native_object is not None
+                            and native_object.parent_container_id is None)
                         if event_type=='grab object':
                             hands=[part for part in ('left hand','right hand')
                                 if part in player.current.body_parts and player.current.body_parts[part] is None]
                             if not hands:raise ArenaBrowserRequestError('No explicitly represented free receiving hand is available.')
+                            if free_ground and getattr(native_object.current,'tags',{}).get('rope_tensile_strength_n') is not None:
+                                grip_locations=[0.0,float(native_object.current.length)*.0254]
                         _,prepared=self._object_grappling_preflight(candidate,player,entity_id,evidence,event_type,
-                            hands[0] if hands else None)
+                            hands[0] if hands else None,
+                            grip_locations[0] if grip_locations else None)
                         status='available';duration=prepared.end_time-prepared.start_time
-                        reason=('One-second native held-Object Grab using the holder’s Defense, Object-size DC modifier, and +5 DC.'
+                        reason=(('One-second non-custodial native physical Grip on this free Object; possession and custody are unchanged.'
+                            if free_ground else 'One-second native held-Object Grab using the holder’s Defense, Object-size DC modifier, and +5 DC.')
                             if event_type=='grab object' else
                             'One-second native Wrest: 3d6 plus Strength bonus against the holder; a strict win transfers the same Object ID atomically.')
                     except ArenaBrowserRequestError as exc:reason=str(exc)
                 catalog_rows.append({'name':name,'group':'Physical contact','target_type':'object',
                     'required_skill':source_row['required_skill'],'is_melee':source_row['is_melee'],
-                    'status':status,'display_name':('Grab held Object' if event_type=='grab object' else 'Wrest')+
+                    'status':status,'display_name':(('Grab Object' if evidence is not None and evidence.present_state=='ground' else 'Grab held Object') if event_type=='grab object' else 'Wrest')+
                         f' ({duration:g} s)','reason':reason,'target':target_view,'hands':hands,
-                    'duration_seconds':duration,'event_type':event_type})
+                    'grip_locations':grip_locations,'duration_seconds':duration,'event_type':event_type})
                 continue
             elif name.casefold() == "draw":
                 reason = (ready_reason if supported_actions.get(ReadyWeaponAction, False)
@@ -5063,11 +5133,68 @@ class GeneratedArenaSession:
                     "projectiles": list(projectiles), "duration_seconds": duration})
                 continue
             elif name.casefold() == "shoot at location":
-                from archery_catalog import PROFILES, archery_strategy_pool
+                from archery_catalog import (PROFILES, SIEGE_ENGINE_PROFILES,
+                    archery_strategy_pool, siege_prior_aim_position)
+                from itertools import combinations
                 launchers, ammunition = self._shoot_equipment_options(candidate, player)
                 shoot_options = []
                 reason = "No held launcher and compatible carried ammunition are available."
                 for launcher in launchers:
+                    if launcher.get('siege'):
+                        engine_id = next((key for key, value in self._view_handles.items()
+                            if value == launcher['handle']), None)
+                        engine = candidate.universe.get_object_by_id(engine_id)
+                        profile = SIEGE_ENGINE_PROFILES[launcher['type']]
+                        payloads = [row for row in ammunition if row.get('siege_payload')
+                            and next((key for key, value in self._view_handles.items()
+                                if value == row['handle']), None) is not None
+                            and candidate.universe.get_object_by_id(next((key for key, value
+                                in self._view_handles.items() if value == row['handle']), None)
+                                ).parent_container_id == engine_id]
+                        crew_candidates = [being_id for being_id in candidate.encounter.being_list
+                            if self._view_handles.get(being_id) is not None
+                            and (being_id == player.id
+                                or candidate.encounter.is_aware(player.id, being_id))
+                            and candidate.encounter.get_being(being_id).get_position() is not None
+                            and not candidate.encounter.get_being(being_id).is_helpless()
+                            and math.dist(candidate.encounter.get_being(being_id).get_position().as_tuple(),
+                                engine.get_position().as_tuple()) <= 1.5]
+                        crew_sizes = (profile.full_crew, profile.minimum_crew)
+                        for ammo in payloads:
+                            for size in crew_sizes:
+                                for identities in combinations(crew_candidates, size):
+                                    if player.id not in identities:
+                                        continue
+                                    handles = tuple(self._view_handles[item] for item in identities)
+                                    # A finite point along the engine's current
+                                    # horizontal axis is only a preview; the
+                                    # player chooses the actual world point.
+                                    engine_pos = engine.get_position()
+                                    preview = siege_prior_aim_position(
+                                        candidate.universe, engine)
+                                    if preview is None:
+                                        preview = (engine_pos.x + 100.0,
+                                                   engine_pos.y, engine_pos.z)
+                                    try:
+                                        _action, prepared = self._shoot_preflight(
+                                            candidate, player, None, None,
+                                            launcher['handle'], ammo['handle'],
+                                            aim_mode='fixed', aim_position=preview,
+                                            aim_radius_m=.5, crew_handles=handles)
+                                    except ArenaBrowserRequestError as exc:
+                                        reason = str(exc)
+                                        continue
+                                    shoot_options.append({
+                                        'launcher_handle': launcher['handle'],
+                                        'launcher_name': launcher['name'],
+                                        'ammunition_handle': ammo['handle'],
+                                        'ammunition_name': ammo['name'],
+                                        'crew_handles': list(handles),
+                                        'crew_names': [candidate.encounter.get_being(identity).name
+                                            for identity in identities],
+                                        'crew_count': size,
+                                        'duration_seconds': prepared.end_time-prepared.start_time})
+                        continue
                     profile = PROFILES[launcher["type"]]
                     for ammo in ammunition:
                         if ammo["type"] in profile.ammunition:
@@ -5104,7 +5231,8 @@ class GeneratedArenaSession:
                 shoot_options = []
                 if (target_view is not None and launchers and ammunition
                         and supported_actions.get(ShootAction, False)):
-                    matching = [(launcher, ammo) for launcher in launchers for ammo in ammunition
+                    matching = [(launcher, ammo) for launcher in launchers if not launcher.get('siege')
+                        for ammo in ammunition
                         if ammo["type"] in PROFILES[launcher["type"]].ammunition]
                     authored_features = {}
                     if evidence.category == "being":
@@ -5925,19 +6053,25 @@ class GeneratedArenaSession:
                             break
                         except (TypeError, ValueError, RuntimeError) as exc:
                             regrip_reason = str(exc)
-        pull_status, pull_reason = "unavailable", "Select a perceived Being you currently hold by an established physical Grip."
+        pull_status, pull_reason = "unavailable", "Select a perceived Being or Object you currently hold by an established physical Grip."
         pull_directions = ()
-        if selected is not None and selected.get("category") == "being":
+        if selected is not None and selected.get("category") in ("being", "object"):
             from physical_contact import active_contact_state
             from hex_facing import classify_vector
+            from physical_contact import active_pull_object_grip_state
             active_grips, _controls = active_contact_state(candidate.encounter)
             pull_directions = tuple(index for index in range(12)
                 if player.hex_facing is not None and classify_vector(
                     player.hex_facing, (math.cos(math.radians(index * 30)),
                         math.sin(math.radians(index * 30)), 0.0)).value == 'non_forward')
-            if any(row[1] == player.id and row[2] == entity_id
-                   for row in active_grips):
-                pull_status, pull_reason = "available", "One-second Pull; state willingness and choose a non-forward heading."
+            has_grip = (any(row[1] == player.id and row[2] == entity_id
+                            for row in active_grips) if selected.get("category") == "being"
+                else any(row[0] == entity_id and row[2] == player.id
+                         for row in active_pull_object_grip_state(candidate.encounter)))
+            if has_grip:
+                pull_status, pull_reason = "available", ("One-second Pull; state willingness and choose a non-forward heading."
+                    if selected.get("category") == "being" else
+                    "One-second physical Pull on the receipt-gripped free Object; choose a non-forward heading.")
             else:
                 pull_reason = "Pull requires an established physical Grip on the selected Being."
         arena_rows.extend((
@@ -5948,7 +6082,7 @@ class GeneratedArenaSession:
             {"name": "Pull", "action_id": "pull", "event_type": "pull",
              "group": "Physical contact", "status": pull_status,
              "reason": pull_reason, "direction_options": pull_directions,
-             "requires_willingness": True, "duration_seconds": 1,
+             "requires_willingness": bool(selected is not None and selected.get("category") == "being"), "duration_seconds": 1,
              "target": selected_view},
         ))
         # The display catalog is an invariant inventory. Contextual rows above
@@ -6098,7 +6232,7 @@ class GeneratedArenaSession:
         return action, prepared, projectile_id
 
     def _shoot_equipment_options(self, candidate, player):
-        from archery_catalog import PROFILES
+        from archery_catalog import PROFILES, SIEGE_ENGINE_PROFILES
         from object import ObjectInstance
         from weapon import (WeaponInstance, native_repeating_crossbow_magazine,
                             native_crossbow_load)
@@ -6126,6 +6260,30 @@ class GeneratedArenaSession:
                     continue
                 ammunition.append({"handle": handle, "name": obj.name or obj.current.obj_type,
                     "type": obj.current.obj_type, "weight_pounds": float(obj.current.weight)})
+        # Ground siege engines and their contained payloads are offered only
+        # through identities already present in this player's Arena handle map.
+        for object_id in sorted(candidate.encounter.non_being_object_list):
+            engine = candidate.universe.get_object_by_id(object_id)
+            engine_handle = self._view_handles.get(object_id)
+            if (type(engine) is not WeaponInstance or engine.current.obj_type
+                    not in SIEGE_ENGINE_PROFILES or engine_handle is None
+                    or engine.parent_container_id is not None
+                    or engine.get_position() is None):
+                continue
+            launchers.append({"handle": engine_handle,
+                "name": engine.name or engine.current.obj_type,
+                "type": engine.current.obj_type, "siege": True})
+            for payload_id in sorted(candidate.encounter.non_being_object_list):
+                payload = candidate.universe.get_object_by_id(payload_id)
+                payload_handle = self._view_handles.get(payload_id)
+                if (type(payload) is ObjectInstance and payload_handle is not None
+                        and payload.parent_container_id == object_id
+                        and payload.get_position() is None):
+                    ammunition.append({"handle": payload_handle,
+                        "name": payload.name or payload.current.obj_type,
+                        "type": payload.current.obj_type,
+                        "weight_pounds": float(payload.current.weight),
+                        "siege_payload": True})
         represented_ammunition = {row['handle'] for row in ammunition}
         for weapon_id in player.weapons:
             launcher = candidate.universe.get_object_by_id(weapon_id)
@@ -6154,8 +6312,10 @@ class GeneratedArenaSession:
 
     def _shoot_preflight(self, candidate, player, target_id, evidence,
                          launcher_handle, ammunition_handle, *, aim_mode='tracked',
-                         aim_position=None, aim_radius_m=.05, aim_feature_id=None):
-        from archery_catalog import ENERGY_TAG, profile_for, validate_pairing
+                         aim_position=None, aim_radius_m=.05, aim_feature_id=None,
+                         crew_handles=()):
+        from archery_catalog import (ENERGY_TAG, profile_for, validate_pairing,
+            siege_engine_profile_for, siege_shoot_plan)
         from archery_physics import POUNDS_TO_KILOGRAMS
         from object import ObjectInstance
         from weapon import WeaponInstance, native_repeating_crossbow_magazine
@@ -6207,6 +6367,8 @@ class GeneratedArenaSession:
                 and type(target.geometry) in (AxisAlignedBox, Sphere))
         profile = (None if type(launcher) is not WeaponInstance
                    else profile_for(launcher.current.obj_type))
+        siege_profile = (None if type(launcher) is not WeaponInstance else
+            siege_engine_profile_for(launcher.current.obj_type))
         if profile is not None and profile.mechanism == 'hand-drawn':
             from weapon import native_bow_handedness
             handedness = native_bow_handedness(launcher)
@@ -6229,16 +6391,48 @@ class GeneratedArenaSession:
             loaded_crossbow = (load is not None
                 and load.get('ammunition_id') == ammunition_id
                 and missile is not None and missile.parent_container_id == launcher_id)
+        siege = siege_profile is not None
         if (type(launcher) is not WeaponInstance or type(missile) is not ObjectInstance
-                or not target_geometry_ok or launcher_id not in player.possessions
-                or launcher_id not in player.current.body_parts.values()
-                or (ammunition_id not in player.possessions
-                    and not loaded_crossbow and not loaded_repeater)
-                or (missile.parent_container_id != player.id
-                    and not loaded_crossbow and not loaded_repeater)
-                or launcher.get_position() is not None or missile.get_position() is not None):
-            raise ArenaBrowserRequestError("Shoot requires an actually held launcher and carried ammunition.")
-        if profile.mechanism == 'hand-drawn':
+                or not target_geometry_ok
+                or (not siege and (launcher_id not in player.possessions
+                    or launcher_id not in player.current.body_parts.values()
+                    or (ammunition_id not in player.possessions
+                        and not loaded_crossbow and not loaded_repeater)
+                    or (missile.parent_container_id != player.id
+                        and not loaded_crossbow and not loaded_repeater)
+                    or launcher.get_position() is not None or missile.get_position() is not None))
+                or (siege and (not fixed_aim or target_id is not None
+                    or launcher_id not in candidate.encounter.non_being_object_list
+                    or launcher.parent_container_id is not None
+                    or launcher.get_position() is None
+                    or ammunition_id not in candidate.encounter.non_being_object_list
+                    or missile.parent_container_id != launcher_id
+                    or missile.get_position() is not None))):
+            raise ArenaBrowserRequestError("Shoot requires an eligible held launcher or represented ground siege engine and its payload.")
+        crew_ids = ()
+        if siege:
+            if type(crew_handles) not in (tuple, list):
+                raise ArenaBrowserRequestError("Siege Shoot crew must use known Being handles.")
+            crew_ids = tuple(next((key for key, value in self._view_handles.items()
+                if value == handle), None) for handle in crew_handles)
+            try:
+                plan = siege_shoot_plan(candidate.universe, launcher,
+                    aim_position, len(crew_ids))
+            except (TypeError, ValueError) as exc:
+                raise ArenaBrowserRequestError(str(exc)) from exc
+            if len(set(crew_ids)) != len(crew_ids) or player.id not in crew_ids:
+                raise ArenaBrowserRequestError("Siege Shoot requires distinct selected crew including the lead engineer.")
+            for identity in crew_ids:
+                member = candidate.encounter.get_being(identity)
+                if (member is None or (identity != player.id
+                        and not candidate.encounter.is_aware(player.id, identity))
+                        or member.get_position() is None or member.is_helpless()
+                        or math.dist(member.get_position().as_tuple(),
+                            launcher.get_position().as_tuple()) > 1.5):
+                    raise ArenaBrowserRequestError("Every siege crew member must be an aware, able Being at the engine.")
+        elif crew_handles:
+            raise ArenaBrowserRequestError("Crew handles are only valid for siege Shoot.")
+        if profile is not None and profile.mechanism == 'hand-drawn':
             from weapon import native_ready_preparation
             preparation = native_ready_preparation(launcher)
             if (preparation is None or preparation.get('owner_id') != player.id
@@ -6246,7 +6440,7 @@ class GeneratedArenaSession:
                     or preparation.get('nocked_ammunition_id') != ammunition_id):
                 raise ArenaBrowserRequestError(
                     "Ordinary bow Shoot requires the same arrow to be nocked and visibly held in the other functional hand.")
-        if profile.mechanism in ('manual-spanning', 'mechanical-spanning'):
+        if profile is not None and profile.mechanism in ('manual-spanning', 'mechanical-spanning'):
             from weapon import native_crossbow_load, native_ready_preparation
             loaded = native_crossbow_load(launcher)
             preparation = native_ready_preparation(launcher)
@@ -6256,12 +6450,13 @@ class GeneratedArenaSession:
                     or preparation.get('motion') != 'span'):
                 raise ArenaBrowserRequestError(
                     "Crossbow Shoot requires a spanned launcher loaded with this exact held bolt.")
-        try:
-            validate_pairing(launcher.current.obj_type, missile.current.obj_type,
-                missile.current.weight * POUNDS_TO_KILOGRAMS)
-        except (TypeError, ValueError) as exc:
-            raise ArenaBrowserRequestError(str(exc)) from exc
-        if (profile.minimum_strength is not None
+        if not siege:
+            try:
+                validate_pairing(launcher.current.obj_type, missile.current.obj_type,
+                    missile.current.weight * POUNDS_TO_KILOGRAMS)
+            except (TypeError, ValueError) as exc:
+                raise ArenaBrowserRequestError(str(exc)) from exc
+        if (profile is not None and profile.minimum_strength is not None
                 and player.current.abilities.STR() < profile.minimum_strength):
             raise ArenaBrowserRequestError("Being does not meet this bow profile minimum Strength.")
         energy = launcher.current.tags.get(ENERGY_TAG)
@@ -6272,7 +6467,8 @@ class GeneratedArenaSession:
             launcher_id, ammunition_id, candidate.encounter.time,
             aim_mode=aim_mode,
             aim_position=None if aim_position is None else tuple(aim_position),
-            aim_radius_m=aim_radius_m, aim_feature_id=aim_feature_id)
+            aim_radius_m=aim_radius_m, aim_feature_id=aim_feature_id,
+            crew_ids=crew_ids)
         try:
             prepared = action.prepare_schedule(candidate.encounter)
         except (TypeError, ValueError) as exc:
@@ -6892,7 +7088,10 @@ class GeneratedArenaSession:
         if scenario_id not in (None, "ordinary-dagger-draw", "arena-spot-demo",
                 "physical-archery-shortbow", "physical-archery-light-crossbow",
                 "physical-archery-repeating-crossbow",
-                "physical-projectile-deflect-demo"):
+                "physical-projectile-deflect-demo",
+                "physical-pull-object-demo",
+                "physical-siege-light-catapult",
+                "physical-siege-heavy-catapult", "physical-siege-trebuchet"):
             raise ArenaBrowserRequestError("authored_scenario is not an available opt-in scenario")
         if scenario_id == "ordinary-dagger-draw" and self._authored_draw_scenario is None:
             raise ArenaBrowserRequestError("the selected authored scenario is unavailable in this Arena server")
@@ -6913,6 +7112,16 @@ class GeneratedArenaSession:
                 or encounter_mode != "player_vs_arena"):
             raise ArenaBrowserRequestError(
                 "Deflect practice requires an unequipped player in Player vs Arena with no autonomous opponent")
+        if scenario_id == "physical-pull-object-demo" and (
+                equipment_mode != "unequipped" or opponent_strategy != "none"
+                or encounter_mode != "player_vs_arena"):
+            raise ArenaBrowserRequestError(
+                "Object Pull practice requires unequipped Beings in Player vs Arena with no autonomous opponent strategy")
+        if (scenario_id is not None and scenario_id.startswith('physical-siege-')
+                and (equipment_mode != 'unequipped' or opponent_strategy != 'none'
+                    or encounter_mode != 'player_vs_arena')):
+            raise ArenaBrowserRequestError(
+                "Siege practice requires unequipped Beings in Player vs Arena with no autonomous opponent")
         if scenario_id == "arena-spot-demo" and (opponent_strategy != "none"
                 or encounter_mode != "player_vs_arena"):
             raise ArenaBrowserRequestError(
@@ -6959,6 +7168,16 @@ class GeneratedArenaSession:
                     elif scenario_id == "physical-projectile-deflect-demo":
                         from arena_authored_deflect_scenario import author_scenario
                         author_scenario(candidate)
+                    elif scenario_id == "physical-pull-object-demo":
+                        from arena_authored_pull_scenario import author_scenario
+                        candidate = author_scenario(candidate)
+                        from arena_perception import initialize_arena_perception
+                        initialize_arena_perception(candidate.encounter)
+                    elif scenario_id.startswith('physical-siege-'):
+                        from arena_authored_siege_scenario import author_scenario
+                        candidate = author_scenario(candidate, scenario_id)
+                        from arena_perception import initialize_arena_perception
+                        initialize_arena_perception(candidate.encounter)
                     else:
                         from arena_authored_spot_scenario import author_scenario
                         author_scenario(candidate)
@@ -7557,6 +7776,17 @@ class GeneratedArenaSession:
                         and object.__getattribute__(obj, "__dict__")["_projectile_flight"].attacker_id
                             == candidate.participants[1].native.being.id))
                 for obj in candidate.universe.object_registry.object_instances.values())
+            active_physical_motion = False
+            for identity in candidate.encounter.entity_ids():
+                moving = candidate.encounter.get_entity(identity)
+                state = None if moving is None else getattr(moving, "spatial_state", None)
+                velocity = None if state is None else getattr(state, "velocity_m_s", None)
+                if (type(velocity) in (tuple, list) and len(velocity) == 3
+                        and all(type(value) in (int, float) and math.isfinite(value)
+                                for value in velocity)
+                        and math.sqrt(sum(value * value for value in velocity)) > 1e-9):
+                    active_physical_motion = True
+                    break
             if self._encounter_mode == "arena_vs_arena" and not candidate.encounter.initiated:
                 from activities import RunAction
                 actor = candidate.participants[0].native.being
@@ -7640,6 +7870,7 @@ class GeneratedArenaSession:
                     and not player_defense_pending
                     and not opponent_melee_pending and not opponent_can_act
                     and not active_owned_projectile
+                    and not active_physical_motion
                     and self._movement_plan is None):
                 self._trace_advance_state(candidate, trace_request_id, trace_client_sequence,
                                           before_time, before_position, before_cell, None,
@@ -7660,7 +7891,8 @@ class GeneratedArenaSession:
                     and not disarm_pending
                     and not action_program_pending
                     and not opponent_melee_pending and not opponent_can_act
-                    and not active_owned_projectile):
+                    and not active_owned_projectile
+                    and not active_physical_motion):
                 self._trace_advance_state(candidate, trace_request_id, trace_client_sequence,
                                           before_time, before_position, before_cell, None,
                                           "refused", reason="run_choice_resolved")
@@ -7680,7 +7912,8 @@ class GeneratedArenaSession:
                     and not disarm_pending
                     and not action_program_pending
                     and not opponent_melee_pending and not opponent_can_act
-                    and not active_owned_projectile):
+                    and not active_owned_projectile
+                    and not active_physical_motion):
                 raise ArenaBrowserRequestError("the accepted Pick up Choice has already resolved")
             if (self._movement_plan is None and self._ready_weapon_action_id is not None
                     and self._ready_weapon_action_outcome is not None and not melee_pending
@@ -7695,7 +7928,8 @@ class GeneratedArenaSession:
                     and not disarm_pending
                     and not action_program_pending
                     and not opponent_melee_pending and not opponent_can_act
-                    and not active_owned_projectile):
+                    and not active_owned_projectile
+                    and not active_physical_motion):
                 raise ArenaBrowserRequestError("the accepted Ready weapon Choice has already resolved")
             try:
                 for actor_index, decision in controller_decisions.items():

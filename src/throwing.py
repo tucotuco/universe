@@ -254,6 +254,8 @@ class ProjectileFlight:
     underdraw_fraction: float = 0.0
     dispersion_quantile_d100: int | None = None
     underdraw_quantile_d100: int | None = None
+    sampled_launch_energy_j: float | None = None
+    energy_quantile_d100: int | None = None
     # Piecewise ballistic motion after a committed subsecond redirection or
     # profile-supported collision. Rows are (start_time, x, y, z, vx, vy, vz).
     # The initial launch remains in the legacy fields above for provenance.

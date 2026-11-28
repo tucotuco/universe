@@ -236,22 +236,34 @@ class ShootAction(Action):
             if (type(aim_radius_m) not in (int, float) or not math.isfinite(aim_radius_m)
                     or aim_radius_m <= 0):
                 raise ValueError('fixed Shoot region radius must be positive and finite')
-        from archery_catalog import profile_for
+        from archery_catalog import profile_for, siege_engine_profile_for, siege_shoot_plan
         launcher = universe.get_object_by_id(launcher_id)
         profile = None if launcher is None else profile_for(launcher.current.obj_type)
-        if profile is None:
+        siege_profile = (None if launcher is None else
+            siege_engine_profile_for(launcher.current.obj_type))
+        if profile is None and siege_profile is None:
             raise ValueError('Shoot requires a supported launcher profile')
         if type(crew_ids) not in (tuple, list) or any(type(value) is not str or not value for value in crew_ids):
             raise ValueError('Shoot crew identities must be a sequence of native Being IDs')
         crew_ids = tuple(crew_ids)
-        if profile.mechanism == 'mounted-crew-operated':
+        if profile is not None and profile.mechanism == 'mounted-crew-operated':
             if (len(crew_ids) != 3 or len(set(crew_ids)) != 3
                     or actor_id not in crew_ids):
                 raise ValueError('Ballista Shoot requires three distinct crew Beings including its operator')
-        elif crew_ids:
+        elif siege_profile is not None:
+            if aim_mode != 'fixed' or target_id is not None:
+                raise ValueError('Catapult and trebuchet Shoot intentionally target Locations only')
+            plan = siege_shoot_plan(universe, launcher, aim_position, len(crew_ids))
+            if len(set(crew_ids)) != len(crew_ids) or actor_id not in crew_ids:
+                raise ValueError('Siege Shoot requires the lead engineer in its distinct declared crew')
+            duration = plan['duration_seconds']
+            # Exact participating Being and proximity checks occur at native
+            # schedule preflight against the current Encounter.
+        elif profile is not None and crew_ids:
             raise ValueError('only a mounted crew-operated launcher accepts declared crew')
-        from archery_catalog import shoot_duration_seconds
-        duration = shoot_duration_seconds(profile, launcher, actor_id, strategy, ammunition_id)
+        if siege_profile is None:
+            from archery_catalog import shoot_duration_seconds
+            duration = shoot_duration_seconds(profile, launcher, actor_id, strategy, ammunition_id)
         super().__init__(universe, start_time,
             start_time + duration, 'shoot', actor_id,
             target_id, ammunition_id, strategy=strategy, id=id)

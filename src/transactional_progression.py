@@ -667,9 +667,13 @@ def validate_action_contract(encounter,action,*,_force=False):
                 or data.get('disarm_motion') not in ('swing','thrust')):
             raise TransactionalProgressionError('native Disarm requires a target weapon and attack motion')
     if type(action) is Action and data['event_type'] in ('grab object','wrest'):
-        expected=('holder_id','holder_hand','grab_hand') + (('object_grip_id',) if data['event_type']=='wrest' else ())
+        free_anchor=(data['event_type']=='grab object'
+                     and data.get('pull_object_anchor') is True)
+        expected=(('grab_hand',) if free_anchor else
+            ('holder_id','holder_hand','grab_hand')
+            + (('object_grip_id',) if data['event_type']=='wrest' else ()))
         if (any(type(data.get(key)) is not str or not data[key] for key in expected)
-                or data.get('holder_hand') not in ('left hand','right hand')
+                or (not free_anchor and data.get('holder_hand') not in ('left hand','right hand'))
                 or data.get('grab_hand') not in ('left hand','right hand')
                 or data.get('instrument_id') is not None
                 or data.get('end_time')-data.get('start_time')!=1):

@@ -3396,6 +3396,149 @@ class TestActionEvaluation(unittest.TestCase):
             evidence = json.loads(restored.stdout)
         self.assertEqual(evidence, expected)
 
+    def test_r75_grab_pull_and_release_free_heavy_object_with_persistent_displacement(self):
+        from object import ObjectDefinition, ObjectInstance
+        from atomic_publication import RNGCursor
+        from physical_contact import active_pull_object_grip_state
+        from spatial.geometry import Sphere
+
+        self.a.set_position(CartesianPosition(.2, 0, 0))
+        self.a.set_hex_facing(0)
+        self.a.current.body_parts['left hand'] = None
+        target = ObjectInstance(ObjectDefinition('heavy ground block', 18, 18, 18,
+            500, 1, 2, 20, tags={'pull_profile': {
+                'static_friction': .05, 'kinetic_friction': .03}}),
+            name='Heavy ground block')
+        target.set_position(CartesianPosition(.5, 0, 0))
+        target.set_geometry(Sphere(.12))
+        self.world.add_object(target)
+        self.enc.add_object(target.id)
+        self.enc.mark_aware(self.a.id, target.id)
+        self.enc.enable_transactional_progression(quiescent=True,
+            rng_owner=RNGCursor(random.Random(7511).getstate()))
+
+        from movement_intent import effective_lift_limit_lb
+        lift_limit = effective_lift_limit_lb(self.a.current.abilities.STR())
+        self.assertGreater(target.current.weight, lift_limit)
+
+        grab = Action(self.world, self.enc.time, self.enc.time+1,
+            'grab object', self.a.id, target.id, None)
+        grab.pull_object_anchor = True
+        grab.grab_hand = 'left hand'
+        self.enc.schedule_action(grab)
+        with patch.object(_ProvisionalRandom, 'roll', side_effect=[20]):
+            self.enc.step(1)
+        self.assertEqual(grab.resolution.outcome, 'success')
+        self.assertEqual(target.parent_container_id, None)
+        self.assertEqual(len(active_pull_object_grip_state(self.enc)), 1)
+
+        origin = target.get_position()
+        pull = Action(self.world, 1, 2, 'pull', self.a.id, target.id, None)
+        pull.pull_direction = (0.0, 1.0, 0.0)
+        self.enc.schedule_action(pull)
+        self.enc.step(1)
+        self.assertEqual(pull.resolution.outcome, 'success')
+        self.assertNotEqual(target.spatial_state.velocity_m_s, (0.0, 0.0, 0.0))
+        self.enc.step(1)
+        self.assertNotEqual(target.get_position(), origin)
+
+        release = Action(self.world, self.enc.time, self.enc.time + 1,
+            'release grip', self.a.id, target.id, None)
+        release.grip_id = active_pull_object_grip_state(self.enc)[0][1]
+        self.enc.schedule_action(release)
+        self.enc.step(1)
+        self.assertEqual(release.resolution.outcome, 'success')
+        self.assertEqual(active_pull_object_grip_state(self.enc), ())
+
+        from native_persistence import export_save, load_save
+        cut = export_save(self.enc)
+        world, encounter, rng = load_save(cut)
+        restored = world.get_object_by_id(target.id)
+        expected = (encounter.time, restored.get_position(),
+                    restored.spatial_state.velocity_m_s, repr(rng.state))
+        encounter.step(1)
+        world2, encounter2, rng2 = load_save(cut)
+        restored2 = world2.get_object_by_id(target.id)
+        encounter2.step(1)
+        self.assertEqual((encounter2.time, restored2.get_position(),
+                          restored2.spatial_state.velocity_m_s, repr(rng2.state)),
+                         (encounter.time, restored.get_position(),
+                          restored.spatial_state.velocity_m_s, repr(rng.state)))
+
+    def test_r75_taut_rope_tug_couples_two_pullers_and_persists(self):
+        from object import ObjectDefinition, ObjectInstance
+        from atomic_publication import RNGCursor
+        from physical_contact import active_pull_object_grip_state
+        from native_persistence import export_save, load_save
+
+        length = 1.2
+        self.a.set_position(CartesianPosition(-length / 2, 0, 0))
+        self.b.set_position(CartesianPosition(length / 2, 0, 0))
+        from hex_facing import nearest_facing
+        self.a.set_hex_facing(nearest_facing((1, 0, 0)))
+        self.b.set_hex_facing(nearest_facing((-1, 0, 0)))
+        self.a.current.body_parts['left hand'] = None
+        self.b.current.body_parts['left hand'] = None
+        rope = ObjectInstance(ObjectDefinition('Rope', length / .0254,
+            .03, .03, 10, 1, 1, 10,
+            tags={'rope_tensile_strength_n': 500}), name='Rope')
+        rope.set_position(CartesianPosition(0, 0, 0))
+        self.world.add_object(rope)
+        self.enc.add_object(rope.id)
+        self.enc.mark_aware(self.a.id, rope.id)
+        self.enc.mark_aware(self.b.id, rope.id)
+        self.enc.enable_transactional_progression(quiescent=True,
+            rng_owner=RNGCursor(random.Random(7512).getstate()))
+
+        grabs = []
+        for actor, location in ((self.a, 0.0), (self.b, length)):
+            action = Action(self.world, 0, 1, 'grab object', actor.id,
+                rope.id, None)
+            action.pull_object_anchor = True
+            action.grab_hand = 'left hand'
+            action.grip_location_m = location
+            grabs.append(action)
+            self.enc.schedule_action(action)
+        with patch.object(_ProvisionalRandom, 'roll', side_effect=[20, 20]):
+            self.enc.step(1)
+        self.assertTrue(all(row.resolution.outcome == 'success' for row in grabs),
+            [row.resolution.outcome for row in grabs])
+        self.assertEqual(len(active_pull_object_grip_state(self.enc)), 2)
+
+        pulls = []
+        for actor, direction in ((self.a, (-1.0, 0.0, 0.0)),
+                                 (self.b, (1.0, 0.0, 0.0))):
+            action = Action(self.world, 1, 2, 'pull', actor.id, rope.id, None)
+            action.pull_direction = direction
+            pulls.append(action)
+            self.enc.schedule_action(action)
+        self.enc.step(1)
+        self.assertTrue(all(row.resolution.outcome == 'success' for row in pulls))
+        velocity = rope.spatial_state.velocity_m_s
+        self.assertEqual(self.a.spatial_state.velocity_m_s, velocity)
+        self.assertEqual(self.b.spatial_state.velocity_m_s, velocity)
+        self.enc.step(1)
+        self.assertNotEqual(self.a.get_position(), CartesianPosition(-length / 2, 0, 0))
+        cut = export_save(self.enc)
+        world, encounter, rng = load_save(cut)
+        members = [world.get_object_by_id(identity) for identity in (self.a.id,
+            self.b.id, rope.id)]
+        expected = (encounter.time, tuple(member.get_position() for member in members),
+                    tuple(member.spatial_state.velocity_m_s for member in members),
+                    repr(rng.state))
+        encounter.step(1)
+        world2, encounter2, rng2 = load_save(cut)
+        members2 = [world2.get_object_by_id(identity) for identity in
+            (self.a.id, self.b.id, rope.id)]
+        encounter2.step(1)
+        self.assertEqual((encounter2.time,
+            tuple(member.get_position() for member in members2),
+            tuple(member.spatial_state.velocity_m_s for member in members2),
+            repr(rng2.state)),
+            (encounter.time, tuple(member.get_position() for member in members),
+             tuple(member.spatial_state.velocity_m_s for member in members),
+             repr(rng.state)))
+
     def test_r74_simultaneous_cooperating_pullers_aggregate_before_motion(self):
         # Two independently established receipt-backed Grips pull the same
         # Being in the same direction and second. This exercises the native
@@ -3752,3 +3895,211 @@ class TestActionEvaluation(unittest.TestCase):
         self.assertEqual(self.b.hit_points(),100)
         with patch('action_evaluation._ProvisionalRandom.roll',side_effect=ValueError('bad die')):
             with self.assertRaises(ValueError):self.unchanged(lambda:evaluate_snapshot(s))
+
+    def test_r74_light_catapult_full_crew_releases_location_only_physical_flight(self):
+        from activities import ShootAction
+        from atomic_publication import RNGCursor
+        from native_persistence import export_save, load_save
+        from object import ObjectDefinition, ObjectInstance
+        from projectile_physics import COLLISION_PROFILE_TAG
+        engine_id = self.world.make_weapon('Light catapult', 'Test light catapult')
+        engine = self.world.get_object_by_id(engine_id)
+        engine.set_position(CartesianPosition(0, 0, 0))
+        engine.set_geometry(AxisAlignedBox(.5, .5, 1))
+        self.world.add_object(engine)
+        self.enc.add_object(engine.id)
+        payload = ObjectInstance(ObjectDefinition('test siege stone', .2, .2, .2,
+            1.5 / .45359237, 1, 1, 10), name='Test siege stone')
+        payload.parent_container_id = engine.id
+        self.world.add_object(payload)
+        self.enc.add_object(payload.id)
+        incidental_definition = ObjectDefinition('explicit wooden body target',
+            2, 20, 50, 100, 0, 1, 100)
+        incidental_definition.tags[COLLISION_PROFILE_TAG] = 'blunt_stone_wood'
+        incidental = ObjectInstance(incidental_definition, name='Incidental target')
+        incidental.set_position(CartesianPosition(50, 0, 25))
+        incidental.set_geometry(AxisAlignedBox(2, 20, 50))
+        self.world.add_object(incidental)
+        self.enc.add_object(incidental.id)
+        self.a.set_position(CartesianPosition(0, -1, 0))
+        self.b.set_position(CartesianPosition(0, 1, 0))
+        siege_rng = RNGCursor(random.Random(74003).getstate())
+        self.enc.enable_transactional_progression(quiescent=True,
+            rng_owner=siege_rng)
+        shot = ShootAction(self.world, self.a.id, None, engine.id, payload.id, 0,
+            aim_mode='fixed', aim_position=(100, 0, 0), aim_radius_m=.5,
+            crew_ids=(self.a.id, self.b.id))
+        self.enc.schedule_action(shot)
+        self.enc.step(1)
+        self.enc.step(134)
+        flight = payload.__dict__.get('_projectile_flight')
+        self.assertEqual(shot.resolution.outcome, 'released')
+        self.assertIsNone(flight.target_id)
+        self.assertEqual(flight.aim_mode, 'fixed')
+        self.assertGreater(flight.sampled_launch_energy_j, 0)
+        self.assertIn(flight.energy_quantile_d100, range(1, 101))
+        self.assertGreater(flight.impact_time, self.enc.time)
+        self.enc.step(1)
+        self.assertEqual(payload.__dict__['_projectile_flight'].status,
+                         'in_flight')
+        self.enc.step(10)
+        collision = payload.__dict__['_projectile_flight']
+        self.assertTrue(any(len(receipt) > 2 and receipt[2] == incidental.id
+            for receipt in collision.collision_receipts),
+            (collision.collision_receipts, collision.collision_object_id))
+        self.assertLess(incidental.current.hit_points, 100)
+        second_payload = ObjectInstance(ObjectDefinition('second siege stone',
+            .2, .2, .2, 1.5 / .45359237, 1, 1, 10), name='Second siege stone')
+        second_payload.parent_container_id = engine.id
+        self.world.add_object(second_payload)
+        self.enc.add_object(second_payload.id)
+        repeat = ShootAction(self.world, self.a.id, None, engine.id,
+            second_payload.id, int(self.enc.time), aim_mode='fixed',
+            aim_position=(100, 0, 0), aim_radius_m=.5,
+            crew_ids=(self.a.id,))
+        self.assertEqual(repeat.end_time-repeat.start_time, 60)
+        self.enc.schedule_action(repeat)
+        self.enc.step(1)
+        self.enc.step(59)
+        self.assertEqual(repeat.resolution.outcome, 'released')
+        self.assertEqual(second_payload.__dict__['_projectile_flight'].status,
+                         'in_flight')
+        wire = export_save(self.enc)
+        restored_world, restored_encounter, restored_rng = load_save(wire)
+        self.enc.step(2)
+        restored_encounter.step(2)
+        restored_payload = restored_world.get_object_by_id(second_payload.id)
+        self.assertEqual(self.enc.time, restored_encounter.time)
+        self.assertEqual(incidental.current.hit_points,
+            restored_world.get_object_by_id(incidental.id).current.hit_points)
+        for source, restored in ((payload, restored_world.get_object_by_id(payload.id)),
+                                 (second_payload, restored_payload)):
+            source_flight = source.__dict__['_projectile_flight']
+            restored_flight = restored.__dict__['_projectile_flight']
+            self.assertEqual(source_flight.collision_object_id,
+                             restored_flight.collision_object_id)
+            self.assertEqual(source_flight.status, restored_flight.status)
+            self.assertEqual(source_flight.position_at(self.enc.time),
+                             restored_flight.position_at(restored_encounter.time))
+        self.assertEqual(siege_rng.state, restored_rng.state)
+
+    def test_r74_siege_repeat_uses_last_released_fixed_location(self):
+        from types import SimpleNamespace
+        from archery_catalog import siege_prior_aim_position
+        engine = SimpleNamespace(id='engine-1')
+        older = SimpleNamespace(event_type='shoot', launcher_id='engine-1',
+            aim_mode='fixed', resolution=SimpleNamespace(outcome='released'),
+            aim_position=(30.0, 2.0, 0.0), end_time=20, id='older')
+        latest = SimpleNamespace(event_type='shoot', launcher_id='engine-1',
+            aim_mode='fixed', resolution=SimpleNamespace(outcome='released'),
+            aim_position=(100.0, 0.0, 0.0), end_time=40, id='latest')
+        irrelevant = SimpleNamespace(event_type='shoot', launcher_id='engine-1',
+            aim_mode='tracked', resolution=SimpleNamespace(outcome='released'),
+            aim_position=(0.0, 100.0, 0.0), end_time=60, id='tracked')
+        universe = SimpleNamespace(event_history={
+            row.id: row for row in (older, latest, irrelevant)})
+        self.assertEqual(siege_prior_aim_position(universe, engine),
+                         (100.0, 0.0, 0.0))
+        self.assertIsNone(siege_prior_aim_position(
+            SimpleNamespace(event_history={}), engine))
+
+    def test_r74_heavy_catapult_and_trebuchet_full_and_minimum_crew_flight(self):
+        from activities import ShootAction
+        from atomic_publication import RNGCursor
+        from archery_catalog import siege_engine_profile_for
+        from object import ObjectDefinition, ObjectInstance
+        from projectile_physics import COLLISION_PROFILE_TAG
+        from spatial.state import CartesianPosition
+
+        for engine_type, reference_mass in (('Heavy catapult', 8.0),
+                                            ('Trebuchet', 15.0)):
+            fixture = TestActionEvaluation('runTest')
+            fixture.setUp()
+            world, encounter = fixture.world, fixture.enc
+            profile = siege_engine_profile_for(engine_type)
+            engine_id = world.make_weapon(engine_type, 'Test ' + engine_type)
+            engine = world.get_object_by_id(engine_id)
+            engine.set_position(CartesianPosition(0, 0, 0))
+            engine.set_geometry(AxisAlignedBox(.5, .5, 1))
+            encounter.add_object(engine.id)
+            fixture.a.set_position(CartesianPosition(-10, -10, 0))
+            fixture.b.set_position(CartesianPosition(-10, -12, 0))
+            crew = []
+            for index in range(profile.full_crew):
+                identity = world.make_being('Human', f'{engine_type} crew {index}')
+                member = world.get_object_by_id(identity)
+                # Keep every represented crew member behind or abeam of the
+                # engine so the actual outgoing projectile path is clear.
+                angle = math.radians(90 + index * 45)
+                member.set_position(CartesianPosition(1.4 * math.cos(angle),
+                    1.4 * math.sin(angle), 0))
+                encounter.add_being(identity)
+                crew.append(member)
+            payloads = []
+            for index in range(2):
+                payload = ObjectInstance(ObjectDefinition(
+                    f'{engine_type} stone payload {index}', .2, .2, .2,
+                    reference_mass / .45359237, 1, 1, 10),
+                    name=f'{engine_type} payload {index}')
+                payload.parent_container_id = engine.id
+                world.add_object(payload)
+                encounter.add_object(payload.id)
+                payloads.append(payload)
+
+            encounter.enable_transactional_progression(quiescent=True,
+                rng_owner=RNGCursor(random.Random(74004).getstate()))
+            target_definition = ObjectDefinition(
+                f'{engine_type} incidental wooden target', 20, 40, 60,
+                100, 0, 1, 100)
+            target_definition.tags[COLLISION_PROFILE_TAG] = 'blunt_stone_wood'
+            target = ObjectInstance(target_definition,
+                name=f'{engine_type} incidental target')
+            target.set_position(CartesianPosition(50, 0, 25))
+            target.set_geometry(AxisAlignedBox(20, 40, 60))
+            world.add_object(target)
+            encounter.add_object(target.id)
+            lead = crew[0]
+            full = ShootAction(world, lead.id, None, engine.id,
+                payloads[0].id, int(encounter.time), aim_mode='fixed',
+                aim_position=(100, 0, 0), aim_radius_m=.5,
+                crew_ids=tuple(row.id for row in crew))
+            encounter.schedule_action(full)
+            encounter.step(full.end_time - int(encounter.time))
+            self.assertEqual(full.resolution.outcome, 'released', engine_type)
+            self.assertEqual(payloads[0].__dict__['_projectile_flight'].status,
+                             'in_flight', engine_type)
+            encounter.step(10)
+            flight = payloads[0].__dict__['_projectile_flight']
+            self.assertTrue(any(len(receipt) > 2 and receipt[2] == target.id
+                for receipt in flight.collision_receipts),
+                (engine_type, target.id, engine.id, flight.collision_receipts,
+                 flight.collision_object_id, flight.collision_position,
+                 flight.position_at(encounter.time)))
+            self.assertLess(target.current.hit_points, 100, engine_type)
+
+            minimum = ShootAction(world, lead.id, None, engine.id,
+                payloads[1].id, int(encounter.time), aim_mode='fixed',
+                aim_position=(100, 0, 0), aim_radius_m=.5,
+                crew_ids=tuple(row.id for row in crew[:profile.minimum_crew]))
+            self.assertEqual(minimum.end_time - minimum.start_time,
+                             profile.minimum_crew_cycle_seconds)
+            encounter.schedule_action(minimum)
+            encounter.step(minimum.end_time - int(encounter.time))
+            self.assertEqual(minimum.resolution.outcome, 'released', engine_type)
+            self.assertEqual(payloads[1].__dict__['_projectile_flight'].status,
+                             'in_flight', engine_type)
+            encounter.step(10)
+            repeated_flight = payloads[1].__dict__['_projectile_flight']
+            self.assertTrue(any(len(receipt) > 2 and receipt[2] == target.id
+                for receipt in repeated_flight.collision_receipts),
+                (engine_type, target.id, engine.id,
+                 repeated_flight.collision_receipts,
+                 repeated_flight.collision_object_id,
+                 repeated_flight.collision_position,
+                 repeated_flight.position_at(encounter.time)))
+            self.assertLess(target.current.hit_points, 100, engine_type)
+            with self.assertRaisesRegex(ValueError, 'full crew'):
+                ShootAction(world, lead.id, None, engine.id, payloads[0].id,
+                    int(encounter.time), aim_mode='fixed',
+                    aim_position=(0, 100, 0), aim_radius_m=.5,
+                    crew_ids=tuple(row.id for row in crew[:profile.minimum_crew]))

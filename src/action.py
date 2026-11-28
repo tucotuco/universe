@@ -135,19 +135,39 @@ class Action(Event):
             return PreparedSchedule.from_action(self)
         if self.event_type == 'pull':
             from being import BeingInstance
+            from object import ObjectInstance
             from pull_physics import unit_horizontal
             actor = encounter.get_being(self.actor_id)
-            target = encounter.get_being(self.target_id)
+            target = encounter.universe.get_object_by_id(self.target_id)
             direction = object.__getattribute__(self, '__dict__').get('pull_direction')
             willing = object.__getattribute__(self, '__dict__').get('pull_target_willing')
+            being_target = type(target) is BeingInstance
             if (encounter.progression_mode != 'transactional'
-                    or type(actor) is not BeingInstance or type(target) is not BeingInstance
-                    or actor is target or actor.id not in encounter.being_list
-                    or target.id not in encounter.being_list
-                    or actor.get_position() is None or target.get_position() is None
-                    or type(willing) is not bool
+                    or type(actor) is not BeingInstance
+                    or actor.id not in encounter.being_list
+                    or actor.get_position() is None or target is None
+                    or target is actor or target.get_position() is None
                     or self.end_time - self.start_time != 1):
-                raise ValueError('Pull requires positioned participating Beings and a one-second native Action')
+                raise ValueError('Pull requires a positioned participant and a one-second native Action')
+            if being_target:
+                if (target.id not in encounter.being_list
+                        or type(willing) is not bool):
+                    raise ValueError('Being Pull requires an Encounter target and explicit willingness')
+                from physical_contact import active_contact_state
+                grips, _controls = active_contact_state(encounter)
+                if not any(row[1] == actor.id and row[2] == target.id for row in grips):
+                    raise ValueError('Pull requires an established physical Grip on its Being target')
+            elif type(target) is ObjectInstance:
+                if (target.id not in encounter.non_being_object_list
+                        or target.parent_container_id is not None
+                        or getattr(target.current, 'tags', {}).get('fixed') is True):
+                    raise ValueError('Object Pull requires a free, movable Encounter Object')
+                from physical_contact import active_pull_object_grip_state
+                if not any(row[0] == target.id and row[2] == actor.id
+                           for row in active_pull_object_grip_state(encounter)):
+                    raise ValueError('Object Pull requires the actor\'s established physical Grip')
+            else:
+                raise ValueError('Pull target is not a supported Being or Object')
             unit_horizontal(direction)
             from hex_facing import classify_vector, FacingSector
             facing = actor.hex_facing
@@ -157,11 +177,6 @@ class Action(Event):
                 raise ValueError('Pull requires a represented puller facing') from exc
             if sector is FacingSector.FRONT:
                 raise ValueError('Pull direction must be non-forward relative to the puller\'s facing')
-            from physical_contact import active_contact_state
-            grips, _controls = active_contact_state(encounter)
-            if not any(row[1] == actor.id and row[2] == target.id
-                       for row in grips):
-                raise ValueError('Pull requires an established physical grip on its Being target')
             return PreparedSchedule.from_action(self)
         if self.event_type == 'shoot':
             from activities import ShootAction
@@ -211,6 +226,39 @@ class Action(Event):
                 and math.isfinite(aim_radius_m) and aim_radius_m > 0)
             from archery_catalog import profile_for
             profile = None if type(launcher) is not WeaponInstance else profile_for(launcher.current.obj_type)
+            from archery_catalog import siege_engine_profile_for, siege_shoot_plan
+            siege_profile = (None if type(launcher) is not WeaponInstance else
+                siege_engine_profile_for(launcher.current.obj_type))
+            if siege_profile is not None:
+                from spatial.geometry import AxisAlignedBox, OrientedPanel, Sphere
+                crew = tuple(getattr(self, 'crew_ids', ()))
+                if (type(actor) is not BeingInstance or not fixed_valid
+                        or actor.get_position() is None
+                        or launcher_id not in encounter.non_being_object_list
+                        or launcher.parent_container_id is not None
+                        or launcher.get_position() is None
+                        or type(launcher.geometry) not in (AxisAlignedBox, OrientedPanel, Sphere)
+                        or type(missile) is not ObjectInstance
+                        or self.instrument_id not in encounter.non_being_object_list
+                        or missile.parent_container_id != launcher_id
+                        or missile.get_position() is not None):
+                    raise ValueError('siege Shoot requires a represented ground engine, contained Object payload and fixed Location aim')
+                try:
+                    plan = siege_shoot_plan(encounter.universe, launcher,
+                        aim_position, len(crew))
+                except (TypeError, ValueError) as exc:
+                    raise ValueError(str(exc)) from exc
+                if (len(set(crew)) != len(crew) or self.actor_id not in crew
+                        or self.end_time - self.start_time != plan['duration_seconds']):
+                    raise ValueError('siege Shoot crew or combined aim/preparation timing differs from its adopted profile')
+                for crew_id in crew:
+                    member = encounter.get_being(crew_id)
+                    if (type(member) is not BeingInstance or member.get_position() is None
+                            or member.is_helpless()
+                            or math.dist(member.get_position().as_tuple(),
+                                launcher.get_position().as_tuple()) > 1.5):
+                        raise ValueError('siege crew must be able participating Beings at the represented emplacement')
+                return PreparedSchedule.from_action(self)
             ballista = profile is not None and profile.mechanism == 'mounted-crew-operated'
             loaded_crossbow = False
             loaded_repeater = False
@@ -869,6 +917,52 @@ class Action(Event):
             actor=encounter.get_being(self.actor_id)
             target_obj=encounter.universe.get_object_by_id(self.target_id)
             data=object.__getattribute__(self,'__dict__')
+            if self.event_type=='grab object' and data.get('pull_object_anchor') is True:
+                from being import BeingInstance
+                from object import ObjectInstance
+                from physical_contact import active_contact_state, active_pull_object_grip_state
+                if (type(actor) is not BeingInstance or actor.id not in encounter.being_list
+                        or type(target_obj) is not ObjectInstance
+                        or target_obj.id not in encounter.non_being_object_list
+                        or target_obj.parent_container_id is not None
+                        or target_obj.spatial_state is None
+                        or target_obj.current.tags.get('fixed') is True
+                        or data.get('holder_id') is not None
+                        or self.instrument_id is not None
+                        or self.end_time-self.start_time!=1):
+                    raise ValueError('Object Grip anchor requires a free positioned movable Object and a one-second Action')
+                hand=data.get('grab_hand')
+                if hand not in ('left hand','right hand') or actor.current.body_parts.get(hand,'missing') is not None:
+                    raise ValueError('Object Grip anchor requires an explicitly free functional hand')
+                being_grips,_controls=active_contact_state(encounter)
+                if any(row[1]==actor.id and row[3]==hand for row in being_grips):
+                    raise ValueError('Object Grip anchor hand already maintains a Being Grip')
+                if any(row[2]==actor.id and row[4]==hand for row in active_object_grip_state(encounter)):
+                    raise ValueError('Object Grip anchor hand already maintains held-weapon custody Grip')
+                if any(row[2]==actor.id and row[3]==hand for row in active_pull_object_grip_state(encounter)):
+                    raise ValueError('Object Grip anchor hand already grips another free Object')
+                if actor.get_position() is None:
+                    raise ValueError('Object Grip anchor requires a positioned Being')
+                if not encounter.is_aware(actor.id,target_obj.id):
+                    raise ValueError('Object Grip anchor requires a currently identified target Object')
+                from melee_combat import reference_arm_length_inches
+                reach=reference_arm_length_inches(height_inches=actor.current.height,
+                    length_inches=actor.current.length,size_category=getattr(actor,'size_category',None))*0.0254
+                from arena_hex_map import layout_from_encounter_map
+                from action_calculations import melee_hex_occupancy_path_status, melee_path_status
+                ap=actor.get_position();tp=target_obj.get_position()
+                layout=layout_from_encounter_map(encounter.map)
+                status,_=(melee_path_status(math.dist(ap.as_tuple(),tp.as_tuple()),reach,
+                    encounter.physical_path(actor.id,target_obj.id)) if layout is None
+                    else melee_hex_occupancy_path_status(ap,tp,reach,
+                        encounter.physical_path(actor.id,target_obj.id),layout))
+                if status!='in_reach':
+                    raise ValueError('Object Grip anchor is outside native arm reach or has a blocked/uncertain path')
+                location=data.get('grip_location_m')
+                if location is not None and (type(location) not in (int,float)
+                        or not math.isfinite(location) or location<0):
+                    raise ValueError('Object Grip location must be a finite nonnegative distance')
+                return PreparedSchedule.from_action(self)
             holder=encounter.get_being(data.get('holder_id'))
             if (actor is None or holder is None or actor is holder or self.actor_id not in encounter.being_list
                     or data.get('holder_id') not in encounter.being_list
@@ -933,6 +1027,21 @@ class Action(Event):
             from physical_contact import active_contact_state, successful_touch
             if type(encounter) is not Encounter or encounter.progression_mode != 'transactional':
                 raise ValueError('physical contact Actions require native transactional Encounter progression')
+            if self.event_type=='release grip':
+                target_obj=encounter.universe.get_object_by_id(self.target_id)
+                from object import ObjectInstance
+                if type(target_obj) is ObjectInstance:
+                    actor=encounter.get_being(self.actor_id)
+                    from physical_contact import active_pull_object_grip_state
+                    data=object.__getattribute__(self,'__dict__')
+                    grip=next((row for row in active_pull_object_grip_state(encounter)
+                        if row[0]==target_obj.id and row[1]==data.get('grip_id')
+                        and row[2]==self.actor_id),None)
+                    if (actor is None or actor.id not in encounter.being_list or grip is None
+                            or self.instrument_id is not None
+                            or self.end_time-self.start_time!=1):
+                        raise ValueError('Release grip requires one identified free-Object Grip and a one-second Action')
+                    return PreparedSchedule.from_action(self)
             actor, target = encounter.get_being(self.actor_id), encounter.get_being(self.target_id)
             if (actor is None or target is None or actor is target
                     or self.actor_id not in encounter.being_list or self.target_id not in encounter.being_list

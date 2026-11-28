@@ -191,6 +191,304 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
             body = json.loads(json.dumps(body) if type(body) is not str else body)
         return result["status"], body
 
+    def test_r74_siege_shoot_is_exposed_with_lawful_full_crew_route(self):
+        from arena_perception import initialize_arena_perception
+        from archery_catalog import siege_engine_profile_for
+        from object import ObjectDefinition, ObjectInstance
+        from spatial.geometry import AxisAlignedBox
+        status, generated = self.request('/api/generated/generate', {
+            'starting_experience': '10000', 'width_cells': '10',
+            'height_cells': '5', 'root_seed': '74003',
+            'equipment_mode': 'unequipped', 'opponent_strategy': 'none',
+            'authored_scenario': 'physical-archery-shortbow'})
+        self.assertEqual(status, 200, generated)
+        candidate = self.session.active_candidate
+        player = candidate.participants[0].native.being
+        helper = candidate.participants[1].native.being
+        engine_id = candidate.universe.make_weapon('Light catapult', 'Test light catapult')
+        engine = candidate.universe.get_object_by_id(engine_id)
+        engine.set_position(player.get_position())
+        engine.set_geometry(AxisAlignedBox(.5, .5, 1))
+        candidate.universe.add_object(engine)
+        candidate.encounter.add_object(engine.id)
+        payload = ObjectInstance(ObjectDefinition('Test siege stone', .2, .2, .2,
+            1.5 / .45359237, 1, 1, 10), name='Test siege stone')
+        payload.parent_container_id = engine.id
+        candidate.universe.add_object(payload)
+        candidate.encounter.add_object(payload.id)
+        helper.set_position(player.get_position())
+        candidate.encounter.mark_aware(player.id, helper.id)
+        initialize_arena_perception(candidate.encounter)
+        status, waiting = self.request('/api/generated/delay', {'defense': 0})
+        self.assertEqual(status, 200, waiting)
+        status, advanced = self.request('/api/generated/advance', {'seconds': 1})
+        self.assertEqual(status, 200, advanced)
+        catalog = self.session.public_view()['action_catalog']['entries']
+        shoot = next(row for row in catalog if row['name'] == 'Shoot at Location')
+        self.assertEqual(shoot['status'], 'available', shoot['reason'])
+        profile = siege_engine_profile_for('Light catapult')
+        engine_options = [row for row in shoot['shoot_options']
+            if row['launcher_name'].casefold() == 'test light catapult']
+        self.assertTrue(engine_options)
+        self.assertIn(profile.full_crew,
+            {row['crew_count'] for row in engine_options})
+        option = next(row for row in shoot['shoot_options']
+            if row['launcher_name'].casefold() == 'test light catapult')
+        self.assertEqual(option['crew_count'], 2)
+        status, accepted = self.request('/api/generated/action-program', {
+            'components': [{'kind': 'shoot', 'aim_mode': 'fixed',
+                'aim_position': [100, 0, 0], 'aim_radius_m': .5,
+                'launcher_handle': option['launcher_handle'],
+                'ammunition_handle': option['ammunition_handle'],
+                'crew_handles': option['crew_handles']}]})
+        self.assertEqual(status, 200, accepted)
+        action = next(member.action for record in candidate.encounter._choice_book._choices.values()
+            for member in record.members if type(member.action).__name__ == 'ShootAction')
+        self.assertIsNone(action.target_id)
+        self.assertEqual(action.crew_ids, (player.id, helper.id))
+        self.assertEqual(action.end_time-action.start_time, 135)
+        wire = self.session.save_encounter_bytes()
+        restored = GeneratedArenaSession(root_seed_factory=lambda: 74004)
+        restored.load_encounter_bytes(wire)
+        restored_candidate = restored.active_candidate
+        restored_action = next(member.action
+            for record in restored_candidate.encounter._choice_book._choices.values()
+            for member in record.members if type(member.action).__name__ == 'ShootAction')
+        self.assertEqual(restored_action.crew_ids, action.crew_ids)
+        self.assertEqual(restored_action.aim_position, action.aim_position)
+        self.assertEqual(restored_action.end_time, action.end_time)
+        original_tick = self.session.advance_one_second()
+        restored_tick = restored.advance_one_second()
+        self.assertEqual(original_tick['time_seconds'], restored_tick['time_seconds'])
+        self.assertEqual(self.session._rng_cursor.state, restored._rng_cursor.state)
+
+    def test_r74_generated_heavy_catapult_and_trebuchet_full_crew_save_load(self):
+        from archery_catalog import siege_engine_profile_for
+        original_session = self.session
+        try:
+            for scenario_id, engine_type, seed in (
+                    ('physical-siege-heavy-catapult', 'Heavy catapult', '74031'),
+                    ('physical-siege-trebuchet', 'Trebuchet', '74032')):
+                self.session = GeneratedArenaSession(root_seed_factory=lambda: 74030)
+                status, generated = self.request('/api/generated/generate', {
+                    'starting_experience': '10000', 'width_cells': '10',
+                    'height_cells': '10', 'root_seed': seed,
+                    'equipment_mode': 'unequipped', 'opponent_strategy': 'none',
+                    'encounter_mode': 'player_vs_arena',
+                    'authored_scenario': scenario_id})
+                self.assertEqual(status, 200, generated)
+                candidate = self.session.active_candidate
+                profile = siege_engine_profile_for(engine_type)
+                self.assertEqual(len(candidate.encounter.being_list), 5)
+                self.assertEqual(len(candidate.participants), 5)
+                status, waiting = self.request('/api/generated/delay', {'defense': 0})
+                self.assertEqual(status, 200, waiting)
+                status, started = self.request('/api/generated/advance', {'seconds': 1})
+                self.assertEqual(status, 200, started)
+                catalog = self.session.public_view()['action_catalog']['entries']
+                shoot = next(row for row in catalog
+                    if row['name'] == 'Shoot at Location')
+                self.assertEqual(len({row['ammunition_handle']
+                    for row in shoot['shoot_options']}), 2)
+                options = [row for row in shoot['shoot_options']
+                    if row['launcher_name'] == f'{engine_type} emplacement']
+                self.assertTrue(options, (engine_type, shoot['status'],
+                    shoot['reason'], shoot['shoot_options'],
+                    [(row.native.being.id,
+                      candidate.encounter.is_aware(candidate.participants[0].native.being.id,
+                          row.native.being.id),
+                      row.native.being.get_position().as_tuple())
+                     for row in candidate.participants]))
+                option = next(row for row in options
+                    if row['crew_count'] == profile.full_crew)
+                self.assertEqual(len(set(option['crew_handles'])), profile.full_crew)
+                self.assertEqual(len(option['crew_names']), profile.full_crew)
+                status, accepted = self.request('/api/generated/action-program', {
+                    'components': [{'kind': 'shoot', 'aim_mode': 'fixed',
+                        'aim_position': [100, 0, 0], 'aim_radius_m': .5,
+                        'launcher_handle': option['launcher_handle'],
+                        'ammunition_handle': option['ammunition_handle'],
+                        'crew_handles': option['crew_handles']}]})
+                self.assertEqual(status, 200, accepted)
+                action = next(member.action
+                    for record in candidate.encounter._choice_book._choices.values()
+                    for member in record.members
+                    if type(member.action).__name__ == 'ShootAction')
+                self.assertEqual(len(action.crew_ids), profile.full_crew)
+                self.assertEqual(action.end_time-action.start_time,
+                    profile.initial_aim_seconds + profile.full_crew_cycle_seconds)
+                wire = self.session.save_encounter_bytes()
+                restored = GeneratedArenaSession(root_seed_factory=lambda: 74033)
+                restored.load_encounter_bytes(wire)
+                restored_candidate = restored.active_candidate
+                restored_action = next(member.action
+                    for record in restored_candidate.encounter._choice_book._choices.values()
+                    for member in record.members
+                    if type(member.action).__name__ == 'ShootAction')
+                self.assertEqual(restored_action.crew_ids, action.crew_ids)
+                self.assertEqual(restored_action.aim_position, action.aim_position)
+                self.assertEqual(restored_action.end_time, action.end_time)
+                self.assertEqual(restored._rng_cursor.state,
+                                 self.session._rng_cursor.state)
+        finally:
+            self.session = original_session
+
+    def test_r74_pull_native_http_composer_accepts_established_grip(self):
+        from action import Action
+        from action_evaluation import _ProvisionalRandom
+        from arena_perception import initialize_arena_perception
+        from spatial.geometry import Sphere
+        from spatial.state import CartesianPosition
+        status, generated = self.request('/api/generated/generate', {
+            'starting_experience': '10000', 'width_cells': '10',
+            'height_cells': '10', 'root_seed': '74005',
+            'equipment_mode': 'unequipped', 'opponent_strategy': 'none'})
+        self.assertEqual(status, 200, generated)
+        candidate = self.session.active_candidate
+        player = candidate.participants[0].native.being
+        target = candidate.participants[1].native.being
+        player.set_position(CartesianPosition(6.5, 5, 0))
+        target.set_position(CartesianPosition(7, 5, 0))
+        player.set_geometry(Sphere(.25))
+        target.set_geometry(Sphere(.25))
+        player.set_hex_facing(0)
+        player.current.body_parts['left hand'] = None
+        player.current.body_parts['right hand'] = None
+        candidate.encounter.mark_aware(player.id, target.id)
+        candidate.encounter.mark_aware(target.id, player.id)
+        initialize_arena_perception(candidate.encounter)
+        self.assertEqual(self.request('/api/generated/delay', {'defense': 0})[0], 200)
+        self.assertEqual(self.request('/api/generated/advance', {'seconds': 1})[0], 200)
+
+        touch = Action(candidate.universe, candidate.encounter.time,
+            candidate.encounter.time + 1, 'touch', player.id, target.id, None)
+        touch.touch_willing = True
+        candidate.encounter.schedule_action(touch)
+        self.session.advance_one_second()
+        grab = Action(candidate.universe, candidate.encounter.time,
+            candidate.encounter.time + 1, 'grab', player.id, target.id, None)
+        grab.touch_action_id = touch.id
+        grab.grab_hand = 'left hand'
+        candidate.encounter.schedule_action(grab)
+        with patch.object(_ProvisionalRandom, 'roll',
+                          side_effect=[6, 6, 6, 1, 1, 1]):
+            self.session.advance_one_second()
+        self.assertEqual(grab.resolution.outcome, 'success')
+        handle = self.session._view_handles[target.id]
+        self.assertEqual(self.request('/api/generated/inspect',
+            {'handle': handle})[0], 200)
+        catalog = self.session.public_view()['action_catalog']['entries']
+        pull = next(row for row in catalog if row['name'] == 'Pull')
+        self.assertEqual(pull['status'], 'available', pull['reason'])
+        payload = {'components': [{'kind': 'pull',
+            'handle': pull['target']['handle'], 'direction': 3, 'willing': True}]}
+        status, accepted = self.request('/api/generated/action-program', payload)
+        self.assertEqual(status, 200, accepted)
+        action = next(member.action for record in
+            candidate.encounter._choice_book._choices.values()
+            for member in record.members
+            if getattr(member.action, 'event_type', None) == 'pull')
+        self.assertEqual(action.target_id, target.id)
+        wire = self.session.save_encounter_bytes()
+        restored = GeneratedArenaSession(root_seed_factory=lambda: 74006)
+        restored.load_encounter_bytes(wire)
+        restored_candidate = restored.active_candidate
+        restored_target = restored_candidate.universe.get_object_by_id(target.id)
+        start_position = target.get_position().as_tuple()
+        current_tick = self.session.advance_one_second()
+        restored_tick = restored.advance_one_second()
+        self.assertEqual(current_tick['time_seconds'], restored_tick['time_seconds'])
+        restored_action = restored_candidate.universe.get_event_by_id(action.id)
+        self.assertEqual(action.resolution.outcome, 'success')
+        self.assertEqual(restored_action.resolution.outcome, 'success')
+        self.assertEqual(self.session._rng_cursor.state, restored._rng_cursor.state)
+        self.session.advance_one_second()
+        restored.advance_one_second()
+        self.assertNotEqual(target.get_position().as_tuple(), start_position)
+        self.assertEqual(target.get_position(), restored_target.get_position())
+        self.assertEqual(target.spatial_state.velocity_m_s,
+                         restored_target.spatial_state.velocity_m_s)
+        self.assertEqual(self.session._rng_cursor.state, restored._rng_cursor.state)
+
+    def test_r75_authored_object_pull_arena_path_and_http_save_load_continuation(self):
+        from arena_browser_session import GeneratedArenaSession
+
+        status, initial = self.request('/api/generated/generate', {
+            'starting_experience': '1000', 'width_cells': '10',
+            'height_cells': '5', 'root_seed': '74005',
+            'equipment_mode': 'unequipped', 'opponent_strategy': 'none',
+            'encounter_mode': 'player_vs_arena',
+            'authored_scenario': 'physical-pull-object-demo'})
+        self.assertEqual(status, 200, initial)
+        self.assertEqual(len(initial['action_catalog']['entries']), 65)
+        rock_row = next(row for row in initial['entities']
+                        if row['category'] == 'object')
+        handle = rock_row['handle']
+        before = self.session.active_candidate
+        rock_id = next(identity for identity in before.encounter.non_being_object_list
+            if before.universe.get_object_by_id(identity).current.obj_type
+                == 'Heavy test stone')
+
+        status, waiting = self.request('/api/generated/inspect', {'handle': handle})
+        self.assertEqual(status, 200, waiting)
+        grab = next(row for row in waiting['action_catalog']['entries']
+                    if row['action_id'] == 'grab-object')
+        self.assertEqual(grab['status'], 'unavailable')
+        self.assertIn('Start the Encounter', grab['reason'])
+        self.assertEqual(self.request('/api/generated/run', {})[0], 200)
+        status, selected = self.request('/api/generated/inspect', {'handle': handle})
+        self.assertEqual(status, 200, selected)
+        grab = next(row for row in selected['action_catalog']['entries']
+                    if row['action_id'] == 'grab-object')
+        self.assertEqual(grab['status'], 'available', grab['reason'])
+        self.assertEqual(self.request('/api/generated/grappling', {
+            'action': 'grab object', 'handle': handle, 'hand': 'left hand'})[0], 200)
+        self.assertEqual(self.request('/api/generated/advance', {'seconds': 1})[0], 200)
+
+        status, selected = self.request('/api/generated/inspect', {'handle': handle})
+        self.assertEqual(status, 200, selected)
+        pull = next(row for row in selected['action_catalog']['entries']
+                    if row['action_id'] == 'pull')
+        self.assertEqual(pull['status'], 'available', pull['reason'])
+        self.assertEqual(self.request('/api/generated/action-program', {
+            'components': [{'kind': 'pull', 'handle': handle,
+                'direction': 6, 'willing': False}]})[0], 200)
+        target = before.universe.get_object_by_id(rock_id)
+        self.assertEqual(self.request('/api/generated/advance', {'seconds': 1})[0], 200)
+        blocked = next(member.action for record in
+            before.encounter._choice_book._choices.values()
+            for member in record.members
+            if getattr(member.action, 'event_type', None) == 'pull')
+        self.assertEqual(blocked.resolution.outcome, 'unavailable')
+        self.assertEqual(target.spatial_state.velocity_m_s, (0.0, 0.0, 0.0))
+
+        status, selected = self.request('/api/generated/inspect', {'handle': handle})
+        self.assertEqual(status, 200, selected)
+        pull = next(row for row in selected['action_catalog']['entries']
+                    if row['action_id'] == 'pull')
+        self.assertEqual(pull['status'], 'available', pull['reason'])
+        self.assertEqual(self.request('/api/generated/action-program', {
+            'components': [{'kind': 'pull', 'handle': handle,
+                'direction': 3, 'willing': False}]})[0], 200)
+        self.assertEqual(self.request('/api/generated/advance', {'seconds': 1})[0], 200)
+        self.assertEqual(self.session.active_candidate.encounter.time, 3)
+        wire = self.session.save_native_encounter_bytes()
+        restored = GeneratedArenaSession(root_seed_factory=lambda: 1)
+        restored.load_encounter_bytes(wire)
+        restored_client = TestGeneratedArenaBrowser()
+        restored_client.setUp()
+        restored_client.session = restored
+        origin = target.get_position()
+        self.assertEqual(self.request('/api/generated/advance', {'seconds': 1})[0], 200)
+        self.assertEqual(restored_client.request('/api/generated/advance',
+                         {'seconds': 1})[0], 200)
+        restored_target = restored.active_candidate.universe.get_object_by_id(rock_id)
+        self.assertNotEqual(target.get_position(), origin)
+        self.assertEqual(target.get_position(), restored_target.get_position())
+        self.assertEqual(target.spatial_state.velocity_m_s,
+                         restored_target.spatial_state.velocity_m_s)
+        self.assertEqual(self.session._rng_cursor.state, restored._rng_cursor.state)
+
     def test_arena_serves_direction_selector_and_accepts_native_deflect_readiness(self):
         from melee_defense import MeleeDefense
         status, page = self.request("/")

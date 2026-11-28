@@ -610,11 +610,20 @@ def _make_plan(encounter,candidate,rng_owner):
             target = objects.get(effect.target_id)
             if (source is None or source.event_type != 'pull'
                     or source.target_id != effect.target_id
-                    or type(target) is not BeingInstance
-                    or target.spatial_state is None):
+                    or type(target) not in (BeingInstance, ObjectInstance, WeaponInstance, ArmorInstance)
+                    or target.spatial_state is None
+                    or (type(target) is not BeingInstance
+                        and target.parent_container_id is not None)):
                 raise PublicationRejected('Pull motion target or source changed before publication')
             plan.attr('movement', target.spatial_state, 'velocity_m_s',
                 tuple(effect.velocity_m_s), chain=True)
+            for identity, velocity in effect.coupled_velocities:
+                member = objects.get(identity)
+                if (type(member) is not BeingInstance or identity not in encounter.being_list
+                        or member.spatial_state is None):
+                    raise PublicationRejected('coupled Pull member changed before publication')
+                plan.attr('movement', member.spatial_state, 'velocity_m_s',
+                    tuple(velocity), chain=True)
             continue
         if type(effect) is InSituPositionEffect:
             source=events.get(effect.source_action_id)
@@ -666,9 +675,19 @@ def _make_plan(encounter,candidate,rng_owner):
             raise PublicationRejected('projectile release target is unavailable or already in flight')
         actor=objects.get(source.actor_id)
         crossbow_owned = False
+        siege_payload = False
         if source.event_type == 'shoot':
             from weapon import (native_crossbow_load, native_repeating_crossbow_magazine)
+            from archery_catalog import siege_engine_profile_for
             launcher = objects.get(getattr(source, 'launcher_id', None))
+            siege_profile = (None if type(launcher) is not WeaponInstance else
+                siege_engine_profile_for(launcher.current.obj_type))
+            siege_payload = (siege_profile is not None
+                and type(obj) is ObjectInstance
+                and source.instrument_id == effect.target_id
+                and obj.parent_container_id == launcher.id
+                and launcher.parent_container_id is None
+                and launcher.get_position() is not None)
             loaded = (None if type(launcher) is not WeaponInstance
                       else native_crossbow_load(launcher))
             magazine = (None if type(launcher) is not WeaponInstance
@@ -682,7 +701,7 @@ def _make_plan(encounter,candidate,rng_owner):
         if (actor is None or (effect.target_id not in actor.possessions
                 and not (type(obj) is WeaponInstance and effect.target_id in actor.weapons
                     and effect.target_id in actor.current.body_parts.values())
-                and not crossbow_owned)):
+                and not crossbow_owned and not siege_payload)):
             raise PublicationRejected('projectile release no longer owns its Object')
         if source.event_type == 'shoot':
             from archery_catalog import profile_for
@@ -769,7 +788,9 @@ def _make_plan(encounter,candidate,rng_owner):
             dispersion_heading_degrees=effect.dispersion_heading_degrees,
             underdraw_fraction=effect.underdraw_fraction,
             dispersion_quantile_d100=effect.dispersion_quantile_d100,
-            underdraw_quantile_d100=effect.underdraw_quantile_d100)
+            underdraw_quantile_d100=effect.underdraw_quantile_d100,
+            sampled_launch_energy_j=effect.sampled_launch_energy_j,
+            energy_quantile_d100=effect.energy_quantile_d100)
         state=ProjectileBoundaryState(effect.source_action_id,candidate.boundary,
             release_position,'in_flight',effect.impact_time,identity)
         if obj.spatial_state is None:
@@ -1698,8 +1719,20 @@ def _make_plan(encounter,candidate,rng_owner):
             if prior.category == 'object' and owner_id is not None:
                 owner_native=objects.get(owner_id)
                 if type(owner_native) is not BeingInstance:
-                    raise PublicationRejected('visible carried Object owner is not a participating Being')
-                if loaded_in is not None:
+                    from archery_catalog import siege_engine_profile_for
+                    if (type(owner_native) is WeaponInstance
+                            and siege_engine_profile_for(owner_native.current.obj_type) is not None
+                            and owner_id in encounter.non_being_object_list
+                            and owner_native.parent_container_id is None
+                            and owner_native.get_position() is not None
+                            and objects[entity_id].parent_container_id == owner_id):
+                        # Object container IDs are not Being owner facts in
+                        # the observer ledger. Keep the visible carried state
+                        # without serializing the hidden parent identity.
+                        owner_id = None
+                    else:
+                        raise PublicationRejected('visible carried Object owner is not a participating Being or represented siege engine')
+                elif loaded_in is not None:
                     equipment_status = 'loaded'
                 elif owner_native.current.armor_id == entity_id:
                     equipment_status = 'worn'
@@ -2047,9 +2080,16 @@ def _committed_consistency(encounter,candidate,plan):
                 raise PublicationRejected('Charge-Overrun position post-write consistency failed')
         elif type(effect) is PullMotionEffect:
             target = objects.get(effect.target_id)
-            if (type(target) is not BeingInstance or target.spatial_state is None
+            if (type(target) not in (BeingInstance, ObjectInstance, WeaponInstance, ArmorInstance)
+                    or target.spatial_state is None
+                    or (type(target) is not BeingInstance and target.parent_container_id is not None)
                     or tuple(target.spatial_state.velocity_m_s) != tuple(effect.velocity_m_s)):
                 raise PublicationRejected('Pull velocity post-write consistency failed')
+            for identity, velocity in effect.coupled_velocities:
+                member = objects.get(identity)
+                if (type(member) is not BeingInstance or member.spatial_state is None
+                        or tuple(member.spatial_state.velocity_m_s) != tuple(velocity)):
+                    raise PublicationRejected('coupled Pull velocity post-write consistency failed')
         elif type(effect) is InSituPositionEffect:
             target=objects.get(effect.target_id)
             current=(None if type(target) is not BeingInstance else

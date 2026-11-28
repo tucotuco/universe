@@ -79,11 +79,78 @@ def siege_engine_profile_for(weapon_type):
     return SIEGE_ENGINE_PROFILES.get(weapon_type)
 
 
+def siege_prior_aim_position(universe, launcher):
+    """Return the last released fixed Location that established this engine's aim."""
+    prior = [event for event in universe.event_history.values()
+        if getattr(event, 'event_type', None) == 'shoot'
+        and getattr(event, 'launcher_id', None) == launcher.id
+        and getattr(event, 'aim_mode', None) == 'fixed'
+        and getattr(event, 'resolution', None) is not None
+        and getattr(event.resolution, 'outcome', None) == 'released'
+        and getattr(event, 'aim_position', None) is not None]
+    if not prior:
+        return None
+    latest = max(prior, key=lambda row: (row.end_time, row.id))
+    return tuple(latest.aim_position)
+
+
 def siege_reference_velocity(profile):
     """Compute the adopted reference velocity from energy and payload mass."""
     if type(profile) is not SiegeEngineProfile:
         raise ValueError('an adopted R74 siege profile is required')
     return math.sqrt(2.0 * profile.reference_energy_j / profile.reference_mass_kg)
+
+
+def siege_shoot_plan(universe, launcher, aim_position, crew_count):
+    """Derive an adopted siege crew, aim and combined Shoot duration.
+
+    A successful prior fixed-location Shoot is the durable mechanical aim
+    record. A direction change or first shot requires full directional aim;
+    same-direction operation may use the adopted minimum crew. No scatter or
+    random aim error is stored here.
+    """
+    profile = siege_engine_profile_for(launcher.current.obj_type)
+    if profile is None:
+        raise ValueError('an adopted catapult or trebuchet profile is required')
+    if type(aim_position) not in (tuple, list) or len(aim_position) != 3:
+        raise ValueError('siege Shoot requires a fixed world-space Location')
+    destination = tuple(float(value) for value in aim_position)
+    if not all(math.isfinite(value) for value in destination):
+        raise ValueError('siege Location coordinates must be finite')
+    origin = launcher.get_position()
+    if origin is None:
+        raise ValueError('siege engine must have a represented emplacement')
+    direction = tuple(destination[index] - origin.as_tuple()[index]
+                      for index in range(3))
+    horizontal = math.hypot(direction[0], direction[1])
+    if horizontal <= 1e-9:
+        raise ValueError('siege Location must lie away from its emplacement')
+    direction = (direction[0] / horizontal, direction[1] / horizontal, 0.0)
+    previous_location = siege_prior_aim_position(universe, launcher)
+    same_aim = False
+    if previous_location is not None:
+        previous = previous_location
+        previous_vector = tuple(previous[index] - origin.as_tuple()[index]
+                                for index in range(3))
+        previous_length = math.hypot(previous_vector[0], previous_vector[1])
+        if previous_length > 1e-9:
+            same_aim = (math.dist(direction, (previous_vector[0] / previous_length,
+                previous_vector[1] / previous_length, 0.0)) <= 1e-6)
+    full = crew_count == profile.full_crew
+    minimum = crew_count == profile.minimum_crew
+    if not (full or minimum):
+        raise ValueError(f'{profile.weapon_type} Shoot requires exactly full or adopted minimum crew')
+    if not same_aim and not full:
+        raise ValueError('initial aim or directional re-aim requires the full crew')
+    aiming_seconds = (0 if same_aim else (profile.initial_aim_seconds
+                      if previous_location is None
+                      else profile.directional_reaim_seconds))
+    cycle_seconds = (profile.full_crew_cycle_seconds if full
+                     else profile.minimum_crew_cycle_seconds)
+    return {'same_aim': same_aim, 'aiming_seconds': aiming_seconds,
+            'cycle_seconds': cycle_seconds,
+            'duration_seconds': aiming_seconds + cycle_seconds,
+            'direction_xy': direction[:2]}
 
 
 def validate_pairing(weapon_type, ammunition_type, mass_kg):

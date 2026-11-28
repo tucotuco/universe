@@ -1,5 +1,7 @@
 """Receipt-backed physical Grab/Hold and distinct Grapple-control projections."""
 
+import math
+
 from action_evaluation import GrappleStateEffect, ObjectGripEffect
 
 
@@ -74,6 +76,8 @@ def active_object_grip_state(encounter):
                     continue
                 if effect.operation=='regrip':
                     continue
+                if effect.operation in ('anchor', 'release'):
+                    continue
                 if effect.operation=='establish':
                     active.setdefault(object_id,{})[effect.state_id]=(object_id,effect.state_id,
                         effect.actor_id,effect.holder_id,effect.actor_hand,effect.holder_hand,
@@ -98,6 +102,50 @@ def active_object_grip_state(encounter):
                 continue
             valid.append(row)
     return tuple(sorted(valid))
+
+
+def active_pull_object_grip_state(encounter):
+    """Fold non-custodial physical Grips on positioned free Objects.
+
+    Each row is ``(object_id, grip_id, puller_id, hand, location_m, boundary)``.
+    These receipts are deliberately independent of held-weapon custody/Wrest.
+    """
+    objects = encounter.universe.object_registry.object_instances
+    active = {}
+    for object_id, obj in objects.items():
+        history = object.__getattribute__(obj, '__dict__').get(
+            '_atomic_target_history', ())
+        for record in history:
+            state = getattr(record, 'state', None)
+            for identified in getattr(state, 'incoming', ()):
+                effect = getattr(identified, 'effect', None)
+                if (type(effect) is not ObjectGripEffect
+                        or effect.target_id != object_id
+                        or effect.operation not in ('anchor', 'release')):
+                    continue
+                if effect.operation == 'anchor':
+                    active[effect.state_id] = (object_id, effect.state_id,
+                        effect.actor_id, effect.actor_hand,
+                        effect.grip_location_m, record.boundary)
+                else:
+                    active.pop(effect.state_id, None)
+    result = []
+    for row in active.values():
+        object_id, grip_id, actor_id, hand, location, boundary = row
+        obj = objects.get(object_id)
+        actor = objects.get(actor_id)
+        if (obj is None or actor is None or obj.spatial_state is None
+                or obj.parent_container_id is not None
+                or actor_id not in encounter.being_list
+                or hand not in ('left hand', 'right hand')
+                or actor.current.body_parts.get(hand) is not None):
+            continue
+        if (location is not None and
+                (type(location) not in (int, float)
+                 or not math.isfinite(location) or location < 0)):
+            raise ValueError('non-custodial Grip location is malformed')
+        result.append(row)
+    return tuple(sorted(result))
 
 
 def shared_object_holders(encounter, object_id):

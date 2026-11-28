@@ -49,7 +49,7 @@ class ArenaPerceptionEvidence:
                 or self.motion_interval is None):
             raise ValueError("in-flight Object evidence requires a position and motion interval")
         if self.owner_id is not None and (type(self.owner_id) is not str or not self.owner_id):
-            raise ValueError("Arena Object owner evidence must be a native Being identity or None")
+            raise ValueError("Arena Object owner/container evidence must be a native identity or None")
         if self.category == "being" and (self.owner_id is not None or self.equipment_status is not None):
             raise ValueError("Being evidence cannot contain Object equipment state")
         if self.equipment_status is not None and self.equipment_status not in (
@@ -143,21 +143,35 @@ def _initial_evidence(encounter, observer_id, entity_id, *, boundary=0):
         if type(owner) is not BeingInstance:
             from weapon import WeaponInstance, native_crossbow_load
             launcher = owner
-            load = (native_crossbow_load(launcher)
-                    if type(launcher) is WeaponInstance else None)
-            holder = (None if type(launcher) is not WeaponInstance else
-                encounter.universe.get_object_by_id(launcher.parent_container_id))
-            if (load is None or load.get('ammunition_id') != entity_id
-                    or type(holder) is not BeingInstance
-                    or holder.id not in encounter.being_list
-                    or launcher.id not in holder.current.body_parts.values()):
-                raise ValueError("nested visible Object lacks authored loaded-launcher custody")
-            owner = holder
-            equipment_status = "loaded"
-        if owner.id not in encounter.being_list:
-            raise ValueError("visible carried Object must belong to a participating native Being")
-        owner_id = owner.id
-        if equipment_status != "loaded":
+            from archery_catalog import siege_engine_profile_for
+            if (type(launcher) is WeaponInstance
+                    and siege_engine_profile_for(launcher.current.obj_type) is not None
+                    and launcher.id in encounter.non_being_object_list
+                    and launcher.parent_container_id is None
+                    and launcher.get_position() is not None
+                    and obj.get_position() is None):
+                # Object-container identities are not Being ownership facts
+                # in the observer ledger. Preserve only that the visible
+                # payload is carried/contained; native Shoot preflight checks
+                # its exact parent Object identity.
+                owner = None
+            else:
+                load = (native_crossbow_load(launcher)
+                        if type(launcher) is WeaponInstance else None)
+                holder = (None if type(launcher) is not WeaponInstance else
+                    encounter.universe.get_object_by_id(launcher.parent_container_id))
+                if (load is None or load.get('ammunition_id') != entity_id
+                        or type(holder) is not BeingInstance
+                        or holder.id not in encounter.being_list
+                        or launcher.id not in holder.current.body_parts.values()):
+                    raise ValueError("nested visible Object lacks authored loaded-launcher custody")
+                owner = holder
+                equipment_status = "loaded"
+        if owner is not None:
+            if owner.id not in encounter.being_list:
+                raise ValueError("visible carried Object must belong to a participating native Being")
+            owner_id = owner.id
+        if owner is not None and equipment_status != "loaded":
             if owner.current.armor_id == entity_id:
                 equipment_status = "worn"
             else:

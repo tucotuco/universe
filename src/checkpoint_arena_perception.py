@@ -430,26 +430,41 @@ def encode_arena_perception_ledger(ledger, *, observer, encounter, registry):
             if type(owner) is not BeingInstance:
                 from weapon import (WeaponInstance, native_crossbow_load,
                                     native_repeating_crossbow_magazine)
-                loaded = (False if type(owner) is not WeaponInstance else
-                    (native_crossbow_load(owner) is not None
-                     and native_crossbow_load(owner).get("ammunition_id") == entity_id))
-                if (not loaded and type(owner) is WeaponInstance
-                        and owner.current.obj_type == "Repeating crossbow"):
-                    magazine = native_repeating_crossbow_magazine(owner)
-                    loaded = magazine is not None and entity_id in magazine["ammunition_ids"]
-                _need(loaded, "visible carried Object owner is not a participating native Being")
-                expected_owner = owner.parent_container_id
-                owner = registry.get(expected_owner)
-                _need(type(owner) is BeingInstance,
-                      "loaded ammunition launcher is not carried by a participating Being")
-                expected_equipment = "loaded"
+                from archery_catalog import siege_engine_profile_for
+                siege_container = (type(owner) is WeaponInstance
+                    and siege_engine_profile_for(owner.current.obj_type) is not None
+                    and owner.id in encounter.non_being_object_list
+                    and owner.parent_container_id is None
+                    and owner.get_position() is not None
+                    and entity.get_position() is None)
+                if siege_container:
+                    # Arena's strict observer ledger records only Being-owned
+                    # custody. A known loaded payload is visible as carried,
+                    # while its parent Object identity remains native-only.
+                    expected_owner = None
+                    expected_equipment = None
+                    owner = None
+                else:
+                    loaded = (False if type(owner) is not WeaponInstance else
+                        (native_crossbow_load(owner) is not None
+                         and native_crossbow_load(owner).get("ammunition_id") == entity_id))
+                    if (not loaded and type(owner) is WeaponInstance
+                            and owner.current.obj_type == "Repeating crossbow"):
+                        magazine = native_repeating_crossbow_magazine(owner)
+                        loaded = magazine is not None and entity_id in magazine["ammunition_ids"]
+                    _need(loaded, "visible carried Object owner is not a participating native Being")
+                    expected_owner = owner.parent_container_id
+                    owner = registry.get(expected_owner)
+                    _need(type(owner) is BeingInstance,
+                          "loaded ammunition launcher is not carried by a participating Being")
+                    expected_equipment = "loaded"
             else:
                 if owner.current.armor_id == entity_id:
                     expected_equipment = "worn"
                 else:
                     slots = [slot for slot, held in owner.current.body_parts.items() if held == entity_id]
                     expected_equipment = f"held in {slots[0]}" if slots else "carried"
-            _need(owner.id in encounter.being_list,
+            _need(owner is None or owner.id in encounter.being_list,
                   "visible carried Object owner is not a participating native Being")
         if row.currently_observable:
             position_matches = row.position == expected_position

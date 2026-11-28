@@ -134,7 +134,7 @@ _METADATA = {'combat': ('distance',), 'melee': ('distance','relative_charge_spee
              'pickup': (), 'drop': (), 'ready_weapon': (), 'shield_equipment': (), 'ready_preparation': (), 'delay': (), 'grappling': ('contact_kind',), 'pull': ()}
 _METADATA['throw'] = ('release_speed_yd_s', 'impact_time', 'accuracy_model', 'dispersion_sigma_degrees', 'dispersion_angle_degrees', 'dispersion_heading_degrees', 'dispersion_quantile_d100')
 _METADATA['experimental_archery'] = ('effective_energy_j', 'projectile_mass_kg', 'launch_speed_m_s', 'impact_time')
-_METADATA['shoot'] = ('effective_energy_j', 'projectile_mass_kg', 'launch_speed_m_s', 'range_dc_adjustment', 'impact_time', 'accuracy_total', 'accuracy_dc', 'accuracy_success', 'accuracy_outcome', 'failure_margin', 'miss_direction', 'accuracy_model', 'dispersion_sigma_degrees', 'dispersion_angle_degrees', 'dispersion_heading_degrees', 'underdraw_fraction', 'dispersion_quantile_d100', 'underdraw_quantile_d100')
+_METADATA['shoot'] = ('effective_energy_j', 'projectile_mass_kg', 'launch_speed_m_s', 'range_dc_adjustment', 'impact_time', 'accuracy_total', 'accuracy_dc', 'accuracy_success', 'accuracy_outcome', 'failure_margin', 'miss_direction', 'accuracy_model', 'dispersion_sigma_degrees', 'dispersion_angle_degrees', 'dispersion_heading_degrees', 'underdraw_fraction', 'dispersion_quantile_d100', 'underdraw_quantile_d100', 'energy_quantile_d100')
 _METADATA['end_run'] = ('rolls','initiator_total','occupant_total','reason','exit_distance_m')
 
 
@@ -206,9 +206,13 @@ def _effect(effect):
         _number(values['defense'], nonnegative=True)
     if type(effect) is ObjectGripEffect:
         for name in ('actor_id','holder_id','state_id'):_identity(values[name])
-        _require(values['operation'] in ('establish','transfer','regrip')
+        _require(values['operation'] in ('establish','transfer','regrip','anchor','release')
                  and values['actor_hand'] in ('left hand','right hand')
-                 and values['holder_hand'] in ('left hand','right hand'),
+                 and values['holder_hand'] in ('left hand','right hand')
+                 and (values.get('grip_location_m') is None or
+                      type(values['grip_location_m']) in (int,float)
+                      and math.isfinite(values['grip_location_m'])
+                      and values['grip_location_m'] >= 0),
                  'invalid native Object Grip transition')
     if type(effect) is DropObjectEffect:
         _identity(values['owner_id'])
@@ -290,6 +294,14 @@ def _effect(effect):
                 type(effect.dispersion_quantile_d100) is not int
                 or not 1 <= effect.dispersion_quantile_d100 <= 100):
             raise SettlementIntegrityError('projectile dispersion quantile is outside d100 bounds')
+        if (effect.sampled_launch_energy_j is not None
+                and (type(effect.sampled_launch_energy_j) not in (int, float)
+                     or not math.isfinite(effect.sampled_launch_energy_j)
+                     or effect.sampled_launch_energy_j <= 0)
+                or effect.energy_quantile_d100 is not None
+                and (type(effect.energy_quantile_d100) is not int
+                     or effect.energy_quantile_d100 not in range(1, 101))):
+            raise SettlementIntegrityError('siege launch-energy receipt is outside bounds')
         if effect.underdraw_quantile_d100 is not None and (
                 type(effect.underdraw_quantile_d100) is not int
                 or not 1 <= effect.underdraw_quantile_d100 <= 100):
@@ -517,10 +529,25 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
         target = entities.get(effect.target_id)
         _require(action.family == 'pull' and action.data.get('event_type') == 'pull'
                  and proposal.outcome == 'success' and target is not None
-                 and target.category == 'being' and action.target_id == effect.target_id
+                 and target.category in ('being','object')
+                 and action.target_id == effect.target_id
+                 and (target.category != 'object' or any(
+                     row[0] == effect.target_id and row[2] == action.actor_id
+                     for row in snapshot.pull_object_grips))
                  and len(effect.velocity_m_s) == 3
                  and abs(effect.velocity_m_s[2]) <= 1e-9,
-                 'Pull velocity must resolve a supported Being target')
+                 'Pull velocity must resolve a receipt-gripped Being or Object target')
+        _require(type(effect.coupled_velocities) is tuple
+                 and all(type(row) is tuple and len(row) == 2
+                     and row[0] in entities and entities[row[0]].category == 'being'
+                     and type(row[1]) is tuple and len(row[1]) == 3
+                     and abs(row[1][2]) <= 1e-9
+                     and any(grip[0] == effect.target_id and grip[2] == row[0]
+                             for grip in snapshot.pull_object_grips)
+                     and any(member.family == 'pull' and member.target_id == effect.target_id
+                             and member.actor_id == row[0] for member in actions.values())
+                     for row in effect.coupled_velocities),
+                 'coupled Pull velocities must match active Rope Grips')
         for identity in effect.clipped_action_ids:
             member = actions.get(identity)
             _require(member is not None and member.family == 'pull'
@@ -592,17 +619,21 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
         return effect.target_id, ('subdual_condition', action.id, effect.target_id)
     if type(effect) is ObjectGripEffect:
         _identity(effect.actor_id); _identity(effect.holder_id); _identity(effect.state_id)
-        _require(action.family == 'grappling' and action.data.get('event_type') in ('regrip object','grab object','wrest')
+        event = action.data.get('event_type')
+        _require(action.family == 'grappling' and event in ('regrip object','grab object','wrest','release grip')
                  and recipient.category in ('object','weapon','armor') and effect.target_id == action.target_id
                  and effect.actor_id == action.actor_id
-                 and effect.holder_id == (action.actor_id if action.data.get('event_type') == 'regrip object' else action.data.get('holder_id'))
+                 and effect.holder_id == (action.actor_id if event in ('regrip object','grab object','release grip') else action.data.get('holder_id'))
                  and effect.actor_hand in ('left hand','right hand')
                  and effect.holder_hand in ('left hand','right hand'),
-                 'Object Grip effect differs from its native held-Object Action')
-        expected = ('regrip' if action.data.get('event_type') == 'regrip object' else
-                    'establish' if action.data.get('event_type') == 'grab object' else 'transfer')
+                 'Object Grip effect differs from its native Object Action')
+        expected = ('regrip' if event == 'regrip object' else
+                    'release' if event == 'release grip' else
+                    'anchor' if action.data.get('pull_object_anchor') is True else
+                    'establish' if event == 'grab object' else 'transfer')
         _require(effect.operation == expected and proposal.outcome == 'success'
-                 and effect.state_id == (action.id if expected in ('establish','regrip') else action.data.get('object_grip_id')),
+                 and effect.state_id == (action.id if expected in ('establish','regrip','anchor') else
+                    action.data.get('grip_id') if expected == 'release' else action.data.get('object_grip_id')),
                  'Object Grip receipt does not match the declared successful transition')
         return effect.target_id, ('object_grip', action.id, effect.target_id, effect.operation)
     if type(effect) is PositionEffect:
@@ -898,6 +929,89 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
         return effect.target_id, ('delay_defense', action.id, effect.defense)
     if type(effect) is ProjectileReleaseEffect:
         if action.family == 'shoot':
+            from archery_catalog import siege_engine_profile_for
+            siege = entities.get(action.data.get('launcher_id'))
+            siege_profile = (None if siege is None else
+                siege_engine_profile_for(siege.obj_type))
+            if siege_profile is not None:
+                from statistics import NormalDist
+                from archery_physics import POUNDS_TO_KILOGRAMS
+                from projectile_physics import (perturb_velocity_direction,
+                    rayleigh_deviation_degrees)
+                from throwing import (aim_drag_free_trajectory_at_point,
+                    project_trajectory_from_velocity)
+                from spatial.state import CartesianPosition as SiegePosition
+                payload = recipient
+                crew = tuple(action.data.get('crew_ids', ()))
+                q_energy = effect.energy_quantile_d100
+                q_angle = effect.dispersion_quantile_d100
+                heading = effect.dispersion_heading_degrees
+                plan = action.data.get('siege_plan')
+                try:
+                    mass = payload.data['weight'] * POUNDS_TO_KILOGRAMS
+                    z = NormalDist().inv_cdf((q_energy - .5) / 100.0)
+                    log_sigma = math.sqrt(math.log1p(
+                        siege_profile.relative_energy_sigma ** 2))
+                    expected_energy = siege_profile.reference_energy_j * math.exp(
+                        log_sigma * z - .5 * log_sigma ** 2)
+                    speed = math.sqrt(2.0 * expected_energy / mass)
+                    bounds = siege.geometry.bounds(siege.position)
+                    release = SiegePosition(siege.position.x, siege.position.y,
+                        bounds.maximum.z + .01)
+                    aim = SiegePosition(*action.data['aim_position'])
+                    _elevation, _azimuth, nominal = aim_drag_free_trajectory_at_point(
+                        release_velocity_yd_s=speed / .9144,
+                        release_position=release, target_position=aim)
+                    lead_skill = actor.data.get('weapon_skills', {}).get('Catapult', 0) or 0
+                    accuracy = max(0, int(lead_skill))
+                    angle = rayleigh_deviation_degrees(quantile_d100=q_angle,
+                        accuracy_points=accuracy) * (.25 / .43)
+                    expected_velocity = perturb_velocity_direction(
+                        nominal.velocity_m_s, angular_degrees=angle,
+                        heading_degrees=heading)
+                    actual = project_trajectory_from_velocity(
+                        velocity_m_s=expected_velocity, release_position=release,
+                        landing_elevation_m=0.0)
+                    damage = siege.data.get('attacks', {}).get('R', {}).get('d')
+                    penetration = siege.data.get('attacks', {}).get('R', {}).get('p')
+                except (AttributeError, KeyError, TypeError, ValueError,
+                        OverflowError) as exc:
+                    raise SettlementIntegrityError(
+                        'siege release cannot be reconstructed from native facts') from exc
+                _require(action.target_id is None and action.data.get('aim_mode') == 'fixed'
+                    and effect.aim_mode == 'fixed'
+                    and effect.intended_target_id is None
+                    and effect.aim_position == tuple(action.data['aim_position'])
+                    and effect.release_aim_position == tuple(action.data['aim_position'])
+                    and effect.accuracy_total is None and effect.accuracy_dc is None
+                    and effect.accuracy_success is None and effect.accuracy_outcome is None
+                    and effect.sampled_launch_energy_j is not None
+                    and math.isclose(effect.sampled_launch_energy_j, expected_energy,
+                        rel_tol=1e-13, abs_tol=1e-13)
+                    and effect.energy_quantile_d100 in range(1, 101)
+                    and q_angle in range(1, 101) and type(heading) in (int, float)
+                    and math.isclose(effect.dispersion_angle_degrees, angle,
+                        rel_tol=1e-13, abs_tol=1e-13)
+                    and effect.dispersion_sigma_degrees == .25 * 2.0 ** (-accuracy / 4.0)
+                    and effect.damage_potential == damage
+                    and effect.damage_penetration == penetration
+                    and effect.release_position == release.as_tuple()
+                    and effect.velocity_m_s == actual.velocity_m_s
+                    and effect.landing_position == actual.landing_position.as_tuple()
+                    and math.isclose(effect.impact_time,
+                        action.boundary + actual.flight_time_s,
+                        rel_tol=1e-13, abs_tol=1e-13)
+                    and payload.category == 'object'
+                    and payload.data.get('parent_container_id') == siege.id
+                    and len(crew) in (siege_profile.full_crew,
+                        siege_profile.minimum_crew)
+                    and action.actor_id in crew and len(set(crew)) == len(crew)
+                    and plan is not None,
+                    'siege release differs from its adopted crew, Location, energy, or trajectory')
+                return effect.target_id, ('projectile_release', action.id,
+                    action.target_id, effect.aim_mode, effect.aim_position,
+                    effect.release_aim_position, None, effect.aim_radius_m,
+                    None, None, None, None, None, None)
             from archery_catalog import profile_for, validate_pairing
             from archery_physics import POUNDS_TO_KILOGRAMS, launch_speed_m_s
             from throwing import (aim_drag_free_trajectory_at_point,
@@ -1387,7 +1501,7 @@ def _validate_complete_outcome(proposal, action, entities, snapshot):
     _require(len(pending)==int(action.family=='disarm' and proposal.outcome=='landing_choice_pending'),
              'missing/extra native Disarm landing request')
     object_grips=[e for e in effects if type(e) is ObjectGripEffect]
-    _require(len(object_grips)==int(action.family=='grappling' and action.data.get('event_type') in ('regrip object','grab object','wrest') and proposal.outcome=='success'),
+    _require(len(object_grips)==int(action.family=='grappling' and action.data.get('event_type') in ('regrip object','grab object','wrest','release grip') and proposal.outcome=='success'),
              'missing/extra native Object Grip receipt')
     positions=[e for e in effects if type(e) is PositionEffect]
     _require(len(positions)==int(action.family=='grappling'

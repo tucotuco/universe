@@ -19,7 +19,7 @@ import native_history
 
 SCHEMA = "universe.native-encounter-save/2"
 LEGACY_SCHEMA = "universe.native-encounter-save/1"
-MAX_BYTES = 64 * 1024 * 1024
+MAX_BYTES = 128 * 1024 * 1024
 
 
 class NativeSaveRejected(ValueError):

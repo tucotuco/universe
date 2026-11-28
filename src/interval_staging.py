@@ -233,8 +233,12 @@ def _profile_supported_collision(snapshot, flight, projectile_id, contact,
     if profile is None:
         raise UnsupportedEvaluation(
             f'explicit collision profile {profile_id!r} is not registered')
-    if (profile.projectile_kind != 'pointed arrow/bolt'
-            or not ('arrow' in projectile_type or 'bolt' in projectile_type)):
+    arrow_pair = (profile.projectile_kind == 'pointed arrow/bolt'
+        and ('arrow' in projectile_type or 'bolt' in projectile_type))
+    siege_stone_pair = (profile.profile_id == 'blunt_stone_wood'
+        and profile.projectile_kind == 'blunt stone'
+        and 'stone' in projectile_type and target.category == 'object')
+    if not (arrow_pair or siege_stone_pair):
         raise UnsupportedEvaluation(
             f'collision profile {profile_id!r} does not support projectile '
             f'{projectile.obj_type!r}')

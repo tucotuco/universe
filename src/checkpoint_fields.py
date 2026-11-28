@@ -11,7 +11,7 @@ FIELD_ADAPTERS = {
         "required": 'abilities'.split(),
     },
     'action.Action': {
-        "allowed": '_activity_started _atomic_acknowledged_boundary _atomic_effect_ids _atomic_lifecycle actor_id body_region break_arm_hand break_motion break_target_action_id break_unarmed break_weapon_id bull_rush_target_willing canceled_at cancellation_reason charge_continuation_source_id coup_motion disarm_hand disarm_motion disarm_weapon_id end_time event_type feint_motion feint_source_action_id grab_hand grapple_id grapple_position grip_id holder_hand holder_id id instrument_id location motion name new_facing new_posture object_grip_id object_motion parent_event_id pull_direction pull_target_willing reach resolution start_position start_time strategy target_id threat_at_schedule touch_action_id touch_willing trip_defender_ability trip_size_categories trip_source_action_id two_handed type universe'.split(),
+        "allowed": '_activity_started _atomic_acknowledged_boundary _atomic_effect_ids _atomic_lifecycle actor_id body_region break_arm_hand break_motion break_target_action_id break_unarmed break_weapon_id bull_rush_target_willing canceled_at cancellation_reason charge_continuation_source_id coup_motion disarm_hand disarm_motion disarm_weapon_id end_time event_type feint_motion feint_source_action_id grab_hand grapple_id grapple_position grip_id grip_location_m holder_hand holder_id id instrument_id location motion name new_facing new_posture object_grip_id object_motion parent_event_id pull_direction pull_object_anchor pull_target_willing reach resolution start_position start_time strategy target_id threat_at_schedule touch_action_id touch_willing trip_defender_ability trip_size_categories trip_source_action_id two_handed type universe'.split(),
         "required": 'actor_id end_time event_type instrument_id location name parent_event_id resolution start_time strategy target_id type universe'.split(),
     },
     'action_choice.ChoiceBook': {
@@ -79,7 +79,7 @@ FIELD_ADAPTERS = {
         "required": 'actor_id hand kind next_check operation source_action_id state_id target_id'.split(),
     },
     'action_evaluation.ObjectGripEffect': {
-        "allowed": 'actor_hand actor_id holder_hand holder_id operation source_action_id state_id target_id'.split(),
+        "allowed": 'actor_hand actor_id grip_location_m holder_hand holder_id operation source_action_id state_id target_id'.split(),
         "required": 'actor_hand actor_id holder_hand holder_id operation source_action_id state_id target_id'.split(),
     },
     'action_evaluation.PositionEffect': {
@@ -87,7 +87,7 @@ FIELD_ADAPTERS = {
         "required": 'position source_action_id target_id'.split(),
     },
     'action_evaluation.PullMotionEffect': {
-        "allowed": 'clipped_action_ids source_action_id target_id velocity_m_s'.split(),
+        "allowed": 'clipped_action_ids coupled_velocities source_action_id target_id velocity_m_s'.split(),
         "required": 'clipped_action_ids source_action_id target_id velocity_m_s'.split(),
     },
     'action_evaluation.DefenseEffect': {
@@ -605,7 +605,7 @@ del optional_additions
 _ARENA_TYPED_FIELDS = {
     'action_evaluation.DelayDefenseEffect': ('source_action_id target_id defense').split(),
     'action_evaluation.PickupEffect': ('source_action_id target_id object_id hands').split(),
-    'action_evaluation.ProjectileReleaseEffect': ('source_action_id target_id release_time release_position velocity_m_s impact_time landing_position landing_elevation_m intended_target_id attack_bonus range_dc_adjustment source_moving attacker_id extra_damage damage_potential damage_penetration coup_de_grace is_missile aim_mode aim_position release_aim_position aim_radius_m accuracy_total accuracy_dc accuracy_success accuracy_outcome failure_margin miss_direction prediction_samples prediction_velocity prediction_acceleration prediction_uncertainty_m aim_feature_id accuracy_model dispersion_sigma_degrees dispersion_angle_degrees dispersion_heading_degrees underdraw_fraction dispersion_quantile_d100 underdraw_quantile_d100').split(),
+    'action_evaluation.ProjectileReleaseEffect': ('source_action_id target_id release_time release_position velocity_m_s impact_time landing_position landing_elevation_m intended_target_id attack_bonus range_dc_adjustment source_moving attacker_id extra_damage damage_potential damage_penetration coup_de_grace is_missile aim_mode aim_position release_aim_position aim_radius_m accuracy_total accuracy_dc accuracy_success accuracy_outcome failure_margin miss_direction prediction_samples prediction_velocity prediction_acceleration prediction_uncertainty_m aim_feature_id accuracy_model dispersion_sigma_degrees dispersion_angle_degrees dispersion_heading_degrees underdraw_fraction dispersion_quantile_d100 underdraw_quantile_d100 sampled_launch_energy_j energy_quantile_d100').split(),
     'action_evaluation.ReadyConsumptionEffect': ('source_action_id target_id object_id ready_action_id').split(),
     'action_evaluation.ReadyPreparationEffect': ('source_action_id target_id object_id motion readying_seconds pole_set nocked_ammunition_id').split(),
     'action_evaluation.ReadyWeaponEffect': ('source_action_id target_id object_id hand').split(),
@@ -615,12 +615,12 @@ _ARENA_TYPED_FIELDS = {
     'experience.SkillExercise': ('skill_name experience').split(),
     'melee_combat.MeleeResult': ('action_id at_time actor_id target_id instrument_id motion outcome distance actor_hp_before actor_hp_after target_hp_before target_hp_after target_armor_damage actor_armor_damage').split(),
     'throwing.ProjectileBoundaryState': ('source_action_id boundary position status impact_time source_effect_identity impact_outcome miss_direction impact_damage collision_object_id').split(),
-    'throwing.ProjectileFlight': ('source_action_id release_time impact_time release_position landing_position velocity_m_s landing_elevation_m source_effect_identity status landing_recorded_at target_id attack_bonus range_dc_adjustment source_moving attacker_id extra_damage damage_potential damage_penetration impact_outcome miss_direction coup_de_grace is_missile collision_time collision_position collision_object_id collision_object_ids aim_arrival_time aim_mode aim_position release_aim_position aim_radius_m accuracy_total accuracy_dc accuracy_success accuracy_outcome failure_margin aim_miss_direction prediction_samples prediction_velocity prediction_acceleration prediction_uncertainty_m aim_feature_id accuracy_model dispersion_sigma_degrees dispersion_angle_degrees dispersion_heading_degrees underdraw_fraction dispersion_quantile_d100 underdraw_quantile_d100 trajectory_segments collision_receipts embedded_in_target_id').split(),
+    'throwing.ProjectileFlight': ('source_action_id release_time impact_time release_position landing_position velocity_m_s landing_elevation_m source_effect_identity status landing_recorded_at target_id attack_bonus range_dc_adjustment source_moving attacker_id extra_damage damage_potential damage_penetration impact_outcome miss_direction coup_de_grace is_missile collision_time collision_position collision_object_id collision_object_ids aim_arrival_time aim_mode aim_position release_aim_position aim_radius_m accuracy_total accuracy_dc accuracy_success accuracy_outcome failure_margin aim_miss_direction prediction_samples prediction_velocity prediction_acceleration prediction_uncertainty_m aim_feature_id accuracy_model dispersion_sigma_degrees dispersion_angle_degrees dispersion_heading_degrees underdraw_fraction dispersion_quantile_d100 underdraw_quantile_d100 sampled_launch_energy_j energy_quantile_d100 trajectory_segments collision_receipts embedded_in_target_id').split(),
 }
 for _tag, _fields in _ARENA_TYPED_FIELDS.items():
-    optional_fields = ({'is_missile', 'collision_object_ids', 'aim_arrival_time', 'aim_mode', 'aim_position', 'release_aim_position', 'aim_radius_m', 'accuracy_total', 'accuracy_dc', 'accuracy_success', 'accuracy_outcome', 'failure_margin', 'aim_miss_direction', 'prediction_samples', 'prediction_velocity', 'prediction_acceleration', 'prediction_uncertainty_m', 'aim_feature_id', 'accuracy_model', 'dispersion_sigma_degrees', 'dispersion_angle_degrees', 'dispersion_heading_degrees', 'underdraw_fraction', 'dispersion_quantile_d100', 'underdraw_quantile_d100'}
+    optional_fields = ({'is_missile', 'collision_object_ids', 'aim_arrival_time', 'aim_mode', 'aim_position', 'release_aim_position', 'aim_radius_m', 'accuracy_total', 'accuracy_dc', 'accuracy_success', 'accuracy_outcome', 'failure_margin', 'aim_miss_direction', 'prediction_samples', 'prediction_velocity', 'prediction_acceleration', 'prediction_uncertainty_m', 'aim_feature_id', 'accuracy_model', 'dispersion_sigma_degrees', 'dispersion_angle_degrees', 'dispersion_heading_degrees', 'underdraw_fraction', 'dispersion_quantile_d100', 'underdraw_quantile_d100', 'sampled_launch_energy_j', 'energy_quantile_d100'}
         if _tag == 'throwing.ProjectileFlight' else
-        {'is_missile', 'aim_mode', 'aim_position', 'release_aim_position', 'aim_radius_m', 'accuracy_total', 'accuracy_dc', 'accuracy_success', 'accuracy_outcome', 'failure_margin', 'miss_direction', 'prediction_samples', 'prediction_velocity', 'prediction_acceleration', 'prediction_uncertainty_m', 'aim_feature_id', 'accuracy_model', 'dispersion_sigma_degrees', 'dispersion_angle_degrees', 'dispersion_heading_degrees', 'underdraw_fraction', 'dispersion_quantile_d100', 'underdraw_quantile_d100'} if _tag == 'action_evaluation.ProjectileReleaseEffect' else
+        {'is_missile', 'aim_mode', 'aim_position', 'release_aim_position', 'aim_radius_m', 'accuracy_total', 'accuracy_dc', 'accuracy_success', 'accuracy_outcome', 'failure_margin', 'miss_direction', 'prediction_samples', 'prediction_velocity', 'prediction_acceleration', 'prediction_uncertainty_m', 'aim_feature_id', 'accuracy_model', 'dispersion_sigma_degrees', 'dispersion_angle_degrees', 'dispersion_heading_degrees', 'underdraw_fraction', 'dispersion_quantile_d100', 'underdraw_quantile_d100', 'sampled_launch_energy_j', 'energy_quantile_d100'} if _tag == 'action_evaluation.ProjectileReleaseEffect' else
         {'nocked_ammunition_id'} if _tag == 'action_evaluation.ReadyPreparationEffect' else set())
     FIELD_ADAPTERS[_tag] = {
         'allowed': list(_fields),
