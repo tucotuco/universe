@@ -106,14 +106,14 @@ Expected: Grab establishes a non-custodial physical Grip (the stone does not ent
 
 ### Rope tug-of-war — native regression scenario
 
-The production Arena does not yet provide two independently controlled Pullers in one Action boundary, so there is no honest manual Arena tug scenario yet. Reproduce the currently implemented taut-Rope case with:
+The production Arena does not yet provide two independently controlled Pullers in one Action boundary, so the tug is currently a reproducible native scenario rather than a two-controller UI walkthrough. Reproduce the implemented taut-Rope case with:
 
 ```sh
 PYTHONPATH=src:examples:../npc-generator:tests .venv/bin/python -m unittest \
   tests.test_action_evaluation.TestActionEvaluation.test_r75_taut_rope_tug_couples_two_pullers_and_persists -v
 ```
 
-Expected: two independent physical Grips at opposite Rope endpoints; each participant receives its own ±1% force sample; one coupled physical resolution moves both Beings and the same Rope Object; fresh Save/Load continuation reproduces positions, velocities and RNG. Slack-to-taut transition, active-tug Release, and the two-controller Arena route remain unfinished.
+Expected: two independent physical Grips at opposite Rope endpoints; each participant receives its own ±1% force sample and support/tensile clipping; the 0.05 lb Rope uses the adopted default Object static/kinetic friction scaled by its own mass during continuous coupled motion; friction and stopping prevent reversal; fresh Save/Load continuation reproduces positions, velocities and RNG. Slack-to-taut transition, dynamic Grip slip/release, and the two-controller Arena route remain unfinished.
 
 ### Heavy Catapult and Trebuchet Location-only Shoot
 
