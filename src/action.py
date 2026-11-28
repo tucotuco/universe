@@ -98,6 +98,41 @@ class Action(Event):
         Encounter invokes only reviewed native implementations. The Encounter
         argument is read-only during preparation, never an extension sandbox.
         """
+        if self.event_type in ('change facing', 'change posture'):
+            from encounter import Encounter
+            from being import BeingInstance
+            from hex_facing import validate_facing
+            if type(encounter) is not Encounter or encounter.progression_mode != 'transactional':
+                raise ValueError('in-situ position changes require the native transactional Encounter pathway')
+            actor = encounter.get_being(self.actor_id)
+            if type(actor) is not BeingInstance or actor.id not in encounter.being_list:
+                raise ValueError('in-situ position change requires a participating Being')
+            if actor.is_helpless() or self.target_id is not None or self.instrument_id is not None:
+                raise ValueError('in-situ position change requires an able, unarmed, target-free Being Action')
+            if self.end_time - self.start_time != 1:
+                raise ValueError('in-situ facing and posture changes take one second')
+            if self.event_type == 'change facing':
+                facing = object.__getattribute__(self, '__dict__').get('new_facing')
+                try:
+                    validate_facing(facing)
+                except ValueError as exc:
+                    raise ValueError('Change facing requires a native 0..11 heading') from exc
+                if actor.hex_facing == facing:
+                    raise ValueError('Change facing must select a different heading')
+            else:
+                posture = object.__getattribute__(self, '__dict__').get('new_posture')
+                try:
+                    actor.validate_posture(posture)
+                except ValueError as exc:
+                    raise ValueError('Change posture requires a known native posture') from exc
+                old_posture = actor.get_posture()
+                if posture not in ('standing', 'kneeling', 'crouching', 'lying') or old_posture is None:
+                    raise ValueError('Change posture requires a known posture and a supported destination')
+                if posture == old_posture:
+                    raise ValueError('Change posture must select a different posture')
+                if old_posture == 'lying' and posture == 'standing' and (actor.get_skill_level('tumble') or 0) <= 0:
+                    raise ValueError('a Being without Tumble must kneel before standing from lying')
+            return PreparedSchedule.from_action(self)
         if self.event_type == 'shoot':
             from activities import ShootAction
             from archery_catalog import ENERGY_TAG, validate_pairing

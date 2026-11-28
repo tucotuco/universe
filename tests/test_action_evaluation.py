@@ -3257,6 +3257,54 @@ class TestActionEvaluation(unittest.TestCase):
         self.assertEqual(result.proposals[0].outcome, 'ready')
         reconcile_boundary(result.snapshot, result)
 
+    def test_r74_in_situ_facing_and_posture_change_without_translation(self):
+        from spatial.state import CartesianPosition
+        self.enc.enable_transactional_progression(quiescent=True)
+        self.b.set_hex_facing(0)
+        self.b.set_posture('lying')
+        start = self.b.get_position()
+        no_tumble = Action(self.world, self.enc.time, self.enc.time + 1,
+            'change posture', self.b.id, None, None)
+        no_tumble.new_posture = 'standing'
+        with self.assertRaisesRegex(ValueError, 'must kneel before standing'):
+            self.enc.prepare_action(no_tumble)
+        kneel = Action(self.world, self.enc.time, self.enc.time + 1,
+            'change posture', self.b.id, None, None)
+        kneel.new_posture = 'kneeling'
+        self.enc.schedule_action(kneel)
+        self.enc.step(1)
+        self.assertEqual(kneel.resolution.outcome, 'success')
+        self.assertEqual(self.b.get_posture(), 'kneeling')
+        stand = Action(self.world, self.enc.time, self.enc.time + 1,
+            'change posture', self.b.id, None, None)
+        stand.new_posture = 'standing'
+        self.enc.schedule_action(stand)
+        self.enc.step(1)
+        self.assertEqual(stand.resolution.outcome, 'success')
+        self.assertEqual(self.b.get_posture(), 'standing')
+        lie = Action(self.world, self.enc.time, self.enc.time + 1,
+            'change posture', self.b.id, None, None)
+        lie.new_posture = 'lying'
+        self.enc.schedule_action(lie)
+        self.enc.step(1)
+        self.assertEqual(lie.resolution.outcome, 'success')
+        self.b.set_skill_level(self.world.get_skill_dictionary(), 'tumble', 1)
+        facing = Action(self.world, self.enc.time, self.enc.time + 1,
+            'change facing', self.b.id, None, None)
+        facing.new_facing = 6
+        self.enc.schedule_action(facing)
+        result = self.enc.step(1)
+        self.assertEqual(facing.resolution.outcome, 'success')
+        self.assertEqual(self.b.hex_facing, 6)
+        posture = Action(self.world, self.enc.time, self.enc.time + 1,
+            'change posture', self.b.id, None, None)
+        posture.new_posture = 'standing'
+        self.enc.schedule_action(posture)
+        self.enc.step(1)
+        self.assertEqual(posture.resolution.outcome, 'success')
+        self.assertEqual(self.b.get_posture(), 'standing')
+        self.assertEqual(self.b.get_position(), start)
+
     def test_native_block_refuses_wrong_timing_and_unshielded_actor(self):
         shield = self.shield(self.b)
         strike = self.strike()

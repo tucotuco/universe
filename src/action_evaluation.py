@@ -302,7 +302,7 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
             ad = dict(ad, **_stage.initialization.get(aid, {}))
         if type(ad['id']) is not str or ad['id'] != aid:
             raise EvaluationIntegrityError('Action identity mismatch')
-        if ad['event_type'] not in (('swing', 'thrust', 'stun', 'subdue', 'touch', 'feint', 'coup de grace', 'strike object', 'break weapon', 'disarm', 'regrip object', 'grab', 'grab object', 'wrest', 'hold', 'break hold', 'release grip', 'grapple', 'grapple escape', 'takedown','reverse','pin','trip','bull rush','overrun','end-run', 'parry', 'dodge', 'block', 'yield', 'deflect', 'run', 'search', 'spot', 'listen', 'throw', 'shoot', 'experimental bow shot', 'pick up', 'drop object', 'ready weapon', 'ready object', 'don shield', 'remove shield', 'plant tower shield', 'orient tower shield', 'delay') + (('observe_group', 'ask_about_past') if _objective else ())):
+        if ad['event_type'] not in (('swing', 'thrust', 'stun', 'subdue', 'touch', 'feint', 'coup de grace', 'strike object', 'break weapon', 'disarm', 'regrip object', 'grab', 'grab object', 'wrest', 'hold', 'break hold', 'release grip', 'grapple', 'grapple escape', 'takedown','reverse','pin','trip','bull rush','overrun','end-run', 'change facing','change posture', 'parry', 'dodge', 'block', 'yield', 'deflect', 'run', 'search', 'spot', 'listen', 'throw', 'shoot', 'experimental bow shot', 'pick up', 'drop object', 'ready weapon', 'ready object', 'don shield', 'remove shield', 'plant tower shield', 'orient tower shield', 'delay') + (('observe_group', 'ask_about_past') if _objective else ())):
             raise UnsupportedEvaluation('unsupported base Action activity')
         finished = aid in ed['finished_action_list']
         if aid in ed['cancelled_action_list'] and ad.get('_atomic_acknowledged_boundary') is not None:
@@ -345,6 +345,7 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
                   'ready_preparation' if type(action) is Action and ad['event_type']=='ready object' else
                   'shield_equipment' if type(action) is ShieldEquipmentAction else
                   'delay' if type(action) is Action and ad['event_type']=='delay' else
+                  'in_situ' if type(action) is Action and ad['event_type'] in ('change facing','change posture') else
                   'disarm' if type(action) is Action and ad['event_type']=='disarm' else
                   'object_strike' if type(action) is Action and ad['event_type'] in ('strike object','break weapon') else
                   'grappling' if type(action) is Action and ad['event_type'] in ('regrip object','grab','grab object','wrest','hold','break hold','release grip','grapple','grapple escape','takedown','reverse','pin','trip','bull rush','overrun') else
@@ -386,7 +387,7 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
         if multiple_action_priority is not None:
             selected['multiple_action_priority'] = multiple_action_priority
         for key in ('reach','body_region','two_handed','shield_bash','shield_hand','motion','feint_motion','feint_source_action_id','coup_motion','object_motion','break_motion','break_weapon_id','break_target_action_id','disarm_weapon_id','disarm_motion','disarm_hand','ready_motion','readying_seconds','nocked_ammunition_id','kind','target_action_id','ready_at','threat_at_schedule','shield_size_points','shield_timing_points',
-                    'minimum_distance','practice_experience','max_distance','spotting_conditions','declared_roll','episode_time','topic','experience_policy','canceled_at','cancellation_reason','parry_motion','parry_hand','prepared_defense_action_id','strategy_pool','deflect_polar_degrees','deflect_azimuth_degrees','grab_hand','touch_action_id','touch_willing','grip_id','grapple_id','grapple_position','trip_source_action_id','trip_defender_ability','trip_size_categories','holder_id','holder_hand','object_grip_id','charge','charge_continuation_source_id','bull_rush_target_willing','end_run_exit_position','end_run_movement_conditions','end_run_occupant_willing','end_run_rate','end_run_origin_position','end_run_target_position','end_run_origin_cell','end_run_target_cell','end_run_phase_result'):
+                    'minimum_distance','practice_experience','max_distance','spotting_conditions','declared_roll','episode_time','topic','experience_policy','canceled_at','cancellation_reason','parry_motion','parry_hand','prepared_defense_action_id','strategy_pool','deflect_polar_degrees','deflect_azimuth_degrees','grab_hand','touch_action_id','touch_willing','grip_id','grapple_id','grapple_position','trip_source_action_id','trip_defender_ability','trip_size_categories','holder_id','holder_hand','object_grip_id','charge','charge_continuation_source_id','bull_rush_target_willing','end_run_exit_position','end_run_movement_conditions','end_run_occupant_willing','end_run_rate','end_run_origin_position','end_run_target_position','end_run_origin_cell','end_run_target_cell','end_run_phase_result','new_facing','new_posture'):
             if key in ad:
                 selected[key] = (position(ad[key]) if key in (
                     'end_run_exit_position','end_run_origin_position',
@@ -1210,6 +1211,47 @@ class PositionEffect:
     source_action_id: str
     target_id: str
     position: tuple
+
+
+@dataclass(frozen=True)
+class InSituPositionEffect:
+    """Receipt-backed one-second facing or posture change without translation."""
+    source_action_id: str
+    target_id: str
+    kind: str
+    value: object
+
+
+def _in_situ_position(snapshot, action):
+    actor = snapshot.entity(action.actor_id)
+    if (actor.category != 'being' or actor.position is None
+            or action.target_id is not None or action.instrument_id is not None
+            or actor.hp <= 0 or actor.data.get('fatigue_level', 0) >= 5):
+        return ActionProposal(action.id, actor.id, (), 'unable_to_act')
+    if action.data['event_type'] == 'change facing':
+        value = action.data.get('new_facing')
+        from hex_facing import validate_facing
+        try:
+            validate_facing(value)
+        except ValueError as exc:
+            raise EvaluationIntegrityError('Change facing snapshot contains an invalid heading') from exc
+        if value == actor.data.get('hex_facing'):
+            return ActionProposal(action.id, actor.id, (), 'unchanged')
+        kind = 'facing'
+    else:
+        value = action.data.get('new_posture')
+        old = actor.data.get('posture')
+        if (value not in ('standing', 'kneeling', 'crouching', 'lying')
+                or old not in ('standing', 'kneeling', 'crouching', 'lying')):
+            return ActionProposal(action.id, actor.id, (), 'posture_unknown')
+        if value == old:
+            return ActionProposal(action.id, actor.id, (), 'unchanged')
+        if (old == 'lying' and value == 'standing'
+                and (actor.data.get('skills', {}).get('tumble', 0) or 0) <= 0):
+            return ActionProposal(action.id, actor.id, (), 'must_kneel_first')
+        kind = 'posture'
+    effect = InSituPositionEffect(action.id, actor.id, kind, value)
+    return ActionProposal(action.id, actor.id, (actor.id,), 'success', (effect,))
 
 
 @dataclass(frozen=True)
@@ -4160,7 +4202,7 @@ def evaluate_snapshot(snapshot, action_ids=None):
             if shield_id in rows_by_shield:
                 for attack_id in rows_by_shield[shield_id]:
                     passive_shield_assignment[attack_id] = shield_id
-    if any(a.family not in ('combat', 'melee', 'object_strike', 'disarm', 'grappling', 'end_run', 'defense', 'run', 'spot', 'throw', 'experimental_archery', 'shoot', 'pickup', 'drop', 'ready_weapon', 'shield_equipment', 'ready_preparation', 'delay') for a in selected):
+    if any(a.family not in ('combat', 'melee', 'object_strike', 'disarm', 'grappling', 'end_run', 'defense', 'run', 'spot', 'throw', 'experimental_archery', 'shoot', 'pickup', 'drop', 'ready_weapon', 'shield_equipment', 'ready_preparation', 'delay', 'in_situ') for a in selected):
         raise UnsupportedEvaluation('objective-only declarations require their separate inactive context; complete Action effects remain unsupported')
     pickup_status = {action.id: pickup_eligibility(snapshot, action)
                      for action in selected if action.lifecycle == 'pending'
@@ -4258,6 +4300,8 @@ def evaluate_snapshot(snapshot, action_ids=None):
         if action.lifecycle == 'cancelled':
             proposal = ActionProposal(action.id, action.actor_id,
                 () if action.target_id is None else (action.target_id,), 'interrupted')
+        elif action.family == 'in_situ':
+            proposal = _in_situ_position(snapshot, action)
         elif action.family == 'defense':
             proposal = _defense(snapshot, action, rng)
             defense_effects.extend(proposal.defenses)

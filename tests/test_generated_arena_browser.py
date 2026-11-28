@@ -1441,6 +1441,50 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
         self.assertEqual(defense.parry_hand, "left hand")
         self.assertEqual(accepted["defense_action"]["duration_seconds"], 3)
 
+    def test_r74_in_situ_facing_and_posture_are_selectable_native_http_actions(self):
+        self.session = GeneratedArenaSession(
+            root_seed_factory=lambda: 20261128,
+            ground_loadout_profile=json.loads(
+                (ROOT / "tests/fixtures/arena/empty.json").read_text()))
+        status, _ = self.request("/api/generated/generate", {
+            "starting_experience": "10000", "width_cells": "10", "height_cells": "5",
+            "equipment_mode": "equipped", "opponent_strategy": "none"})
+        self.assertEqual(status, 200)
+        player = self.session.active_candidate.participants[0].native.being
+        player.set_posture("lying")
+        player.set_skill_level(self.session.active_candidate.universe.get_skill_dictionary(), "tumble", 1)
+        player.set_skill_level(self.session.active_candidate.universe.get_skill_dictionary(),
+            "multi-action", 1)
+        start = player.get_position()
+        self.assertEqual(self.request("/api/generated/run", {})[0], 200)
+        self.assertEqual(self.request("/api/generated/advance", {"seconds": 1})[0], 200)
+        catalog = self.session._view_unlocked()["action_catalog"]["entries"]
+        facing = next(row for row in catalog if row["name"] == "Change facing")
+        posture = next(row for row in catalog if row["name"] == "Change posture")
+        self.assertEqual(facing["status"], "available")
+        self.assertEqual(posture["status"], "available")
+        status, composed = self.request("/api/generated/action-program", {"components": [
+            {"kind": "in-situ-position", "action": "change facing", "value": 6,
+             "priority_penalty": 0},
+            {"kind": "delay", "priority_penalty": 3}]})
+        self.assertEqual(status, 200, composed)
+        pending = self.session.save_encounter_bytes()
+        restored = GeneratedArenaSession(root_seed_factory=lambda: 7)
+        restored.load_encounter_bytes(pending)
+        self.session = restored
+        player = restored.active_candidate.participants[0].native.being
+        self.assertEqual(self.request("/api/generated/advance", {"seconds": 1})[0], 200)
+        self.assertEqual(player.hex_facing, 6)
+        self.assertEqual(player.get_position(), start)
+        self.assertEqual(self.request("/api/generated/in-situ-position", {
+            "action": "change posture", "value": "standing"})[0], 200)
+        self.assertEqual(self.request("/api/generated/advance", {"seconds": 1})[0], 200)
+        self.assertEqual(player.get_posture(), "standing")
+        self.assertEqual(player.get_position(), start)
+        page_status, page = self.request("/")
+        self.assertEqual(page_status, 200)
+        self.assertIn('kind="in-situ-position"', page)
+
     def test_generated_multiple_grapple_break_program_uses_native_choice_and_abort(self):
         from action import Action
         from action_evaluation import RandomDraw, _ProvisionalRandom

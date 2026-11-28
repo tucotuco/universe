@@ -2765,6 +2765,7 @@ class GeneratedArenaSession:
                 or not 1 <= len(payload["components"]) <= 4):
             raise ArenaBrowserRequestError("An Action program needs one to four ordered components.")
         allowed = {"kind", "handle", "action", "motion", "hand", "position", "unarmed",
+                   "value",
                    "shield_handle",
                    "weapon_handle",
                    "launcher_handle", "ammunition_handle",
@@ -2778,6 +2779,7 @@ class GeneratedArenaSession:
         for component in payload["components"]:
             targetless = (type(component) is dict and (
                 component.get("kind") in ("dodge-prepare", "delay")
+                or component.get("kind") == "in-situ-position"
                 or component.get("kind") == "deflect"
                 or component.get("kind") == "shoot"
                    and component.get("aim_mode") == "fixed"))
@@ -2827,7 +2829,7 @@ class GeneratedArenaSession:
             selected_handles = []
             for index, component in enumerate(normalized):
                 fixed_shoot = component["kind"] == "shoot" and component.get("aim_mode") == "fixed"
-                entity_id = (None if component["kind"] in ("dodge-prepare", "delay", "deflect") or fixed_shoot else
+                entity_id = (None if component["kind"] in ("dodge-prepare", "delay", "deflect", "in-situ-position") or fixed_shoot else
                     next((key for key, value in self._view_handles.items()
                           if value == component["handle"]), None))
                 evidence = None if entity_id is None else next(
@@ -2915,6 +2917,20 @@ class GeneratedArenaSession:
                         ammunition_id=(next((key for key, value in self._view_handles.items()
                             if value == component.get("ammunition_handle")), None)
                             if motion in ("nock", "load") else None))
+                elif kind == "in-situ-position":
+                    if component.get("action") not in ("change facing", "change posture"):
+                        raise ArenaBrowserRequestError("In-situ position component needs Change facing or Change posture.")
+                    if component.get("action") == "change facing":
+                        if type(component.get("value")) is not int:
+                            raise ArenaBrowserRequestError("Change facing requires a native heading number.")
+                    elif component.get("value") not in ("standing", "kneeling", "crouching", "lying"):
+                        raise ArenaBrowserRequestError("Change posture requires a represented posture.")
+                    action = Action(candidate.universe, encounter.time, encounter.time + 1,
+                        component["action"], player.id, None, None)
+                    if component["action"] == "change facing":
+                        action.new_facing = component["value"]
+                    else:
+                        action.new_posture = component["value"]
                 elif kind == "delay":
                     from activities import DelayAction
                     action = DelayAction(encounter, player.id,
@@ -3658,6 +3674,39 @@ class GeneratedArenaSession:
             self._selected_entity_handle=payload['handle']
             self._trace.native_advance(None,None,
                 f'action=break_weapon weapon={strike.instrument_id} duration={prepared.end_time-prepared.start_time:g}s')
+            return self._view_unlocked()
+
+    def choose_in_situ_position(self, payload):
+        if (type(payload) is not dict or set(payload) != {"action", "value"}
+                or payload["action"] not in ("change facing", "change posture")):
+            raise ArenaBrowserRequestError("In-situ position change requires an Action and its selected value")
+        with self._lock:
+            if self._active is None:
+                raise ArenaBrowserRequestError("Generate an Encounter before changing facing or posture")
+            candidate=self._active
+            encounter=candidate.encounter
+            player=candidate.participants[0].native.being
+            if not encounter.initiated or encounter.progression_mode!="transactional":
+                raise ArenaBrowserRequestError("Activate the native Encounter before changing facing or posture")
+            if encounter._choice_book.actor_planned_now(player.id):
+                raise ArenaBrowserRequestError("Use the native Multiple-action composer to combine this with another Action")
+            action=Action(candidate.universe,encounter.time,encounter.time+1,
+                payload["action"],player.id,None,None)
+            if payload["action"]=="change facing":
+                if type(payload["value"]) is not int:
+                    raise ArenaBrowserRequestError("Change facing requires a native heading number")
+                action.new_facing=payload["value"]
+            else:
+                if type(payload["value"]) is not str:
+                    raise ArenaBrowserRequestError("Change posture requires a native posture name")
+                action.new_posture=payload["value"]
+            try:
+                prepared=encounter.prepare_action(action)
+                encounter.schedule_action(action)
+            except Exception as exc:
+                raise ArenaBrowserRequestError(str(exc)) from exc
+            self._trace.native_advance(None,None,
+                f"action={payload['action'].replace(' ','_')} value={payload['value']} duration={prepared.end_time-prepared.start_time:g}s")
             return self._view_unlocked()
 
     def _feint_preflight(self, candidate, player, entity_id, evidence, motion,
@@ -5151,11 +5200,29 @@ class GeneratedArenaSession:
             "reason": ("Choose a destination hex and lawful rate in the map Movement control; "
                 "ordinary translational movement is independent of the Run skill Action."
                 if movement_ready else _MOVEMENT_DISABLED)})
-        for action_name, detail in (
-                ("Change facing", "R61 supplies a one-second facing change and allows it to coincide with other Actions, but the Arena has no separate in-situ native transaction route."),
-                ("Change posture", "R61 supplies one-second posture transitions and the prone-to-kneeling prerequisite, but the Arena has no native posture-change transaction route.")):
+        in_situ_available = (supported_actions.get(Action, False)
+            and candidate.encounter.initiated and player.get_position() is not None
+            and player.get_hit_points() > 0 and not player.is_helpless()
+            and not candidate.encounter._choice_book.actor_planned_now(player.id))
+        current_facing = player.hex_facing
+        facing_choices = [{"value": facing, "label": f"Heading {facing}"}
+            for facing in range(12) if facing != current_facing]
+        current_posture = player.get_posture()
+        posture_choices = []
+        if current_posture in ("standing", "kneeling", "crouching", "lying"):
+            posture_choices = [{"value": posture, "label": posture.title()}
+                for posture in ("standing", "kneeling", "crouching", "lying")
+                if posture != current_posture
+                and not (current_posture == "lying" and posture == "standing"
+                         and (player.get_skill_level("tumble") or 0) <= 0)]
+        for action_name, choices in (("Change facing", facing_choices),
+                                     ("Change posture", posture_choices)):
+            enabled = in_situ_available and bool(choices)
             arena_rows.append({"name": action_name, "group": "Movement",
-                "status": "not_implemented", "reason": detail})
+                "status": "available" if enabled else "unavailable",
+                "reason": ("One-second in-situ native transaction; no translational movement."
+                    if enabled else "Requires an active Encounter, positioned able Being, no existing player plan, and a represented eligible change."),
+                "choices": choices if enabled else []})
         for sense in ('search', 'listen'):
             sense_eligible = len(eligible_discovery_targets(
                 candidate.encounter, player.id, sense)) == 1

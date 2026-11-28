@@ -11,7 +11,7 @@ from types import MappingProxyType
 from spatial.state import CartesianPosition
 
 from action_evaluation import (EvaluationSnapshot, EvaluationResult, ActionView,
-    EntityView, ActionProposal, DamageEffect, FatalEffect, ProtectionEffect, DropObjectEffect, DisarmTakeEffect, DisarmLandingPendingEffect, GrappleStateEffect, PositionEffect,
+    EntityView, ActionProposal, DamageEffect, FatalEffect, ProtectionEffect, DropObjectEffect, DisarmTakeEffect, DisarmLandingPendingEffect, GrappleStateEffect, PositionEffect, InSituPositionEffect,
     PracticeEffect, AwarenessEffect, DefenseEffect, DelayDefenseEffect, EffectIdentity, IdentifiedEffect,
     RandomDraw, ProjectileReleaseEffect, PickupEffect, ReadyWeaponEffect, ShieldEquipmentEffect, ReadyPreparationEffect, ReadyConsumptionEffect, ObjectGripEffect, StunEffect, SubdualEffect, UnsupportedEvaluation,
     EvaluationIntegrityError, freeze, position, pickup_eligibility)
@@ -80,8 +80,8 @@ class BoundaryCandidate:
         return tuple(row for row in self.effects.values() if row.identity.source_action_id == action_id)
 
 
-_EFFECTS = (DamageEffect, FatalEffect, ProtectionEffect, PracticeEffect, AwarenessEffect, DefenseEffect, DelayDefenseEffect, ProjectileReleaseEffect, PickupEffect, ReadyWeaponEffect, ShieldEquipmentEffect, ReadyPreparationEffect, ReadyConsumptionEffect, DropObjectEffect, DisarmTakeEffect, DisarmLandingPendingEffect, GrappleStateEffect, PositionEffect, ObjectGripEffect, StunEffect, SubdualEffect)
-_FAMILIES = frozenset(('combat', 'melee', 'object_strike', 'disarm', 'drop', 'grappling', 'end_run', 'defense', 'run', 'spot', 'throw', 'experimental_archery', 'shoot', 'pickup', 'ready_weapon', 'shield_equipment', 'ready_preparation', 'delay', 'observe_group', 'history_request'))
+_EFFECTS = (DamageEffect, FatalEffect, ProtectionEffect, PracticeEffect, AwarenessEffect, DefenseEffect, DelayDefenseEffect, ProjectileReleaseEffect, PickupEffect, ReadyWeaponEffect, ShieldEquipmentEffect, ReadyPreparationEffect, ReadyConsumptionEffect, DropObjectEffect, DisarmTakeEffect, DisarmLandingPendingEffect, GrappleStateEffect, PositionEffect, InSituPositionEffect, ObjectGripEffect, StunEffect, SubdualEffect)
+_FAMILIES = frozenset(('combat', 'melee', 'object_strike', 'disarm', 'drop', 'grappling', 'end_run', 'defense', 'run', 'spot', 'throw', 'experimental_archery', 'shoot', 'pickup', 'ready_weapon', 'shield_equipment', 'ready_preparation', 'delay', 'in_situ', 'observe_group', 'history_request'))
 _ATTACK_OUTCOMES = frozenset(('normal', 'critical', 'stunned', 'stunned_critical', 'stun_failed', 'fatal', 'hit self', 'miss', 'spectacular miss', 'drop weapon'))
 _OUTCOMES = {
     'observe_group': frozenset(('unplaced', 'out_of_range', 'success', 'failure')),
@@ -117,11 +117,13 @@ _OUTCOMES = {
     'ready_preparation': frozenset(('unavailable', 'unable_to_act', 'unsupported_motion', 'unsupported_pole_set', 'reload_unavailable',
                                     'unsupported_timing', 'already_ready', 'hand_unavailable', 'contested', 'success')),
     'delay': frozenset(('success',)),
+    'in_situ': frozenset(('success','unable_to_act','unchanged','posture_unknown','must_kneel_first')),
     'end_run': frozenset(('success','failed','unplaced','dexterity_unknown','facing_unknown','size_unknown','target_moved','mover_displaced','unknown_path','occupied_exit','insufficient_movement','movement_unavailable','contested')),
     'grappling': frozenset(('touched_required','touch_required','size_category_unknown','size_limit','wrong_position','out_of_reach','not_facing','blocked','uncertain_path',
         'unavailable','failed','success','success_pending_displacement','yielded','tower_shield_restricted','shield_unavailable','grip_lost','no_control','not_held','holder_unavailable','hand_unavailable','contested','custody_conflict','capacity_exceeded')),
 }
 _METADATA = {'combat': ('distance',), 'melee': ('distance','relative_charge_speed_yd_s'), 'object_strike': ('distance',), 'disarm': ('distance','margin','maximum_landing_hexes'), 'defense': (), 'run': ('displacement',),
+             'in_situ': (),
              'spot': ('path_status', 'roll', 'discovery_dc', 'spotting_dc_adjustment',
                       'search_dc_adjustment', 'listen_dc_adjustment',
                       'racial_action_bonus', 'effective_dc', 'observation_id',
@@ -229,6 +231,15 @@ def _effect(effect):
         _require(type(values['position']) is tuple and len(values['position']) == 3,
                  'invalid native position effect')
         for value in values['position']:_number(value)
+    if type(effect) is InSituPositionEffect:
+        _identity(values['target_id'])
+        _require(values['kind'] in ('facing','posture'), 'invalid in-situ position effect kind')
+        if values['kind'] == 'facing':
+            _require(type(values['value']) is int and 0 <= values['value'] < 12,
+                     'invalid in-situ facing value')
+        else:
+            _require(values['value'] in ('standing','kneeling','crouching','lying'),
+                     'invalid in-situ posture value')
     if type(effect) is StunEffect:
         _identity(values['source_action_id'])
         _require(type(values['duration_seconds']) is int and values['duration_seconds'] >= 1,
@@ -473,7 +484,7 @@ def _copy_proposal(proposal, actions, entities):
         expected_targets.update(e.target_id for e in effects)
     if action.family == 'drop':
         expected_targets.update(e.owner_id for e in effects if type(e) is DropObjectEffect)
-    if action.family in ('ready_weapon', 'shield_equipment', 'ready_preparation', 'delay'):
+    if action.family in ('ready_weapon', 'shield_equipment', 'ready_preparation', 'delay', 'in_situ'):
         expected_targets.update(e.target_id for e in effects)
     expected_targets.update(e.nocked_ammunition_id for e in effects
         if type(e) is ReadyPreparationEffect and e.motion == 'load')
@@ -572,6 +583,15 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
                  and effect.position == _charge_overrun_destination(snapshot, action),
                  'Charge-Overrun position effect differs from the adopted one-hex landing')
         return effect.target_id, ('charge_overrun_position', action.id, effect.target_id)
+    if type(effect) is InSituPositionEffect:
+        expected = ('facing' if action.data.get('event_type') == 'change facing'
+                    else 'posture' if action.data.get('event_type') == 'change posture'
+                    else None)
+        _require(action.family == 'in_situ' and expected == effect.kind
+                 and proposal.outcome == 'success' and effect.target_id == action.actor_id
+                 and recipient.category == 'being',
+                 'in-situ position effect differs from its native Action')
+        return effect.target_id, ('in_situ_position', action.id, effect.kind)
     if type(effect) is GrappleStateEffect:
         event_type = action.data.get('event_type')
         is_damage_release = (action.family == 'melee'
@@ -1335,6 +1355,9 @@ def _validate_complete_outcome(proposal, action, entities, snapshot):
         and action.data.get('charge_continuation') is True
         and proposal.outcome=='success'),
         'missing/extra adopted Charge-Overrun position receipt')
+    in_situ=[e for e in effects if type(e) is InSituPositionEffect]
+    _require(len(in_situ) == int(action.family == 'in_situ' and proposal.outcome == 'success'),
+             'missing/extra native in-situ position receipt')
     releases = [e for e in effects if type(e) is ProjectileReleaseEffect]
     _require(len(releases) == int(action.family in ('throw','experimental_archery','shoot') and proposal.outcome == 'released'),
              'missing/extra projectile release contribution')

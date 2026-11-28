@@ -724,6 +724,7 @@ class ChoiceBook:
                         record, origin='multiple-action-cycle-complete')
                     continue
                 if any(not isinstance(member.action, Action)
+                       or getattr(member.action, 'event_type', None) in ('change facing', 'change posture')
                        or any(callable(object.__getattribute__(member.action, '__dict__').get(name))
                               for name in ('on_schedule', 'on_completed', 'resolve'))
                        or getattr(member.action, 'target_action_id', None) is not None
