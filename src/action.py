@@ -214,11 +214,15 @@ class Action(Event):
             elif getattr(self, 'crew_ids', ()):
                 raise ValueError('only Ballista Shoot declares an operational crew')
             if profile.mechanism == 'six-bolt-magazine':
-                from weapon import native_repeating_crossbow_magazine
+                from weapon import (native_repeating_crossbow_magazine,
+                                    native_ready_preparation)
                 magazine = native_repeating_crossbow_magazine(launcher)
-                if (magazine is None
-                        or self.instrument_id not in magazine['ammunition_ids']):
-                    raise ValueError('repeating crossbow must fire a bolt from its loaded six-bolt magazine')
+                preparation = native_ready_preparation(launcher)
+                if (magazine is None or not magazine['ammunition_ids']
+                        or self.instrument_id != magazine['ammunition_ids'][0]
+                        or preparation is None or preparation.get('owner_id') != actor.id
+                        or preparation.get('motion') != 'span'):
+                    raise ValueError('repeating crossbow must span and fire the next bolt from its loaded magazine')
             if profile.mechanism in ('manual-spanning', 'mechanical-spanning'):
                 from weapon import native_ready_preparation, native_crossbow_load
                 prepared = native_ready_preparation(launcher)
@@ -581,11 +585,16 @@ class Action(Event):
             from encounter import Encounter
             if type(encounter) is not Encounter or encounter.progression_mode != 'transactional':
                 raise ValueError('Touch requires the native transactional Encounter pathway')
-            actor, target = encounter.get_being(self.actor_id), encounter.get_being(self.target_id)
-            if (actor is None or target is None or actor is target
-                    or self.actor_id not in encounter.being_list
-                    or self.target_id not in encounter.being_list):
-                raise ValueError('Touch requires two distinct participating Beings')
+            actor = encounter.get_being(self.actor_id)
+            target = encounter.get_being(self.target_id)
+            object_target = encounter.universe.get_object_by_id(self.target_id)
+            being_target = (target is not None and self.target_id in encounter.being_list
+                and target is not actor)
+            object_targeted = (target is None and object_target is not None
+                and self.target_id in encounter.non_being_object_list)
+            if (actor is None or self.actor_id not in encounter.being_list
+                    or not (being_target or object_targeted)):
+                raise ValueError('Touch requires a distinct participating Being or Encounter Object target')
             if not encounter.is_aware(self.actor_id, self.target_id):
                 raise ValueError('Touch requires current native awareness of the target')
             if (self.instrument_id is not None
@@ -610,6 +619,34 @@ class Action(Event):
                 raise ValueError('Strike an object requires current native awareness of its target')
             if weapon is None or self.instrument_id not in actor.armed_with(encounter.universe).values():
                 raise ValueError('Strike an object requires an actually held weapon')
+            two_handed = object.__getattribute__(self, '__dict__').get('two_handed', False)
+            if type(two_handed) is not bool:
+                raise ValueError('two-handed Object strike must be an explicit Boolean')
+            if two_handed:
+                from hand_resources import functional_hands
+                hands = actor.current.body_parts
+                weapon_hand = next((hand for hand, value in hands.items()
+                    if hand in ('left hand', 'right hand') and value == self.instrument_id), None)
+                if weapon_hand is None or len(functional_hands(hands,
+                        getattr(getattr(actor.current, 'states', None), 'states', {}))) < 2:
+                    raise ValueError('two-handed Object strike requires the held weapon and two functional hands')
+                other_hand = 'left hand' if weapon_hand == 'right hand' else 'right hand'
+                other_item_id = hands.get(other_hand)
+                if other_item_id is not None:
+                    other_item = encounter.universe.get_object_by_id(other_item_id)
+                    shield_names = encounter.universe.library.weapon_dictionary.get_objects_in_category('Shields')
+                    if (other_item is None or other_item.current.obj_type not in shield_names
+                            or 'buckler' not in other_item.current.obj_type.casefold()):
+                        raise ValueError('two-handed Object strike requires the other hand free or a buckler')
+                size_codes = ('D', 'T', 'S', 'M', 'L', 'H', 'G', 'C')
+                size_names = {'diminutive':'D','tiny':'T','small':'S','medium':'M',
+                    'large':'L','huge':'H','gargantuan':'G','colossal':'C'}
+                actor_size = size_names.get(getattr(actor, 'size_category', None))
+                weapon_size = weapon.get_weapon_size()
+                if actor_size is None or weapon_size not in size_codes:
+                    raise ValueError('two-handed Object strike requires known native Being and weapon sizes')
+                if size_codes.index(weapon_size) - size_codes.index(actor_size) > 1:
+                    raise ValueError('weapon is more than one size category larger than the Being')
             if motion not in ('swing', 'thrust') or motion not in weapon.get_melee_types():
                 raise ValueError('Strike an object requires a supported weapon motion')
             native_timing = weapon.St() if motion == 'swing' else weapon.Tt()

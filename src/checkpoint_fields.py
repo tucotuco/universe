@@ -11,7 +11,7 @@ FIELD_ADAPTERS = {
         "required": 'abilities'.split(),
     },
     'action.Action': {
-        "allowed": '_activity_started _atomic_acknowledged_boundary _atomic_effect_ids _atomic_lifecycle actor_id body_region break_motion break_target_action_id break_weapon_id bull_rush_target_willing canceled_at cancellation_reason charge_continuation_source_id coup_motion disarm_hand disarm_motion disarm_weapon_id end_time event_type feint_motion feint_source_action_id grab_hand grapple_id grapple_position grip_id holder_hand holder_id id instrument_id location motion name object_grip_id object_motion parent_event_id reach resolution start_position start_time strategy target_id threat_at_schedule touch_action_id touch_willing trip_defender_ability trip_size_categories trip_source_action_id type universe'.split(),
+        "allowed": '_activity_started _atomic_acknowledged_boundary _atomic_effect_ids _atomic_lifecycle actor_id body_region break_motion break_target_action_id break_weapon_id bull_rush_target_willing canceled_at cancellation_reason charge_continuation_source_id coup_motion disarm_hand disarm_motion disarm_weapon_id end_time event_type feint_motion feint_source_action_id grab_hand grapple_id grapple_position grip_id holder_hand holder_id id instrument_id location motion name object_grip_id object_motion parent_event_id reach resolution start_position start_time strategy target_id threat_at_schedule touch_action_id touch_willing trip_defender_ability trip_size_categories trip_source_action_id two_handed type universe'.split(),
         "required": 'actor_id end_time event_type instrument_id location name parent_event_id resolution start_time strategy target_id type universe'.split(),
     },
     'action_choice.ChoiceBook': {
@@ -307,7 +307,7 @@ FIELD_ADAPTERS = {
         "required": '_simultaneous_eligibility actor_id combat_result defended_by encounter end_time event_type hit_type instrument_id location name parent_event_id reach resolution shield_bash start_time strategy target_id two_handed type universe'.split(),
     },
     'melee_defense.MeleeDefense': {
-        "allowed": '_activity_started _atomic_acknowledged_boundary _atomic_effect_ids _atomic_lifecycle actor_id canceled_at cancellation_reason deflect_azimuth_degrees deflect_polar_degrees defended_action_ids encounter end_time event_type id instrument_id kind location name parent_event_id parry_motion prepared_defense_action_id ready_at resolution result shield_size_points shield_timing_points start_position start_time strategy strategy_pool success target_action_id target_id target_position threat_at_schedule type universe'.split(),
+        "allowed": '_activity_started _atomic_acknowledged_boundary _atomic_effect_ids _atomic_lifecycle actor_id canceled_at cancellation_reason deflect_azimuth_degrees deflect_polar_degrees defended_action_ids encounter end_time event_type id instrument_id kind location name parent_event_id parry_hand parry_motion prepared_defense_action_id ready_at resolution result shield_size_points shield_timing_points start_position start_time strategy strategy_pool success target_action_id target_id target_position threat_at_schedule type universe'.split(),
         "required": 'actor_id defended_action_ids encounter end_time event_type instrument_id kind location name parent_event_id ready_at resolution result start_time strategy success target_action_id target_id threat_at_schedule type universe'.split(),
     },
     'object.ObjectDefinition': {

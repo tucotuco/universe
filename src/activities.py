@@ -413,7 +413,8 @@ class ReadyPreparationAction(Action):
                 raise ValueError('load requires a spanned crossbow and an actual held compatible bolt')
             validate_pairing(weapon.current.obj_type, arrow.current.obj_type,
                              arrow.current.weight * 0.45359237)
-            seconds = 1
+            selected_strategy = strategy or Strategy()
+            seconds = max(1, 2 - selected_strategy.timing_adjustment())
             ready_motion = 'load'
         elif motion == 'nock':
             from archery_catalog import profile_for, validate_pairing
@@ -457,18 +458,19 @@ class ReadyPreparationAction(Action):
             if len(candidates) < 6:
                 raise ValueError('repeating crossbow reload requires six carried compatible bolts')
             ammunition_ids = tuple(candidates[:6])
-            seconds = 30
+            seconds = 20
             ready_motion = 'reload'
         elif motion == 'span':
             from archery_catalog import profile_for
             profile = profile_for(weapon.current.obj_type)
             span_seconds = {'Hand crossbow': 3, 'Light crossbow': 4,
-                            'Heavy crossbow': 6}.get(weapon.current.obj_type)
+                            'Heavy crossbow': 5, 'Repeating crossbow': 2}.get(weapon.current.obj_type)
             if profile is None or profile.mechanism not in (
-                    'manual-spanning', 'mechanical-spanning') or span_seconds is None:
-                raise ValueError('span requires a supported hand, light, or heavy crossbow')
+                    'manual-spanning', 'mechanical-spanning', 'six-bolt-magazine') or span_seconds is None:
+                raise ValueError('span requires a supported crossbow')
             selected_strategy = strategy or Strategy()
-            seconds = max(1, span_seconds-selected_strategy.timing_adjustment())
+            seconds = (span_seconds if profile.mechanism == 'six-bolt-magazine'
+                else max(1, span_seconds-selected_strategy.timing_adjustment()))
             ready_motion = 'span'
         elif pole_set:
             dictionary = encounter.universe.library.weapon_dictionary
@@ -561,13 +563,14 @@ class ReadyPreparationAction(Action):
             if (profile is None or profile.mechanism not in
                     ('manual-spanning', 'mechanical-spanning')
                     or span is None or span.get('motion') != 'span'
-                    or native_crossbow_load(weapon) is not None
+            or native_crossbow_load(weapon) is not None
                     or len(functional_hands(actor.current.body_parts,
                         getattr(getattr(actor.current, 'states', None), 'states', {}))) < 2
                     or type(arrow) is not ObjectInstance
                     or self.nocked_ammunition_id not in actor.possessions
                     or self.nocked_ammunition_id not in actor.current.body_parts.values()
-                    or arrow.parent_container_id != actor.id or self.readying_seconds != 1):
+                    or arrow.parent_container_id != actor.id
+                    or self.readying_seconds != max(1, 2-self.strategy.timing_adjustment())):
                 raise ValueError('load requires two functional hands, a spanned launcher, and one held bolt')
             try:
                 validate_pairing(weapon.current.obj_type, arrow.current.obj_type,
@@ -582,7 +585,7 @@ class ReadyPreparationAction(Action):
             magazine = native_repeating_crossbow_magazine(weapon)
             expected_ids = tuple(self.ammunition_ids)
             if (profile is None or profile.mechanism != 'six-bolt-magazine'
-                    or self.readying_seconds != 30 or self.end_time-self.start_time != 30
+                    or self.readying_seconds != 20 or self.end_time-self.start_time != 20
                     or len(expected_ids) != 6 or len(set(expected_ids)) != 6
                     or (magazine is not None and magazine['ammunition_ids'])
                     or any(identity not in actor.possessions
@@ -604,10 +607,11 @@ class ReadyPreparationAction(Action):
         if self.ready_motion == 'span':
             from archery_catalog import profile_for
             span_seconds = {'Hand crossbow': 3, 'Light crossbow': 4,
-                            'Heavy crossbow': 6}.get(weapon.current.obj_type)
+                            'Heavy crossbow': 5, 'Repeating crossbow': 2}.get(weapon.current.obj_type)
             expected = (None if profile_for(weapon.current.obj_type) is None
                 or profile_for(weapon.current.obj_type).mechanism not in (
-                    'manual-spanning', 'mechanical-spanning') or span_seconds is None
+                    'manual-spanning', 'mechanical-spanning', 'six-bolt-magazine') or span_seconds is None
+                else span_seconds if profile_for(weapon.current.obj_type).mechanism == 'six-bolt-magazine'
                 else max(1, span_seconds-self.strategy.timing_adjustment()))
             if (expected is None or self.readying_seconds != expected
                     or self.end_time-self.start_time != expected):

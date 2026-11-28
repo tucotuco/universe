@@ -36,10 +36,10 @@ PROFILES = {
     'Longbow': BowProfile('Longbow', ('Arrow (light)', 'Arrow (war)'), 115, .045, .110, 2, 6, 30, 6, 'P', 10, 'hand-drawn'),
     'Composite shortbow': BowProfile('Composite shortbow', ('Arrow (light)', 'Arrow (war)'), 90, .045, .100, 2, 6, 20, 4, 'P', 8, 'hand-drawn'),
     'Composite longbow': BowProfile('Composite longbow', ('Arrow (light)', 'Arrow (war)'), 135, .050, .120, 2, 6, 30, 6, 'P', 8, 'hand-drawn'),
-    'Hand crossbow': BowProfile('Hand crossbow', ('Bolt, hand crossbow (light)',), 15, .020, .045, 1, 7, 10, 4, 'P', None, 'manual-spanning'),
-    'Light crossbow': BowProfile('Light crossbow', ('Bolt, light crossbow',), 70, .050, .110, 1, 8, 25, 8, 'P', None, 'manual-spanning'),
-    'Heavy crossbow': BowProfile('Heavy crossbow', ('Bolt, heavy crossbow',), 180, .070, .150, 1, 9, 40, 10, 'P', None, 'mechanical-spanning'),
-    'Repeating crossbow': BowProfile('Repeating crossbow', ('Bolt, repeating crossbow',), 20, .020, .050, 2, 2, 25, 8, 'P', None, 'six-bolt-magazine'),
+    'Hand crossbow': BowProfile('Hand crossbow', ('Bolt, hand crossbow (light)',), 15, .020, .045, 2, 7, 10, 4, 'P', None, 'manual-spanning'),
+    'Light crossbow': BowProfile('Light crossbow', ('Bolt, light crossbow',), 70, .050, .110, 2, 8, 25, 8, 'P', None, 'manual-spanning'),
+    'Heavy crossbow': BowProfile('Heavy crossbow', ('Bolt, heavy crossbow',), 180, .070, .150, 2, 9, 40, 10, 'P', None, 'mechanical-spanning'),
+    'Repeating crossbow': BowProfile('Repeating crossbow', ('Bolt, repeating crossbow',), 20, .020, .050, 2, 4, 25, 8, 'P', None, 'six-bolt-magazine'),
     'Ballista': BowProfile('Ballista', ('Bolt, ballista', 'Dart, ballista'), 2200, .800, 1.800, 6, 18, 40, 15, 'B,P', None, 'mounted-crew-operated'),
 }
 

@@ -370,7 +370,7 @@ def _copy_proposal(proposal, actions, entities):
     metadata = freeze(_tuple(proposal.metadata))
     _require(all(type(pair) is tuple and len(pair) == 2 and type(pair[0]) is str for pair in metadata), 'invalid outcome metadata')
     if action.family == 'combat' and action.data.get('event_type') == 'touch':
-        touch_outcomes = {'touched', 'missed', 'unable_to_act', 'unplaced', 'out_of_reach', 'unsupported_reach', 'blocked', 'uncertain_path'}
+        touch_outcomes = {'touched', 'missed', 'unable_to_act', 'unplaced', 'out_of_reach', 'unsupported_reach', 'unsupported_object', 'blocked', 'uncertain_path'}
         _require(proposal.outcome in touch_outcomes
                  and not proposal.effects and not proposal.defenses,
                  'Touch must resolve only its adopted contact result')
@@ -813,7 +813,8 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
             from archery_catalog import profile_for
             profile = profile_for(entities[effect.object_id].obj_type)
             _require(profile is not None and profile.mechanism in
-                     ('manual-spanning', 'mechanical-spanning') and not effect.pole_set,
+                     ('manual-spanning', 'mechanical-spanning', 'six-bolt-magazine')
+                     and not effect.pole_set,
                      'crossbow span effect names a non-spanning launcher')
         from action_evaluation import ready_preparation_eligibility
         _require(ready_preparation_eligibility(snapshot, action) is None,
@@ -1262,7 +1263,10 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
             _require(proposal.outcome in ('success', 'failure'), 'ineligible observation practice')
         elif action.family == 'defense':
             _require(action.data['kind'] in ('parry', 'dodge') and proposal.outcome in ('deflected', 'evaded', 'failed'), 'ineligible defense practice')
-            skill = entities[action.instrument_id].data['original_type'] if action.data['kind'] == 'parry' else 'tumble'
+            skill = ('unarmed combat' if action.data['kind'] == 'parry'
+                and action.instrument_id is None else
+                entities[action.instrument_id].data['original_type']
+                    if action.data['kind'] == 'parry' else 'tumble')
             _require(effect.skill == skill, 'invalid defense practice skill')
         else:
             _require(proposal.outcome in _ATTACK_OUTCOMES | {'parried', 'dodged'}, 'inapplicable strike practice')
@@ -1503,7 +1507,11 @@ def reconcile_boundary(snapshot, result):
         for key in (action.target_id, action.instrument_id):
             _require(key is None or key in entities, 'unknown Action reference')
         if action.family in ('combat', 'melee'):
-            _require(action.target_id is not None and entities[action.target_id].category == 'being', 'non-Being combat adapter remains unsupported')
+            _require(action.target_id is not None and (
+                entities[action.target_id].category == 'being'
+                or action.family == 'combat' and action.data.get('event_type') == 'touch'
+                    and entities[action.target_id].category in ('object', 'weapon', 'armor')),
+                'non-Being combat adapter remains unsupported')
         if action.family == 'object_strike' and action.data.get('event_type') == 'strike object':
             _require(action.target_id is not None and entities[action.target_id].category in ('object','weapon','armor'), 'Strike an object requires a native Object target')
         if action.family == 'object_strike' and action.data.get('event_type') == 'break weapon':

@@ -579,19 +579,22 @@ def validate_action_contract(encounter,action,*,_force=False):
     from activities import ReadyPreparationAction, DelayAction
     if type(action) is ReadyPreparationAction:
         span_weapon = encounter.universe.get_object_by_id(action.target_id)
-        span_base = ({'Hand crossbow':3,'Light crossbow':4,'Heavy crossbow':6}.get(
+        span_base = ({'Hand crossbow':3,'Light crossbow':4,'Heavy crossbow':5,
+                      'Repeating crossbow':2}.get(
             getattr(getattr(span_weapon, 'current', None), 'obj_type', None))
             if action.ready_motion == 'span' else None)
-        span_expected = (None if span_base is None else
-            max(1, span_base-action.strategy.timing_adjustment()))
         from archery_catalog import profile_for
+        span_profile = profile_for(getattr(getattr(span_weapon, 'current', None), 'obj_type', None))
+        span_expected = (None if span_base is None else
+            span_base if span_profile is not None and span_profile.mechanism == 'six-bolt-magazine'
+            else max(1, span_base-action.strategy.timing_adjustment()))
         repeating = profile_for(getattr(getattr(span_weapon, 'current', None), 'obj_type', None))
-        reload_expected = (30 if repeating is not None
+        reload_expected = (20 if repeating is not None
             and repeating.mechanism == 'six-bolt-magazine' else None)
         nock_expected = (max(1, 2-action.strategy.timing_adjustment())
             if repeating is not None and action.ready_motion == 'nock'
             and repeating.mechanism == 'hand-drawn' else None)
-        load_expected = (1 if repeating is not None
+        load_expected = (max(1, 2-action.strategy.timing_adjustment()) if repeating is not None
             and repeating.mechanism in ('manual-spanning', 'mechanical-spanning') else None)
         if (type(action.start_time) not in (int, float)
                 or type(action.end_time) not in (int, float)

@@ -1,8 +1,8 @@
-"""Transactional, timed melee defenses against one designated incoming strike.
+"""Transactional, timed melee defenses and retained preparation records.
 
-The Block adapter uses an actually equipped native shield and the adopted
-shield-size timing. Dodge/Parry retain their older targeted implementation
-pending the adopted preparation and strategy-rule reconciliation.
+Block uses an equipped native shield. Armed and unarmed Parry use their adopted
+weapon/arm preparation and retained-defense limits; Dodge and Deflect keep
+their respective native preparation paths.
 """
 
 from transactional_progression import guard_legacy_action
@@ -22,6 +22,7 @@ class MeleeDefense(Action):
 
     def __init__(self, encounter, actor_id, attacker_id=None, *, kind,
                  target_action_id=None, weapon_id=None, parry_motion=None,
+                 parry_hand=None,
                  prepared_defense_action_id=None, strategy=None,
                  shield_size_points=0, shield_timing_points=0,
                  deflect_polar_degrees=0.0, deflect_azimuth_degrees=0.0,
@@ -60,7 +61,9 @@ class MeleeDefense(Action):
             weapon_id = prepared.instrument_id if weapon_id is None else weapon_id
             strategy = prepared.strategy.copy() if strategy is None else strategy
             parry_motion = prepared.parry_motion if parry_motion is None else parry_motion
+            parry_hand = getattr(prepared, 'parry_hand', None) if parry_hand is None else parry_hand
         self.parry_motion = parry_motion
+        self.parry_hand = parry_hand
         self.strategy_pool = (None if kind != 'dodge' or actor is None else
                               self.dodge_strategy_pool(actor, encounter.universe))
         self.ready_at = None
@@ -99,8 +102,16 @@ class MeleeDefense(Action):
                     or source.ready_at > encounter.time
                     or source.id not in encounter.finished_action_list):
                 raise ValueError('referenced native defense is not ready and retained')
-            if self.kind == 'parry' and source.instrument_id not in actor.armed_with(encounter.universe).values():
-                raise ValueError('Parry weapon is no longer held')
+            if self.kind == 'parry':
+                if source.instrument_id is None:
+                    from hand_resources import functional_hands
+                    hands = functional_hands(actor.current.body_parts,
+                        getattr(getattr(actor.current, 'states', None), 'states', {}))
+                    if (source.parry_hand not in hands
+                            or (actor.get_skill_level('unarmed combat') or 0) <= 0):
+                        raise ValueError('unarmed Parry arm is no longer functional or skilled')
+                elif source.instrument_id not in actor.armed_with(encounter.universe).values():
+                    raise ValueError('Parry weapon is no longer held')
             if self.kind == 'dodge':
                 current_pool = self.dodge_strategy_pool(actor, encounter.universe)
                 if source.strategy.defense + source.strategy.timing != current_pool:
@@ -120,18 +131,28 @@ class MeleeDefense(Action):
             if strike._status(encounter)[0] != 'in_reach':
                 raise ValueError('retained defense can be assigned only to an eligible in-reach strike')
             if self.kind == 'parry':
-                weapon = encounter.universe.get_object_by_id(source.instrument_id)
                 incoming = strike.get_instrument()
-                if weapon is None or incoming is None:
-                    raise ValueError('Parry requires both native weapons')
+                if incoming is None:
+                    raise ValueError('Parry requires a native incoming weapon')
                 incoming_weight = incoming.current.weight
-                parrying_weight = weapon.current.weight
-                if (type(incoming_weight) not in (int, float)
-                        or type(parrying_weight) not in (int, float)
-                        or incoming_weight > 3 * parrying_weight):
-                    raise ValueError('incoming weapon exceeds the native Parry weight limit')
-                if actor.get_weapon_skill_level(weapon.original.obj_type) <= 1:
-                    raise ValueError('Parry requires advanced skill with its held weapon')
+                if type(incoming_weight) not in (int, float):
+                    raise ValueError('incoming Parry weapon has no represented weight')
+                if source.instrument_id is None:
+                    body_weight = actor.current.weight
+                    if (type(body_weight) not in (int, float) or body_weight <= 0
+                            or incoming_weight > .15 * body_weight
+                            or (actor.get_skill_level('unarmed combat') or 0) <= 0):
+                        raise ValueError('incoming weapon exceeds the unarmed Parry arm or skill limit')
+                else:
+                    weapon = encounter.universe.get_object_by_id(source.instrument_id)
+                    if weapon is None:
+                        raise ValueError('Parry weapon identity is unavailable')
+                    parrying_weight = weapon.current.weight
+                    if (type(parrying_weight) not in (int, float)
+                            or incoming_weight > 3 * parrying_weight):
+                        raise ValueError('incoming weapon exceeds the native Parry weight limit')
+                    if actor.get_weapon_skill_level(weapon.original.obj_type) <= 1:
+                        raise ValueError('Parry requires advanced skill with its held weapon')
             ready_at = source.ready_at
             if ready_at > strike.end_time:
                 raise ValueError('retained defense will not be ready by the strike boundary')
@@ -174,18 +195,28 @@ class MeleeDefense(Action):
                 preparation = max(1, 2 - self.strategy.timing_adjustment())
             else:
                 weapon = self.get_instrument()
-                if (not isinstance(weapon, WeaponInstance)
-                        or self.instrument_id not in actor.armed_with(encounter.universe).values()):
-                    raise ValueError('Parry preparation requires an actually held native weapon')
-                if self.parry_motion not in ('swing', 'thrust'):
-                    raise ValueError('Parry preparation requires a selected swing or thrust timing')
-                if actor.get_weapon_skill_level(weapon.original.obj_type) <= 1:
-                    raise ValueError('Parry with this weapon requires its adopted advanced weapon skill')
-                weapon_timing = (weapon.St() if self.parry_motion == 'swing'
-                                 else weapon.Tt())
-                if type(weapon_timing) is not int or weapon_timing < 1:
-                    raise ValueError('selected Parry weapon motion has no supported native timing')
-                preparation = max(1, weapon_timing - 1)
+                if weapon is None:
+                    from hand_resources import functional_hands
+                    hands = functional_hands(actor.current.body_parts,
+                        getattr(getattr(actor.current, 'states', None), 'states', {}))
+                    if (self.instrument_id is not None or self.parry_hand not in hands
+                            or (actor.get_skill_level('unarmed combat') or 0) <= 0):
+                        raise ValueError('Unarmed Parry requires a designated functional arm and positive Unarmed skill')
+                    self.parry_motion = 'swing'
+                    preparation = max(1, 3 - self.strategy.timing_adjustment())
+                else:
+                    if (not isinstance(weapon, WeaponInstance)
+                            or self.instrument_id not in actor.armed_with(encounter.universe).values()):
+                        raise ValueError('Parry preparation requires an actually held native weapon')
+                    if self.parry_motion not in ('swing', 'thrust'):
+                        raise ValueError('Parry preparation requires a selected swing or thrust timing')
+                    if actor.get_weapon_skill_level(weapon.original.obj_type) <= 1:
+                        raise ValueError('Parry with this weapon requires its adopted advanced weapon skill')
+                    weapon_timing = (weapon.St() if self.parry_motion == 'swing'
+                                     else weapon.Tt())
+                    if type(weapon_timing) is not int or weapon_timing < 1:
+                        raise ValueError('selected Parry weapon motion has no supported native timing')
+                    preparation = max(1, weapon_timing - 1)
             ready_at = self.start_time + preparation
             return PreparedSchedule.from_action(self, end_time=ready_at,
                 initialization=(('ready_at', ready_at),

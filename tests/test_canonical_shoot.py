@@ -184,7 +184,7 @@ print(json.dumps({'crew_ids':action.crew_ids,'launcher_position':launcher.get_po
         self.assertEqual(json.loads(process.stdout)['crew_ids'],
             [operator.id,helper.id,loader.id])
 
-    def test_repeating_crossbow_depletes_reloads_for_thirty_seconds_and_persists(self):
+    def test_repeating_crossbow_uses_two_second_span_and_twenty_second_reload(self):
         from archery_catalog import profile_for
         from activities import ReadyPreparationAction
         from weapon import (NATIVE_REPEATING_CROSSBOW_MAGAZINE_TAG,
@@ -210,9 +210,11 @@ print(json.dumps({'crew_ids':action.crew_ids,'launcher_position':launcher.get_po
         profile = profile_for('Repeating crossbow')
         previous = None
         for index, bolt in enumerate(bolts[:6]):
+            span = ReadyPreparationAction(encounter, archer.id, weapon_id, 'span',
+                encounter.time, id=f'repeater/span/{index}')
+            self.assertEqual(span.readying_seconds, 2)
+            encounter.schedule_choice((span,)); encounter.step(2)
             start = encounter.time
-            if previous is not None:
-                start = max(start, previous.end_time + profile.between_release_seconds)
             shot = ShootAction(world, archer.id, None, weapon_id, bolt.id, start,
                 aim_mode='fixed', aim_position=(10.0, 0.0, 1.2), aim_radius_m=1.0,
                 id=f'repeater/shot/{index}')
@@ -220,16 +222,19 @@ print(json.dumps({'crew_ids':action.crew_ids,'launcher_position':launcher.get_po
             encounter.step(shot.end_time-encounter.time)
             self.assertEqual(shot.resolution.outcome, 'released')
             self.assertEqual(len(native_repeating_crossbow_magazine(launcher)['ammunition_ids']), 5-index)
+            self.assertEqual(shot.end_time - shot.start_time, 2)
+            if previous is not None:
+                self.assertEqual(shot.end_time - previous.end_time, 4)
             previous = shot
-        with self.assertRaisesRegex(ValueError, 'loaded six-bolt magazine'):
+        with self.assertRaisesRegex(ValueError, 'span and fire the next bolt'):
             ShootAction(world, archer.id, None, weapon_id, bolts[6].id, encounter.time,
                 aim_mode='fixed', aim_position=(10.0, 0.0, 1.2), aim_radius_m=1.0,
                 id='repeater/empty-refusal').prepare_schedule(encounter)
         reload = ReadyPreparationAction(encounter, archer.id, weapon_id, 'reload',
             encounter.time, id='repeater/reload/1')
-        self.assertEqual(reload.readying_seconds, 30)
+        self.assertEqual(reload.readying_seconds, 20)
         self.assertEqual(reload.ammunition_ids, tuple(b.id for b in bolts[6:]))
-        encounter.schedule_choice((reload,)); encounter.step(30)
+        encounter.schedule_choice((reload,)); encounter.step(20)
         self.assertEqual(reload.resolution.outcome, 'success')
         record = native_repeating_crossbow_magazine(launcher)
         self.assertEqual(record['ammunition_ids'], tuple(b.id for b in bolts[6:]))
@@ -259,6 +264,14 @@ print(json.dumps({'ids':row['ammunition_ids'],'time':enc.time,
         self.assertEqual(fresh['ids'], list(b.id for b in bolts[6:]))
         self.assertEqual(fresh['loaded_at'], reload.end_time)
         self.assertEqual(fresh['reload_action_id'], reload.id)
+        post_load = ShootAction(restored_world, archer.id, None, weapon_id, bolts[6].id,
+            restored_encounter.time, aim_mode='fixed', aim_position=(10.0, 0.0, 1.2),
+            aim_radius_m=1.0, id='repeater/post-reload-shot')
+        with self.assertRaisesRegex(ValueError, 'span and fire the next bolt'):
+            post_load.prepare_schedule(restored_encounter)
+        restored_span = ReadyPreparationAction(restored_encounter, archer.id,
+            weapon_id, 'span', restored_encounter.time, id='repeater/post-reload-span')
+        restored_encounter.schedule_choice((restored_span,)); restored_encounter.step(2)
         post_load = ShootAction(restored_world, archer.id, None, weapon_id, bolts[6].id,
             restored_encounter.time, aim_mode='fixed', aim_position=(10.0, 0.0, 1.2),
             aim_radius_m=1.0, id='repeater/post-reload-shot')
@@ -337,7 +350,7 @@ print(json.dumps({'ids':row['ammunition_ids'],'time':enc.time,
                     with self.assertRaisesRegex(ValueError, 'span Action'):
                         unopened.prepare_schedule(encounter)
                     span_seconds = {'Hand crossbow': 3, 'Light crossbow': 4,
-                                    'Heavy crossbow': 6}[weapon_type]
+                    'Heavy crossbow': 5}[weapon_type]
                     span = ReadyPreparationAction(encounter, archer.id, launcher.id,
                         'span', encounter.time, id=f'catalogue/span/{index}')
                     encounter.schedule_choice((span,)); encounter.step(span_seconds)
@@ -389,6 +402,10 @@ print(json.dumps({'weapon_id':weapon.id,'owner_id':record['owner_id'],
                     load = ReadyPreparationAction(encounter, archer.id, launcher.id,
                         'load', encounter.time, ammunition_id=missile.id)
                     encounter.schedule_choice((load,)); encounter.step(load.end_time-encounter.time)
+                elif profile.mechanism == 'six-bolt-magazine':
+                    span = ReadyPreparationAction(encounter, archer.id, launcher.id,
+                        'span', encounter.time, id=f'catalogue/repeater-span/{index}')
+                    encounter.schedule_choice((span,)); encounter.step(2)
                 action = ShootAction(world, archer.id, None, launcher_id,
                     missile.id, encounter.time, aim_mode='fixed',
                     aim_position=(2.0, 0.0, 1.2), aim_radius_m=1.0,

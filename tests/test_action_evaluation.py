@@ -1849,6 +1849,77 @@ class TestActionEvaluation(unittest.TestCase):
         self.assertEqual(object_damage, 6)
         self.assertEqual(target.hit_points(), 0)
 
+    def test_two_handed_object_strike_uses_native_grip_and_damage_multiplier(self):
+        from object import ObjectDefinition, ObjectInstance
+        target = ObjectInstance(ObjectDefinition('two-handed hardwood target', 12, 12, 12,
+            20, 1, 1, 6), name='Two-handed test target')
+        target.set_position(CartesianPosition(.5, 0, 0))
+        self.world.add_object(target)
+        self.enc.add_object(target.id)
+        self.enc.mark_aware(self.a.id, target.id)
+        self.a.size_category = 'medium'
+        self.a.current.body_parts['left hand'] = None
+        from atomic_publication import RNGCursor
+        self.enc.enable_transactional_progression(quiescent=True,
+            rng_owner=RNGCursor(random.Random(41).getstate()))
+        weapon = self.world.get_object_by_id(self.w1)
+        action = Action(self.world, 0, 1, 'strike object', self.a.id, target.id, self.w1)
+        action.object_motion = 'thrust'
+        action.two_handed = True
+        from melee_combat import effective_melee_reach_meters
+        action.reach = effective_melee_reach_meters(self.a.current, weapon.current)
+        action.end_time = max(1, math.ceil(weapon.Tt()))
+        self.enc.schedule_action(action)
+        values = iter((15, 3))
+        def roll(ctx, dice):
+            value = next(values)
+            ctx.trace.append(RandomDraw(ctx.action_id, dice,
+                int(dice[2:].split('+')[0]), value))
+            return value
+        with patch.object(_ProvisionalRandom, 'roll', roll):
+            self.enc.step(action.end_time)
+        receipt = self.enc.inspect_committed(action.end_time).action(action.id)
+        object_damage = next(effect.amount for effect in receipt.facts.effects
+                             if type(effect) is DamageEffect and effect.component == 'object')
+        self.assertEqual(object_damage, 3)  # floor(1.5 * 3) minus hardness 1
+        from native_persistence import export_save, load_save
+        restored_world, restored_encounter, _ = load_save(export_save(self.enc))
+        restored_action = restored_world.get_event_by_id(action.id)
+        self.assertTrue(restored_action.two_handed)
+        self.assertEqual(restored_encounter.inspect_committed(action.end_time)
+            .action(action.id).facts.outcome, receipt.facts.outcome)
+
+    def test_touch_unprotected_object_and_opposed_touch_of_being_protected_object(self):
+        from object import ObjectDefinition, ObjectInstance
+        from atomic_publication import RNGCursor
+        object_target = ObjectInstance(ObjectDefinition('touchable object', 2, 2, 2,
+            2, 1, 1, 1), name='Touchable object', id='touch/object')
+        object_target.set_position(CartesianPosition(.5, 0, 0))
+        self.world.add_object(object_target)
+        self.enc.add_object(object_target.id)
+        self.enc.mark_aware(self.a.id, object_target.id)
+        self.enc.enable_transactional_progression(quiescent=True,
+            rng_owner=RNGCursor(random.Random(42).getstate()))
+        willing = Action(self.world, 0, 1, 'touch', self.a.id, object_target.id, None,
+            id='touch/unprotected')
+        self.enc.schedule_action(willing)
+        self.enc.step(1)
+        self.assertEqual(willing.resolution.outcome, 'touched')
+
+        object_target.parent_container_id = self.b.id
+        protected = Action(self.world, 1, 2, 'touch', self.a.id, object_target.id, None,
+            id='touch/protected')
+        self.enc.schedule_action(protected)
+        values = iter((20, 1))
+        def roll(ctx, dice):
+            value = next(values)
+            ctx.trace.append(RandomDraw(ctx.action_id, dice,
+                int(dice[2:].split('+')[0]), value))
+            return value
+        with patch.object(_ProvisionalRandom, 'roll', roll):
+            self.enc.step(1)
+        self.assertEqual(protected.resolution.outcome, 'touched')
+
     def test_destroyed_object_and_strike_receipt_restore_in_fresh_process(self):
         """A committed weapon/object outcome keeps identity, HP, and receipt on restart."""
         from object import ObjectDefinition, ObjectInstance
@@ -3172,6 +3243,19 @@ class TestActionEvaluation(unittest.TestCase):
                               parry_motion='thrust')
         self.assertEqual(self.enc.prepare_action(swing).end_time, weapon.St() - 1)
         self.assertEqual(self.enc.prepare_action(thrust).end_time, weapon.Tt() - 1)
+
+    def test_r74_unarmed_parry_requires_functional_arm_skill_and_is_ready_after_three_seconds(self):
+        self.b.set_skill_level(self.world.get_skill_dictionary(), 'unarmed combat', 2)
+        no_skill = MeleeDefense(self.enc, self.a.id, kind='parry', parry_hand='left hand')
+        with self.assertRaisesRegex(ValueError, 'functional arm and positive Unarmed skill'):
+            self.enc.prepare_action(no_skill)
+        action = MeleeDefense(self.enc, self.b.id, kind='parry', parry_hand='left hand')
+        prepared = self.enc.prepare_action(action)
+        self.assertEqual((prepared.start_time, prepared.end_time), (0, 3))
+        self.enc.schedule_action(action)
+        result = self.scripted(self.snapshot(3), [])
+        self.assertEqual(result.proposals[0].outcome, 'ready')
+        reconcile_boundary(result.snapshot, result)
 
     def test_native_block_refuses_wrong_timing_and_unshielded_actor(self):
         shield = self.shield(self.b)

@@ -754,11 +754,12 @@ def _make_plan(encounter,candidate,rng_owner):
         plan.attr('targets',obj,'_projectile_flight',flight)
         plan.append('targets',obj,'_atomic_projectile_history',state)
     from weapon import NATIVE_REPEATING_CROSSBOW_MAGAZINE_TAG
+    repeating_magazine_depletion_tag_updates = {}
     for launcher,magazine,remaining in repeating_magazine_depletions.values():
         tags=dict(launcher.current.tags)
         tags[NATIVE_REPEATING_CROSSBOW_MAGAZINE_TAG]={
             **magazine,'ammunition_ids':tuple(remaining)}
-        plan.contents('targets',launcher.current.tags,tags)
+        repeating_magazine_depletion_tag_updates[launcher.id]=(launcher,tags)
     from weapon import NATIVE_CROSSBOW_LOAD_TAG
     for launcher in crossbow_load_depletions.values():
         # The launcher tag write is combined with readiness changes below.
@@ -981,7 +982,7 @@ def _make_plan(encounter,candidate,rng_owner):
             if (source is None or source.event_type != 'ready object'
                     or source.actor_id != effect.target_id or source.target_id != effect.object_id
                     or getattr(source, 'ready_motion', None) != 'reload'
-                    or source.readying_seconds != 30 or effect.readying_seconds != 30
+                    or source.readying_seconds != 20 or effect.readying_seconds != 20
                     or type(actor) is not BeingInstance or type(obj) is not WeaponInstance
                     or profile is None or profile.mechanism != 'six-bolt-magazine'
                     or len(ammunition_ids or ()) != 6 or len(set(ammunition_ids or ())) != 6
@@ -1082,12 +1083,12 @@ def _make_plan(encounter,candidate,rng_owner):
             'ammunition_id': ammunition.id, 'loaded_at': candidate.boundary,
             'load_action_id': action_id}
     from weapon import NATIVE_REPEATING_CROSSBOW_MAGAZINE_TAG
+    repeating_magazine_tag_updates = {}
     for obj, actor, ammunition_ids, action_id in repeating_magazine_updates:
-        updated_tags = dict(obj.current.tags)
-        updated_tags[NATIVE_REPEATING_CROSSBOW_MAGAZINE_TAG] = {
+        repeating_magazine_tag_updates[obj.id] = (obj, {
+            **dict(obj.current.tags), NATIVE_REPEATING_CROSSBOW_MAGAZINE_TAG: {
             'owner_id': actor.id, 'ammunition_ids': tuple(ammunition_ids),
-            'loaded_at': candidate.boundary, 'reload_action_id': action_id}
-        plan.contents('targets', obj.current.tags, updated_tags)
+            'loaded_at': candidate.boundary, 'reload_action_id': action_id}})
     ready_consumptions=[]
     for row in supported.boundary.effects.values():
         effect=row.effect
@@ -1116,8 +1117,10 @@ def _make_plan(encounter,candidate,rng_owner):
                 or preparation['ready_action_id']!=effect.ready_action_id):
             raise PublicationRejected('Ready consumption no longer matches the used Weapon preparation')
         ready_consumptions.append(obj)
-    readiness_tag_updates = {identity: (obj, dict(obj.current.tags))
-        for identity, obj in ((row.id, row) for row in ready_consumptions)}
+    readiness_tag_updates = dict(repeating_magazine_tag_updates)
+    readiness_tag_updates.update(repeating_magazine_depletion_tag_updates)
+    for identity, obj in ((row.id, row) for row in ready_consumptions):
+        readiness_tag_updates.setdefault(identity, (obj, dict(obj.current.tags)))
     for obj, tags in readiness_tag_updates.values():
         tags.pop(NATIVE_READY_PREPARATION_TAG, None)
     for identity, load_record in crossbow_load_tag_updates.items():

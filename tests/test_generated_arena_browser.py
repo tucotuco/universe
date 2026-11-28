@@ -1413,6 +1413,34 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
         self.assertEqual(defense.parry_motion, "thrust")
         self.assertEqual(accepted["defense_action"]["duration_seconds"], max(1, weapon.Tt() - 1))
 
+    def test_r74_unarmed_parry_is_exposed_and_prepared_through_native_http_route(self):
+        self.session = GeneratedArenaSession(
+            root_seed_factory=lambda: 20261127,
+            ground_loadout_profile=json.loads(
+                (ROOT / "tests/fixtures/arena/empty.json").read_text()))
+        page_status, page = self.request("/")
+        self.assertEqual(page_status, 200)
+        self.assertIn("actionParryUnarmed", page)
+        self.assertIn("submitParry({hand:choice.value})", page)
+        status, _ = self.request("/api/generated/generate", {
+            "starting_experience": "10000", "width_cells": "10", "height_cells": "5",
+            "equipment_mode": "equipped", "opponent_strategy": "none"})
+        self.assertEqual(status, 200)
+        candidate = self.session.active_candidate
+        player = candidate.participants[0].native.being
+        player.set_skill_level(candidate.universe.get_skill_dictionary(), "unarmed combat", 2)
+        self.assertEqual(self.request("/api/generated/run", {})[0], 200)
+        self.assertEqual(self.request("/api/generated/advance", {"seconds": 1})[0], 200)
+        catalog = self.session._view_unlocked()["action_catalog"]
+        unarmed = next(row for row in catalog["entries"]
+            if row["action_id"] == "parry-unarmed")
+        self.assertEqual(unarmed["status"], "available")
+        status, accepted = self.request("/api/generated/parry", {"hand": "left hand"})
+        self.assertEqual(status, 200, accepted)
+        defense = self.session._latest_melee_defense(candidate, player)
+        self.assertEqual(defense.parry_hand, "left hand")
+        self.assertEqual(accepted["defense_action"]["duration_seconds"], 3)
+
     def test_generated_multiple_grapple_break_program_uses_native_choice_and_abort(self):
         from action import Action
         from action_evaluation import RandomDraw, _ProvisionalRandom
@@ -2327,9 +2355,10 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
                 "time":15,"grips":1,"controls":"advantaged_takedown_top","posture":"lying"})
 
     def test_object_strike_has_shipped_selector_and_native_http_choice(self):
+        from action import Action
         status,page=self.request("/")
         self.assertEqual(status,200)
-        self.assertIn("function submitObjectStrike(handle,motion,weaponHandle=null)",page)
+        self.assertIn("function submitObjectStrike(handle,motion,weaponHandle=null,twoHanded=false)",page)
         self.assertIn("/api/generated/object-strike",page)
         self.assertIn("function submitCoupDeGrace(handle,motion)",page)
         self.assertIn("/api/generated/coup-de-grace",page)
@@ -2355,6 +2384,12 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
         ground=candidate.universe.get_object_by_id(ground_id)
         origin=player.get_position()
         from spatial.state import CartesianPosition
+        from spatial.geometry import Sphere
+        player.set_geometry(Sphere(.25))
+        for participant in candidate.participants[1:]:
+            participant.native.being.set_geometry(Sphere(.25))
+            participant.native.being.set_position(
+                CartesianPosition(origin.x,origin.y+20,origin.z))
         ground.set_position(CartesianPosition(origin.x+0.1,origin.y,origin.z))
         ledger=player._arena_perception_ledger
         row=ledger._current[ground_id]
@@ -2367,20 +2402,40 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
         self.assertEqual(self.request("/api/generated/advance",{"seconds":1})[0],200)
         inspected=self.request("/api/generated/inspect",{"handle":handle})
         self.assertEqual(inspected[0],200,inspected[1])
+        touch=next(row for row in inspected[1]["action_catalog"]["entries"]
+                   if row["name"]=="Touch")
+        self.assertEqual(touch["status"],"available",touch["reason"])
+        status,touch_accepted=self.request("/api/generated/touch",{"handle":handle})
+        self.assertEqual(status,200,touch_accepted)
+        self.assertEqual(self.request("/api/generated/advance",{"seconds":1})[0],200)
+        touch_action=next(member.action for choice in candidate.encounter._choice_book._choices.values()
+            for member in choice.members if type(member.action) is Action
+            and member.action.event_type=="touch")
+        self.assertEqual(touch_action.resolution.outcome,"uncertain_path")
+        inspected=self.request("/api/generated/inspect",{"handle":handle})
+        self.assertEqual(inspected[0],200,inspected[1])
+        weapon_id=next(iter(player.armed_with(candidate.universe).values()))
+        player.size_category='medium'
+        free_hand=next(hand for hand in ("left hand","right hand")
+                       if player.current.body_parts.get(hand)!=weapon_id)
+        player.set_body_part_holds_object(free_hand,None)
+        inspected=self.request("/api/generated/inspect",{"handle":handle})
+        self.assertEqual(inspected[0],200,inspected[1])
         strike=next(row for row in inspected[1]["action_catalog"]["entries"]
-                    if row["name"]=="swing at object")
+                    if row["name"]=="two-handed swing at object")
         self.assertEqual(strike["status"],"available",strike["reason"])
         status,accepted=self.request("/api/generated/object-strike",{
-            "handle":handle,"motion":"swing"})
+            "handle":handle,"motion":"swing","weapon_handle":self.session._view_handles[weapon_id],
+            "two_handed":True})
         self.assertEqual(status,200,accepted)
         hp_before = ground.hit_points()
         rng_before = self.session._rng_cursor.state
-        from action import Action
         action=next(member.action for choice in candidate.encounter._choice_book._choices.values()
                     for member in choice.members if type(member.action) is Action
                     and member.action.event_type=="strike object")
         self.assertEqual(action.event_type,"strike object")
         self.assertEqual(action.target_id,ground_id)
+        self.assertTrue(action.two_handed)
         # The other generated Being has no modeled physical geometry. The
         # server accepts the native declaration, then conservatively resolves
         # the path as uncertain without consuming combat RNG or damaging the
@@ -5212,13 +5267,44 @@ print(json.dumps({'encounter_id':e.id,
                         if row["name"] == "Span crossbow")
                     load = next(row for row in weapon_view["action_catalog"]["entries"]
                         if row["name"] == "Load crossbow")
-                    self.assertEqual(span["status"], "not_implemented")
-                    self.assertEqual(load["status"], "not_implemented")
-                    continue
+                    self.assertEqual(span["status"], "available", span["reason"])
+                    self.assertEqual(span["display_name"], "Span crossbow (4 s)")
+                    self.assertEqual(load["status"], "unavailable", load["reason"])
+                    status, accepted = self.request("/api/generated/ready-preparation", {
+                        "handle":launcher_handle,"motion":"span"})
+                    self.assertEqual(status,200,accepted)
+                    for _ in range(4):
+                        self.assertEqual(self.request("/api/generated/advance",{"seconds":1})[0],200)
+                    weapon_view = self.request("/api/generated/inspect",
+                        {"handle":launcher_handle})[1]
+                    load = next(row for row in weapon_view["action_catalog"]["entries"]
+                        if row["name"] == "Load crossbow")
+                    self.assertEqual(load["status"], "available", load["reason"])
+                    self.assertEqual(load["display_name"], "Load crossbow (2 s)")
+                    status, accepted = self.request("/api/generated/ready-preparation", {
+                        "handle":launcher_handle,"motion":"load",
+                        "ammunition_handle":self.session._view_handles[missiles[0].id]})
+                    self.assertEqual(status,200,accepted)
+                    for _ in range(2):
+                        self.assertEqual(self.request("/api/generated/advance",{"seconds":1})[0],200)
                 elif launcher_type == "Repeating crossbow":
                     self.assertEqual(self.request("/api/generated/run",{})[0],200)
                     status, advanced = self.request("/api/generated/advance",{"seconds":1})
                     self.assertEqual(status,200,advanced)
+                    weapon_view = self.request("/api/generated/inspect",
+                        {"handle":launcher_handle})[1]
+                    span = next(row for row in weapon_view["action_catalog"]["entries"]
+                        if row["name"] == "Span crossbow")
+                    load = next(row for row in weapon_view["action_catalog"]["entries"]
+                        if row["name"] == "Load crossbow")
+                    self.assertEqual(span["status"], "available", span["reason"])
+                    self.assertEqual(span["display_name"], "Span crossbow (2 s)")
+                    self.assertEqual(load["status"], "unavailable", load["reason"])
+                    status, accepted = self.request("/api/generated/ready-preparation", {
+                        "handle":launcher_handle,"motion":"span"})
+                    self.assertEqual(status,200,accepted)
+                    for _ in range(2):
+                        self.assertEqual(self.request("/api/generated/advance",{"seconds":1})[0],200)
                 target_handle = self.session._view_handles[target.id]
                 inspected_status, inspected = self.request("/api/generated/inspect",
                     {"handle":target_handle})

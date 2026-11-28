@@ -1565,8 +1565,9 @@ class GeneratedArenaSession:
                             held_ammunition.append({"handle": ammo_handle,
                                 "name": ammunition.name or ammunition.current.obj_type})
                     if held_ammunition:
-                        return (), ("A single-bolt crossbow Load duration is not specified by the adopted rules; "
-                                    "R73 keeps the Load Action separate without inventing a timing split.")
+                        return (({"motion": "load", "duration_seconds": 2,
+                                  "ammunition": held_ammunition},),
+                            "Load the spanned crossbow with one compatible bolt; the native Action preserves bolt identity.")
             return (), "This Weapon already has completed preparation; use it or wait without re-readying."
         options = []
         reasons = []
@@ -1606,10 +1607,23 @@ class GeneratedArenaSession:
                 options.append({"motion": "nock", "duration_seconds": 2,
                                 "timing_strategy_pool": max(0, timing_pool or 0),
                                 "ammunition": held_ammunition})
-        # R73 makes Span a separate Action, but the adopted rules do not
-        # allocate R61 between-shot T across Span/Load/Shoot. The 3/4/6-second
-        # values came only from a pending proposal, so no Span Choice is
-        # offered until its duration is adopted.
+        if archery is not None and archery.mechanism in (
+                'manual-spanning', 'mechanical-spanning', 'six-bolt-magazine'):
+            from hand_resources import functional_hands
+            hands = functional_hands(player.current.body_parts,
+                getattr(getattr(player.current, 'states', None), 'states', {}))
+            repeating_can_span = True
+            if archery.mechanism == 'six-bolt-magazine':
+                from weapon import native_repeating_crossbow_magazine
+                magazine = native_repeating_crossbow_magazine(weapon)
+                repeating_can_span = (magazine is not None
+                    and bool(magazine['ammunition_ids']))
+            if len(hands) >= 2 and repeating_can_span:
+                span_seconds = {'Hand crossbow': 3, 'Light crossbow': 4,
+                    'Heavy crossbow': 5, 'Repeating crossbow': 2}.get(weapon.current.obj_type)
+                if span_seconds is not None:
+                    options.append({"motion": "span", "duration_seconds": span_seconds,
+                        "timing_fixed": archery.mechanism == 'six-bolt-magazine'})
         if archery is not None and archery.mechanism == 'six-bolt-magazine':
             from object import ObjectInstance
             from weapon import native_repeating_crossbow_magazine
@@ -1619,7 +1633,7 @@ class GeneratedArenaSession:
                 and candidate.universe.get_object_by_id(identity).current.obj_type in archery.ammunition]
             if (not (magazine is not None and magazine['ammunition_ids'])
                     and len(compatible) >= 6):
-                options.append({"motion": "reload", "duration_seconds": 30})
+                options.append({"motion": "reload", "duration_seconds": 20})
         if not options:
             return (), ("No supported weapon motion can be readied as a positive-duration native Action. "
                         + "; ".join(reasons))
@@ -1698,7 +1712,8 @@ class GeneratedArenaSession:
                     "duration_seconds": prepared.end_time - prepared.start_time})
         return options
 
-    def _object_strike_weapon_options(self, candidate, player, object_id, evidence, motion):
+    def _object_strike_weapon_options(self, candidate, player, object_id, evidence, motion,
+                                      two_handed=False):
         from weapon import WeaponInstance
         shield_names = set(candidate.universe.library.weapon_dictionary
                            .get_objects_in_category('Shields'))
@@ -1713,7 +1728,8 @@ class GeneratedArenaSession:
                 continue
             try:
                 _action, prepared, _distance, _reach = self._object_strike_preflight(
-                    candidate, player, object_id, evidence, motion, weapon_id=weapon_id)
+                    candidate, player, object_id, evidence, motion, weapon_id=weapon_id,
+                    two_handed=two_handed)
             except (ArenaBrowserRequestError, TypeError, ValueError):
                 continue
             options.append({"handle": handle, "name": weapon.name or weapon.current.obj_type,
@@ -2047,7 +2063,8 @@ class GeneratedArenaSession:
         return max(actions, key=lambda action: (action.start_time, action.id), default=None)
 
     @staticmethod
-    def _retained_defense(candidate, actor, kind, instrument_id=None):
+    def _retained_defense(candidate, actor, kind, instrument_id=None,
+                          require_unarmed=False, parry_hand=None):
         encounter = candidate.encounter
         used = {action.prepared_defense_action_id
                 for action in GeneratedArenaSession._all_melee_defenses(candidate)
@@ -2059,6 +2076,8 @@ class GeneratedArenaSession:
             if (action.actor_id != actor.id or action.kind != kind
                     or action.target_action_id is not None
                     or (instrument_id is not None and action.instrument_id != instrument_id)
+                    or (require_unarmed and action.instrument_id is not None)
+                    or (parry_hand is not None and getattr(action, "parry_hand", None) != parry_hand)
                     or action.id in used or action.id not in encounter.finished_action_list
                     or action.ready_at is None or action.ready_at > encounter.time):
                 continue
@@ -2581,13 +2600,22 @@ class GeneratedArenaSession:
                          allow_composition=False):
         if not supported or not _has_native_transactional_action_contract(Action):
             raise ArenaBrowserRequestError("The native one-second Touch Action contract is unavailable.")
-        if evidence is None or evidence.category != "being" or evidence.present_state != "present":
-            raise ArenaBrowserRequestError("Select a currently perceived opposing Being first.")
+        if evidence is None or evidence.present_state not in ("present", "ground", "carried"):
+            raise ArenaBrowserRequestError("Select a currently perceived Being or Object first.")
         encounter = candidate.encounter
         target = encounter.get_being(entity_id) if type(entity_id) is str else None
-        if (target is None or entity_id not in encounter.being_list
-                or target.id == player.id or not encounter.is_aware(player.id, target.id)):
-            raise ArenaBrowserRequestError("Touch requires an aware participating opposing Being.")
+        if target is not None:
+            if (entity_id not in encounter.being_list or target.id == player.id
+                    or evidence.category != "being"):
+                raise ArenaBrowserRequestError("Touch requires an aware opposing Being.")
+        else:
+            target = candidate.universe.get_object_by_id(entity_id) if type(entity_id) is str else None
+            from object import ObjectInstance
+            if (not isinstance(target, ObjectInstance) or entity_id not in encounter.non_being_object_list
+                    or evidence.category not in ("object", "weapon", "armor")):
+                raise ArenaBrowserRequestError("Touch requires a perceived native Object.")
+        if not encounter.is_aware(player.id, target.id):
+            raise ArenaBrowserRequestError("Touch requires current observer awareness of its target.")
         if not encounter.initiated or encounter.progression_mode != "transactional":
             raise ArenaBrowserRequestError("Activate the native Encounter before choosing Touch.")
         if (not allow_composition and (encounter._choice_book.actor_planned_now(player.id)
@@ -2605,7 +2633,7 @@ class GeneratedArenaSession:
 
     def choose_touch(self, payload):
         if type(payload) is not dict or set(payload) != {"handle"}:
-            raise ArenaBrowserRequestError("Touch requires one currently perceived Being handle")
+            raise ArenaBrowserRequestError("Touch requires one currently perceived Being or Object handle")
         handle = payload["handle"]
         if type(handle) is not str:
             raise ArenaBrowserRequestError("Touch target handle must be text")
@@ -2875,7 +2903,7 @@ class GeneratedArenaSession:
                     hand = component.get("hand")
                     action = ReadyWeaponAction(encounter, player.id, entity_id,
                         hand, encounter.time)
-                elif kind == "ready-preparation" and motion in ("swing", "thrust", "set pole", "span", "reload", "nock"):
+                elif kind == "ready-preparation" and motion in ("swing", "thrust", "set pole", "span", "reload", "nock", "load"):
                     from activities import ReadyPreparationAction
                     options, reason = self._ready_preparation_options_unlocked(
                         candidate, player, entity_id, evidence)
@@ -2886,7 +2914,7 @@ class GeneratedArenaSession:
                         strategy=Strategy(**component.get("strategy", {})),
                         ammunition_id=(next((key for key, value in self._view_handles.items()
                             if value == component.get("ammunition_handle")), None)
-                            if motion == "nock" else None))
+                            if motion in ("nock", "load") else None))
                 elif kind == "delay":
                     from activities import DelayAction
                     action = DelayAction(encounter, player.id,
@@ -3398,11 +3426,13 @@ class GeneratedArenaSession:
         return action, weapon, prepared, distance, reach
 
     def _object_strike_preflight(self, candidate, player, entity_id, evidence, motion,
-                                 supported=True, weapon_id=None):
+                                 supported=True, weapon_id=None, two_handed=False):
         if motion not in ('swing', 'thrust'):
             raise ArenaBrowserRequestError('Choose the native Swing or Thrust motion.')
         if not supported or not _has_native_transactional_action_contract(Action):
             raise ArenaBrowserRequestError('The native Object-strike scheduler or resolver is unavailable.')
+        if type(two_handed) is not bool:
+            raise ArenaBrowserRequestError('Two-handed Object-strike grip must be an explicit Boolean.')
         if evidence is None or evidence.category not in ('object','weapon','armor') or evidence.present_state not in ('ground','present'):
             raise ArenaBrowserRequestError('Select a currently perceived Object first.')
         encounter = candidate.encounter
@@ -3434,6 +3464,7 @@ class GeneratedArenaSession:
                         'strike object', player.id, target.id, weapon.id)
         action.object_motion = motion
         action.reach = reach
+        action.two_handed = two_handed
         native_timing = weapon.St() if motion == 'swing' else weapon.Tt()
         action.end_time = encounter.time + max(1, native_timing - action.strategy.timing_adjustment())
         try:
@@ -3446,7 +3477,10 @@ class GeneratedArenaSession:
 
     def choose_object_strike(self, payload):
         if (type(payload) is not dict or set(payload) not in
-                (frozenset({'handle','motion'}), frozenset({'handle','motion','weapon_handle'}))):
+                (frozenset({'handle','motion'}), frozenset({'handle','motion','weapon_handle'}),
+                 frozenset({'handle','motion','two_handed'}),
+                 frozenset({'handle','motion','weapon_handle','two_handed'}))
+                or ('two_handed' in payload and type(payload['two_handed']) is not bool)):
             raise ArenaBrowserRequestError('Strike an object requires a perceived target handle, motion, and optional held Weapon handle.')
         handle, motion = payload['handle'], payload['motion']
         with self._lock:
@@ -3465,7 +3499,8 @@ class GeneratedArenaSession:
             if 'weapon_handle' in payload and weapon_id is None:
                 raise ArenaBrowserRequestError('Selected Weapon handle is not in current observer evidence.')
             action, prepared, distance, reach = self._object_strike_preflight(
-                candidate,player,entity_id,evidence,motion,weapon_id=weapon_id)
+                candidate,player,entity_id,evidence,motion,weapon_id=weapon_id,
+                two_handed=payload.get('two_handed', False))
             try:
                 candidate.encounter.schedule_action(action)
             except Exception as exc:
@@ -3935,6 +3970,72 @@ class GeneratedArenaSession:
                     f"action=player_defense kind=parry motion={motion} preparation="
                     f"{prepared.end_time-prepared.start_time:g}s")
                 return self._view_unlocked()
+        if set(payload) == {"hand"}:
+            hand = payload["hand"]
+            with self._lock:
+                if self._active is None:
+                    raise ArenaBrowserRequestError("Generate an Encounter before preparing Parry")
+                candidate = self._active
+                encounter = candidate.encounter
+                player = candidate.participants[0].native.being
+                from hand_resources import functional_hands
+                if (hand not in ("left hand", "right hand")
+                        or hand not in functional_hands(player.current.body_parts,
+                            getattr(getattr(player.current, "states", None), "states", {}))
+                        or (player.get_skill_level("unarmed combat") or 0) <= 0):
+                    raise ArenaBrowserRequestError("Unarmed Parry requires a designated functional arm and positive Unarmed skill")
+                if not encounter.initiated or encounter.progression_mode != "transactional":
+                    raise ArenaBrowserRequestError("Activate the native Encounter before preparing Parry")
+                if encounter._choice_book.actor_planned_now(player.id):
+                    raise ArenaBrowserRequestError("The player already has an accepted native Action")
+                if self._retained_defense(candidate, player, "parry", require_unarmed=True) is not None:
+                    raise ArenaBrowserRequestError("An unarmed Parry is already retained")
+                action = MeleeDefense(encounter, player.id, kind="parry", parry_hand=hand)
+                try:
+                    prepared = encounter.prepare_action(action)
+                    encounter.schedule_action(action)
+                except Exception as exc:
+                    raise ArenaBrowserRequestError("Native Unarmed Parry preparation was refused without publishing the Choice") from exc
+                self._trace.native_advance(None, None,
+                    f"action=player_defense kind=parry hand={hand} preparation={prepared.end_time-prepared.start_time:g}s")
+                return self._view_unlocked()
+        if set(payload) == {"handle", "hand"}:
+            handle, hand = payload["handle"], payload["hand"]
+            with self._lock:
+                if self._active is None:
+                    raise ArenaBrowserRequestError("Generate an Encounter before using Parry")
+                candidate = self._active
+                encounter = candidate.encounter
+                player = candidate.participants[0].native.being
+                entity_id = next((key for key, value in self._view_handles.items() if value == handle), None)
+                ledger = object.__getattribute__(player, "__dict__").get("_arena_perception_ledger")
+                evidence = None if ledger is None or entity_id is None else next(
+                    (row for row in ledger.current if row.entity_id == entity_id), None)
+                attacker = encounter.get_being(entity_id) if type(entity_id) is str else None
+                source = self._retained_defense(candidate, player, "parry",
+                    require_unarmed=True, parry_hand=hand)
+                if (attacker is None or attacker.id == player.id or evidence is None
+                        or evidence.category != "being" or evidence.present_state != "present"
+                        or not encounter.is_aware(player.id, attacker.id)):
+                    raise ArenaBrowserRequestError("Parry requires a currently perceived attacker")
+                if source is None:
+                    raise ArenaBrowserRequestError("Prepare Unarmed Parry with this hand before assigning it to an attack")
+                if encounter._choice_book.actor_planned_now(player.id):
+                    raise ArenaBrowserRequestError("The player already has an accepted native Action")
+                strike = self._visible_incoming_strike(candidate, player, attacker, ledger)
+                if strike is None:
+                    raise ArenaBrowserRequestError("No currently perceived pending native strike can be parried")
+                action = MeleeDefense(encounter, player.id, attacker.id, kind="parry",
+                    target_action_id=strike.id, prepared_defense_action_id=source.id)
+                try:
+                    encounter.prepare_action(action)
+                    encounter.schedule_action(action)
+                except Exception as exc:
+                    raise ArenaBrowserRequestError(str(exc)) from exc
+                self._trace.native_advance(None, None,
+                    f"action=player_defense kind=parry assigned_hand={hand}")
+                self._selected_entity_handle = handle
+                return self._view_unlocked()
         if set(payload) != {"handle", "weapon_handle"}:
             raise ArenaBrowserRequestError("Parry use requires a perceived attacker and retained weapon handle")
         handle, weapon_handle = payload["handle"], payload["weapon_handle"]
@@ -4255,14 +4356,23 @@ class GeneratedArenaSession:
             emitted_normalized.add(canonical)
             if canonical == "touch":
                 if selected is not None and selected.get("category") == "object":
+                    object_status, object_reason, object_duration = "unavailable", "Select an accessible perceived Object.", None
+                    if supported_actions.get(Action, False):
+                        try:
+                            _, object_prepared = self._touch_preflight(
+                                candidate, player, entity_id, evidence)
+                            object_status = "available"
+                            object_duration = object_prepared.end_time-object_prepared.start_time
+                            object_reason = ("One-second native Object Touch. An unprotected Object uses the adopted willing-recipient Dexterity case; a carried Object uses its represented protecting Being's Defense Level.")
+                        except ArenaBrowserRequestError as exc:
+                            object_reason = str(exc)
                     catalog_rows.append({"name": name, "group": "Physical contact",
                         "target_type": "object", "required_skill": source_row["required_skill"],
-                        "is_melee": False, "status": "not_implemented",
-                        "display_name": "Touch", "target": {"handle": handle,
+                        "is_melee": False, "status": object_status,
+                        "display_name": f"Touch ({object_duration:g} s)" if object_duration is not None else "Touch", "target": {"handle": handle,
                             "name": selected["name"], "type": selected["type"],
                             "present_state": selected["present_state"]},
-                        "reason": ("The adopted Being Touch route does not define contact checks for "
-                            "moving or protected non-Being Objects; this Arena has no native Object Touch resolver.")})
+                        "reason": object_reason})
                     continue
                 status, reason, duration = "unavailable", "Select a perceived opposing Being first.", None
                 target_view = (None if selected is None else {"handle": handle,
@@ -4282,7 +4392,7 @@ class GeneratedArenaSession:
                 else:
                     reason = "The native Action scheduler or Touch resolver contract is unavailable."
                 catalog_rows.append({
-                    "name": name, "group": "Physical contact", "target_type": "object",
+                    "name": name, "group": "Physical contact", "target_type": "being",
                     "required_skill": source_row["required_skill"],
                     "is_melee": source_row["is_melee"], "status": status,
                     "display_name": f"Touch ({duration:g} s)" if duration is not None else "Touch",
@@ -4443,13 +4553,21 @@ class GeneratedArenaSession:
                 target_view = (None if selected is None or selected.get("category") != "object"
                     else {"handle": handle, "name": selected["name"],
                           "type": selected["type"], "present_state": selected["present_state"]})
+                weapon_options = (self._object_strike_weapon_options(candidate, player,
+                    entity_id, evidence, motion, two_handed=True)
+                    if target_view is not None and supported_actions.get(Action, False) else [])
+                pending = self._melee_action_pending(candidate,
+                    self._player_melee_action(candidate, player))
+                status = "available" if weapon_options and not pending else "unavailable"
+                reason = ("Choose a held Weapon, both functional hands, and an available second hand (or a buckler); the native resolver applies the adopted damage rule." if status == "available" else
+                    "Select an unattended Object and a held Weapon that passes native two-handed timing, size, reach, path, and hand checks.")
                 catalog_rows.append({"name": name, "group": "Object targets",
                     "target_type": "object", "required_skill": source_row["required_skill"],
-                    "is_melee": source_row["is_melee"], "status": "not_implemented",
-                    "display_name": name, "reason": (
-                        "The native Object-strike resolver does not yet carry the adopted two-handed "
-                        "grip and damage multiplier through evaluation and settlement."),
-                    "target": target_view, "motion": motion, "two_handed": True})
+                    "is_melee": source_row["is_melee"], "status": status,
+                    "display_name": ("{} two-handed {} at Object ({} s)".format(weapon_options[0]['type'], motion.title(), weapon_options[0]['duration_seconds'])
+                        if weapon_options else name), "reason": reason,
+                    "target": target_view, "motion": motion, "two_handed": True,
+                    "weapon_options": weapon_options})
                 continue
             if name.casefold() in ("swing at object", "thrust at object"):
                 motion = "swing" if name.casefold().startswith("swing") else "thrust"
@@ -5211,11 +5329,50 @@ class GeneratedArenaSession:
                            "status": parry_status, "reason": parry_reason,
                            "target": parry_target if parry_mode == "use" else None,
                            "parry_mode": parry_mode, "parry_options": parry_options})
+        unarmed_parry_status, unarmed_parry_reason = "unavailable", "Unarmed Parry requires a functional arm and positive Unarmed skill."
+        unarmed_parry_mode = "prepare"
+        unarmed_parry_options = []
+        if not supported_actions.get(MeleeDefense, False):
+            unarmed_parry_status, unarmed_parry_reason = "not_implemented", "The native MeleeDefense scheduler or resolver contract is unavailable."
+        elif candidate.encounter._choice_book.actor_planned_now(player.id):
+            unarmed_parry_reason = "The player already has an accepted native Action."
+        else:
+            from hand_resources import functional_hands
+            hands = functional_hands(player.current.body_parts,
+                getattr(getattr(player.current, "states", None), "states", {}))
+            skilled = (player.get_skill_level("unarmed combat") or 0) > 0
+            ready_unarmed = self._retained_defense(candidate, player, "parry", require_unarmed=True)
+            if ready_unarmed is not None:
+                unarmed_parry_mode = "use"
+                unarmed_parry_options = [{"hand": ready_unarmed.parry_hand,
+                    "name": ready_unarmed.parry_hand}]
+                attacker = candidate.encounter.get_being(entity_id) if type(entity_id) is str else None
+                ledger = object.__getattribute__(player, "__dict__").get("_arena_perception_ledger")
+                strike = None if attacker is None else self._visible_incoming_strike(candidate, player, attacker, ledger)
+                if strike is not None:
+                    try:
+                        probe = MeleeDefense(candidate.encounter, player.id, attacker.id,
+                            kind="parry", target_action_id=strike.id,
+                            prepared_defense_action_id=ready_unarmed.id)
+                        candidate.encounter.prepare_action(probe)
+                        unarmed_parry_status = "available"
+                        unarmed_parry_reason = "Retained Unarmed Parry can be assigned before this observed strike's outcome."
+                    except (TypeError, ValueError, RuntimeError) as exc:
+                        unarmed_parry_reason = str(exc)
+            else:
+                pending = self._latest_melee_defense(candidate, player)
+                if self._melee_defense_pending(candidate, pending):
+                    unarmed_parry_reason = "A native defense Action is already preparing or resolving."
+                elif skilled:
+                    unarmed_parry_options = [{"hand": hand, "name": hand}
+                        for hand in ("left hand", "right hand") if hand in hands]
+                    if unarmed_parry_options:
+                        unarmed_parry_status = "available"
+                        unarmed_parry_reason = "Prepare with a designated functional arm; adopted readiness is normally three seconds after Swing timing adjustment."
         arena_rows.append({"name": "Parry (unarmed)", "group": "Attack responses",
-            "status": "not_implemented",
-            "reason": ("R61 names Unarmed skill as an eligible Parry skill, but defines the timing "
-                "relative to an instrument's weapon timing and does not specify an unarmed instrument "
-                "or defense resolver. The Arena preserves the distinct Action without inventing those rules.")})
+            "status": unarmed_parry_status, "reason": unarmed_parry_reason,
+            "target": parry_target if unarmed_parry_mode == "use" else None,
+            "parry_mode": unarmed_parry_mode, "parry_options": unarmed_parry_options})
         shield_options = []
         block_status, block_reason = "unavailable", "No native shield is equipped in a functioning arm."
         shields = player.shielded_with(candidate.universe)
@@ -5511,28 +5668,33 @@ class GeneratedArenaSession:
                 "present_state": "carried"}),
             "nock_options": nock_options,
         })
-        catalog_rows.append({"name": "Span crossbow", "group": "Preparation",
-            "status": "not_implemented",
-            "reason": ("R71 requires two functional hands and preserves spanned state, but adopted rules do not "
-                "specify a separate Span duration. R61 between-shot T is not divided into Span/Load/Shoot; "
-                "the 3/4/6-second values came from an unadopted proposal.")})
-        reload_options = []
-        # Reconstruct the existing native repeating-crossbow 30-second
-        # cartridge reload from the selected launcher's validated Ready options.
-        if ready_object is not None:
-            selected_ready, _selected_ready_reason = self._ready_preparation_options_unlocked(
+        selected_preparations = ()
+        preparation_reason = "Select a held crossbow with two functional hands."
+        if selected is not None and selected.get("category") == "object":
+            selected_preparations, preparation_reason = self._ready_preparation_options_unlocked(
                 candidate, player, entity_id, evidence)
-            reload_options = [option for option in selected_ready
-                              if option.get("motion") == "reload"]
-        load_status = "not_implemented"
-        load_reason = ("R71 establishes two-functional-hand crossbow loading and persistent ammunition state. "
-            "No adopted duration is available for ordinary single-bolt Load; the Arena will not use the "
-            "unadopted one-second split.")
+        span_options = [option for option in selected_preparations
+                        if option.get("motion") == "span"]
+        catalog_rows.append({"name": "Span crossbow", "group": "Preparation",
+            "status": "available" if span_options and not candidate.encounter._choice_book.actor_planned_now(player.id)
+                     and supported_actions.get(ReadyPreparationAction, False) else "unavailable",
+            "display_name": (f"Span crossbow ({span_options[0]['duration_seconds']:g} s)"
+                if span_options else "Span crossbow"),
+            "reason": ("Select a compatible held crossbow; its adopted span duration and two-hand requirement are native-validated."
+                if span_options else preparation_reason),
+            "target": (None if selected is None else {"handle": handle,
+                "name": selected["name"], "type": selected["type"],
+                "present_state": selected["present_state"]}),
+            "span_options": span_options})
+        reload_options = []
+        reload_options = [option for option in selected_preparations
+                          if option.get("motion") in ("reload", "load")]
+        load_status = "unavailable"
+        load_reason = preparation_reason
         if (reload_options and supported_actions.get(ReadyPreparationAction, False)
                 and not candidate.encounter._choice_book.actor_planned_now(player.id)):
             load_status = "available"
-            load_reason = ("Native Repeating crossbow cartridge Load uses the adopted R61 30-second reload "
-                "and requires six compatible, distinct carried bolts.")
+            load_reason = ("Load uses the adopted crossbow duration, two functional hands, compatible carried ammunition, and persistent native custody.")
         catalog_rows.append({"name": "Load crossbow", "group": "Preparation",
             "status": load_status, "reason": load_reason,
             "display_name": (f"Load crossbow ({reload_options[0]['duration_seconds']:g} s)"

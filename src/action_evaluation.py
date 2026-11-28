@@ -386,7 +386,7 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
         if multiple_action_priority is not None:
             selected['multiple_action_priority'] = multiple_action_priority
         for key in ('reach','body_region','two_handed','shield_bash','shield_hand','motion','feint_motion','feint_source_action_id','coup_motion','object_motion','break_motion','break_weapon_id','break_target_action_id','disarm_weapon_id','disarm_motion','disarm_hand','ready_motion','readying_seconds','nocked_ammunition_id','kind','target_action_id','ready_at','threat_at_schedule','shield_size_points','shield_timing_points',
-                    'minimum_distance','practice_experience','max_distance','spotting_conditions','declared_roll','episode_time','topic','experience_policy','canceled_at','cancellation_reason','parry_motion','prepared_defense_action_id','strategy_pool','deflect_polar_degrees','deflect_azimuth_degrees','grab_hand','touch_action_id','touch_willing','grip_id','grapple_id','grapple_position','trip_source_action_id','trip_defender_ability','trip_size_categories','holder_id','holder_hand','object_grip_id','charge','charge_continuation_source_id','bull_rush_target_willing','end_run_exit_position','end_run_movement_conditions','end_run_occupant_willing','end_run_rate','end_run_origin_position','end_run_target_position','end_run_origin_cell','end_run_target_cell','end_run_phase_result'):
+                    'minimum_distance','practice_experience','max_distance','spotting_conditions','declared_roll','episode_time','topic','experience_policy','canceled_at','cancellation_reason','parry_motion','parry_hand','prepared_defense_action_id','strategy_pool','deflect_polar_degrees','deflect_azimuth_degrees','grab_hand','touch_action_id','touch_willing','grip_id','grapple_id','grapple_position','trip_source_action_id','trip_defender_ability','trip_size_categories','holder_id','holder_hand','object_grip_id','charge','charge_continuation_source_id','bull_rush_target_willing','end_run_exit_position','end_run_movement_conditions','end_run_occupant_willing','end_run_rate','end_run_origin_position','end_run_target_position','end_run_origin_cell','end_run_target_cell','end_run_phase_result'):
             if key in ad:
                 selected[key] = (position(ad[key]) if key in (
                     'end_run_exit_position','end_run_origin_position',
@@ -430,6 +430,7 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
                 'ready_at': source_data['ready_at'],
                 'strategy': native_data(source_data['strategy'], (Strategy,)),
                 'parry_motion': source_data.get('parry_motion'),
+                'parry_hand': source_data.get('parry_hand'),
                 'strategy_pool': source_data.get('strategy_pool'),
                 'deflect_polar_degrees': source_data.get('deflect_polar_degrees', 0.0),
                 'deflect_azimuth_degrees': source_data.get('deflect_azimuth_degrees', 0.0),
@@ -633,6 +634,7 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
                 ambidexterity_advantage=freeze((cd.get('tags') or {}).get('universe.native_ambidexterity_advantage') is True),
                 experience=freeze(cd['experience']), armor_id=freeze(cd['armor_id']),
                 height=freeze(cd.get('height')), length=freeze(cd.get('length')),
+                weight=freeze(cd.get('weight')),
                 archery_feature_regions=freeze_named_data(feature_regions),
                 body_parts=freeze(cd['body_parts']), strategy=strategy_view,
                 fatigue_level=freeze(od['fatigue_level']),
@@ -944,7 +946,9 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
     snapshot = replace(snapshot, shield_allocations=freeze(ed.get('_shield_allocation_choices', ())))
     # Validate identities/defense graph before any provisional draw.
     for a in actions.values():
-        if a.family in ('combat', 'melee') and snapshot.entity(a.target_id).category != 'being':
+        if (a.family in ('combat', 'melee')
+                and snapshot.entity(a.target_id).category != 'being'
+                and not (a.family == 'combat' and a.data['event_type'] == 'touch')):
             raise UnsupportedEvaluation('non-Being combat target lacks a native saving-throw contract')
         if (a.family == 'object_strike' and a.data['event_type'] == 'strike object'
                 and snapshot.entity(a.target_id).category == 'being'):
@@ -1738,6 +1742,16 @@ def _defense(snapshot, action, rng):
                             dict(actor.data.get('body_parts', {})),
                             dict(actor.data.get('states', {}))))):
                 return ActionProposal(action.id, actor.id, (), 'unable_to_defend')
+        if kind == 'parry' and action.instrument_id is None:
+            from hand_resources import functional_hands
+            if (_helpless(actor)
+                    or action.data.get('parry_hand') not in functional_hands(
+                        dict(actor.data.get('body_parts', {})),
+                        dict(actor.data.get('states', {})))
+                    or (actor.data.get('skills', {}).get('unarmed combat', 0) or 0) <= 0
+                    or type(actor.data.get('weight')) not in (int, float)
+                    or actor.data['weight'] <= 0):
+                return ActionProposal(action.id, actor.id, (), 'unable_to_defend')
         return ActionProposal(action.id, actor.id, (), 'ready')
     attacker = snapshot.entity(action.target_id)
     target_identity = action.data['target_action_id']
@@ -1808,17 +1822,28 @@ def _defense(snapshot, action, rng):
         if attacker.id not in snapshot.awareness.get(actor.id, ()):
             return ActionProposal(action.id, actor.id, (attacker.id,), 'no_threat')
         if kind == 'parry':
-            if prepared['instrument_id'] not in actor.data['held']:
-                return ActionProposal(action.id, actor.id, (attacker.id,), 'unable_to_defend')
-            parrying_weapon = snapshot.entity(prepared['instrument_id'])
-            if parrying_weapon.hp <= 0:
-                return ActionProposal(action.id, actor.id, (attacker.id,), 'unable_to_defend')
             incoming_weapon = snapshot.entity(strike.instrument_id)
-            if (parrying_weapon.data.get('weight') is None
-                    or incoming_weapon.data.get('weight') is None
-                    or incoming_weapon.data['weight'] > 3 * parrying_weapon.data['weight']
-                    or actor.data['weapon_skills'].get(parrying_weapon.data['original_type'], 0) <= 1):
-                return ActionProposal(action.id, actor.id, (attacker.id,), 'unable_to_defend')
+            if prepared['instrument_id'] is None:
+                from hand_resources import functional_hands
+                if (prepared.get('parry_hand') not in functional_hands(
+                        dict(actor.data.get('body_parts', {})),
+                        dict(actor.data.get('states', {})))
+                        or (actor.data.get('skills', {}).get('unarmed combat', 0) or 0) <= 0
+                        or incoming_weapon.data.get('weight') is None
+                        or actor.data.get('weight') is None
+                        or incoming_weapon.data['weight'] > .15 * actor.data['weight']):
+                    return ActionProposal(action.id, actor.id, (attacker.id,), 'unable_to_defend')
+            else:
+                if prepared['instrument_id'] not in actor.data['held']:
+                    return ActionProposal(action.id, actor.id, (attacker.id,), 'unable_to_defend')
+                parrying_weapon = snapshot.entity(prepared['instrument_id'])
+                if parrying_weapon.hp <= 0:
+                    return ActionProposal(action.id, actor.id, (attacker.id,), 'unable_to_defend')
+                if (parrying_weapon.data.get('weight') is None
+                        or incoming_weapon.data.get('weight') is None
+                        or incoming_weapon.data['weight'] > 3 * parrying_weapon.data['weight']
+                        or actor.data['weapon_skills'].get(parrying_weapon.data['original_type'], 0) <= 1):
+                    return ActionProposal(action.id, actor.id, (attacker.id,), 'unable_to_defend')
         if snapshot.melee_status(strike)[0] != 'in_reach':
             return ActionProposal(action.id, actor.id, (attacker.id,), 'no_threat')
         dependency = DefenseEffect(action.id, strike.id, kind, True, False)
@@ -1862,8 +1887,14 @@ def _defense(snapshot, action, rng):
                 outcome = 'blocked'
                 dependency = DefenseEffect(action.id, strike.id, kind, True, True)
                 return ActionProposal(action.id, actor.id, (attacker.id,), outcome, (), (dependency,))
-            skill = snapshot.entity(action.instrument_id).data['original_type'] if kind == 'parry' else 'tumble'
-            rank = (actor.data['weapon_skills'] if kind == 'parry' else actor.data['skills']).get(skill, 0) or 0
+            skill = ('unarmed combat' if kind == 'parry' and action.data.get('instrument_id') is None
+                else snapshot.entity(action.instrument_id).data['original_type']
+                    if kind == 'parry' else 'tumble')
+            skill_book = (actor.data['skills'] if kind == 'parry'
+                          and action.data.get('instrument_id') is None
+                          else actor.data['weapon_skills'] if kind == 'parry'
+                          else actor.data['skills'])
+            rank = skill_book.get(skill, 0) or 0
             if status != 'in_reach':
                 success = True
             else:
@@ -1915,7 +1946,19 @@ def _combat(snapshot, action, rng, dependencies, *, pole_set_charge=False,
         if len(row) > 6 and row[6] in ('pin_top', 'pin_bottom'))
     if action.family == 'combat' and action.data['event_type'] == 'touch':
         distance = snapshot.distance(actor.id, target.id)
-        willing = action.data.get('touch_willing') is True
+        object_target = target.category != 'being'
+        parent_id = target.data.get('parent_container_id') if object_target else None
+        protector = snapshot.entities.get(parent_id) if parent_id is not None else None
+        if (object_target and parent_id is not None
+                and (protector is None or protector.category != 'being')):
+            return ActionProposal(action.id, actor.id, (target.id,),
+                'unsupported_object', metadata=())
+        if (object_target and target.data.get('is_magical') is True
+                and protector is None):
+            return ActionProposal(action.id, actor.id, (target.id,),
+                'unsupported_object', metadata=())
+        willing = (action.data.get('touch_willing') is True if not object_target
+            else protector is None)
         if willing and _helpless(actor):
             return ActionProposal(action.id, actor.id, (target.id,), 'unable_to_act')
         if actor.position is None or target.position is None or distance is None:
@@ -1947,8 +1990,10 @@ def _combat(snapshot, action, rng, dependencies, *, pole_set_charge=False,
                     moving_ids = set(getattr(snapshot, 'moving_ids', ()))
                     actor_moving = actor.id in moving_ids or any(
                         row.actor_id == actor.id and row.family == 'run' for row in other_actions)
-                    target_moving = target.id in moving_ids or any(
+                    target_moving = (target.id in moving_ids or any(
                         row.actor_id == target.id and row.family == 'run' for row in other_actions)
+                        or (object_target and math.sqrt(sum(v * v for v in
+                            snapshot.motion_velocities_m_s.get(target.id, (0.0, 0.0, 0.0)))) > 1e-9))
                     check = actor_busy or actor_moving or target_moving
                     if not check:
                         outcome = 'touched'
@@ -1958,9 +2003,13 @@ def _combat(snapshot, action, rng, dependencies, *, pole_set_charge=False,
                         total = sum(rng.roll('1d6') for _ in range(dice_count))
                         outcome = 'touched' if total <= dexterity else 'missed'
                 else:
+                    defender = protector if object_target else target
+                    if defender is None or defender.category != 'being':
+                        return ActionProposal(action.id, actor.id, (target.id,),
+                            'unsupported_object', metadata=())
                     attack_total = (rng.roll('1d20') + actor.data['strategy']['attack']
                                     - (action.data.get('multiple_action_priority', 0) or 0))
-                    defense_total = rng.roll('1d20') + target.data['strategy']['defense']
+                    defense_total = rng.roll('1d20') + defender.data['strategy']['defense']
                     outcome = 'touched' if attack_total > defense_total else 'missed'
         metadata = () if distance is None else (('distance', distance),)
         return ActionProposal(action.id, actor.id, (target.id,), outcome,
@@ -2955,6 +3004,11 @@ def _object_strike(snapshot, action, rng):
         def collect(amount, critical): raw[0] += amount + critical
         damage_path(outcome, potential, action.data['strategy']['extra_damage'], rng.roll,
                     lambda amount: amount, lambda amount: amount, collect)
+        if (action.data.get('two_handed') is True
+                and ('DTSMLHGC'.index(weapon.data.get('size'))
+                     <= 'DTSMLHGC'.index(actor.data.get('size_code')))
+                and weapon.data.get('two_handed_design') is not True):
+            raw[0] = math.floor(1.5 * raw[0])
         amount = raw[0] - hardness if raw[0] > hardness else 0
         effects = (DamageEffect(action.id, target.id, amount, 'object'),)
     return ActionProposal(action.id, actor.id, (target.id,), outcome,
@@ -3305,7 +3359,8 @@ def ready_preparation_eligibility(snapshot, action):
                 or arrow_id not in actor.data.get('possessions', ())
                 or arrow_id not in dict(actor.data.get('body_parts', {})).values()
                 or type(action.data.get('readying_seconds')) is not int
-                or action.data['readying_seconds'] != 1):
+                or action.data['readying_seconds'] != max(1, 2-
+                    _timing_adjustment(action.data.get('strategy', {})))):
             return 'unavailable'
         try:
             validate_pairing(weapon.obj_type, arrow.obj_type,
@@ -3349,7 +3404,7 @@ def ready_preparation_eligibility(snapshot, action):
         ids = action.data.get('ammunition_ids', ())
         if (profile is None or profile.mechanism != 'six-bolt-magazine'
                 or type(action.data.get('readying_seconds')) is not int
-                or action.data['readying_seconds'] != 30
+                or action.data['readying_seconds'] != 20
                 or type(ids) is not tuple or len(ids) != 6 or len(set(ids)) != 6
                 or (magazine is not None and magazine.get('ammunition_ids'))
                 or action.target_id not in actor.data.get('weapons', ())
@@ -3368,12 +3423,12 @@ def ready_preparation_eligibility(snapshot, action):
         from archery_catalog import profile_for
         profile = profile_for(weapon.obj_type)
         span_seconds = {'Hand crossbow': 3, 'Light crossbow': 4,
-                        'Heavy crossbow': 6}.get(weapon.obj_type)
+                        'Heavy crossbow': 5, 'Repeating crossbow': 2}.get(weapon.obj_type)
         if (profile is None or profile.mechanism not in
-                ('manual-spanning', 'mechanical-spanning') or span_seconds is None):
+                ('manual-spanning', 'mechanical-spanning', 'six-bolt-magazine') or span_seconds is None):
             return 'unsupported_motion'
-        expected = max(1, span_seconds-
-            _timing_adjustment(action.data.get('strategy', {})))
+        expected = (span_seconds if profile.mechanism == 'six-bolt-magazine' else
+            max(1, span_seconds-_timing_adjustment(action.data.get('strategy', {}))))
         if (type(action.data.get('readying_seconds')) is not int
                 or action.data['readying_seconds'] != expected):
             return 'unsupported_timing'
@@ -3594,6 +3649,7 @@ def _activity(snapshot, action, rng):
             and magazine is not None and magazine.get('ammunition_ids')
             and magazine['ammunition_ids'][0] == action.instrument_id
             and missile.data.get('parent_container_id') == action.data['launcher_id'])
+        repeating_span = bow.data.get('ready_preparation')
         fixed_aim = action.data.get('aim_mode', 'tracked') == 'fixed'
         feature = None
         if ((not fixed_aim and (target is None
@@ -3621,6 +3677,11 @@ def _activity(snapshot, action, rng):
                      or bow.data['ready_preparation'].get('owner_id') != actor.id
                      or bow.data['ready_preparation'].get('motion') != 'nock'
                      or bow.data['ready_preparation'].get('nocked_ammunition_id') != action.instrument_id)):
+            outcome = 'unavailable'
+        elif (profile.mechanism == 'six-bolt-magazine'
+                and (repeating_span is None
+                    or repeating_span.get('owner_id') != actor.id
+                    or repeating_span.get('motion') != 'span')):
             outcome = 'unavailable'
         elif (profile.mechanism in ('manual-spanning', 'mechanical-spanning')
                 and (bow.data.get('ready_preparation') is None
@@ -3795,7 +3856,8 @@ def _activity(snapshot, action, rng):
                     underdraw_fraction=underdraw,
                     dispersion_quantile_d100=magnitude_q,
                     underdraw_quantile_d100=underdraw_quantile))
-                if profile.mechanism in ('hand-drawn', 'manual-spanning', 'mechanical-spanning'):
+                if profile.mechanism in ('hand-drawn', 'manual-spanning',
+                        'mechanical-spanning', 'six-bolt-magazine'):
                     ready = bow.data['ready_preparation']
                     effects.append(ReadyConsumptionEffect(action.id, actor.id,
                         bow.id, ready['ready_action_id']))
