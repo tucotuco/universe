@@ -2872,8 +2872,9 @@ class GeneratedArenaSession:
                     action, _ = self._coup_de_grace_preflight(
                         candidate, player, entity_id, evidence, motion)
                 elif kind == "break-weapon":
-                    action, _, _ = self._break_weapon_preflight(
-                        candidate, player, entity_id, evidence)
+                    preflight=(self._unarmed_break_weapon_preflight if component.get("unarmed") is True
+                               else self._break_weapon_preflight)
+                    action, _, _ = preflight(candidate, player, entity_id, evidence)
                 elif kind == "pickup":
                     from activities import PickUpAction
                     self._pickup_target_unlocked(candidate, player, entity_id, evidence)
@@ -3657,6 +3658,64 @@ class GeneratedArenaSession:
         try:prepared=encounter.prepare_action(action)
         except Exception as exc:raise ArenaBrowserRequestError(str(exc)) from exc
         return action,prepared,strike
+
+    def _unarmed_break_weapon_preflight(self,candidate,player,entity_id,evidence):
+        if evidence is None or evidence.category!='being' or evidence.present_state!='present':
+            raise ArenaBrowserRequestError('Select a perceived opposing Being first.')
+        encounter=candidate.encounter
+        defender=encounter.get_being(entity_id) if type(entity_id) is str else None
+        if defender is None or defender is player or not encounter.is_aware(player.id,defender.id):
+            raise ArenaBrowserRequestError('Unarmed Break weapon requires an aware opposing Being.')
+        if (player.get_skill_level('unarmed combat') or 0) <= 0:
+            raise ArenaBrowserRequestError('Unarmed Break weapon requires positive Unarmed combat skill.')
+        from hand_resources import functional_hands
+        hands=functional_hands(player.current.body_parts,
+            getattr(getattr(player.current,'states',None),'states',{}))
+        free=[hand for hand in ('left hand','right hand')
+              if hand in hands and player.current.body_parts.get(hand) is None]
+        if not free:
+            raise ArenaBrowserRequestError('Unarmed Break weapon requires a free functional arm.')
+        ledger=object.__getattribute__(player,'__dict__').get('_arena_perception_ledger')
+        strike=self._visible_incoming_strike(candidate,player,defender,ledger)
+        if strike is None:
+            raise ArenaBrowserRequestError('No currently perceived pending attack by this Being targets the player.')
+        weapon_evidence=None if ledger is None else next(
+            (row for row in ledger.current if row.entity_id==strike.instrument_id),None)
+        if (weapon_evidence is None or weapon_evidence.category not in ('object','weapon')
+                or weapon_evidence.present_state!='carried' or weapon_evidence.owner_id!=defender.id):
+            raise ArenaBrowserRequestError('The attacking weapon is not currently identified in player-owned perception.')
+        arm=candidate.universe.library.weapon_dictionary.get_object_definition('Arm')
+        if arm is None:
+            raise ArenaBrowserRequestError('The native Arm Swing profile is unavailable.')
+        from melee_combat import effective_melee_reach_meters
+        action=Action(candidate.universe,encounter.time,encounter.time+1,'break weapon',
+            player.id,defender.id,None)
+        action.break_weapon_id=strike.instrument_id
+        action.break_motion='swing'
+        action.break_unarmed=True
+        action.break_arm_hand=free[0]
+        action.reach=effective_melee_reach_meters(player.current,arm)
+        action.end_time=encounter.time+max(1,arm.St()-action.strategy.timing_adjustment())
+        try:prepared=encounter.prepare_action(action)
+        except Exception as exc:raise ArenaBrowserRequestError(str(exc)) from exc
+        return action,prepared,strike
+
+    def choose_unarmed_break_weapon(self,payload):
+        if type(payload) is not dict or set(payload)!={'handle'} or type(payload['handle']) is not str:
+            raise ArenaBrowserRequestError('Unarmed Break weapon accepts one currently perceived opponent handle.')
+        with self._lock:
+            if self._active is None:raise ArenaBrowserRequestError('Generate an Encounter first.')
+            candidate=self._active;player=candidate.participants[0].native.being
+            entity_id=next((key for key,value in self._view_handles.items() if value==payload['handle']),None)
+            ledger=object.__getattribute__(player,'__dict__').get('_arena_perception_ledger')
+            evidence=None if ledger is None else next((row for row in ledger.current if row.entity_id==entity_id),None)
+            action,prepared,strike=self._unarmed_break_weapon_preflight(candidate,player,entity_id,evidence)
+            try:candidate.encounter.schedule_action(action)
+            except Exception as exc:raise ArenaBrowserRequestError('Native Unarmed Break weapon Choice refused; Arena state is unchanged.') from exc
+            self._selected_entity_handle=payload['handle']
+            self._trace.native_advance(None,None,
+                f'action=break_weapon_unarmed target_weapon={strike.instrument_id} duration={prepared.end_time-prepared.start_time:g}s')
+            return self._view_unlocked()
 
     def choose_break_weapon(self,payload):
         if type(payload) is not dict or set(payload)!={'handle'} or type(payload['handle']) is not str:
@@ -4712,6 +4771,23 @@ class GeneratedArenaSession:
                     (f" ({duration:g} s)" if duration is not None else ""),"reason":reason,
                     "target":target_view,"duration_seconds":duration})
                 continue
+            elif name.casefold()=="break weapon (unarmed)":
+                status,reason,duration='unavailable','Select an aware opponent with a currently perceived pending attack; a free functional arm and positive Unarmed combat skill are required.',None
+                target_view=(None if selected is None else {"handle":handle,"name":selected["name"],
+                    "type":selected["type"],"present_state":selected["present_state"]})
+                if supported_actions.get(Action,False):
+                    try:
+                        _,prepared,_=self._unarmed_break_weapon_preflight(candidate,player,entity_id,evidence)
+                        status='available';duration=prepared.end_time-prepared.start_time
+                        reason=('Native unarmed Arm Swing Break uses the designated free functional arm; '
+                                'the pending attack remains scheduled and later-boundary weapon use observes destruction.')
+                    except ArenaBrowserRequestError as exc:reason=str(exc)
+                catalog_rows.append({"name":name,"group":"Held Object actions","target_type":"being",
+                    "required_skill":source_row["required_skill"],"is_melee":source_row["is_melee"],
+                    "status":status,"display_name":"Break weapon unarmed"+
+                    (f" ({duration:g} s)" if duration is not None else ""),"reason":reason,
+                    "target":target_view,"duration_seconds":duration})
+                continue
             elif name.casefold() in ("grab being", "hold being", "break hold", "release grip", "grapple", "grapple escape", "takedown", "reverse", "pin from above", "pin from below", "trip", "bull rush", "overrun", "end-run"):
                 event_type = {"grab being":"grab", "hold being":"hold",
                               "break hold":"break hold", "release grip":"release grip", "grapple":"grapple",
@@ -5080,9 +5156,6 @@ class GeneratedArenaSession:
             elif name.casefold().startswith("shoot"):
                 reason = ("Unavailable: adopted bow data provide timing, range, and damage but no arrow "
                           "velocity/flight-time or native ammunition release profile.")
-            elif name.casefold() == "break weapon (unarmed)":
-                reason = ("Unarmed Break weapon remains an explicit native TODO; the Arena has no "
-                          "unarmed weapon-damage Choice or resolver route.")
             elif name.casefold() == "multiple action":
                 reason = ("The Arena supports ordered multi-Action programs through the composer and "
                           "specific native program routes; there is no standalone Multiple Action Choice.")

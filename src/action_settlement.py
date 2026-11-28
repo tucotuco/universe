@@ -1238,8 +1238,10 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
                         or (projectile.data.get('projectile_collision_object_id'),)))
                 valid_target = (effect.target_id == action.target_id if action.data.get('event_type') == 'strike object'
                     else action.data.get('event_type') == 'break weapon' and effect.target_id in
-                        (action.instrument_id,action.data.get('break_weapon_id'))
-                        and (effect.target_id in actor.data.get('held',()) or effect.target_id in body.data.get('held',())))
+                        (action.instrument_id,action.data.get('break_weapon_id'),
+                         actor.data.get('armor_id') if action.data.get('break_unarmed') is True else None)
+                        and (effect.target_id in actor.data.get('held',()) or effect.target_id in body.data.get('held',())
+                             or effect.target_id == actor.data.get('armor_id')))
                 ordinary_object_strike = (action.family == 'object_strike'
                     and proposal.outcome in ('normal','critical','broken') and valid_target)
                 held_break_target = (ordinary_object_strike
@@ -1255,6 +1257,13 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
                          'Object damage lacks supported target hardness and strike provenance')
                 return effect.target_id, ('object_damage', action.id, effect.target_id)
             if layer in ('body', 'critical_bypass'):
+                if (action.family == 'object_strike' and action.data.get('event_type') == 'break weapon'
+                        and action.data.get('break_unarmed') is True):
+                    _require(layer == 'body' and proposal.outcome == 'broken'
+                             and effect.target_id == action.actor_id
+                             and recipient.category == 'being',
+                             'Unarmed Break injury must damage only its breaker')
+                    return effect.target_id, ('damage', action.id, effect.target_id, 'body')
                 _require(effect.target_id == body_id, 'body/self-hit recipient contradicts Action')
                 if layer == 'critical_bypass':
                     _require(proposal.outcome in ('critical', 'stunned_critical', 'fatal'), 'critical bypass on noncritical Action')
@@ -1396,9 +1405,13 @@ def _validate_complete_outcome(proposal, action, entities, snapshot):
     _require(len(fatals) == int(proposal.outcome == 'fatal'), 'missing/extra fatal effect')
     if action.family == 'object_strike':
         object_impacts=[e for e in damage if e.component == 'object']
+        unarmed_break = (action.data.get('event_type') == 'break weapon'
+                         and action.data.get('break_unarmed') is True)
+        self_injuries=[e for e in damage if e.component == 'body']
         expected = int(proposal.outcome in ('normal','critical','broken'))
         _require(len(object_impacts) >= expected and len(object_impacts) <= expected+1
-                 and len(effects) == len(object_impacts),
+                 and (not unarmed_break or len(self_injuries) <= 1)
+                 and len(effects) == len(object_impacts)+len(self_injuries),
                  'Object strike damage does not match its native outcome')
     if action.family=='disarm' and proposal.outcome=='landing_choice_pending':
         _require(dict(proposal.metadata).get('margin',0)>0

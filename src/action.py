@@ -700,28 +700,48 @@ class Action(Event):
             if type(encounter) is not Encounter or encounter.progression_mode != 'transactional':
                 raise ValueError('Break weapon requires the native transactional Encounter pathway')
             actor, defender = encounter.get_being(self.actor_id), encounter.get_being(self.target_id)
+            data = object.__getattribute__(self,'__dict__')
+            unarmed = data.get('break_unarmed') is True
             weapon, victim_weapon = self.get_instrument(), encounter.universe.get_object_by_id(
-                object.__getattribute__(self,'__dict__').get('break_weapon_id'))
+                data.get('break_weapon_id'))
             motion = object.__getattribute__(self,'__dict__').get('break_motion')
             reach = object.__getattribute__(self,'__dict__').get('reach')
             if (actor is None or defender is None or actor is defender
                     or self.actor_id not in encounter.being_list or self.target_id not in encounter.being_list
                     or not encounter.is_aware(self.actor_id,self.target_id)):
                 raise ValueError('Break weapon requires two aware participating Beings')
-            if (weapon is None or self.instrument_id not in actor.armed_with(encounter.universe).values()
-                    or victim_weapon is None or victim_weapon.id not in defender.armed_with(encounter.universe).values()):
-                raise ValueError('Break weapon requires the actual held weapons of both Beings')
-            if motion != 'swing' or motion not in weapon.get_melee_types():
-                raise ValueError('Break weapon uses a supported swing with the attacking weapon')
-            timing = weapon.St()
-            if (type(timing) not in (int,float) or timing <= 0
-                    or self.end_time-self.start_time != max(1,timing-self.strategy.timing_adjustment())
-                    or type(reach) not in (int,float) or reach <= 0):
-                raise ValueError('Break weapon timing or reach is invalid')
-            from melee_combat import effective_melee_reach_meters
-            expected = effective_melee_reach_meters(actor.current,weapon.current)
-            if not math.isclose(reach,expected,rel_tol=1e-12,abs_tol=1e-12):
-                raise ValueError('Break weapon reach differs from native Being/weapon dimensions')
+            if victim_weapon is None or victim_weapon.id not in defender.armed_with(encounter.universe).values():
+                raise ValueError('Break weapon requires the actual held target weapon')
+            if unarmed:
+                hand = data.get('break_arm_hand')
+                from hand_resources import functional_hands
+                if (weapon is not None or self.instrument_id is not None
+                        or hand not in ('left hand', 'right hand')
+                        or hand not in functional_hands(actor.current.body_parts,
+                            getattr(getattr(actor.current, 'states', None), 'states', {}))
+                        or actor.current.body_parts.get(hand) is not None
+                        or (actor.get_skill_level('unarmed combat') or 0) <= 0):
+                    raise ValueError('Unarmed Break requires a free functional arm and positive Unarmed combat skill')
+                arm = encounter.universe.library.weapon_dictionary.get_object_definition('Arm')
+                if arm is None or motion != 'swing':
+                    raise ValueError('Unarmed Break requires the native Arm Swing profile')
+                native_timing = arm.St()
+                from melee_combat import effective_melee_reach_meters
+                expected_reach = effective_melee_reach_meters(actor.current, arm)
+            else:
+                if weapon is None or self.instrument_id not in actor.armed_with(encounter.universe).values():
+                    raise ValueError('Break weapon requires the actual held attacking weapon')
+                if motion != 'swing' or motion not in weapon.get_melee_types():
+                    raise ValueError('Break weapon uses a supported swing with the attacking weapon')
+                native_timing = weapon.St()
+                from melee_combat import effective_melee_reach_meters
+                expected_reach = effective_melee_reach_meters(actor.current, weapon.current)
+            if (type(native_timing) not in (int, float) or not math.isfinite(native_timing)
+                    or native_timing <= 0
+                    or self.end_time - self.start_time != max(1, native_timing - self.strategy.timing_adjustment())
+                    or type(reach) not in (int, float) or not math.isfinite(reach) or reach <= 0
+                    or not math.isclose(reach, expected_reach, rel_tol=1e-12, abs_tol=1e-12)):
+                raise ValueError('Break weapon Swing timing or Reach declaration is invalid')
             from melee_combat import MeleeStrike
             from melee_defense import MeleeDefense
             # A legal response may be chosen against an opponent's accepted

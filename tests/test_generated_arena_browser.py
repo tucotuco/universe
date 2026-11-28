@@ -2406,7 +2406,7 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
         self.assertIn("/api/generated/object-strike",page)
         self.assertIn("function submitCoupDeGrace(handle,motion)",page)
         self.assertIn("/api/generated/coup-de-grace",page)
-        self.assertIn("function submitBreakWeapon(handle)",page)
+        self.assertIn("function submitBreakWeapon(handle,unarmed=false)",page)
         self.assertIn("/api/generated/break-weapon",page)
         profile=json.loads((ROOT/"tests/fixtures/arena/starter.json").read_text())
         self.session=GeneratedArenaSession(root_seed_factory=lambda:20261107,
@@ -2817,7 +2817,7 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
     def test_break_weapon_http_choice_restores_pending_actual_weapon_action(self):
         status,page=self.request("/")
         self.assertEqual(status,200)
-        self.assertIn("function submitBreakWeapon(handle)",page)
+        self.assertIn("function submitBreakWeapon(handle,unarmed=false)",page)
         self.assertIn("/api/generated/break-weapon",page)
         self.session=GeneratedArenaSession(root_seed_factory=lambda:20261109,
             ground_loadout_profile=json.loads((ROOT/"tests/fixtures/arena/empty.json").read_text()))
@@ -2900,6 +2900,68 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
             self.assertEqual(evidence['break'],'broken')
             self.assertEqual(evidence['hp'],0)
             self.assertEqual(evidence['attack'],'weapon_unavailable')
+
+    def test_r74_unarmed_break_weapon_is_exposed_and_accepted_through_native_http(self):
+        page_status,page=self.request("/")
+        self.assertEqual(page_status,200)
+        self.assertIn("/api/generated/break-weapon-unarmed",page)
+        self.assertIn("actionBreakWeaponUnarmed",page)
+        self.session=GeneratedArenaSession(root_seed_factory=lambda:20261128,
+            ground_loadout_profile=json.loads((ROOT/"tests/fixtures/arena/empty.json").read_text()))
+        status,_=self.request("/api/generated/generate",{
+            "starting_experience":"5000000","width_cells":"10","height_cells":"5",
+            "equipment_mode":"equipped","opponent_strategy":"none"})
+        self.assertEqual(status,200)
+        candidate=self.session.active_candidate;encounter=candidate.encounter
+        player=candidate.participants[0].native.being
+        opponent=candidate.participants[1].native.being
+        from spatial.state import CartesianPosition
+        origin=player.get_position()
+        opponent.set_position(CartesianPosition(origin.x+.1,origin.y,origin.z))
+        player.set_hex_facing(nearest_facing((.1,0,0)))
+        player.set_skill_level(candidate.universe.get_skill_dictionary(),"unarmed combat",1)
+        from melee_combat import MeleeStrike
+        opponent_weapon=next(iter(opponent.armed_with(candidate.universe).values()))
+        weapon=candidate.universe.get_object_by_id(opponent_weapon)
+        weapon.current.hit_points=1;weapon.current.hardness=0
+        attack=MeleeStrike(encounter,opponent.id,player.id,opponent_weapon,
+            motion='thrust',reach=2)
+        self.assertEqual(self.request("/api/generated/run",{})[0],200)
+        self.assertEqual(self.request("/api/generated/advance",{"seconds":1})[0],200)
+        attack.start_time=encounter.time;attack.end_time=encounter.time+6
+        encounter.schedule_action(attack)
+        self.assertEqual(self.request("/api/generated/advance",{"seconds":1})[0],200)
+        handle=self.session._view_handles[opponent.id]
+        inspected=self.request("/api/generated/inspect",{"handle":handle})
+        self.assertEqual(inspected[0],200,inspected[1])
+        row=next(item for item in inspected[1]["action_catalog"]["entries"]
+            if item["name"].casefold()=="break weapon (unarmed)")
+        self.assertEqual(row["status"],"available",row["reason"])
+        status,accepted=self.request("/api/generated/break-weapon-unarmed",{"handle":handle})
+        self.assertEqual(status,200,accepted)
+        action=next(member.action for choice in encounter._choice_book._choices.values()
+            for member in choice.members if type(member.action) is Action
+            and member.action.event_type=="break weapon" and member.action.instrument_id is None)
+        self.assertEqual(action.break_unarmed,True)
+        self.assertEqual(action.break_weapon_id,opponent_weapon)
+        wire=self.session.save_encounter_bytes()
+        restored_a=GeneratedArenaSession(root_seed_factory=lambda:11)
+        restored_b=GeneratedArenaSession(root_seed_factory=lambda:12)
+        restored_a.load_encounter_bytes(wire);restored_b.load_encounter_bytes(wire)
+        for restored in (restored_a,restored_b):
+            restored_action=next(member.action for choice in restored.active_candidate.encounter._choice_book._choices.values()
+                for member in choice.members if type(member.action) is Action
+                and member.action.event_type=="break weapon" and member.action.instrument_id is None)
+            self.assertTrue(restored_action.break_unarmed)
+            while restored.active_candidate.encounter.time<6:
+                restored.advance_one_second()
+        receipt_a=restored_a.active_candidate.encounter.inspect_committed(6).action(action.id)
+        receipt_b=restored_b.active_candidate.encounter.inspect_committed(6).action(action.id)
+        self.assertEqual(receipt_a.facts,receipt_b.facts)
+        self.assertNotEqual(receipt_a.facts.outcome,'unsupported_object')
+        self.assertEqual(restored_a.active_candidate.universe.get_object_by_id(opponent_weapon).hit_points(),
+            restored_b.active_candidate.universe.get_object_by_id(opponent_weapon).hit_points())
+        self.assertEqual(restored_a._rng_cursor.state,restored_b._rng_cursor.state)
 
     def test_armed_feint_uses_browser_route_and_pending_save_load(self):
         import base64

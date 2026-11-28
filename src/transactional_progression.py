@@ -654,10 +654,13 @@ def validate_action_contract(encounter,action,*,_force=False):
                 or data.get('coup_motion') not in ('swing', 'thrust')):
             raise TransactionalProgressionError('native Coup de grace requires its target, weapon, and attack motion')
     if type(action) is Action and data['event_type'] == 'break weapon':
-        if (data.get('instrument_id') is None or data.get('target_id') is None
-                or type(data.get('break_weapon_id')) is not str
-                or data.get('break_motion') != 'swing'):
-            raise TransactionalProgressionError('native Break weapon requires both weapon identities and swing motion')
+        unarmed = data.get('break_unarmed') is True
+        if (data.get('target_id') is None or type(data.get('break_weapon_id')) is not str
+                or data.get('break_motion') != 'swing'
+                or (unarmed and (data.get('instrument_id') is not None
+                    or data.get('break_arm_hand') not in ('left hand','right hand')))
+                or (not unarmed and data.get('instrument_id') is None)):
+            raise TransactionalProgressionError('native Break weapon requires its target, source profile, and swing motion')
     if type(action) is Action and data['event_type'] == 'disarm':
         if (data.get('target_id') is None
                 or type(data.get('disarm_weapon_id')) is not str

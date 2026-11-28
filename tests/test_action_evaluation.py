@@ -2317,6 +2317,36 @@ class TestActionEvaluation(unittest.TestCase):
         later=self.enc.inspect_committed(math.ceil(follow.end_time)).action(follow.id)
         self.assertEqual(later.facts.outcome,'weapon_unavailable')
 
+    def test_r74_unarmed_break_weapon_uses_arm_swing_and_applies_reciprocal_body_damage(self):
+        from melee_combat import effective_melee_reach_meters
+        self.a.set_position(CartesianPosition(0,0,0));self.b.set_position(CartesianPosition(.2,0,0))
+        self.a.current.skills.skills['unarmed combat']=1
+        self.a.current.body_parts['left hand']=None
+        self.a.set_hit_points(4)
+        victim=self.world.get_object_by_id(self.w3)
+        victim.current.hit_points=5;victim.current.hardness=0
+        self.enc.enable_transactional_progression(quiescent=True)
+        follow=MeleeStrike(self.enc,self.b.id,self.a.id,self.w3,motion='thrust',reach=2)
+        follow.end_time=5;self.enc.schedule_action(follow)
+        arm=self.world.library.get_weapon_definition('Arm')
+        breaker=Action(self.world,0,1,'break weapon',self.a.id,self.b.id,None)
+        breaker.break_weapon_id=self.w3;breaker.break_motion='swing'
+        breaker.break_unarmed=True;breaker.break_arm_hand='left hand'
+        breaker.reach=effective_melee_reach_meters(self.a.current,arm)
+        breaker.end_time=arm.St();self.enc.schedule_action(breaker)
+        from action_evaluation import capture_snapshot
+        values=iter((15,3,3,3))
+        def roll(ctx,dice):
+            value=next(values)
+            ctx.trace.append(RandomDraw(ctx.action_id,dice,int(dice[2:].split('+')[0]),value))
+            return value
+        self.enc.time=0
+        with patch.object(_ProvisionalRandom,'roll',roll):self.enc.step(4)
+        receipt=self.enc.inspect_committed(4).action(breaker.id)
+        self.assertEqual(receipt.facts.outcome,'broken', receipt.facts)
+        self.assertEqual(victim.hit_points(),0)
+        self.assertEqual(self.a.hit_points(),1)
+
     def test_native_break_weapon_failed_attempt_preserves_both_weapons(self):
         self.a.set_position(CartesianPosition(0,0,0)); self.b.set_position(CartesianPosition(.2,0,0))
         self.a.current.skills.weapon_skills['Dagger']=2

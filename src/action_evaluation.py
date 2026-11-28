@@ -386,7 +386,7 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
             selected['observed_target_samples'] = freeze(observed_samples)
         if multiple_action_priority is not None:
             selected['multiple_action_priority'] = multiple_action_priority
-        for key in ('reach','body_region','two_handed','shield_bash','shield_hand','motion','feint_motion','feint_source_action_id','coup_motion','object_motion','break_motion','break_weapon_id','break_target_action_id','disarm_weapon_id','disarm_motion','disarm_hand','ready_motion','readying_seconds','nocked_ammunition_id','kind','target_action_id','ready_at','threat_at_schedule','shield_size_points','shield_timing_points',
+        for key in ('reach','body_region','two_handed','shield_bash','shield_hand','motion','feint_motion','feint_source_action_id','coup_motion','object_motion','break_motion','break_weapon_id','break_target_action_id','break_unarmed','break_arm_hand','disarm_weapon_id','disarm_motion','disarm_hand','ready_motion','readying_seconds','nocked_ammunition_id','kind','target_action_id','ready_at','threat_at_schedule','shield_size_points','shield_timing_points',
                     'minimum_distance','practice_experience','max_distance','spotting_conditions','declared_roll','episode_time','topic','experience_policy','canceled_at','cancellation_reason','parry_motion','parry_hand','prepared_defense_action_id','strategy_pool','deflect_polar_degrees','deflect_azimuth_degrees','grab_hand','touch_action_id','touch_willing','grip_id','grapple_id','grapple_position','trip_source_action_id','trip_defender_ability','trip_size_categories','holder_id','holder_hand','object_grip_id','charge','charge_continuation_source_id','bull_rush_target_willing','end_run_exit_position','end_run_movement_conditions','end_run_occupant_willing','end_run_rate','end_run_origin_position','end_run_target_position','end_run_origin_cell','end_run_target_cell','end_run_phase_result','new_facing','new_posture'):
             if key in ad:
                 selected[key] = (position(ad[key]) if key in (
@@ -667,6 +667,12 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
             data['unarmed_profiles'] = freeze({name:
                 native_data(weapon_dictionary['objects'][name], (WeaponDefinition,))['attacks']
                 for name in ('Arm','Leg') if name in weapon_dictionary['objects']})
+            arm_definition = weapon_dictionary['objects'].get('Arm')
+            if arm_definition is not None:
+                arm_data = native_data(arm_definition, (WeaponDefinition,))
+                data['unarmed_break_profile'] = freeze({
+                    'attacks': arm_data['attacks'], 'hardness': arm_data['hardness'],
+                    'hit_points': arm_data['hit_points'], 'length': arm_data['length']})
             armor_penalty = 0
             armor_id = cd.get('armor_id')
             if armor_id is not None:
@@ -811,7 +817,9 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
                     raise EvaluationIntegrityError('locked-gauntlet attachment lacks authentic native owner/hand/Object custody')
         elif type(obj) is ArmorInstance:
             category = 'armor'
+            armor_data = native_data(od['original'], (ArmorDefinition,))
             data['defenses'] = freeze(cd['defenses'])
+            data['original_type'] = freeze(armor_data['obj_type'])
         elif type(obj) is ObjectInstance:
             # The native Object Spot adapter may report only whether this
             # Object's already modeled point-mass flight is active at the
@@ -2929,7 +2937,9 @@ def _object_strike(snapshot, action, rng):
     """Resolve the adopted immobile, nonmagical Object branch transactionally."""
     actor, target = snapshot.entity(action.actor_id), snapshot.entity(action.target_id)
     priority_penalty = action.data.get('multiple_action_priority', 0) or 0
-    weapon = snapshot.entity(action.instrument_id)
+    unarmed_break = (action.data['event_type'] == 'break weapon'
+                     and action.data.get('break_unarmed') is True)
+    weapon = None if unarmed_break else snapshot.entity(action.instrument_id)
     if action.data['event_type'] == 'break weapon':
         defender = target
         victim_weapon = snapshot.entity(action.data['break_weapon_id'])
@@ -2954,8 +2964,9 @@ def _object_strike(snapshot, action, rng):
         metadata=() if distance is None else (('distance',distance),)
         if actor.hp<=0 or actor.data['fatigue_level']>=5:
             return ActionProposal(action.id,actor.id,(defender.id,),'unable_to_act',metadata=metadata)
-        if (victim_weapon.id not in defender.data['held'] or weapon.id not in actor.data['held']
-                or weapon.hp<=0 or victim_weapon.hp<=0):
+        if (victim_weapon.id not in defender.data['held'] or victim_weapon.hp<=0
+                or (not unarmed_break and (weapon is None or weapon.id not in actor.data['held']
+                    or weapon.hp<=0))):
             return ActionProposal(action.id,actor.id,(defender.id,),'weapon_unavailable',metadata=metadata)
         # The adopted magical-weapon paragraph requires saving throws against
         # DC 15 plus a magic bonus. No native saving-bonus fact is represented.
@@ -2965,10 +2976,33 @@ def _object_strike(snapshot, action, rng):
         if status!='in_reach':
             return ActionProposal(action.id,actor.id,(defender.id,),status,metadata=metadata)
         hardness=victim_weapon.data.get('hardness')
-        source_hardness=weapon.data.get('hardness')
+        source_profile = actor.data.get('unarmed_break_profile', {}) if unarmed_break else {}
+        source_object_id = None
+        if unarmed_break and actor.data.get('armor_id') is not None:
+            armor = snapshot.entity(actor.data['armor_id'])
+            armor_type=armor.data.get('original_type')
+            if armor_type in ('No armor', 'Normal clothing', 'Cold clothing',
+                              'Very cold clothing', 'Breastplate', 'Chain shirt'):
+                source_profile=actor.data.get('unarmed_break_profile', {})
+            elif armor_type in (
+                    'Gauntlet', 'Locked gauntlet', 'Spiked gauntlet',
+                    'Padded armor', 'Leather armor', 'Studded leather armor',
+                    'Ring mail', 'Hide', 'Scale mail', 'Brigandine armor',
+                    'Chain mail', 'Banded armor', 'Half-plate armor', 'Full plate armor'):
+                source_object_id = armor.id
+                source_profile = {'hardness': armor.data.get('hardness'), 'hit_points': armor.hp}
+            else:
+                return ActionProposal(action.id,actor.id,(defender.id,),'unsupported_object',metadata=metadata)
+        source_hardness=(source_profile.get('hardness') if unarmed_break
+                         else weapon.data.get('hardness'))
         if any(type(x) not in (int,float) or x<0 for x in (hardness,source_hardness)):
             return ActionProposal(action.id,actor.id,(defender.id,),'unsupported_object',metadata=metadata)
-        motion='S'; attack_die=weapon.data['attacks'][motion]['d']
+        motion='S'
+        attack_profile = (actor.data.get('unarmed_break_profile', {}).get('attacks', {}).get(motion)
+                          if unarmed_break else weapon.data['attacks'][motion])
+        if type(attack_profile) not in (dict, MappingProxyType) or type(attack_profile.get('d')) is not int:
+            return ActionProposal(action.id,actor.id,(defender.id,),'unsupported_object',metadata=metadata)
+        attack_die=attack_profile['d']
         opposing_defense=following[0].family=='defense'
         following_motion = (following[0].data.get('parry_motion') if opposing_defense
                             else following[0].data['event_type'])
@@ -2979,7 +3013,8 @@ def _object_strike(snapshot, action, rng):
             following[0].data.get('strategy',{}).get('defense'))
         if not opposing_defense and type(opposing_level) is not int:
             return ActionProposal(action.id,actor.id,(defender.id,),'unsupported_object',metadata=metadata)
-        skill=actor.data['weapon_skills'].get(weapon.data['original_type'],0)
+        skill=(actor.data['skills'].get('unarmed combat',0) if unarmed_break else
+               actor.data['weapon_skills'].get(weapon.data['original_type'],0))
         adjustment=actor.data['fatigue_adjustments'][actor.data['fatigue_level']]['ability_adjustment']
         if adjustment is None:
             return ActionProposal(action.id,actor.id,(defender.id,),'unable_to_act',metadata=metadata)
@@ -2998,9 +3033,20 @@ def _object_strike(snapshot, action, rng):
             breaks=total_raw>=threshold
             victim_loss=victim_weapon.hp if breaks else (total_raw-hardness if total_raw>hardness else 0)
             effects.append(DamageEffect(action.id,victim_weapon.id,victim_loss,'object'))
-            own_threshold=source_hardness+weapon.hp
+            own_hp = actor.hp if unarmed_break and source_object_id is None else (
+                source_profile.get('hit_points') if unarmed_break else weapon.hp)
+            own_threshold=source_hardness+own_hp
             if breaks and own_threshold< threshold:
-                effects.append(DamageEffect(action.id,weapon.id,weapon.hp,'object'))
+                if unarmed_break and source_object_id is None:
+                    constitution_bonus=(actor.data['abilities'].get('CON',10)-10)//2
+                    backlash_die=(6 if victim_weapon.data.get('original_type') in snapshot.pole_weapon_names
+                                  else victim_weapon.data['attacks']['S']['d'])
+                    backlash=max(0,rng.roll(f'1d{backlash_die}')-constitution_bonus)
+                    effects.append(DamageEffect(action.id,actor.id,min(actor.hp,backlash),'body'))
+                else:
+                    source_id=source_object_id if unarmed_break else weapon.id
+                    source_hp=own_hp if unarmed_break else weapon.hp
+                    effects.append(DamageEffect(action.id,source_id,source_hp,'object'))
             outcome='broken' if breaks else 'normal'
         targets=tuple(sorted({defender.id,*(e.target_id for e in effects)}))
         return ActionProposal(action.id,actor.id,targets,outcome,tuple(effects),metadata=metadata)
