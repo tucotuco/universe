@@ -199,6 +199,7 @@ _ARENA_TAGS = frozenset({
     'action_evaluation.ProtectionEffect','action_evaluation.PickupEffect',
     'action_evaluation.DisarmLandingPendingEffect',
     'action_evaluation.StunEffect','action_evaluation.SubdualEffect',
+    'action_evaluation.PullMotionEffect',
     'action_evaluation.ReadyWeaponEffect','action_evaluation.ShieldEquipmentEffect','action_evaluation.ReadyPreparationEffect','action_evaluation.ReadyConsumptionEffect','action_evaluation.DelayDefenseEffect','action_evaluation.DropObjectEffect','action_evaluation.DisarmTakeEffect','action_evaluation.GrappleStateEffect','action_evaluation.PositionEffect','action_evaluation.ObjectGripEffect','action_evaluation.PracticeEffect',
     'observer_proposals.ActionOutcomeEffect','observer_proposals.LifecycleEffect',
     'observer_proposals.ReservationReleaseEffect',

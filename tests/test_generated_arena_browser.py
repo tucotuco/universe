@@ -82,14 +82,16 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         self.assertEqual(rows["dodge"]["status"], "available")
         self.assertEqual(rows["block"]["status"], "unavailable")
         self.assertIn("equipped", rows["block"]["reason"])
-        self.assertIn("TODO", rows["break weapon (unarmed)"]["reason"])
+        self.assertNotEqual(rows["break weapon (unarmed)"]["status"],
+                            "not_implemented")
         self.assertNotIn("undefended attack", rows)  # defense condition, not an Action
         self.assertNotIn("multiple action", rows)  # composition/resource label, not an Action
         self.assertEqual((rows["draw"]["action_id"], rows["nock"]["action_id"],
                           rows["drop"]["action_id"], rows["regrip"]["action_id"],
                           rows["pull"]["action_id"]),
                          ("draw", "nock", "drop", "regrip", "pull"))
-        self.assertEqual(rows["pull"]["status"], "not_implemented")
+        self.assertEqual(rows["pull"]["status"], "unavailable")
+        self.assertIn("physical Grip", rows["pull"]["reason"])
 
     def test_complete_inventory_reconciles_config_and_adopted_appendix_actions(self):
         aliases = {"deflect (unarmed)": "deflect", "ready weapon": "draw",

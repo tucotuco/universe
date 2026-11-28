@@ -18,7 +18,7 @@ from action_evaluation import UnsupportedEvaluation, EvaluationIntegrityError, f
 from interval_staging import (IntervalCandidate, AuthorityReference, _ISSUED_CANDIDATES,
     validate_interval_candidate, _read_set, _rng_input, _native_lock, _preflight, _semantic, _validate_closure, _digest, _guard_methods)
 from action_choice import declaration
-from action_evaluation import ProjectileReleaseEffect, PickupEffect, ReadyWeaponEffect, ShieldEquipmentEffect, ReadyPreparationEffect, ReadyConsumptionEffect, DelayDefenseEffect, DropObjectEffect, DisarmTakeEffect, DisarmLandingPendingEffect, GrappleStateEffect, PositionEffect, InSituPositionEffect, ObjectGripEffect, StunEffect, SubdualEffect
+from action_evaluation import ProjectileReleaseEffect, PickupEffect, ReadyWeaponEffect, ShieldEquipmentEffect, ReadyPreparationEffect, ReadyConsumptionEffect, DelayDefenseEffect, DropObjectEffect, DisarmTakeEffect, DisarmLandingPendingEffect, GrappleStateEffect, PositionEffect, InSituPositionEffect, ObjectGripEffect, StunEffect, SubdualEffect, PullMotionEffect
 from throwing import ProjectileFlight, ProjectileBoundaryState
 from encounter import Encounter
 from experience import BatchSkillUse
@@ -604,6 +604,17 @@ def _make_plan(encounter,candidate,rng_owner):
                 raise PublicationRejected('Charge-Overrun position target or source changed before publication')
             plan.attr('movement',target.spatial_state,'position',
                 CartesianPosition(*effect.position),chain=True)
+            continue
+        if type(effect) is PullMotionEffect:
+            source = events.get(effect.source_action_id)
+            target = objects.get(effect.target_id)
+            if (source is None or source.event_type != 'pull'
+                    or source.target_id != effect.target_id
+                    or type(target) is not BeingInstance
+                    or target.spatial_state is None):
+                raise PublicationRejected('Pull motion target or source changed before publication')
+            plan.attr('movement', target.spatial_state, 'velocity_m_s',
+                tuple(effect.velocity_m_s), chain=True)
             continue
         if type(effect) is InSituPositionEffect:
             source=events.get(effect.source_action_id)
@@ -2034,6 +2045,11 @@ def _committed_consistency(encounter,candidate,plan):
             if (type(target) is not BeingInstance or target.get_position() is None
                     or target.get_position().as_tuple()!=effect.position):
                 raise PublicationRejected('Charge-Overrun position post-write consistency failed')
+        elif type(effect) is PullMotionEffect:
+            target = objects.get(effect.target_id)
+            if (type(target) is not BeingInstance or target.spatial_state is None
+                    or tuple(target.spatial_state.velocity_m_s) != tuple(effect.velocity_m_s)):
+                raise PublicationRejected('Pull velocity post-write consistency failed')
         elif type(effect) is InSituPositionEffect:
             target=objects.get(effect.target_id)
             current=(None if type(target) is not BeingInstance else

@@ -13,7 +13,7 @@ from spatial.state import CartesianPosition
 from action_evaluation import (EvaluationSnapshot, EvaluationResult, ActionView,
     EntityView, ActionProposal, DamageEffect, FatalEffect, ProtectionEffect, DropObjectEffect, DisarmTakeEffect, DisarmLandingPendingEffect, GrappleStateEffect, PositionEffect, InSituPositionEffect,
     PracticeEffect, AwarenessEffect, DefenseEffect, DelayDefenseEffect, EffectIdentity, IdentifiedEffect,
-    RandomDraw, ProjectileReleaseEffect, PickupEffect, ReadyWeaponEffect, ShieldEquipmentEffect, ReadyPreparationEffect, ReadyConsumptionEffect, ObjectGripEffect, StunEffect, SubdualEffect, UnsupportedEvaluation,
+    RandomDraw, ProjectileReleaseEffect, PickupEffect, ReadyWeaponEffect, ShieldEquipmentEffect, ReadyPreparationEffect, ReadyConsumptionEffect, ObjectGripEffect, StunEffect, SubdualEffect, PullMotionEffect, UnsupportedEvaluation,
     EvaluationIntegrityError, freeze, position, pickup_eligibility)
 
 
@@ -80,8 +80,8 @@ class BoundaryCandidate:
         return tuple(row for row in self.effects.values() if row.identity.source_action_id == action_id)
 
 
-_EFFECTS = (DamageEffect, FatalEffect, ProtectionEffect, PracticeEffect, AwarenessEffect, DefenseEffect, DelayDefenseEffect, ProjectileReleaseEffect, PickupEffect, ReadyWeaponEffect, ShieldEquipmentEffect, ReadyPreparationEffect, ReadyConsumptionEffect, DropObjectEffect, DisarmTakeEffect, DisarmLandingPendingEffect, GrappleStateEffect, PositionEffect, InSituPositionEffect, ObjectGripEffect, StunEffect, SubdualEffect)
-_FAMILIES = frozenset(('combat', 'melee', 'object_strike', 'disarm', 'drop', 'grappling', 'end_run', 'defense', 'run', 'spot', 'throw', 'experimental_archery', 'shoot', 'pickup', 'ready_weapon', 'shield_equipment', 'ready_preparation', 'delay', 'in_situ', 'observe_group', 'history_request'))
+_EFFECTS = (DamageEffect, FatalEffect, ProtectionEffect, PracticeEffect, AwarenessEffect, DefenseEffect, DelayDefenseEffect, ProjectileReleaseEffect, PickupEffect, ReadyWeaponEffect, ShieldEquipmentEffect, ReadyPreparationEffect, ReadyConsumptionEffect, DropObjectEffect, DisarmTakeEffect, DisarmLandingPendingEffect, GrappleStateEffect, PositionEffect, InSituPositionEffect, ObjectGripEffect, StunEffect, SubdualEffect, PullMotionEffect)
+_FAMILIES = frozenset(('combat', 'melee', 'object_strike', 'disarm', 'drop', 'grappling', 'pull', 'end_run', 'defense', 'run', 'spot', 'throw', 'experimental_archery', 'shoot', 'pickup', 'ready_weapon', 'shield_equipment', 'ready_preparation', 'delay', 'in_situ', 'observe_group', 'history_request'))
 _ATTACK_OUTCOMES = frozenset(('normal', 'critical', 'stunned', 'stunned_critical', 'stun_failed', 'fatal', 'hit self', 'miss', 'spectacular miss', 'drop weapon'))
 _OUTCOMES = {
     'observe_group': frozenset(('unplaced', 'out_of_range', 'success', 'failure')),
@@ -118,6 +118,7 @@ _OUTCOMES = {
                                     'unsupported_timing', 'already_ready', 'hand_unavailable', 'contested', 'success')),
     'delay': frozenset(('success',)),
     'in_situ': frozenset(('success','unable_to_act','unchanged','posture_unknown','must_kneel_first')),
+    'pull': frozenset(('unavailable','success','failed','unsupported_object')),
     'end_run': frozenset(('success','failed','unplaced','dexterity_unknown','facing_unknown','size_unknown','target_moved','mover_displaced','unknown_path','occupied_exit','insufficient_movement','movement_unavailable','contested')),
     'grappling': frozenset(('touched_required','touch_required','size_category_unknown','size_limit','wrong_position','out_of_reach','not_facing','blocked','uncertain_path',
         'unavailable','failed','success','success_pending_displacement','yielded','tower_shield_restricted','shield_unavailable','grip_lost','no_control','not_held','holder_unavailable','hand_unavailable','contested','custody_conflict','capacity_exceeded')),
@@ -130,7 +131,7 @@ _METADATA = {'combat': ('distance',), 'melee': ('distance','relative_charge_spee
                       'objective_key', 'evidence_kind', 'visible_count'),
              'observe_group': ('skill_level_used', 'roll', 'observation_id', 'objective_key'),
              'history_request': ('account_id', 'objective_key', 'newly_constructed'),
-             'pickup': (), 'drop': (), 'ready_weapon': (), 'shield_equipment': (), 'ready_preparation': (), 'delay': (), 'grappling': ('contact_kind',)}
+             'pickup': (), 'drop': (), 'ready_weapon': (), 'shield_equipment': (), 'ready_preparation': (), 'delay': (), 'grappling': ('contact_kind',), 'pull': ()}
 _METADATA['throw'] = ('release_speed_yd_s', 'impact_time', 'accuracy_model', 'dispersion_sigma_degrees', 'dispersion_angle_degrees', 'dispersion_heading_degrees', 'dispersion_quantile_d100')
 _METADATA['experimental_archery'] = ('effective_energy_j', 'projectile_mass_kg', 'launch_speed_m_s', 'impact_time')
 _METADATA['shoot'] = ('effective_energy_j', 'projectile_mass_kg', 'launch_speed_m_s', 'range_dc_adjustment', 'impact_time', 'accuracy_total', 'accuracy_dc', 'accuracy_success', 'accuracy_outcome', 'failure_margin', 'miss_direction', 'accuracy_model', 'dispersion_sigma_degrees', 'dispersion_angle_degrees', 'dispersion_heading_degrees', 'underdraw_fraction', 'dispersion_quantile_d100', 'underdraw_quantile_d100')
@@ -231,6 +232,14 @@ def _effect(effect):
         _require(type(values['position']) is tuple and len(values['position']) == 3,
                  'invalid native position effect')
         for value in values['position']:_number(value)
+    if type(effect) is PullMotionEffect:
+        _identity(values['target_id'])
+        _require(type(values['velocity_m_s']) is tuple and len(values['velocity_m_s']) == 3,
+                 'invalid Pull velocity vector')
+        for value in values['velocity_m_s']:_number(value)
+        _require(type(values['clipped_action_ids']) is tuple
+                 and all(type(value) is str for value in values['clipped_action_ids']),
+                 'invalid Pull force clipping receipt')
     if type(effect) is InSituPositionEffect:
         _identity(values['target_id'])
         _require(values['kind'] in ('facing','posture'), 'invalid in-situ position effect kind')
@@ -417,6 +426,13 @@ def _copy_proposal(proposal, actions, entities):
         if proposal.outcome == 'ineligible_target':
             _require(not proposal.effects and not proposal.defenses,
                      'ineligible Coup de grace has no effects')
+    if action.family == 'pull':
+        pulls = [effect for effect in proposal.effects
+                 if type(effect) is PullMotionEffect]
+        _require(len(pulls) == len(proposal.effects) and len(pulls) <= 1
+                 and all(effect.source_action_id == action.id
+                         and effect.target_id == action.target_id for effect in pulls),
+                 'Pull motion effect does not match its source and target')
     if action.family == 'disarm':
         _require(proposal.outcome in ('disarmed','disarmed_taken','landing_choice_pending','failure','unable_to_act','weapon_unavailable','not_disarmable',
             'unplaced','out_of_reach','not_facing','blocked','uncertain_path'),
@@ -497,6 +513,21 @@ def _copy_proposal(proposal, actions, entities):
 def _validate_effect(effect, proposal, action, actions, entities, participants, snapshot):
     _require(effect.source_action_id == action.id, 'effect source contradicts owner Action')
     actor = entities[action.actor_id]
+    if type(effect) is PullMotionEffect:
+        target = entities.get(effect.target_id)
+        _require(action.family == 'pull' and action.data.get('event_type') == 'pull'
+                 and proposal.outcome == 'success' and target is not None
+                 and target.category == 'being' and action.target_id == effect.target_id
+                 and len(effect.velocity_m_s) == 3
+                 and abs(effect.velocity_m_s[2]) <= 1e-9,
+                 'Pull velocity must resolve a supported Being target')
+        for identity in effect.clipped_action_ids:
+            member = actions.get(identity)
+            _require(member is not None and member.family == 'pull'
+                     and member.target_id == effect.target_id,
+                     'Pull clipping receipt names an unrelated participant')
+        return effect.target_id, ('pull_velocity', action.id, effect.target_id,
+                                  effect.velocity_m_s)
     if type(effect) is DefenseEffect:
         _identity(effect.strike_id)
         _require(action.family == 'defense' and effect.strike_id == action.data['target_action_id'], 'invalid designated defense source')

@@ -1532,7 +1532,19 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
             and object.__getattribute__(objects[key],'__dict__')['_projectile_flight'].status=='in_flight'}
         if velocities is not None and active_flight_ids.intersection(velocities):
             raise UnsupportedEvaluation('in-flight projectile motion is derived from its committed launch state')
-        motion=_motion(positions,velocities,ed['local_frame'],velocity_frame,next_boundary-ed['time'])
+        # A committed physical Pull velocity continues through later Encounter
+        # intervals. Explicit voluntary movement for the same identity takes
+        # precedence; all other spatial velocities remain authoritative.
+        continued = {}
+        for key, obj in objects.items():
+            state = obj.spatial_state
+            if (key in positions and state is not None
+                    and math.hypot(*state.velocity_m_s[:2]) > 1e-12):
+                continued[key] = tuple(state.velocity_m_s)
+        staged_velocities = dict(continued)
+        if velocities is not None:
+            staged_velocities.update(velocities)
+        motion=_motion(positions,staged_velocities,ed['local_frame'],velocity_frame,next_boundary-ed['time'])
         movement_stop_times = {} if movement_stop_times is None else dict(movement_stop_times)
         movement_targets = {} if movement_targets is None else dict(movement_targets)
         _require(set(movement_stop_times) == set(movement_targets),

@@ -62,7 +62,7 @@ class Action(Event):
         self.resolution = None  # Set only after successful structured resolution.
         base_duration = (3 if self.event_type == "end-run" else
                          4 if self.event_type == "overrun" else
-                         1 if self.event_type == "bull rush" else 0)
+                         1 if self.event_type in ("bull rush", "pull") else 0)
         self.end_time = self.calculate_end_time(base_duration, self.strategy.timing_adjustment())
         instrument = self.get_instrument()
         if instrument is not None:
@@ -132,6 +132,36 @@ class Action(Event):
                     raise ValueError('Change posture must select a different posture')
                 if old_posture == 'lying' and posture == 'standing' and (actor.get_skill_level('tumble') or 0) <= 0:
                     raise ValueError('a Being without Tumble must kneel before standing from lying')
+            return PreparedSchedule.from_action(self)
+        if self.event_type == 'pull':
+            from being import BeingInstance
+            from pull_physics import unit_horizontal
+            actor = encounter.get_being(self.actor_id)
+            target = encounter.get_being(self.target_id)
+            direction = object.__getattribute__(self, '__dict__').get('pull_direction')
+            willing = object.__getattribute__(self, '__dict__').get('pull_target_willing')
+            if (encounter.progression_mode != 'transactional'
+                    or type(actor) is not BeingInstance or type(target) is not BeingInstance
+                    or actor is target or actor.id not in encounter.being_list
+                    or target.id not in encounter.being_list
+                    or actor.get_position() is None or target.get_position() is None
+                    or type(willing) is not bool
+                    or self.end_time - self.start_time != 1):
+                raise ValueError('Pull requires positioned participating Beings and a one-second native Action')
+            unit_horizontal(direction)
+            from hex_facing import classify_vector, FacingSector
+            facing = actor.hex_facing
+            try:
+                sector = classify_vector(facing, direction)
+            except (TypeError, ValueError) as exc:
+                raise ValueError('Pull requires a represented puller facing') from exc
+            if sector is FacingSector.FRONT:
+                raise ValueError('Pull direction must be non-forward relative to the puller\'s facing')
+            from physical_contact import active_contact_state
+            grips, _controls = active_contact_state(encounter)
+            if not any(row[1] == actor.id and row[2] == target.id
+                       for row in grips):
+                raise ValueError('Pull requires an established physical grip on its Being target')
             return PreparedSchedule.from_action(self)
         if self.event_type == 'shoot':
             from activities import ShootAction

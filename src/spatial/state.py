@@ -123,6 +123,15 @@ class SpatialState:
     """
 
     position: CartesianPosition
+    velocity_m_s: Vec3 = (0.0, 0.0, 0.0)
+
+    def __post_init__(self):
+        if type(self.position) is not CartesianPosition:
+            raise TypeError("SpatialState position must be a CartesianPosition")
+        velocity = tuple(float(value) for value in self.velocity_m_s)
+        if (len(velocity) != 3 or not all(math.isfinite(value) for value in velocity)):
+            raise ValueError("SpatialState velocity must be a finite 3-vector")
+        self.velocity_m_s = velocity
 
     def __setattr__(self, name, value) -> None:
         if name == "position":
@@ -138,6 +147,12 @@ class SpatialState:
         if not isinstance(position, CartesianPosition):
             raise TypeError("position must be a CartesianPosition")
         self.position = position
+
+    def set_velocity(self, velocity_m_s: Vec3) -> None:
+        velocity = tuple(float(value) for value in velocity_m_s)
+        if len(velocity) != 3 or not all(math.isfinite(value) for value in velocity):
+            raise ValueError("SpatialState velocity must be a finite 3-vector")
+        self.velocity_m_s = velocity
 
     def cell(
         self,

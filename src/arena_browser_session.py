@@ -2772,7 +2772,7 @@ class GeneratedArenaSession:
                    "aim_mode", "aim_position", "aim_radius_m", "aim_feature_id",
                    "body_region",
                    "projectile_handle",
-                   "coup_de_grace",
+                   "coup_de_grace", "direction", "willing",
                    "deflect_polar_degrees", "deflect_azimuth_degrees",
                    "start_offset_seconds", "priority_penalty", "strategy"}
         normalized = []
@@ -2850,6 +2850,19 @@ class GeneratedArenaSession:
                         action = declare_subdue(candidate.universe, encounter, player.id,
                             entity_id, weapon_id, motion=motion,
                             strategy=Strategy(**component.get("strategy", {})))
+                elif kind == "pull":
+                    from pull_physics import unit_horizontal
+                    heading = component.get("direction")
+                    if type(heading) is not int or not 0 <= heading < 12:
+                        raise ArenaBrowserRequestError("Pull direction must be one of the twelve represented horizontal headings.")
+                    if type(component.get("willing")) is not bool:
+                        raise ArenaBrowserRequestError("Pull requires the selected Being's represented willingness to be stated.")
+                    angle = math.radians(heading * 30.0)
+                    action = Action(candidate.universe, start, start + 1, "pull",
+                        player.id, entity_id, None, strategy=strategy)
+                    action.pull_direction = unit_horizontal((math.cos(angle), math.sin(angle), 0.0))
+                    action.pull_target_willing = component["willing"]
+                    action.end_time = start + 1
                 elif kind == "touch":
                     action, _ = self._touch_preflight(candidate, player, entity_id,
                         evidence, allow_composition=True)
@@ -4788,6 +4801,28 @@ class GeneratedArenaSession:
                     (f" ({duration:g} s)" if duration is not None else ""),"reason":reason,
                     "target":target_view,"duration_seconds":duration})
                 continue
+            elif name.casefold() == "pull":
+                status, reason = "unavailable", "Select a perceived Being you currently hold by an established physical Grip."
+                if selected is not None and selected.get("category") == "being":
+                    from physical_contact import active_contact_state
+                    active_grips, _controls = active_contact_state(candidate.encounter)
+                    if any(row[1] == player.id and row[2] == entity_id for row in active_grips):
+                        status, reason = "available", "One-second physical Pull; choose one of twelve horizontal headings."
+                    else:
+                        reason = "Pull requires an established physical Grip on the selected Being."
+                catalog_rows.append({"name": name, "group": "Physical contact",
+                    "target_type": "being", "status": status,
+                    "display_name": "Pull (one second)", "reason": reason,
+                    "target": (None if selected is None else {"handle": handle,
+                        "name": selected["name"], "type": selected["type"],
+                        "present_state": selected["present_state"]}),
+                    "direction_options": tuple(index for index in range(12)
+                        if player.hex_facing is not None and
+                        __import__('hex_facing').classify_vector(player.hex_facing,
+                            (math.cos(math.radians(index * 30)),
+                             math.sin(math.radians(index * 30)), 0.0)).value == 'non_forward'),
+                    "requires_willingness": True, "duration_seconds": 1})
+                continue
             elif name.casefold() in ("grab being", "hold being", "break hold", "release grip", "grapple", "grapple escape", "takedown", "reverse", "pin from above", "pin from below", "trip", "bull rush", "overrun", "end-run"):
                 event_type = {"grab being":"grab", "hold being":"hold",
                               "break hold":"break hold", "release grip":"release grip", "grapple":"grapple",
@@ -5890,13 +5925,30 @@ class GeneratedArenaSession:
                             break
                         except (TypeError, ValueError, RuntimeError) as exc:
                             regrip_reason = str(exc)
+        pull_status, pull_reason = "unavailable", "Select a perceived Being you currently hold by an established physical Grip."
+        pull_directions = ()
+        if selected is not None and selected.get("category") == "being":
+            from physical_contact import active_contact_state
+            from hex_facing import classify_vector
+            active_grips, _controls = active_contact_state(candidate.encounter)
+            pull_directions = tuple(index for index in range(12)
+                if player.hex_facing is not None and classify_vector(
+                    player.hex_facing, (math.cos(math.radians(index * 30)),
+                        math.sin(math.radians(index * 30)), 0.0)).value == 'non_forward')
+            if any(row[1] == player.id and row[2] == entity_id
+                   for row in active_grips):
+                pull_status, pull_reason = "available", "One-second Pull; state willingness and choose a non-forward heading."
+            else:
+                pull_reason = "Pull requires an established physical Grip on the selected Being."
         arena_rows.extend((
             {"name": "Drop", "group": "Equipment", "status": drop_status,
              "reason": drop_reason, "target": selected_view},
             {"name": "Regrip", "group": "Equipment", "status": regrip_status,
              "reason": regrip_reason, "target": selected_view, "hands": regrip_hands},
-            {"name": "Pull", "group": "Physical contact", "status": "not_implemented",
-             "reason": "R72 recognizes Pull, but this Arena has no native Pull submission and resolution route.",
+            {"name": "Pull", "action_id": "pull", "event_type": "pull",
+             "group": "Physical contact", "status": pull_status,
+             "reason": pull_reason, "direction_options": pull_directions,
+             "requires_willingness": True, "duration_seconds": 1,
              "target": selected_view},
         ))
         # The display catalog is an invariant inventory. Contextual rows above

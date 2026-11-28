@@ -3335,6 +3335,178 @@ class TestActionEvaluation(unittest.TestCase):
         self.assertEqual(self.b.get_posture(), 'standing')
         self.assertEqual(self.b.get_position(), start)
 
+    def test_r74_pull_requires_grip_moves_a_being_and_retains_velocity(self):
+        self.a.set_position(CartesianPosition(0, 0, 0))
+        self.b.set_position(CartesianPosition(.5, 0, 0))
+        self.a.current.body_parts['left hand'] = None
+        self.a.current.body_parts['right hand'] = None
+        self.a.set_posture('standing'); self.b.set_posture('standing')
+        self.a.set_hex_facing(0)
+        self.a.size_category = self.b.size_category = 'medium'
+        self.b.set_ability('STR', 8)
+        from atomic_publication import RNGCursor
+        self.enc.enable_transactional_progression(quiescent=True,
+            rng_owner=RNGCursor(random.Random(7331).getstate()))
+        touch = Action(self.world, 0, 1, 'touch', self.a.id, self.b.id, None)
+        self.enc.schedule_action(touch)
+        with patch.object(_ProvisionalRandom, 'roll', side_effect=[15, 1]):
+            self.enc.step(1)
+        grab = Action(self.world, 1, 2, 'grab', self.a.id, self.b.id, None)
+        grab.touch_action_id = touch.id; grab.grab_hand = 'left hand'
+        self.enc.schedule_action(grab)
+        with patch.object(_ProvisionalRandom, 'roll', side_effect=[6, 6, 6, 1, 1, 1]):
+            self.enc.step(1)
+        before = self.b.get_position().x
+        pull = Action(self.world, 2, 3, 'pull', self.a.id, self.b.id, None)
+        pull.pull_direction = (-1.0, 0.0, 0.0)
+        pull.pull_target_willing = False
+        self.enc.schedule_action(pull)
+        with patch.object(_ProvisionalRandom, 'roll', side_effect=[6, 6, 6, 1, 1, 1]):
+            self.enc.step(1)
+        self.assertNotEqual(self.b.spatial_state.velocity_m_s, (0.0, 0.0, 0.0))
+        self.enc.step(1)
+        self.assertNotEqual(self.b.get_position().x, before)
+        self.assertEqual(pull.resolution.outcome, 'success')
+        from native_persistence import export_save, load_save
+        cut = export_save(self.enc)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'pull-continuation.json'
+            path.write_bytes(cut)
+            source_world, source_encounter, _source_rng = load_save(cut)
+            source_encounter.step(1)
+            source_target = source_world.get_object_by_id(self.b.id)
+            expected = {'time': source_encounter.time,
+                'position': list(source_target.get_position().as_tuple()),
+                'velocity': list(source_target.spatial_state.velocity_m_s),
+                'rng': repr(_source_rng.state)}
+            child_env = dict(os.environ)
+            child_env['PYTHONPATH'] = os.pathsep.join((str(ROOT / 'tests'),
+                str(ROOT / 'src'), str(ROOT / 'examples')))
+            verify = (
+                "import json,sys; from native_persistence import load_save; "
+                "w,e,r=load_save(open(sys.argv[1],'rb').read()); "
+                "t=w.get_object_by_id(sys.argv[2]); e.step(1); "
+                "print(json.dumps({'time':e.time,'position':t.get_position().as_tuple(),"
+                "'velocity':t.spatial_state.velocity_m_s,"
+                "'rng':repr(r.state)}))")
+            restored = subprocess.run([sys.executable, '-c', verify,
+                str(path), self.b.id], cwd=ROOT, env=child_env, check=False,
+                capture_output=True, text=True, timeout=60)
+            self.assertEqual(restored.returncode, 0, restored.stderr)
+            evidence = json.loads(restored.stdout)
+        self.assertEqual(evidence, expected)
+
+    def test_r74_simultaneous_cooperating_pullers_aggregate_before_motion(self):
+        # Two independently established receipt-backed Grips pull the same
+        # Being in the same direction and second. This exercises the native
+        # grouped proposal, not just the vector helper in isolation.
+        self.a.set_position(CartesianPosition(0, 0, 0))
+        self.b.set_position(CartesianPosition(.7, 0, 0))
+        self.a.current.body_parts['left hand'] = None
+        self.a.current.body_parts['right hand'] = None
+        self.a.set_posture('standing'); self.b.set_posture('standing')
+        self.a.set_hex_facing(6)
+        self.a.size_category = self.b.size_category = 'medium'
+        c = self.world.get_object_by_id(self.world.make_being('Human', 'C'))
+        c.set_position(CartesianPosition(.15, 0, 0))
+        c.set_geometry(Sphere(.25)); c.set_hit_points(100)
+        c.current.body_parts['left hand'] = None
+        c.current.body_parts['right hand'] = None
+        c.set_posture('standing'); c.set_hex_facing(6); c.size_category = 'medium'
+        self.enc.add_being(c.id)
+        for first, second in ((self.a, c), (c, self.a)):
+            self.enc.mark_aware(first.id, second.id)
+        self.enc.mark_aware(c.id, self.b.id); self.enc.mark_aware(self.b.id, c.id)
+        from atomic_publication import RNGCursor
+        self.enc.enable_transactional_progression(quiescent=True,
+            rng_owner=RNGCursor(random.Random(7442).getstate()))
+
+        for actor in (self.a, c):
+            touch = Action(self.world, self.enc.time, self.enc.time + 1,
+                'touch', actor.id, self.b.id, None)
+            self.enc.schedule_action(touch)
+            with patch.object(_ProvisionalRandom, 'roll', side_effect=[15, 1]):
+                self.enc.step(1)
+            grab = Action(self.world, self.enc.time, self.enc.time + 1,
+                'grab', actor.id, self.b.id, None)
+            grab.touch_action_id = touch.id
+            grab.grab_hand = 'left hand'
+            self.enc.schedule_action(grab)
+            with patch.object(_ProvisionalRandom, 'roll', side_effect=[6, 6, 6, 1, 1, 1]):
+                self.enc.step(1)
+
+        before = self.b.get_position().x
+        pulls = []
+        for actor in (self.a, c):
+            pull = Action(self.world, self.enc.time, self.enc.time + 1,
+                'pull', actor.id, self.b.id, None)
+            pull.pull_direction = (1.0, 0.0, 0.0)
+            pull.pull_target_willing = True
+            self.enc.schedule_action(pull)
+            pulls.append(pull)
+        self.enc.step(1)
+        self.assertEqual([action.resolution.outcome for action in pulls],
+                         ['success', 'success'])
+        self.assertNotEqual(self.b.spatial_state.velocity_m_s, (0.0, 0.0, 0.0))
+        self.enc.step(1)
+        self.assertGreater(self.b.get_position().x, before)
+        receipts = self.enc.inspect_committed(self.enc.time)
+        motion_effects = [effect for row in receipts.actions.values()
+            for effect in row.facts.effects if type(effect).__name__ == 'PullMotionEffect']
+        self.assertEqual(len(motion_effects), 1)
+        self.assertEqual(motion_effects[0].source_action_id, min(a.id for a in pulls))
+
+    def test_r74_simultaneous_opposing_pullers_nearly_cancel_before_motion(self):
+        self.a.set_position(CartesianPosition(0, 0, 0))
+        self.b.set_position(CartesianPosition(.7, 0, 0))
+        self.a.current.body_parts['left hand'] = None
+        self.a.current.body_parts['right hand'] = None
+        self.a.set_posture('standing'); self.b.set_posture('standing')
+        self.a.size_category = self.b.size_category = 'medium'
+        c = self.world.get_object_by_id(self.world.make_being('Human', 'C'))
+        c.set_position(CartesianPosition(.15, 0, 0))
+        c.set_geometry(Sphere(.25)); c.set_hit_points(100)
+        c.current.body_parts['left hand'] = None
+        c.current.body_parts['right hand'] = None
+        c.set_posture('standing')
+        c.size_category = 'medium'
+        self.enc.add_being(c.id)
+        self.enc.mark_aware(c.id, self.b.id); self.enc.mark_aware(self.b.id, c.id)
+        from atomic_publication import RNGCursor
+        self.enc.enable_transactional_progression(quiescent=True,
+            rng_owner=RNGCursor(random.Random(7443).getstate()))
+        for actor in (self.a, c):
+            touch = Action(self.world, self.enc.time, self.enc.time + 1,
+                'touch', actor.id, self.b.id, None)
+            self.enc.schedule_action(touch)
+            with patch.object(_ProvisionalRandom, 'roll', side_effect=[15, 1]):
+                self.enc.step(1)
+            grab = Action(self.world, self.enc.time, self.enc.time + 1,
+                'grab', actor.id, self.b.id, None)
+            grab.touch_action_id = touch.id
+            grab.grab_hand = 'left hand'
+            self.enc.schedule_action(grab)
+            with patch.object(_ProvisionalRandom, 'roll', side_effect=[6, 6, 6, 1, 1, 1]):
+                self.enc.step(1)
+
+        # Opposing Pullers face away from their respective non-forward Pulls.
+        self.a.set_hex_facing(0); c.set_hex_facing(6)
+        pulls = []
+        for actor, direction in ((self.a, (-1.0, 0.0, 0.0)),
+                                 (c, (1.0, 0.0, 0.0))):
+            pull = Action(self.world, self.enc.time, self.enc.time + 1,
+                'pull', actor.id, self.b.id, None)
+            pull.pull_direction = direction
+            pull.pull_target_willing = True
+            self.enc.schedule_action(pull)
+            pulls.append(pull)
+        self.enc.step(1)
+        self.assertEqual([action.resolution.outcome for action in pulls],
+                         ['success', 'success'])
+        # Independent ±1% force samples make cancellation near, not exactly,
+        # symmetric. The residual is bounded by the two calibrated samples.
+        self.assertLess(math.hypot(*self.b.spatial_state.velocity_m_s[:2]), .2)
+
     def test_native_block_refuses_wrong_timing_and_unshielded_actor(self):
         shield = self.shield(self.b)
         strike = self.strike()

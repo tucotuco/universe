@@ -71,6 +71,7 @@ _SUPPORTED_TAGS = frozenset({
     'action_evaluation.DisarmLandingPendingEffect',
     'action_evaluation.GrappleStateEffect',
     'action_evaluation.PositionEffect',
+    'action_evaluation.PullMotionEffect',
     'action_evaluation.ObjectGripEffect',
     'observer_proposals.ActionOutcomeEffect',
     'action_settlement.TargetCandidate',
@@ -228,7 +229,7 @@ class _Graph:
         from experience import SkillUse, BatchSkillUse
         from action_evaluation import (IdentifiedEffect, EffectIdentity,
                                        AwarenessEffect, PracticeEffect, DropObjectEffect, DisarmTakeEffect, DisarmLandingPendingEffect,
-                                       GrappleStateEffect, PositionEffect, ObjectGripEffect)
+                                       GrappleStateEffect, PositionEffect, ObjectGripEffect, PullMotionEffect)
         from observer_proposals import LifecycleEffect, ActionOutcomeEffect
         from arena_perception import ArenaPerceptionEvidence, ArenaPerceptionLedger
         if tag == 'abilities.Abilities':
@@ -318,6 +319,7 @@ class _Graph:
         elif tag == 'action_evaluation.DisarmLandingPendingEffect': obj = DisarmLandingPendingEffect(**values)
         elif tag == 'action_evaluation.GrappleStateEffect': obj = GrappleStateEffect(**values)
         elif tag == 'action_evaluation.PositionEffect': obj = PositionEffect(**values)
+        elif tag == 'action_evaluation.PullMotionEffect': obj = PullMotionEffect(**values)
         elif tag == 'action_evaluation.ObjectGripEffect': obj = ObjectGripEffect(**values)
         elif tag == 'action_evaluation.EffectIdentity': obj = EffectIdentity(**values)
         elif tag == 'action_evaluation.AwarenessEffect': obj = AwarenessEffect(**values)
@@ -347,9 +349,16 @@ class _Graph:
         else:
             raise ReconstructionRejected(f'native object requires a root adapter: {tag}')
         actual_fields = object.__getattribute__(obj, '__dict__')
-        different = tuple(key for key in set(actual_fields) | set(values)
-                          if key not in actual_fields or key not in values or
-                          _projection(actual_fields[key]) != _projection(values[key]))
+        # Spatial velocity was added as an optional conserved physical state.
+        # Archives predating this field retain their exact original inventory;
+        # reconstruction supplies the defined stationary default.
+        comparable_fields = (actual_fields if tag != 'spatial.state.SpatialState'
+            or 'velocity_m_s' in values else
+            {key: value for key, value in actual_fields.items()
+             if key != 'velocity_m_s'})
+        different = tuple(key for key in set(comparable_fields) | set(values)
+                          if key not in comparable_fields or key not in values or
+                          _projection(comparable_fields[key]) != _projection(values[key]))
         if different:
             raise ReconstructionRejected(f'native constructor changed captured fields for {tag}: {different}')
         self.cache[ref] = obj

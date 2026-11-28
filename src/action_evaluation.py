@@ -302,7 +302,7 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
             ad = dict(ad, **_stage.initialization.get(aid, {}))
         if type(ad['id']) is not str or ad['id'] != aid:
             raise EvaluationIntegrityError('Action identity mismatch')
-        if ad['event_type'] not in (('swing', 'thrust', 'stun', 'subdue', 'touch', 'feint', 'coup de grace', 'strike object', 'break weapon', 'disarm', 'regrip object', 'grab', 'grab object', 'wrest', 'hold', 'break hold', 'release grip', 'grapple', 'grapple escape', 'takedown','reverse','pin','trip','bull rush','overrun','end-run', 'change facing','change posture', 'parry', 'dodge', 'block', 'yield', 'deflect', 'run', 'search', 'spot', 'listen', 'throw', 'shoot', 'experimental bow shot', 'pick up', 'drop object', 'ready weapon', 'ready object', 'don shield', 'remove shield', 'plant tower shield', 'orient tower shield', 'delay') + (('observe_group', 'ask_about_past') if _objective else ())):
+        if ad['event_type'] not in (('swing', 'thrust', 'stun', 'subdue', 'touch', 'feint', 'coup de grace', 'strike object', 'break weapon', 'disarm', 'regrip object', 'grab', 'grab object', 'wrest', 'hold', 'break hold', 'release grip', 'grapple', 'grapple escape', 'takedown','reverse','pin','trip','bull rush','pull','overrun','end-run', 'change facing','change posture', 'parry', 'dodge', 'block', 'yield', 'deflect', 'run', 'search', 'spot', 'listen', 'throw', 'shoot', 'experimental bow shot', 'pick up', 'drop object', 'ready weapon', 'ready object', 'don shield', 'remove shield', 'plant tower shield', 'orient tower shield', 'delay') + (('observe_group', 'ask_about_past') if _objective else ())):
             raise UnsupportedEvaluation('unsupported base Action activity')
         finished = aid in ed['finished_action_list']
         if aid in ed['cancelled_action_list'] and ad.get('_atomic_acknowledged_boundary') is not None:
@@ -348,6 +348,7 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
                   'in_situ' if type(action) is Action and ad['event_type'] in ('change facing','change posture') else
                   'disarm' if type(action) is Action and ad['event_type']=='disarm' else
                   'object_strike' if type(action) is Action and ad['event_type'] in ('strike object','break weapon') else
+                  'pull' if type(action) is Action and ad['event_type'] == 'pull' else
                   'grappling' if type(action) is Action and ad['event_type'] in ('regrip object','grab','grab object','wrest','hold','break hold','release grip','grapple','grapple escape','takedown','reverse','pin','trip','bull rush','overrun') else
                   'experimental_archery' if type(action) is Action and ad['event_type'] == 'experimental bow shot' else
                   'melee' if type(action) is Action and ad['event_type'] in ('stun', 'subdue', 'feint', 'coup de grace')
@@ -386,7 +387,7 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
             selected['observed_target_samples'] = freeze(observed_samples)
         if multiple_action_priority is not None:
             selected['multiple_action_priority'] = multiple_action_priority
-        for key in ('reach','body_region','two_handed','shield_bash','shield_hand','motion','feint_motion','feint_source_action_id','coup_motion','object_motion','break_motion','break_weapon_id','break_target_action_id','break_unarmed','break_arm_hand','disarm_weapon_id','disarm_motion','disarm_hand','ready_motion','readying_seconds','nocked_ammunition_id','kind','target_action_id','ready_at','threat_at_schedule','shield_size_points','shield_timing_points',
+        for key in ('reach','body_region','two_handed','shield_bash','shield_hand','motion','feint_motion','feint_source_action_id','coup_motion','object_motion','break_motion','break_weapon_id','break_target_action_id','break_unarmed','break_arm_hand','disarm_weapon_id','disarm_motion','disarm_hand','ready_motion','readying_seconds','nocked_ammunition_id','kind','target_action_id','ready_at','threat_at_schedule','pull_direction','pull_target_willing','shield_size_points','shield_timing_points',
                     'minimum_distance','practice_experience','max_distance','spotting_conditions','declared_roll','episode_time','topic','experience_policy','canceled_at','cancellation_reason','parry_motion','parry_hand','prepared_defense_action_id','strategy_pool','deflect_polar_degrees','deflect_azimuth_degrees','grab_hand','touch_action_id','touch_willing','grip_id','grapple_id','grapple_position','trip_source_action_id','trip_defender_ability','trip_size_categories','holder_id','holder_hand','object_grip_id','charge','charge_continuation_source_id','bull_rush_target_willing','end_run_exit_position','end_run_movement_conditions','end_run_occupant_willing','end_run_rate','end_run_origin_position','end_run_target_position','end_run_origin_cell','end_run_target_cell','end_run_phase_result','new_facing','new_posture'):
             if key in ad:
                 selected[key] = (position(ad[key]) if key in (
@@ -1230,6 +1231,15 @@ class InSituPositionEffect:
     value: object
 
 
+@dataclass(frozen=True)
+class PullMotionEffect:
+    """Aggregated, receipt-backed velocity after one physical Pull boundary."""
+    source_action_id: str
+    target_id: str
+    velocity_m_s: tuple
+    clipped_action_ids: tuple
+
+
 def _in_situ_position(snapshot, action):
     actor = snapshot.entity(action.actor_id)
     if (actor.category != 'being' or actor.position is None
@@ -1260,6 +1270,104 @@ def _in_situ_position(snapshot, action):
         kind = 'posture'
     effect = InSituPositionEffect(action.id, actor.id, kind, value)
     return ActionProposal(action.id, actor.id, (actor.id,), 'success', (effect,))
+
+
+def _pull_batch(snapshot, actions, rng):
+    """Resolve simultaneous established-grip Being Pulls on shared targets."""
+    from pull_physics import (combine_force_vectors, intrinsic_reference_force_n,
+        sample_force_epsilon, supported_mass_kg, varied_pull_force,
+        resolve_horizontal_pull)
+    proposals = {}
+    def supported_mass(view):
+        carried = []
+        for identity in view.data.get('possessions', ()):
+            item = snapshot.entities.get(identity)
+            if item is not None and item.category != 'being':
+                carried.append(item.data.get('weight'))
+        return supported_mass_kg(view.data['weight'], carried)
+
+    by_target = {}
+    for action in actions:
+        by_target.setdefault(action.target_id, []).append(action)
+    for target_id, group in by_target.items():
+        target = snapshot.entities.get(target_id)
+        valid = []
+        for action in sorted(group, key=lambda row: row.id):
+            actor = snapshot.entities.get(action.actor_id)
+            grip = next((row for row in snapshot.physical_grips
+                if row[1] == action.actor_id and row[2] == target_id), None)
+            if (actor is None or target is None or actor.category != 'being'
+                    or target.category != 'being' or grip is None
+                    or actor.hp <= 0 or actor.data.get('fatigue_level', 0) >= 5
+                    or actor.position is None or target.position is None):
+                proposals[action.id] = ActionProposal(action.id, action.actor_id,
+                    (target_id,), 'unavailable')
+                continue
+            try:
+                if type(action.data.get('pull_target_willing')) is not bool:
+                    raise EvaluationIntegrityError('Pull willingness must be an explicit snapshot fact')
+                if not action.data['pull_target_willing']:
+                    actor_total = sum(rng.roll('1d6') for _ in range(3)) + (
+                        actor.data['abilities'].get('STR', 10) - 10) // 2
+                    target_total = sum(rng.roll('1d6') for _ in range(3)) + (
+                        target.data['abilities'].get('STR', 10) - 10) // 2
+                    if actor_total <= target_total:
+                        proposals[action.id] = ActionProposal(action.id,
+                            action.actor_id, (target_id,), 'failed')
+                        continue
+                direction = tuple(float(value) for value in action.data['pull_direction'])
+                nominal = intrinsic_reference_force_n(actor.data['abilities'].get('STR', 10))
+                support_mass = supported_mass(actor)
+                epsilon = sample_force_epsilon(rng.rng)
+                draw_value = int(round((epsilon + .01) / .02 * ((1 << 53) - 1)))
+                rng.trace.append(RandomDraw(action.id, 'pull_force_epsilon', 1 << 53,
+                                            draw_value))
+                vector, clipped = varied_pull_force(nominal, direction, epsilon,
+                    transmission_limit_n=.60 * support_mass * 10.0)
+                valid.append((action, vector, clipped))
+            except EvaluationIntegrityError:
+                raise
+            except (KeyError, TypeError, ValueError, OverflowError):
+                proposals[action.id] = ActionProposal(action.id, action.actor_id,
+                    (target_id,), 'unsupported_object')
+        if not valid:
+            continue
+        force = combine_force_vectors(row[1] for row in valid)
+        # A represented resisting Being contributes one physical opposing
+        # force after the initiating contest succeeds. Their support limit is
+        # a cap on that active force; it is not also subtracted as a second
+        # copy of ground friction. Willing targets contribute no active force.
+        resisting = any(not row[0].data['pull_target_willing'] for row in valid)
+        mass = supported_mass(target)
+        if resisting:
+            resultant_length = math.hypot(force[0], force[1])
+            if resultant_length > 1e-12:
+                epsilon = sample_force_epsilon(rng.rng)
+                draw_value = int(round((epsilon + .01) / .02 * ((1 << 53) - 1)))
+                owner_id = min((row[0].id for row in valid))
+                rng.trace.append(RandomDraw(owner_id,
+                    'pull_resistance_force_epsilon', 1 << 53, draw_value))
+                target_force, _clipped = varied_pull_force(
+                    intrinsic_reference_force_n(target.data['abilities'].get('STR', 10)),
+                    (-force[0], -force[1], 0.0), epsilon,
+                    transmission_limit_n=.60 * mass * 10.0)
+                force = combine_force_vectors((force, target_force))
+        velocity = snapshot.motion_velocities_m_s.get(target_id, (0.0, 0.0, 0.0))
+        motion = resolve_horizontal_pull(position=target.position.as_tuple(),
+            velocity=velocity, force=force, mass_kg=mass, support_mass_kg=mass,
+            # This is a Being Pull. R74 gives the target's resistance as an
+            # active, separately represented Being force; Object surface
+            # friction is not silently assigned to a Being.
+            gravity_m_s2=0.0, support_static_coefficient=None,
+            object_static_coefficient=0.0, object_kinetic_coefficient=0.0,
+            rolling_resistance_coefficient=0.0, duration_s=1.0)
+        owner = min((row[0] for row in valid), key=lambda row: row.id)
+        effect = PullMotionEffect(owner.id, target_id, motion.velocity,
+            tuple(row[0].id for row in valid if row[2]))
+        for action, _vector, _clipped in valid:
+            proposals[action.id] = ActionProposal(action.id, action.actor_id,
+                (target_id,), 'success', (effect,) if action.id == owner.id else ())
+    return proposals
 
 
 @dataclass(frozen=True)
@@ -4248,7 +4356,7 @@ def evaluate_snapshot(snapshot, action_ids=None):
             if shield_id in rows_by_shield:
                 for attack_id in rows_by_shield[shield_id]:
                     passive_shield_assignment[attack_id] = shield_id
-    if any(a.family not in ('combat', 'melee', 'object_strike', 'disarm', 'grappling', 'end_run', 'defense', 'run', 'spot', 'throw', 'experimental_archery', 'shoot', 'pickup', 'drop', 'ready_weapon', 'shield_equipment', 'ready_preparation', 'delay', 'in_situ') for a in selected):
+    if any(a.family not in ('combat', 'melee', 'object_strike', 'disarm', 'grappling', 'pull', 'end_run', 'defense', 'run', 'spot', 'throw', 'experimental_archery', 'shoot', 'pickup', 'drop', 'ready_weapon', 'shield_equipment', 'ready_preparation', 'delay', 'in_situ') for a in selected):
         raise UnsupportedEvaluation('objective-only declarations require their separate inactive context; complete Action effects remain unsupported')
     pickup_status = {action.id: pickup_eligibility(snapshot, action)
                      for action in selected if action.lifecycle == 'pending'
@@ -4341,6 +4449,7 @@ def evaluate_snapshot(snapshot, action_ids=None):
     for index, action in zip(projectile_slots, projectile_rows):
         ordered[index] = action
     successful_pole_interceptions = set()
+    pull_batch = None
     for action in ordered:
         rng.action_id = action.id
         if action.lifecycle == 'cancelled':
@@ -4370,6 +4479,12 @@ def evaluate_snapshot(snapshot, action_ids=None):
         elif action.family == 'grappling':
             proposal = _grappling(snapshot,action,rng,
                 tuple(d for d in defense_effects if d.strike_id == action.id))
+        elif action.family == 'pull':
+            if pull_batch is None:
+                pull_batch = _pull_batch(snapshot, [row for row in ordered
+                    if row.lifecycle == 'pending' and row.family == 'pull'], rng)
+            proposal = pull_batch.get(action.id, ActionProposal(action.id,
+                action.actor_id, (action.target_id,), 'unavailable'))
         elif action.family == 'pickup':
             status = pickup_status[action.id]
             if status is not None:

@@ -178,10 +178,15 @@ def resolve_horizontal_pull(*, position, velocity, force, mass_kg,
     numbers = (mass_kg, support_mass_kg, gravity_m_s2, support_static_coefficient,
                object_static_coefficient, object_kinetic_coefficient,
                rolling_resistance_coefficient, duration_s)
-    if any(type(value) not in (int, float) or not math.isfinite(value) for value in numbers):
+    if (any(type(value) not in (int, float) or not math.isfinite(value)
+            for value in numbers if value is not None)
+            or (support_static_coefficient is not None
+                and (type(support_static_coefficient) not in (int, float)
+                     or not math.isfinite(support_static_coefficient)))):
         raise ValueError('Pull physical inputs must be finite numbers')
     if (mass_kg <= 0 or support_mass_kg < 0 or gravity_m_s2 < 0 or duration_s <= 0
-            or min(support_static_coefficient, object_static_coefficient,
+            or (support_static_coefficient is not None and support_static_coefficient < 0)
+            or min(object_static_coefficient,
                    object_kinetic_coefficient, rolling_resistance_coefficient) < 0):
         raise ValueError('Pull mass, time and resistance inputs are outside their physical domain')
     clipped = False
@@ -195,8 +200,9 @@ def resolve_horizontal_pull(*, position, velocity, force, mass_kg,
             applied = (applied[0] * ratio, applied[1] * ratio, 0.0)
             force_length = transmission_limit_n
             clipped = True
-    support_limit = support_static_coefficient * support_mass_kg * gravity_m_s2
-    if force_length > support_limit:
+    support_limit = (None if support_static_coefficient is None else
+                     support_static_coefficient * support_mass_kg * gravity_m_s2)
+    if support_limit is not None and force_length > support_limit:
         ratio = support_limit / force_length if force_length else 0.0
         applied = (applied[0] * ratio, applied[1] * ratio, 0.0)
         force_length = support_limit
