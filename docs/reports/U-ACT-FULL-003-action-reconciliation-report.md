@@ -1,16 +1,16 @@
-# U-ACT-FULL-003 — R74 completion continuation report
+# U-ACT-FULL-003 — R74/R75 completion continuation report
 
 ## 1. Status and outcome
 
-U-ACT-FULL-003 remains the sole ACTIVE program and is **NOT YET ACCEPTED**. Revision 74 decisions are adopted, generated into the operative reading copy, and linked from the Encounter rules README. The prior R74 execution completed crossbow cadence, two-handed Object strikes, represented Touch against Objects, Unarmed Parry, restored durable bounded Action closure, and reverified the original projectile-playtest archives. This continuation additionally completed bounded Change facing, Change posture, and Unarmed Break weapon mechanics, including compatible concurrent composition and pending Save/Load continuation. It did not complete every R74 or original physical-projectile acceptance criterion.
+U-ACT-FULL-003 remains the sole ACTIVE program and is **NOT YET ACCEPTED**. Revisions 74 and 75 are adopted and included in the generated operative read. Prior work and accepted bounded Action scopes are retained. This continuation adds native non-custodial free-Object Grip, heavy Object Pull/displacement and Release grip; a two-Puller taut-Rope coupled motion case; a lawful production-HTTP Arena Object Pull path; and a focused native-history append optimization. Focused native tests verify deterministic Save/Load for Object and taut Rope motion; the Arena HTTP route verifies free-Object Grab/Pull, path refusal, continuing displacement and deterministic Save/Load. Remaining R75 gaps are slack-to-taut transitions, active-tug Release, coupled Rope traction/friction/Grip/occupancy integration and a two-controller Arena tug route. Seven original playtest archives still load unchanged in the current served application. A matched native five-Human 265-second before/after workload comparison found append-path improvement but no Save/Load latency improvement; the original generated-NPC Arena performance route remains open. Heavy Catapult/Trebuchet production-Arena Shoot and accepted mean-corrected lognormal distribution remain intact. Original projectile work remains PARTIAL for remaining material chronology/persistence edges in the coverage matrix.
 
 Root `AGENTS.md` was present in this fresh Codex conversation and loaded. The prior execution ended with executable work outstanding; its report did not give a cause, so the reason remains **unknown**. This report distinguishes implemented engineering evidence from owner-led visual review, which remains **OWNER VERIFY** and is not an engineering blocker.
 
 ## 2. R74 authority, Action inventory, and durable closure
 
-The owner-adopted source is [R74 consistency decisions](../encounters/encounters-consistency-decisions-r74.md). The generated [operative R74 rules](../encounters/operative-encounter-rules-r74.md) were rebuilt from 19 adopted sources. `docs/encounters/README.md` points to R74 as current. The adopted crossbow timing, Touch Object procedure, provisional Pull model, catapult/trebuchet physical profiles, Unarmed Parry/Break rules, and in-situ facing/posture rules now govern implementation; no mechanics were inferred to fill remaining data gaps.
+The owner-adopted sources are [R74 consistency decisions](../encounters/encounters-consistency-decisions-r74.md) and [R75 consistency decisions](../encounters/encounters-consistency-decisions-r75.md). The generated [operative R75 rules](../encounters/operative-encounter-rules-r75.md) were rebuilt from 20 adopted sources. `docs/encounters/README.md` points to R75 as current. The adopted crossbow timing, Touch Object procedure, provisional Pull model, catapult/trebuchet physical profiles, Unarmed Parry/Break rules, in-situ facing/posture rules, and generalized physical Grips/Rope now govern implementation; no mechanics were inferred to fill remaining data gaps.
 
-The [canonical Action inventory and implementation coverage](../encounters/action-implementation-coverage.md) retains the invariant 65-entry R73 catalog and reconciles its per-entry status through R74. The denominator remains fixed across Beings, gear, targets, Awareness, time, and persistence. Native eligibility remains the sole authority for selectable status.
+The [canonical Action inventory and implementation coverage](../encounters/action-implementation-coverage.md) retains the invariant 65-entry R73 catalog and reconciles its per-entry status through R75. At this checkpoint the 65 rows account for **11 DONE (bounded), 54 PARTIAL, 0 OPEN and 0 BLOCKED**. The DONE rows are Touch; Unarmed Parry; two-handed Being Swing and Thrust; two-handed Object Swing and Thrust; Unarmed Break weapon; Change facing; Change posture; Span crossbow; and Load crossbow. The other 54 catalog entries are PARTIAL: Deflect, Delay, Pick up, Ready Object, Run, Shoot at Location, Spot, Block, Dodge, armed Parry, Yield, Charge, Coup de grace, armed Feint, unarmed Feint, Shield Bash, Shoot at Object, Stun, Subdue, Being Swing, Throw, Being Thrust, Listen, Search, Don Shield, Draw, Drop, Orient Tower Shield, Plant Tower Shield, Regrip, Remove Shield, armed Break weapon, armed Disarm, unarmed Disarm, Object Swing, Object Thrust, Break Hold, Bull Rush, End Run, Grab Being, Grab Object, Grapple, Grapple Escape, Overrun, Pin from Above, Pin from Below, Pull, Release Grip, Reverse, Takedown, Trip, Wrest, Nock, and Move. Each PARTIAL catalog row now names its specific remaining functional gap; rows retain previously accepted bounded DONE scopes in TASKS.md and do not upgrade broader Actions to FULL. The denominator remains fixed across Beings, gear, targets, Awareness, time, and persistence. Native eligibility remains the sole authority for selectable status. A consistency check confirmed exactly 65 unique inventory IDs, 65 coverage rows, and no generic per-Action placeholder gaps.
 
 `TASKS.md` restores accepted bounded closure rather than letting later variants reopen earlier scopes:
 
@@ -32,13 +32,17 @@ Implemented in this continuation:
 - Change facing and Change posture are one-second native in-situ Actions. Facing composes with a compatible simultaneous Delay; the scheduler does not automatically repeat these one-shot destination changes. Lying→standing requires an intermediate kneel unless Tumble applies. Pending Save/Load resumes the same facing Action, with no translation.
 - The permanent process documents retain bounded DONE status and classify interactive UI checks as OWNER VERIFY.
 
-Executable engineering work remains:
+The R74 Pull work now includes a playable native one-second Being Action that requires an already established receipt-backed physical Grip. Readiness and direction are checked in the native schedule preflight; Arena offers a native-eligibility-backed direction/willingness selector. Successful same-second Pulls for one Being are grouped in stable Action order, their vectors are combined once, each Puller receives an independent deterministic ±1% force sample and the adopted Strength-to-newton reference is capped by ordinary-firm-ground traction. A resisting Being first participates in the ordinary opposed Strength contest and, on a successful Pull, contributes one separately sampled opposing force under their traction cap. Exactly one Target-owned `PullMotionEffect` publishes the resulting Being velocity atomically. Later Encounter intervals displace the Being from that velocity. Native Save/Load and a fresh-process continuation reproduce the resulting position, velocity and RNG state. Focused tests also demonstrate two cooperating Pullers moving their target and two opposing Pullers nearly cancelling.
 
-- Integrate the R74 Pull force/friction kernels through native Action eligibility, same-boundary vector aggregation, continuous Object/Being motion, atomic interval publication, Arena access and Save/Load continuation. The latest continuation adds tested force sampling/caps, vector summation, adopted Strength-to-newton conversion, support profiles, friction/stopping and a one-axis tug kernel, but this remains supporting math only and is not a playable Pull Action.
-- Implement Catapult/Trebuchet Location-only Shoot using the adopted provisional profiles and existing physical-flight/collision pipeline. R74 leaves intermediate Heavy/Trebuchet crew counts and exact separate preparation/release split unspecified; full-crew and minimum-crew paths are adopted.
-- Continue the assignment's broader projectile combinations for Being/Object contact, materials, shields, active/passive Block, armor, simultaneous chronology, failure rollback, and phase-specific deterministic persistence.
+Pull remains **PARTIAL**. The generated-Arena HTTP test establishes a real receipt-backed Being Grip, inspects the target, confirms the native catalog marks Pull available, submits a one-second direction/willingness program, saves the pending program, restores it, and compares later displacement, velocity and RNG. Focused native checks show successful same-boundary vectors combine once, cooperating Pullers move a Being, opposing Pullers nearly cancel, a resisting Being contributes separately, and a fresh Python process resumes the same position, velocity and RNG.
 
-No new R74 rule deficiency was resolved in this continuation. The concrete data limitations remain: no represented Defense Level for some magically protected Objects, future/custom armor types outside the current explicit arm-coverage map are unsupported, and R74's stated intermediate crew/split-timing cases remain unspecified. These remain fail-closed or explicitly deferred, without invented facts. The owner-facing browser walkthrough and visual assessment remain OWNER VERIFY.
+Pull remains **PARTIAL**. R75 now represents independent non-custodial Grip receipts on free Objects, including Objects too heavy to Pick up, and native continuous Object displacement plus Release grip. Production HTTP verifies `physical-pull-object-demo`: lawful explicit geometry and Object profile, generation, pre-start unavailability, Encounter start, Grab, rejection of the through-body pull path, lateral Pull, Save/Load, and repeatable later displacement/velocity/RNG. The native taut-Rope test represents a persistent Rope Object, two Grip locations, per-Puller force samples, coupled participant/Rope motion and deterministic Save/Load. The earlier report text that no such state/routes existed was stale and is superseded by these results. Actual remaining R75 gaps are slack-to-taut transition and evolution, active-tug Release/slip, Rope tensile/Grip constraints during motion, coupled friction/traction/stopping/environment, full occupancy/path treatment and a two-controller Arena tug route. The generated-NPC Beings still lack general body geometry; the authored Object Pull fixture uses explicit encounter-only geometry and does not infer general anatomy.
+
+Catapult/Trebuchet Location-only Shoot now has a native physical-flight path. The native evaluator accepts contained positive-mass payloads, requires adopted full/minimum distinct crew, holds fixed world-space Location aim with mechanically retained direction, derives launch velocity from reference profile energy/payload mass, samples positive 2% energy variation and 0.25-degree angular dispersion, then uses the R72 physical-flight pipeline and publishes the same payload Object in flight. The Arena composer exposes represented ground engine and contained payload identities by opaque handles and submits fixed Location plus known crew. Lawful Heavy Catapult and Trebuchet generated scenarios now create five distinct nearby Beings and two separately identified contained stones. The second stone is available after the first full-crew shot establishes aim, permitting the adopted same-direction minimum-crew repeat.
+
+Focused native checks verify Light, Heavy Catapult and Trebuchet full-crew initial and minimum-crew same-direction repeated releases; Heavy/Trebuchet both physically collide with a profile-tagged wooden Object and apply ordinary damage. Generated-Arena tests verify Heavy/Trebuchet full-crew Action selection and pending Save/Load. A production HTTP request sequence additionally verifies pending Save/Load for Heavy full-crew Shoot. The two-payload layout closes the previous Arena payload gap. Production HTTP verified Heavy Catapult full-crew fixed-Location initial shot, minimum-crew same-direction repeat using the second stone, pending Save at t=265 (2,358,395-byte archive), Load restoring the pending 96-second Shoot and invariant 65-entry catalog, and a further Advance to t=266 with 95 seconds remaining. Native Heavy/Trebuchet tests cover both profiles; generated-Arena Save/Load tests cover full-crew pending routes for both. The siege scope remains **PARTIAL** only for any mechanically supported setting/range adjustment not represented by current engine facts, plus the broader R72 projectile collision/armor/chronology/persistence matrix. R74 specifies positive energy and 2% relative sigma but does not name a distribution; the current mean-corrected lognormal is an explicit implementation inference, not adopted lore. No magic contact or historical performance facts are inferred. Intermediate crew counts and a distinct preparation/release split remain unspecified, so they are neither invented nor required.
+
+Original projectile work still has the specific gaps in the matrix: supported material and armor variants outside evidenced profiles, broader collision tie ordering, and phase-specific failure/Save/Load cases. The focused Deflect, projectile-physics and Throw suite passed 47 tests in this interval, including complete-flight observer awareness, reach and one-roll direction control, failed attempts, same-projectile later contact, landing, and fresh-process cases. The native Throw chronology and canonical Shoot suites passed 73 focused tests in 388.935 seconds, as recorded below. No R74 decision deficiency was identified in the adopted full/minimum siege-crew cases. Unknown magical Defense Levels and future/custom armor coverage remain fail-closed where no represented facts exist. Owner visual walkthrough remains OWNER VERIFY, not an engineering blocker.
 
 ## 4. Verification performed
 
@@ -84,6 +88,65 @@ PYTHONPATH="../npc-generator:tests" python -m unittest \
 # 3 passed
 ```
 
+The current Pull native route and cooperating/opposing aggregation passed focused tests:
+
+```text
+PYTHONPATH=src .venv/bin/python -m unittest \
+  tests.test_action_evaluation.TestActionEvaluation.test_r74_pull_requires_grip_moves_a_being_and_retains_velocity \
+  tests.test_action_evaluation.TestActionEvaluation.test_r74_simultaneous_cooperating_pullers_aggregate_before_motion \
+  tests.test_action_evaluation.TestActionEvaluation.test_r74_simultaneous_opposing_pullers_nearly_cancel_before_motion \
+  tests.test_generated_arena_browser.TestGeneratedArenaBrowser.test_action_catalog_reconciles_native_controls_without_duplicate_rows \
+  tests.test_generated_arena_browser.TestGeneratedArenaBrowser.test_action_inventory_is_invariant_across_beings_targets_time_and_save_load \
+  tests.test_pull_physics -q
+# 14 passed; Pull continuation is compared across a fresh Python process, including exact RNG state.
+```
+
+This interval's focused vertical-slice tests:
+
+```text
+PYTHONPATH=../npc-generator:tests .venv/bin/python -m unittest \
+  test_generated_arena_browser.TestGeneratedArenaBrowser.test_r74_pull_native_http_composer_accepts_established_grip -q
+# 1 passed: real generated-Arena HTTP Action-program submission, pending Save/Load,
+# matching resolution, later Being displacement/velocity and session RNG.
+
+PYTHONPATH=src .venv/bin/python -m unittest \
+  tests.test_action_evaluation.TestActionEvaluation.test_r74_light_catapult_full_crew_releases_location_only_physical_flight -q
+# 1 passed: full-crew initial aim/cycle and actual minimum-crew repeated release.
+
+PYTHONPATH=../npc-generator:tests .venv/bin/python -m unittest \
+  test_generated_arena_browser.TestGeneratedArenaBrowser.test_r74_siege_shoot_is_exposed_with_lawful_full_crew_route -q
+# 1 passed: Arena Light Catapult Location-only Choice and pending Save/Load continuation.
+```
+
+```text
+PYTHONPATH=src:examples:../npc-generator:tests .venv/bin/python -m unittest \
+  tests.test_action_evaluation.TestActionEvaluation.test_r74_siege_repeat_uses_last_released_fixed_location \
+  tests.test_generated_arena_browser.TestGeneratedArenaBrowser.test_r74_generated_heavy_catapult_and_trebuchet_full_crew_save_load -q
+# 2 passed: a repeat previews the last released fixed Location; generated full crew, two payloads, and pending Save/Load.
+
+PYTHONPATH=src:examples .venv/bin/python -m unittest \
+  tests.test_projectile_deflect tests.test_projectile_physics tests.test_throwing -q
+# 47 passed: Deflect, flight physics, Throw, observer awareness, stable tie ordering, later contact, landing, and persistence.
+
+PYTHONPATH=src:examples .venv/bin/python -m unittest \
+  tests.test_native_throw_arena tests.test_canonical_shoot -q
+# 73 passed in 388.935 seconds: canonical Shoot, native Throw chronology, shield/Block/armor, physical contact, and Save/Load.
+
+PYTHONPATH=src:examples:../npc-generator:tests .venv/bin/python -m unittest \
+  tests.test_action_evaluation.TestActionEvaluation.test_r74_pull_requires_grip_moves_a_being_and_retains_velocity \
+  tests.test_action_evaluation.TestActionEvaluation.test_r74_simultaneous_cooperating_pullers_aggregate_before_motion \
+  tests.test_action_evaluation.TestActionEvaluation.test_r74_simultaneous_opposing_pullers_nearly_cancel_before_motion \
+  test_generated_arena_browser.TestGeneratedArenaBrowser.test_r74_pull_native_http_composer_accepts_established_grip \
+  test_generated_arena_browser.TestGeneratedArenaBrowser.test_r74_siege_shoot_is_exposed_with_lawful_full_crew_route -q
+# 5 passed: Pull effects and Arena submission, plus generated Light siege route.
+```
+
+The Heavy Catapult and Trebuchet full/minimum-crew native physical-flight test passed in 597.284 seconds; both launches contacted their profile-tagged wooden target and applied damage. A production HTTP sequence verified Heavy Catapult full-crew initial shot, second-payload same-direction minimum-crew selection/submission, pending Save/Load and one-second post-load continuation. The native full/minimum physical-flight/contact test covers both Heavy Catapult and Trebuchet; generated-Arena full-crew pending Save/Load covers both scenarios. Earlier fixture failures were corrected: crew moved out of the firing line, a supported stone profile was supplied, and Pull Beings were positioned on-map. These were fixture corrections, not product defects.
+
+All seven untouched `workspace/projectile-playtest/*.uarena` regression files loaded with HTTP 200 at time zero through the current production Arena at `http://127.0.0.1:18059/`; their SHA-256 hashes were unchanged. The same service accepted a Heavy Catapult fixed-Location Shoot and saved/reloaded its pending native state at t=1 with the invariant 65-entry catalog. At t=265, after the full-crew initial shot and minimum-crew repeat were accepted through production HTTP, Save returned 200 with a 2,358,395-byte compressed archive. The production Load endpoint restored the scenario at t=265, with the pending 96-second Shoot accepted and all 65 Action IDs; a subsequent HTTP Advance reached t=266 with 95 seconds remaining. The long-history Save and Load each exceeded the first client timeout but completed server-side; the restored state remained usable. The temporary service was stopped after these checks.
+
+The siege Save refusal was caused by the Arena perception checkpoint validator's intentional rule that visible carried Object ownership must resolve to a participating Being (except known crossbow ammunition). A siege stone is authoritatively contained by a ground WeaponInstance, so the old observer sidecar tried to serialize that engine ID as Being ownership and failed with `visible carried Object owner is not a participating native Being`. The correction keeps the native Object parent/custody identity in the saved graph, but omits the Object-parent ID from the observer ledger; checkpoint validation only permits that hidden owner for a positioned, participating adopted siege engine containing a tagged payload. It does not relax unknown custody or general compatibility rejection. The full 264-second initial action then exposed a second limit: complete native history exceeded the preexisting 64 MiB uncompressed history bound even with the lawful minimum five-Beings crew. The native history/save payload limit and bounded Arena nested-native decoder were raised to 128 MiB; the portable Arena archive/upload cap remains 64 MiB and the strict validators remain enabled. Production full-crew-to-minimum-crew Save/Load now passes under those limits. The native payload is compressed in the portable envelope; actual t=265 archive size is 2,358,395 bytes. Long-history Save and Load each exceeded a six-minute client request timeout, but a subsequent state request confirmed completion and correct restoration, so this path is functional with a long response time. The seven earlier original archives remained byte-identical and loadable.
+
 The focused R74 physical-kernel and compatibility checks performed in the latest continuation passed:
 
 ```text
@@ -107,15 +170,75 @@ All seven original, unmodified `workspace/projectile-playtest/*.uarena` files pr
 
 The working tree contains pre-existing unrelated staged CAP archive deletions and U-THROW report rename, plus unrelated README and untracked assignment/design/data/archive files. They were preserved and excluded from U-ACT-FULL-003 staging. Original playtest archives were preserved. The independent `npc-generator` repository was read-only. No push or history rewrite occurred.
 
-`TASKS.md` remains the sole live status register and records U-ACT-FULL-003 as the only ACTIVE program. `docs/ideas/inbox/` was checked and contained no entries. Earlier scoped commits are `8ed8158`, `8d35451`, `3512345`, `3b25aec`, and `7d7e727`. This continuation adds `12f4e3f` (Pull physical kernels and initial Siege profiles) and `6e76222` (adopted Strength conversion/support-profile coverage). Both new commits used isolated staged sets, each passed `python tools/check_publication_safety.py --staged` with zero findings and `git diff --cached --check`, and excluded unrelated paths. A path-scoped shared-index synchronization was completed after the commits; the original CAP deletions and U-THROW rename remain staged as before. No push or history rewrite occurred.
+`TASKS.md` remains the sole live status register and records U-ACT-FULL-003 as the only ACTIVE program. `docs/ideas/inbox/` was checked and contained no entries. Earlier scoped commits are `8ed8158`, `8d35451`, `3512345`, `3b25aec`, and `7d7e727`. The current checkout HEAD is `91c8f20` (descendant of the accepted `6e76222` baseline); prior audited commits `12f4e3f` and `6e76222` are retained. No new commit was made in this interval: a scoped alternate-index staging attempt failed with `Operation not permitted` while writing the repository `.git` object/index database. The main index and all pre-existing unrelated staged/unstaged/untracked paths were left untouched. No push or history rewrite occurred.
 
-**Engineering status:** partial; independently executable acceptance remains. **Owner acceptance:** NOT YET ACCEPTED. The Pull contribution is a tested kernel only; no Action can yet be selected or applied. There is no Catapult/Trebuchet Shoot route. The next executable step is to add the typed Pull force/displacement effect and evaluator grouping against the common snapshot, then carry Object/Being velocity through interval staging, atomic publication and native checkpoints; expose the same native eligibility through Arena and verify deterministic fresh-process continuation. After that, integrate adopted full/minimum-crew location-only siege Shoot profiles and continue the open projectile contact/chronology/persistence matrix. Preserve current R74 rules, accepted DONE scopes, all seven archives, and local Git safety boundaries.
+**Engineering status:** partial; independently executable acceptance remains. **Owner acceptance:** NOT YET ACCEPTED. R75 free-Object non-custodial Grip/Pull/Release is verified in native tests and in the production HTTP Arena using the authored explicit-geometry Object scenario. The HTTP test verifies the native catalog and choice flow, path rejection, actual continuous Object displacement, pending Save/Load and deterministic later position/velocity/RNG. Native taut-Rope tests verify independently sampled Pullers, coupled motion and deterministic Save/Load. The Arena still lacks simultaneous control of both Rope Pullers; slack-to-taut transition, active-tug Release/slip, evolving tensile/Grip constraints, coupled friction/traction/stopping/environment and complete path/occupancy rules remain open. Seven preserved original archives were previously loaded against the served production application with HTTP 200 and unchanged file hashes. The direct-native benchmark shows a 7.2% total improvement over the matched legacy-recorder workload, but Save and Load remain about 72 s and 218 s respectively, and the generated-NPC production-Arena performance case remains unverified after the optimization.
 
-The last known-good commit at this checkpoint is `6e76222`. No temporary verification server remains running. The cause of this execution ending while further independently executable work remains is **unknown**; no external or adopted-rule blocker was verified. This is a continuation checkpoint, not acceptance.
+The previous history recorder serialized and hashed the complete prefix before and after every committed second and fully revalidated the chain every 32 quiet seconds, in addition to full validation at Save/Load. Append now authenticates the fixed initial anchor and newly appended boundary/receipt locally, validates every Action boundary, and retains full-chain validation at Save/Load. This removes repeated growing-prefix hashing and periodic full-chain scans without relaxing archive checks. `examples/benchmark_r75_siege_history.py` now accepts `--legacy-recorder-workload` to reapply precisely those redundant recorder scans to the same deterministic direct-native encounter (seed 74004, five Human Beings, adopted 264-second Heavy Catapult full-crew initial cycle, then one pending minimum-crew second at t=265). The legacy comparison is a benchmark-only emulation of the prior recorder workload, not a run from a second source checkout.
+
+Matched direct-native measurements: the permanent `--legacy-recorder-workload` run completed full-crew progression in 305.349 s and the t=265 boundary in 2.322 s; native history encoded to 10,955,853 bytes in 2.208 s; Save took 61.947 s, Load 239.445 s, and the native archive was 11,915,152 bytes. Total measured progression/Save/Load was 609.063 s. The incremental-recorder run completed full-crew progression in 273.809 s and the t=265 boundary in 1.925 s; history was the same 10,955,853 bytes in 2.739 s; Save took 72.598 s, Load 221.188 s, and the archive was 11,915,172 bytes. Total was 569.520 s. The append/progression path was 31.937 s faster (10.4%); total elapsed was 39.543 s faster (6.5%), with no history-size reduction. Save/Load together differed by only 7.606 s (2.5%); the individual Save and Load timings moved in opposite directions and have high run-to-run variation, so no repeatable Save/Load improvement is established. Both runs restored t=265 with exactly one pending Action and deterministic RNG. This confirms that repeated prefix work existed and was removed; it does not explain the original generated-NPC Arena result by itself.
+
+The owner's original production-Arena siege workload previously produced uncompressed history above 64 MiB and Save/Load each exceeded six-minute client timeouts. The compact factual-history graph is still used by the direct-native save route: R75 export sets compact boundary/entity-context/receipt/publication/recipient/projectile sections when their exact facts are available, and the benchmark reported a 10,955,853-byte history at t=265 rather than repeated full state snapshots. The confirmed append CPU cost was repeated full-prefix serialization/hash and periodic full-chain validation; Save/Load continue to perform strict whole-graph and full-history capture, validation and reconstruction. Those passes remain a measured cost, not a correctness regression. The exact generated-NPC Arena route has not been remeasured after the correction; its >64 MiB component-level source is therefore not established, and this performance acceptance remains open. The compact architecture is not bypassed in the measured direct-native case; whether a specific generated Arena save falls back from compaction is unknown without its matched route trace. No size cap or client timeout was increased in this continuation. Do not present the native benchmark as proof that the generated-NPC six-minute requirement is resolved.
+
+The last known-good local commit before this interval was `91c8f20` (the accepted R74 baseline in the chain includes `6e76222`). No new commit was made: a scoped alternate-index staging attempt failed with `Operation not permitted` while writing the repository `.git` object/index database. The shared index and pre-existing staged/unstaged/untracked paths remain untouched. The temporary production server `http://127.0.0.1:18059/` was stopped after the HTTP checks; the downloaded temporary verification archive was removed. The cause of the previous execution ending with work outstanding remains **unknown**. This continuation is not acceptance.
 
 **Execution intervals:**
 
 1. Start `2026-11-27T23:38:21-03:00` (`2026-11-28T02:38:21Z`). End `2026-11-28T01:11:48-03:00` (`2026-11-28T04:11:48Z`). Elapsed `PT1H33M27S`.
 2. Start `2026-11-28T01:17:29-03:00` (`2026-11-28T04:17:29Z`). End `2026-11-28T01:37:43-03:00` (`2026-11-28T04:37:43Z`). Elapsed `PT20M14S`.
+3. Start `2026-11-28T08:32:36-03:00` (`2026-11-28T11:32:36Z`). End `2026-11-28T12:33:09-03:00` (`2026-11-28T15:33:09Z`). Elapsed `PT4H00M33S`.
+4. Start `2026-11-28T12:35:17-03:00` (`2026-11-28T15:35:17Z`). End `2026-11-28T12:52:27-03:00` (`2026-11-28T15:52:27Z`). Elapsed `PT17M10S`.
+5. Start `2026-11-28T13:30:29-03:00` (`2026-11-28T16:30:29Z`). End `2026-11-28T14:46:35-03:00` (`2026-11-28T17:46:35Z`). Elapsed `PT1H16M06S`.
 
-Summed active execution time: `PT1H53M41S`. Calendar span from first Start to latest End: `PT1H59M22S`.
+The first five intervals sum to `PT7H27M30S`.
+
+This fresh Codex conversation loaded the repository-root `AGENTS.md` and followed its permanent operating contract. It also read the relevant development-process requirements, checked the idea inbox at start, preserved the staged CAP deletions and U-THROW rename, and did not modify or push history. Focused verification in this interval:
+
+```text
+PYTHONPATH=src:examples:../npc-generator:tests .venv/bin/python -m unittest \
+  test_action_evaluation.TestActionEvaluation.test_r75_grab_pull_and_release_free_heavy_object_with_persistent_displacement \
+  test_action_evaluation.TestActionEvaluation.test_r75_taut_rope_tug_couples_two_pullers_and_persists \
+  test_action_evaluation.TestActionEvaluation.test_r74_simultaneous_cooperating_pullers_aggregate_before_motion \
+  test_action_evaluation.TestActionEvaluation.test_r74_simultaneous_opposing_pullers_nearly_cancel_before_motion \
+  test_native_history.NativeHistoryTests.test_recorder_refuses_a_mutated_cached_prefix_before_incremental_append \
+  test_generated_arena_browser.TestGeneratedArenaBrowser.test_r74_pull_native_http_composer_accepts_established_grip \
+  test_generated_arena_browser.TestGeneratedArenaBrowser.test_shipped_action_filter_counts_refreshes_and_restores_session_preference -v
+# 7 passed in 22.474 s
+
+PYTHONPATH=src:examples:../npc-generator:tests .venv/bin/python -m py_compile \
+  src/action.py src/action_evaluation.py src/action_settlement.py \
+  src/atomic_publication.py src/arena_browser_session.py src/native_history.py \
+  tests/test_action_evaluation.py tests/test_generated_arena_browser.py \
+  examples/arena_web.py
+PYTHONPATH=src:examples:../npc-generator .venv/bin/python -u \
+  examples/benchmark_r75_siege_history.py
+# t=265 Save/Load completed; first run caught a fixture guard referencing a
+# nonexistent lifecycle attribute, corrected to inspect pending_action_list
+python docs/encounters/tools/build_operative_rules.py
+# Wrote docs/encounters/operative-encounter-rules-r75.md from 20 adopted sources
+git diff --check
+```
+
+The generated production application at `http://127.0.0.1:18061/` returned HTTP 200 for all seven untouched projectile-playtest archives at t=0, each with exactly 65 Action entries. The server was stopped. Their current SHA-256 values are recorded by `sha256sum workspace/projectile-playtest/*.uarena`; this execution did not write any of those archives. No new commit was made because this checkout's scoped alternate-index writes to `.git` were previously rejected with `Operation not permitted`; the same main index with unrelated staged paths was preserved. Last known-good commit remains `91c8f20`. `docs/ideas/inbox/` contained no entries on the existing start check; it will be rechecked at this interval's closeout.
+
+### Current continuation (2026-11-28)
+
+**Start:** `2026-11-28T18:00:28Z` (`2026-11-28T15:00:28-03:00`). Root `AGENTS.md` and the relevant permanent process were verified from this fresh Codex session. The execution started at HEAD `91c8f20`, then created audited local implementation commit `a0ae658`; the shared staged CAP deletions/U-THROW rename and unrelated unstaged/untracked work were preserved. No push or history rewrite occurred.
+
+Focused R75 verification passed:
+
+```text
+PYTHONPATH=src:examples:../npc-generator:tests .venv/bin/python -m unittest \
+  tests.test_action_evaluation.TestActionEvaluation.test_r75_grab_pull_and_release_free_heavy_object_with_persistent_displacement \
+  tests.test_action_evaluation.TestActionEvaluation.test_r75_taut_rope_tug_couples_two_pullers_and_persists \
+  tests.test_action_evaluation.TestActionEvaluation.test_r74_simultaneous_cooperating_pullers_aggregate_before_motion \
+  tests.test_action_evaluation.TestActionEvaluation.test_r74_simultaneous_opposing_pullers_nearly_cancel_before_motion \
+  test_native_history.NativeHistoryTests.test_recorder_refuses_a_mutated_cached_prefix_before_incremental_append \
+  test_generated_arena_browser.TestGeneratedArenaBrowser.test_r75_authored_object_pull_arena_path_and_http_save_load_continuation \
+  test_generated_arena_browser.TestGeneratedArenaBrowser.test_r74_pull_native_http_composer_accepts_established_grip -v
+# 7 passed in 26.765 s
+```
+
+The actual served production app at `http://127.0.0.1:18065/` loaded each original seven `.uarena` input via `/api/generated/load`; each returned HTTP 200 at time 0 with 65 Action entries. Before/after SHA-256 checks showed the input files unchanged. The temporary service was stopped and ports 18065, 18062, 18061 and 18059 were checked closed. The README now gives Generate selections and steps for the free-heavy-Object Pull and full/minimum-crew Heavy Catapult/Trebuchet scenarios. It provides the native taut-Rope regression command and explicitly records that a two-controller Arena tug route is not implemented.
+
+`py_compile`, the operative R75 rules regeneration from 20 adopted sources, and `git diff --check` passed. The first benchmark invocation failed at strict Save checkpoint validation because a whitespace-only edit to a Python source file changed the source-compatibility fingerprint while that run was still active. This was a verification-run race, not a gameplay defect or accepted performance result. After Python sources were stable, the reproducible legacy-recorder rerun completed successfully with the measurements recorded above; no partial values from the failed run were used. The implementation commit is `a0ae658`; the documentation/report commit and final interval End will be added at closeout.

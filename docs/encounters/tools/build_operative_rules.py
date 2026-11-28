@@ -19,20 +19,21 @@ SOURCES = (
     "encounters-consistency-decisions-r72.md",
     "encounters-consistency-decisions-r73.md",
     "encounters-consistency-decisions-r74.md",
+    "encounters-consistency-decisions-r75.md",
     "encounters-adopted-supplement-2026-11-15.md",
     "encounters-adopted-supplement-2026-11-18.md",
     "adoptions/2026-11-15-multiple-shield-passive-protection.md",
     "adoptions/2026-11-18-magic-shield-allocation.md",
     "adoptions/2026-11-18-tower-shield-ground-cover.md",
 )
-OUTPUT = ENCOUNTERS / "operative-encounter-rules-r74.md"
+OUTPUT = ENCOUNTERS / "operative-encounter-rules-r75.md"
 
 
 def build() -> str:
     parts = [
-        "# Operative Encounter rules — consolidated adopted read (through Revision 74)\n",
+        "# Operative Encounter rules — consolidated adopted read (through Revision 75)\n",
         "**Authority:** This is a navigable, derived reading copy of adopted rules and explicit provisional implementation notes. Each source section is included verbatim below, retaining its own provenance and wording. Read the Revision 61 baseline first, then the effective supplements in this listed order; later supplements control only where they expressly amend or supersede earlier text. Revision 66 is historical and omitted from operative text; Revision 69 controls its Draw/Ready/Delay subject. The source files remain the archival provenance; edit those sources through an adopted decision, then regenerate this copy.\n",
-        "**Known operative precedence:** Revision 63 governs authoritative spatial precision over R61 nearest-0.1 m commitment. Revision 64's universal one-second custody-only pickup is superseded by R71 strength-scaled hand pickup. Revision 65 adds generated-Arena perception. Revisions 67–70 govern Hold maintenance, Wrest/Touch, Draw/Ready/Delay and the zero-distance Disarm exception respectively. Revision 71 adopts Drop/Regrip and independently timed Bow Nock/Shoot with a two-second repeat-cycle floor. Revision 72 governs physical projectiles. Revision 73 governs current Action identities and catalog scope. Revision 74 adopts unarmed Parry/Break weapon, crossbow operation timing, Touch circumstances, provisional Pull and siege-engine physical models, and in-situ facing/posture plus two-handed Object-strike requirements. The 2026-11-15 and 2026-11-18 adopted shield supplements govern shield variants. All remaining R61 and R62 mechanics remain controlling unless expressly changed.\n",
+        "**Known operative precedence:** Revision 63 governs authoritative spatial precision over R61 nearest-0.1 m commitment. Revision 64's universal one-second custody-only pickup is superseded by R71 strength-scaled hand pickup. Revision 65 adds generated-Arena perception. Revisions 67–70 govern Hold maintenance, Wrest/Touch, Draw/Ready/Delay and the zero-distance Disarm exception respectively. Revision 71 adopts Drop/Regrip and independently timed Bow Nock/Shoot with a two-second repeat-cycle floor. Revision 72 governs physical projectiles. Revision 73 governs current Action identities and catalog scope. Revision 74 adopts unarmed Parry/Break weapon, crossbow operation timing, Touch circumstances, provisional Pull and siege-engine physical models, and in-situ facing/posture plus two-handed Object-strike requirements. Revision 75 generalizes physical Grips and adopts persistent Rope/tug state. The 2026-11-15 and 2026-11-18 adopted shield supplements govern shield variants. All remaining R61 and R62 mechanics remain controlling unless expressly changed.\n",
         "## Source contents\n",
     ]
     for name in SOURCES:

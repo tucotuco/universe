@@ -1037,3 +1037,227 @@ The shipped Arena CSS now explicitly hides `.action-row[hidden]` and `.action-li
 **Execution interval:** Start was not recorded at execution start; the original start time and elapsed duration cannot be reconstructed without guessing. End captured `2026-11-27T14:40:44Z` (`2026-11-27T11:40:44-03:00`); elapsed is uncomputable. The previous execution's stop cause remains **unknown** per its prior report; this browser correction did not terminate the parent assignment or claim acceptance.
 
 **Audited code commit:** `c1d6051` (`Fix Arena Action filtering and catalog`) contains only `examples/arena_web.py`, `src/arena_browser_session.py` and `tests/test_generated_arena_browser.py`. It was created from an isolated alternate index after `git diff --cached --check` and `python tools/check_publication_safety.py --staged` reported `files=3 findings=0 result=PASS`. No pre-existing staged path was included. The follow-on TASKS/report documentation change is being audited separately. Nothing was pushed.
+
+### 2026-11-27 — legacy archive compatibility and invariant Action catalog
+
+**Root contract and prior execution:** The repository-root `AGENTS.md` was loaded in this fresh Codex conversation from the complete instructions supplied in the opening user message, and I verified the repository-root copy. I re-read the relevant Development Process, active assignment, rules, `TASKS.md`, Action coverage and current report. The previous execution ended while independently executable work remained; the cause remains **unknown** because its report supplies no evidenced hard interruption or external blocker.
+
+**Execution start and checkout:** Start was recorded before work at `2026-11-27T15:17:38Z` (`2026-11-27T12:17:38-03:00`). The checkout was `main` at `46addef7a53ff8fe403432bebad679e20a44af7d`, tracking `origin/main`, 248 commits ahead. Pre-existing staged CAP deletions and U-THROW report rename, modified `README.md`, and unrelated untracked assignments, reports, designs and Arena saves were preserved. The seven `workspace/projectile-playtest/*.uarena` files were treated only as read-only regression inputs. The ideas inbox was empty. No push or history rewrite was performed.
+
+#### Priority 1 — restore strict compatibility for original playtest archives
+
+Before the fix, loading `workspace/projectile-playtest/01-shortbow-fixed-shoot.uarena` through the production loader reproduced the refusal `Saved Arena file was refused: native inventory compatibility mismatch`; the same happened for all seven original files. Their `/2` native graph snapshot fingerprint is exactly:
+
+- implementation source: `f73442039b0945456d5da839a93529534e926c96fa68b8af19d5a3a39423f6e2`
+- rule-kernel source: `8066f109b596e10d184e21eff4d769aea81a6d9943d9bdc2538e663cd91f7b24`
+
+That fingerprint is the one produced by `6dec6cd75d7983605047758711a575ec0d2be8eb`. Commit `c1d6051` changed `src/arena_browser_session.py` to merge native Action supplement rows, changing the whole-source implementation fingerprint. That commit did not register the preceding valid graph writer as an accepted exact compatibility migration. The segmented `/12` archive reader also reconstructs directly and bypasses the native decoder's existing legacy-fingerprint migration, so adding an allowlist entry only to the decoder did not fix these files.
+
+The correction registers only that exact producer fingerprint and applies an envelope-only migration in the segmented reader after graph/schema validation. The original graph body is retained; unknown fingerprints remain unmodified and are rejected by strict native restore validation. No broad compatibility bypass or state substitution was added. A focused regression test confirms exact migration and fail-closed behavior for an unknown fingerprint. The older `/10` and `/11` migration tests also remain green.
+
+All seven original archives loaded at Encounter time 0 through the corrected **served production** app launched with:
+
+```sh
+PYTHONPATH=../npc-generator .venv/bin/python examples/generated_arena_browser.py --port 8050
+```
+
+URL: `http://127.0.0.1:8050/`. The initial pre-existing listener on port 8050 had an empty Arena state; I replaced it with the corrected checkout before production verification. The untouched archives were submitted to the app's native `/api/generated/load` route, each returned HTTP 200 and active time-zero state, and their original SHA-256 hashes were unchanged. For each archive, two fresh restored sessions accepted the same Run Action, advanced to second 1, and produced matching RNG state and event-history cardinality; stable Being IDs were unchanged. Each loaded graph was re-saved and compared: all seven decoded native graph bodies were exactly equal before and after load/save, including identity, history, pending-action and RNG fields. The initial archives contain no pending Actions, as expected for playable time-zero Encounters.
+
+#### Priority 2 — invariant authoritative Action inventory
+
+The current shipped native configuration has 59 labels, not the stale 56 recorded in `TASKS.md`. Reconciliation against the actual native and Arena routes now yields **64 invariant independently selectable Arena Action variants**, with stable IDs in [`src/config/arena_action_inventory.tsv`](../../src/config/arena_action_inventory.tsv). The 59 configured labels are adjusted as follows: the armed/unarmed Parry labels resolve to one Parry inventory item (-1); `Multiple Action` is a composition/resource label and `Undefended attack` is a defense condition (-2); the Arena-only selectable forms `Run`, `Search`, `Listen`, `Spot`, `Pick up`, `Shield bash`, `Plant Tower Shield`, and `Orient Tower Shield` add eight. The named `Multiple Touch` and `Multiple Grapple + Break hold` controls are action-program recipes rather than single independently selectable Actions; passive shield allocation and Action-program cancellation are control/parameter choices. None enter the denominator. Target identity, motion, hand, equipment, aim mode and resource allocation remain parameters or eligibility inputs. No adopted mechanics changed.
+
+The prior 65/66/67/70/72 numbers were context-specific row counts from a catalog that mixed non-Actions, composite program controls, conditional rows and repeated supplements; they were never distinct adopted Action inventories. The prior report directly records 65 initial Shortbow rows and 66 after target selection. Source inspection identifies duplicate supplement emission for Block, Charge, Dodge, Stun, Subdue and Yield, plus contextual rows. The retained reports do **not** contain row-by-row snapshots for the 67, 70 or 72 observations, so I cannot truthfully assign an exact historical row composition to each of those three numbers. The stable current denominator is 64 regardless of context.
+
+Each catalog response now projects those same 64 IDs and names for either Encounter Being at time 0, after target/equipment inspection, at second 1, and after Save/Load. Native route status remains the sole eligibility authority. An eligible entry is `available`; a supported Action blocked by current state is `unavailable`; a missing connected Arena submission/resolution route is `not_implemented` with its route explanation. The list does not vary with those statuses. Focused Shortbow regression evidence currently reports 3 available, 49 unavailable and 12 without an Arena submission route at time 0; this describes that state and does not assert that all 12 variants lack native mechanics in every non-Arena pathway. The exact IDs and names are:
+
+| Stable ID | Action name |
+|---|---|
+| `break-weapon-armed` | break weapon (armed) |
+| `break-weapon-unarmed` | break weapon (unarmed) |
+| `block` | Block |
+| `break-hold` | break hold |
+| `bull-rush` | bull rush |
+| `charge` | Charge |
+| `coup-de-grace` | coup de grace |
+| `deflect` | Deflect |
+| `delay` | delay |
+| `disarm-armed` | disarm (armed) |
+| `disarm-unarmed` | disarm (unarmed) |
+| `disengage` | disengage |
+| `dismount-rider` | dismount rider |
+| `dodge` | Dodge |
+| `end-run` | end-run |
+| `escape` | escape |
+| `feint-armed` | feint (armed) |
+| `feint-unarmed` | feint (unarmed) |
+| `grab-being` | grab being |
+| `release-grip` | release grip |
+| `grab-object` | grab object |
+| `hold-being` | hold being |
+| `hold-object` | hold object |
+| `grapple` | grapple |
+| `grapple-escape` | grapple escape |
+| `launch-at-being` | launch at being |
+| `launch-at-object` | launch at object |
+| `overrun` | overrun |
+| `pin-from-above` | pin from above |
+| `pin-from-below` | pin from below |
+| `ready-object` | ready object |
+| `ready-weapon` | ready weapon |
+| `don-shield` | don shield |
+| `remove-shield` | remove shield |
+| `reverse` | reverse |
+| `shoot-being` | shoot being |
+| `shoot-object` | shoot object |
+| `shoot-fixed-location` | Shoot fixed location |
+| `swing-at-being` | swing at being |
+| `swing-at-object` | swing at object |
+| `takedown` | takedown |
+| `throw` | throw |
+| `thrust-at-being` | thrust at being |
+| `thrust-at-object` | thrust at object |
+| `touch-being` | touch being |
+| `touch-object` | touch object |
+| `trip` | trip |
+| `two-handed-swing-at-being` | two-handed swing at being |
+| `two-handed-swing-at-object` | two-handed swing at object |
+| `two-handed-thrust-at-being` | two-handed thrust at being |
+| `two-handed-thrust-at-object` | two-handed thrust at object |
+| `wrest` | wrest |
+| `yield` | Yield |
+| `stun` | Stun |
+| `subdue` | Subdue |
+| `run` | Run |
+| `search` | Search |
+| `listen` | Listen |
+| `spot` | Spot |
+| `pick-up` | Pick up |
+| `parry` | Parry |
+| `shield-bash` | Shield bash |
+| `plant-tower-shield` | Plant Tower Shield |
+| `orient-tower-shield` | Orient Tower Shield |
+
+**Production browser verification:** In actual Chrome at `http://127.0.0.1:8050/`, I loaded the original fixed-Shortbow archive through the served native load route and inspected the real Arena DOM. At t=0, it showed `3 / 64 actionable` and exactly three enabled `.action-row` buttons (`Delay`, `Dodge`, `Run`). With the checkbox unchecked, all 64 rows were visible. After activating Run and advancing to t=1, the catalog refreshed to `4 / 64`; the enabled row count was four. With the checkbox checked, exactly four rows remained visible and each visible category heading had a visible row; with it unchecked, all 64 rows returned. The checked preference persisted after a browser refresh. The browser interaction used the supplied original scenario; the archive was delivered through the same production app's served Load endpoint because local file chooser automation stalled. That limitation prevented verification of the native OS file picker path in this execution, not the app's archive parser or Load route. All seven files were independently loaded through the production server endpoint as listed above.
+
+**Focused verification performed:**
+
+- Seven focused tests passed in 9.649 s: exact segmented fingerprint migration/fail-closed unknown fingerprint, segmented archive integrity and rollback, legacy `/10` and `/11` migrations, shipped-JavaScript checkbox/count/refresh/preference harness, and catalog reconciliation/invariance across Being, target, time and Save/Load.
+- Direct production-route verification loaded all seven original archives at t=0 and recorded `3/64` for 01–03 and 06, and `4/64` for 04, 05 and 07. Their hashes remained unchanged.
+- Native continuation verification replayed all seven archives through a lawful Run to t=1, compared fresh sessions, and confirmed exact native graph body equality after load→save.
+- In-memory catalog checks compared both Beings, all 33 observer-visible entity selections across the seven scenes, second 0, second 1, and Save/Load. All carried the same ordered 64 stable IDs.
+- Actual Chrome exercised both filter states and dynamic updates for original archive 01 at production URL 8050. A final repeat after the last configuration-coverage guard was started from a newly opened Chrome tab, but the extension returned “Debugger unattached” and the subsequent file-chooser operation expired the browser automation continuation. Therefore the DOM evidence above is from the immediately preceding source build; the final guard validates inventory/configuration reconciliation only and does not change catalog rendering or filtering. The latest-source production route independently loaded all seven archives.
+
+`TASKS.md` now records U-ACT-039 as DONE bounded and retains U-ACT-FULL-003 as the sole ACTIVE/PARTIAL program. The Action coverage matrix points to the authoritative inventory and says explicitly that catalog reconciliation is not Action-level completeness. U-ACT-FULL-003 remains **NOT YET ACCEPTED** for its independent remaining original acceptance work. The prior report's explicit remaining continuation areas (the combined manual Shoot/Throw/Block/Save/Open route and remaining supported combination/fault/persistence gates) remain open. COL-09 remains PASS under the owner's aggregate-identity/Save-Load decision.
+
+**Execution interval:** Start: `2026-11-27T15:17:38Z` (`2026-11-27T12:17:38-03:00`). End: `2026-11-27T16:25:31Z` (`2026-11-27T13:25:31-03:00`). Elapsed: `PT1H7M53S`.
+
+**Local Git closeout:** No commit was created. The supplied environment exposes `.git` as read-only; Git could read `HEAD` and seed an isolated index in `/private/tmp`, but `git add` failed with `unable to create temporary file: Operation not permitted` while trying to write the object database. The temporary index was removed. The repository's real staged CAP deletions and U-THROW rename, the unrelated README edit, playtest archives and other untracked work remain untouched. No push or history rewrite occurred. `git diff --check` passes, and the corrected production server root returns HTTP 200. The working-tree changes are available for a later commit when Git metadata is writable.
+
+**Exact U-ACT-FULL-003 continuation point:** Resume the original completion assignment at the lawful served-Arena combined projectile walkthrough: perform Throw and observed shield/Block, Save/Open the projectile-phase Encounter, and continue it. Then close the remaining adopted supported material/shield/Block/armor combinations and phase-specific rollback/persistence evidence listed in the assignment and acceptance matrix. Keep U-ACT-FULL-003 as the only ACTIVE program; do not reopen COL-09 or create constituent-realization work.
+
+
+## 2026-11-27 — 68-entry authoritative catalog, original archive regression, and owner-led UI policy
+
+**Assessment:** The 64-entry inventory recorded in the prior checkpoint was incomplete: adopted Nock, Drop, Regrip, and Pull were absent. The current stable inventory has **68 independently selectable Action variants**. Catalog membership and the denominator do not vary with Being, equipment, target, Awareness, Encounter time, or Save/Load. Eligibility remains projected from native Action routes; current availability changes N only. Nock is present as its own entry, appears when the native preparation options permit it, and is excluded from Ready Object's motion list to avoid duplicate counting. Pull remains in the invariant catalog as `not_implemented`, with an explicit explanation because the Arena has no native Pull submission/resolution path.
+
+The reconciliation is based on operative Appendix III/IV Action headings, the 59 labels in `src/config/actions.tsv`, the Arena route inventory, and the exact native implementation/configuration set. The 59 configured labels normalize to 56 independent base forms after armed/unarmed Parry aliases collapse and the Undefended condition and Multiple Action composition label are excluded. Eight independently selectable Arena-only forms are Run, Search, Listen, Spot, Pick up, Shield bash, Plant Tower Shield, and Orient Tower Shield. Four further adopted Action entries were absent from the old stable inventory: Nock, Drop, Regrip, and Pull. The existing `ReadyWeaponAction` and Arena ready-weapon route are the adopted Draw operation, so its stable inventory name/ID is `Draw`/`draw`; this is a rename of that existing route, not another Action.
+
+Selected target, motion, hand, weapon, aim mode, destination, resource allocation, and timing inputs remain parameters of their Action. Multiple Action is a composition/resource rule, named multi-touch and grapple/break-hold recipes are composer controls, and Undefended attack is a defense condition; none is an independent Action denominator entry. The manifest is [`src/config/arena_action_inventory.tsv`](../../src/config/arena_action_inventory.tsv):
+
+| Stable ID | Action name |
+|---|---|
+| `deflect` | Deflect |
+| `delay` | delay |
+| `pick-up` | Pick up |
+| `ready-object` | ready object |
+| `run` | Run |
+| `shoot-fixed-location` | Shoot fixed location |
+| `spot` | Spot |
+| `block` | Block |
+| `dodge` | Dodge |
+| `parry` | Parry |
+| `yield` | Yield |
+| `charge` | Charge |
+| `coup-de-grace` | coup de grace |
+| `disengage` | disengage |
+| `dismount-rider` | dismount rider |
+| `escape` | escape |
+| `feint-armed` | feint (armed) |
+| `feint-unarmed` | feint (unarmed) |
+| `launch-at-being` | launch at being |
+| `shield-bash` | Shield bash |
+| `shoot-being` | shoot being |
+| `stun` | Stun |
+| `subdue` | Subdue |
+| `swing-at-being` | swing at being |
+| `throw` | throw |
+| `thrust-at-being` | thrust at being |
+| `touch-being` | touch being |
+| `two-handed-swing-at-being` | two-handed swing at being |
+| `two-handed-thrust-at-being` | two-handed thrust at being |
+| `listen` | Listen |
+| `search` | Search |
+| `don-shield` | don shield |
+| `draw` | Draw |
+| `drop` | Drop |
+| `orient-tower-shield` | Orient Tower Shield |
+| `plant-tower-shield` | Plant Tower Shield |
+| `regrip` | Regrip |
+| `remove-shield` | remove shield |
+| `break-weapon-armed` | break weapon (armed) |
+| `disarm-armed` | disarm (armed) |
+| `disarm-unarmed` | disarm (unarmed) |
+| `hold-object` | hold object |
+| `launch-at-object` | launch at object |
+| `shoot-object` | shoot object |
+| `swing-at-object` | swing at object |
+| `thrust-at-object` | thrust at object |
+| `touch-object` | touch object |
+| `two-handed-swing-at-object` | two-handed swing at object |
+| `two-handed-thrust-at-object` | two-handed thrust at object |
+| `break-hold` | break hold |
+| `bull-rush` | bull rush |
+| `end-run` | end-run |
+| `grab-being` | grab being |
+| `grab-object` | grab object |
+| `grapple` | grapple |
+| `grapple-escape` | grapple escape |
+| `hold-being` | hold being |
+| `overrun` | overrun |
+| `pin-from-above` | pin from above |
+| `pin-from-below` | pin from below |
+| `pull` | Pull |
+| `release-grip` | release grip |
+| `reverse` | reverse |
+| `takedown` | takedown |
+| `trip` | trip |
+| `wrest` | wrest |
+| `nock` | Nock |
+| `break-weapon-unarmed` | break weapon (unarmed) |
+
+**Historical count discrepancy:** 65/66 counts are directly recorded as contextual row totals before/after target selection and included duplicate or contextual catalog rows. The available history does not retain exact row snapshots for 67, 70, or 72, so their individual row-by-row composition cannot be reconstructed honestly. Those numbers are not alternative accepted inventories. The stable complete count is 68.
+
+**Nock and count verification:** Focused native/HTTP tests verify invariant ordered IDs across multiple Beings, perceived selection sets, equipment/target changes, Encounter time, and Save/Load. A fixed Shortbow scenario verifies Nock is lawfully selectable before release, is suppressed while its preparation is pending, and Shoot becomes available after completion. The shipped JavaScript filter harness verifies visible selectable entries, checkbox refresh behavior, session preference, and exact `N / 68` denominator. The count is derived from entries whose native-projected status is `available`.
+
+**Original archive persistence regression:** all seven original files under `workspace/projectile-playtest/` were submitted unmodified to the current served production Load endpoint (`127.0.0.1:8053`). Each restored an Encounter at time zero and returned 68 unique stable Action IDs. Their SHA-256 hashes remained unchanged. The same existing regression fix is preserved: the strict segmented reader applies an envelope-only migration for the exact valid legacy native graph fingerprint produced by `6dec6cd75d7983605047758711a575ec0d2be8eb`; it retains the original graph body after schema/graph validation, while unknown compatibility fingerprints remain rejected. The original mismatch was introduced by `c1d6051`, which changed the whole-source implementation fingerprint when adding Arena Action supplement projection without registering the preceding valid graph writer's fingerprint; segmented `/12` loading also bypassed the decoder's earlier migration hook. Focused tests cover that exact migration, strict unknown-fingerprint rejection, malformed/partial archive rejection and rollback, and older `/10` and `/11` migrations. Prior regression evidence additionally records load→Run→t=1→Save/Load deterministic identity, history-cardinality, and RNG continuation. There is still a future architecture concern about separating native compatibility fingerprints from presentation-only code; [`TASKS.md`](../../TASKS.md) records this without weakening current checks.
+
+**Permanent verification policy:** repository-root `AGENTS.md` was loaded in this fresh Codex conversation. Its standing process was amended in `AGENTS.md` and `docs/process/DEVELOPMENT-PROCESS.md`: owner performs interactive browser walkthroughs, visual assessment, and exploratory UI testing; Codex does not request browser authorization or retry unavailable browser controls. Such review is `OWNER VERIFY`, not an engineering blocker. Native, production HTTP, shipped JavaScript, persistence, and deterministic-continuation checks remain Codex engineering responsibilities. Relevant existing U-ACT acceptance documents were reconciled without reducing their functional requirements.
+
+**Focused verification in this execution:** 11 selected native/persistence/catalog tests passed (11.381 s): exact legacy fingerprint migration and unknown fingerprint rejection, archive integrity/transactional rejection, `/10` and `/11` fresh-process migrations, catalog coverage and invariant projection, lawful Nock state changes, Draw/Drop/Regrip choices, and shipped-JavaScript filter/count/refresh preference. The current served application loaded all seven original archives; counts at t=0 were 4/68 for 01, 02, 04, 05, 07 and 3/68 for 03, 06. No broad regression suite was run. A separate first invocation used two misspelled test selectors and produced loader errors; the corrected focused command above passed all 11 selected tests.
+
+**Engineering status:** This completes the catalog and archive-regression correction requested for return to owner playtesting. U-ACT-FULL-003 remains the sole ACTIVE program and NOT YET ACCEPTED for its other original functional gates. The owner walkthrough and visual assessment are `OWNER VERIFY`, not a Codex completion blocker. A previous listener on port 8050 returned the earlier 64-entry server, so this execution served the current checkout on port 8053 to avoid altering or terminating an unidentified process. It is available at `http://127.0.0.1:8053/`; `workspace/projectile-playtest/README.md` now gives that port in its launch command and URL. No playtest archive was modified.
+
+**Start:** 2026-11-27 14:26:29 -03:00. **End:** 2026-11-27 14:50:29 -03:00. **Elapsed:** 24 minutes 00 seconds.
+
+**Git and continuation:** Existing staged CAP deletions and U-THROW rename, unrelated README changes, untracked assignments/support artifacts, and archive files were preserved. `git diff --check` passed. The `.git` directory is read-only in this execution environment; a prior isolated-index write attempt failed with `unable to create temporary file: Operation not permitted`, so no commit was created. No push or history rewrite occurred. The ideas inbox was checked at start and closeout and contained no files. Continue the remaining U-ACT-FULL-003 original matrix at additional supported material/action/armor combinations and fault/phase-specific Save/Load; keep owner-facing walkthrough status `OWNER VERIFY` and keep the program ACTIVE until those engineering criteria and final owner acceptance are complete.
+
+## R75 and subsequent R74-completion continuation (2026-11-28)
+
+The latest owner-adopted R73 inventory is **65** independent catalog Actions. The 68 count in the historical 2026-11-25 section above was a prior report claim and is superseded by the reconciled 65-ID authoritative inventory and exact 65 coverage rows in `docs/encounters/action-implementation-coverage.md`; target/context rows and aliases do not add catalog Actions. The 65 bounded statuses reconcile to 11 DONE, 54 PARTIAL, 0 OPEN, 0 BLOCKED in the current action-reconciliation report.
+
+R75 now has native non-custodial free-Object Grip, heavy Object Pull, Release grip, and a focused taut two-Puller Rope motion/Save-Load case. The current production HTTP Arena has a lawful authored free-Object Pull scenario with explicit encounter-only Being geometry; it verifies Grab without custody transfer, native path refusal, lateral continuous displacement and deterministic post-load continuation. The seven original playtest archives were loaded through the current served production app at HTTP 200, time 0, 65 catalog rows, with unchanged source hashes. `workspace/projectile-playtest/README.md` gives Generate selections for the new Object Pull and full/minimum-crew Heavy Catapult/Trebuchet Location-Shoot scenarios, and a native reproducible taut-Rope regression command. Arena control of both Rope pullers, slack-to-taut transitions, active-tug Release/slip, evolving Rope tensile/Grip constraints and coupled friction/traction/path details remain OPEN under U-ACT-004; no manual Arena tug capability is claimed.
+
+The recorder was found to hash complete serialized history before/after each boundary and to run periodic full validation during quiet time. The append path now authenticates the fixed anchor and new boundary locally while retaining strict full-chain Save/Load validation. A matched direct-native benchmark at seed 74004 compares the same 265-second five-Being siege setup, but its generated-NPC production-Arena counterpart remains outstanding; Save/Load latency did not improve in the direct comparison. See the R75 performance section in `docs/reports/U-ACT-FULL-003-action-reconciliation-report.md` for measurements and limitations. No increase to a file limit or client timeout is claimed as a performance correction.
+
+**Current engineering status:** U-ACT-FULL-003 remains ACTIVE/PARTIAL and NOT YET ACCEPTED. Owner-led interactive walkthrough and visual assessment remain `OWNER VERIFY`. The earlier 68-count and outdated status claims in this chronological report are retained as historical evidence only; TASKS.md and the current action-reconciliation report are the live/current state.

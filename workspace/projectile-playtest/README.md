@@ -91,3 +91,34 @@ For every entry below, set all Generate fields as listed. Both size categories a
 07-projectile-avoidance.uarena
 shield-block-ground-profile.json
 ```
+
+## R75 physical Pull and R74 siege-engine scenarios
+
+These scenarios are generated through the production Generate UI and start before the test Actions. They do not replace the seven preserved `.uarena` regression archives above.
+
+### Free heavy Object Pull — `physical-pull-object-demo`
+
+Launch the application as above. In Generate, set **Starting XP 1000**, **map 10 × 5**, **root seed 74005**, **ground-loadout profile No ground Objects · 0**, **no uploaded profile**, **Physical Pull · free 500 lb ground Object**, **Unequipped protagonists**, **Player vs Arena**, **No autonomous opponent strategy**. Leave both size categories **Unspecified**. This scenario explicitly supplies encounter-only geometry for its generated Beings and a low-friction profile for the 500 lb stone; it does not infer general anatomy. Generate and leave the Encounter at time 0.
+
+Run the Encounter. Inspect the stone, then choose **Grab Object** and the available free hand. Once the Grip is established, select **Pull**. The straight-through direction is expected to be refused by represented collision/path checks; choose the lateral heading shown as 90° (heading 3). Advance at least one further second. Optionally Save, Load that archive, then Advance again.
+
+Expected: Grab establishes a non-custodial physical Grip (the stone does not enter inventory), and lateral Pull starts continuous stone displacement. Save/Load retains the same Object identity, position, velocity and RNG continuation. The current HTTP regression also verifies the blocked direction remains unavailable and replayed post-load displacement is identical.
+
+### Rope tug-of-war — native regression scenario
+
+The production Arena does not yet provide two independently controlled Pullers in one Action boundary, so there is no honest manual Arena tug scenario yet. Reproduce the currently implemented taut-Rope case with:
+
+```sh
+PYTHONPATH=src:examples:../npc-generator:tests .venv/bin/python -m unittest \
+  tests.test_action_evaluation.TestActionEvaluation.test_r75_taut_rope_tug_couples_two_pullers_and_persists -v
+```
+
+Expected: two independent physical Grips at opposite Rope endpoints; each participant receives its own ±1% force sample; one coupled physical resolution moves both Beings and the same Rope Object; fresh Save/Load continuation reproduces positions, velocities and RNG. Slack-to-taut transition, active-tug Release, and the two-controller Arena route remain unfinished.
+
+### Heavy Catapult and Trebuchet Location-only Shoot
+
+Use Generate with **Starting XP 10000**, **map 10 × 10**, **ground-loadout profile No ground Objects · 0**, **no upload**, **Unequipped protagonists**, **Player vs Arena**, **No autonomous opponent strategy**, and **Unspecified** size categories. Select either **Physical siege · Heavy Catapult** (root seed **74031**) or **Physical siege · Trebuchet** (root seed **74032**); leave other fields at their normal generated defaults. Generate before acting.
+
+Start the Encounter. In **Shoot at Location**, choose the authored emplacement, first stone and all five distinct nearby crew handles. Choose fixed Location `(100, 0, 0) m`, radius `0.5 m`; submit and optionally Save/Load while it is pending. After that full-crew initial aim/cycle, select the second stone and the adopted minimum crew (two Beings), repeat the same fixed Location/direction, then Advance until release and contact/landing.
+
+Expected: the first shot uses full crew and establishes the fixed aim. The second stone supports the adopted minimum-crew same-direction repeat. The same contained stone Object is released into physical flight and the pending Action survives Save/Load. The HTTP suite covers generated Heavy Catapult and Trebuchet selection/persistence; native tests cover physical contact and damage for both engines.
