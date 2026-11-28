@@ -3481,7 +3481,12 @@ class TestActionEvaluation(unittest.TestCase):
         self.b.current.body_parts['left hand'] = None
         rope = ObjectInstance(ObjectDefinition('Rope', length / .0254,
             .03, .03, 10, 1, 1, 10,
-            tags={'rope_tensile_strength_n': 500}), name='Rope')
+            tags={'rope_tensile_strength_n': 500,
+                  # This bounded scenario supplies an explicit low-friction
+                  # Rope contact profile so the sampled force difference moves it.
+                  'pull_profile': {'static_friction': 0.001,
+                                   'kinetic_friction': 0.001,
+                                   'rolling_resistance': 0.0}}), name='Rope')
         rope.set_position(CartesianPosition(0, 0, 0))
         self.world.add_object(rope)
         self.enc.add_object(rope.id)

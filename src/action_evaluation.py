@@ -1459,18 +1459,32 @@ def _pull_batch(snapshot, actions, rng):
                     (0.0, 0.0, 0.0))
                 other_previous = snapshot.motion_velocities_m_s.get(second.id,
                     (0.0, 0.0, 0.0))
-                if math.dist(previous, other_previous) > 1e-9:
+                rope_previous = snapshot.motion_velocities_m_s.get(target_id,
+                    (0.0, 0.0, 0.0))
+                if (math.dist(previous, other_previous) > 1e-9
+                        or math.dist(previous, rope_previous) > 1e-9):
                     for action, _vector, _clipped in valid:
                         proposals[action.id] = ActionProposal(action.id,
                             action.actor_id, (target_id,), 'rope_velocity_constraint')
                     continue
-                acceleration = (-axis[0] * tug.acceleration_m_s2,
-                                -axis[1] * tug.acceleration_m_s2, 0.0)
-                velocity = tuple(previous[i] + acceleration[i] for i in range(3))
+                net_force = tug.force_b_n - tug.force_a_n
+                rope_motion = resolve_horizontal_pull(
+                    position=target.position.as_tuple(), velocity=rope_previous,
+                    force=(axis[0] * net_force, axis[1] * net_force, 0.0),
+                    mass_kg=mass_a + mass_b + rope_mass,
+                    support_mass_kg=0.0, gravity_m_s2=gravity,
+                    support_static_coefficient=None,
+                    object_static_coefficient=static,
+                    object_kinetic_coefficient=kinetic,
+                    rolling_resistance_coefficient=rolling_resistance,
+                    rolling=rolling, friction_mass_kg=rope_mass,
+                    duration_s=1.0)
+                velocity = rope_motion.velocity
                 owner = min((row[0] for row in valid), key=lambda row: row.id)
                 coupled = tuple((member.id, velocity) for member in (first, second))
                 effect = PullMotionEffect(owner.id, target_id, velocity,
-                    tuple(row[0].id for row in valid if row[2]), coupled)
+                    tuple(row[0].id for row in valid
+                          if row[2] or tug.clipped), coupled)
                 for action, _vector, _clipped in valid:
                     proposals[action.id] = ActionProposal(action.id, action.actor_id,
                         (target_id,), 'success', (effect,) if action.id == owner.id else ())

@@ -61,6 +61,8 @@ class TugMotion:
     acceleration_m_s2: float
     tension_n: float
     clipped: bool
+    force_a_n: float
+    force_b_n: float
 
 
 def unit_horizontal(vector):
@@ -133,7 +135,8 @@ def resolve_one_axis_tug(*, force_a_n, force_b_n, mass_a_kg,
     tension = applied_a - mass_a_kg * acceleration
     if tension < -1e-9:
         raise ValueError('the supplied taut-rope state implies negative tension')
-    return TugMotion(acceleration, max(0.0, tension), clipped_a or clipped_b)
+    return TugMotion(acceleration, max(0.0, tension), clipped_a or clipped_b,
+                     applied_a, applied_b)
 
 
 def _limit_force(force, limit):
@@ -153,7 +156,7 @@ def resolve_horizontal_pull(*, position, velocity, force, mass_kg,
                             object_static_coefficient=OBJECT_STATIC_FRICTION,
                             object_kinetic_coefficient=OBJECT_KINETIC_FRICTION,
                             rolling_resistance_coefficient=OBJECT_ROLLING_RESISTANCE,
-                            rolling=False, duration_s=1.0,
+                            rolling=False, friction_mass_kg=None, duration_s=1.0,
                             transmission_limit_n=None):
     """Resolve one horizontal force over a bounded constant-force interval.
 
@@ -184,7 +187,10 @@ def resolve_horizontal_pull(*, position, velocity, force, mass_kg,
                 and (type(support_static_coefficient) not in (int, float)
                      or not math.isfinite(support_static_coefficient)))):
         raise ValueError('Pull physical inputs must be finite numbers')
+    friction_mass = mass_kg if friction_mass_kg is None else friction_mass_kg
     if (mass_kg <= 0 or support_mass_kg < 0 or gravity_m_s2 < 0 or duration_s <= 0
+            or type(friction_mass) not in (int, float)
+            or not math.isfinite(friction_mass) or friction_mass < 0
             or (support_static_coefficient is not None and support_static_coefficient < 0)
             or min(object_static_coefficient,
                    object_kinetic_coefficient, rolling_resistance_coefficient) < 0):
@@ -209,18 +215,18 @@ def resolve_horizontal_pull(*, position, velocity, force, mass_kg,
         clipped = True
 
     speed = math.hypot(initial[0], initial[1])
-    obj_static = object_static_coefficient * mass_kg * gravity_m_s2
+    obj_static = object_static_coefficient * friction_mass * gravity_m_s2
     moving = speed > 1e-12
     sliding = moving or force_length > obj_static
     if not sliding:
         return PullMotion(origin, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0),
                           clipped, False, False)
     if rolling:
-        resistance = rolling_resistance_coefficient * mass_kg * gravity_m_s2
+        resistance = rolling_resistance_coefficient * friction_mass * gravity_m_s2
     elif moving:
-        resistance = object_kinetic_coefficient * mass_kg * gravity_m_s2
+        resistance = object_kinetic_coefficient * friction_mass * gravity_m_s2
     else:
-        resistance = object_kinetic_coefficient * mass_kg * gravity_m_s2
+        resistance = object_kinetic_coefficient * friction_mass * gravity_m_s2
     if moving:
         resistance_vector = (resistance * initial[0] / speed,
                              resistance * initial[1] / speed)

@@ -25,6 +25,24 @@ class PullPhysicsTests(unittest.TestCase):
         self.assertAlmostEqual(moving.velocity[0], 6.5)
         self.assertAlmostEqual(moving.position[0], 3.25)
 
+    def test_coupled_mass_uses_rope_mass_for_ground_friction(self):
+        stationary = resolve_horizontal_pull(position=(0, 0, 0),
+            velocity=(0, 0, 0), force=(2, 0, 0), mass_kg=140,
+            support_mass_kg=0, gravity_m_s2=10,
+            support_static_coefficient=None, object_static_coefficient=.5,
+            object_kinetic_coefficient=.35, friction_mass_kg=.5)
+        self.assertFalse(stationary.sliding)
+        self.assertEqual(stationary.velocity, (0, 0, 0))
+
+        moving = resolve_horizontal_pull(position=(0, 0, 0),
+            velocity=(0, 0, 0), force=(4, 0, 0), mass_kg=140,
+            support_mass_kg=0, gravity_m_s2=10,
+            support_static_coefficient=None, object_static_coefficient=.5,
+            object_kinetic_coefficient=.35, friction_mass_kg=.5)
+        self.assertTrue(moving.sliding)
+        self.assertAlmostEqual(moving.acceleration[0], (4 - 1.75) / 140)
+        self.assertAlmostEqual(moving.position[0], moving.velocity[0] / 2)
+
     def test_support_cap_is_hard_and_reported(self):
         result = resolve_horizontal_pull(position=(0, 0, 0), velocity=(0, 0, 0),
             force=(1000, 0, 0), mass_kg=10, support_mass_kg=5,
