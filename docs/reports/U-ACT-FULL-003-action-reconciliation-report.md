@@ -34,11 +34,11 @@ Implemented in this continuation:
 
 Executable engineering work remains:
 
-- Implement R74 Pull's adopted deterministic physical-force, traction/friction, continuous motion and bounded coupled tug model, with native Arena access and Save/Load continuation.
+- Integrate the R74 Pull force/friction kernels through native Action eligibility, same-boundary vector aggregation, continuous Object/Being motion, atomic interval publication, Arena access and Save/Load continuation. The latest continuation adds tested force sampling/caps, vector summation, adopted Strength-to-newton conversion, support profiles, friction/stopping and a one-axis tug kernel, but this remains supporting math only and is not a playable Pull Action.
 - Implement Catapult/Trebuchet Location-only Shoot using the adopted provisional profiles and existing physical-flight/collision pipeline. R74 leaves intermediate Heavy/Trebuchet crew counts and exact separate preparation/release split unspecified; full-crew and minimum-crew paths are adopted.
 - Continue the assignment's broader projectile combinations for Being/Object contact, materials, shields, active/passive Block, armor, simultaneous chronology, failure rollback, and phase-specific deterministic persistence.
 
-No newly identified R74 rule deficiency blocks these bounded implementations. The concrete data limitations remain: no represented Defense Level for some magically protected Objects, future/custom armor types outside the current explicit arm-coverage map are unsupported, and R74's stated intermediate crew/split-timing cases remain unspecified. These remain fail-closed or explicitly deferred, without invented facts. The owner-facing browser walkthrough and visual assessment remain OWNER VERIFY.
+No new R74 rule deficiency was resolved in this continuation. The concrete data limitations remain: no represented Defense Level for some magically protected Objects, future/custom armor types outside the current explicit arm-coverage map are unsupported, and R74's stated intermediate crew/split-timing cases remain unspecified. These remain fail-closed or explicitly deferred, without invented facts. The owner-facing browser walkthrough and visual assessment remain OWNER VERIFY.
 
 ## 4. Verification performed
 
@@ -84,20 +84,38 @@ PYTHONPATH="../npc-generator:tests" python -m unittest \
 # 3 passed
 ```
 
+The focused R74 physical-kernel and compatibility checks performed in the latest continuation passed:
+
+```text
+PYTHONPATH=src .venv/bin/python -m unittest tests.test_pull_physics -v
+# 9 passed
+
+PYTHONPATH=../npc-generator:tests .venv/bin/python -m unittest \
+  test_arena_persistence.TestArenaPersistence.test_segmented_reader_migrates_only_exact_pre_catalog_fingerprint -v
+# 1 passed; exact legacy fingerprint migration and strict unknown-fingerprint rejection
+```
+
 `python docs/encounters/tools/build_operative_rules.py`, focused `py_compile`, and `git diff --check` passed. The production application was served at `http://127.0.0.1:18056/` with:
 
 ```sh
 PYTHONPATH=../npc-generator .venv/bin/python examples/generated_arena_browser.py --port 18056
 ```
 
-All seven original, unmodified `workspace/projectile-playtest/*.uarena` files returned HTTP 200 on Load, accepted Run and one-second Advance, and completed a production HTTP Save/Load continuation at t=1. Each source archive was read and byte-compared before and after; all seven remained unchanged. The loaded/continued catalog had 65 distinct stable IDs. The temporary server started for this check was stopped. Shipped JavaScript was exercised through the focused generated-Arena harness; no interactive browser walkthrough was performed by Codex.
+All seven original, unmodified `workspace/projectile-playtest/*.uarena` files previously returned HTTP 200 on Load, accepted Run and one-second Advance, and completed a production HTTP Save/Load continuation at t=1. In this continuation, after adding the R74 reference siege profiles, the production HTTP loader again accepted each original file at t=0; each source archive's SHA-256 was unchanged. The temporary server at `http://127.0.0.1:18056/` was stopped. Shipped JavaScript was exercised through prior focused generated-Arena harnesses; no interactive browser walkthrough was performed by Codex.
 
 ## 5. Repository safety and continuation
 
 The working tree contains pre-existing unrelated staged CAP archive deletions and U-THROW report rename, plus unrelated README and untracked assignment/design/data/archive files. They were preserved and excluded from U-ACT-FULL-003 staging. Original playtest archives were preserved. The independent `npc-generator` repository was read-only. No push or history rewrite occurred.
 
-`TASKS.md` remains the sole live status register and records U-ACT-FULL-003 as the only ACTIVE program. `docs/ideas/inbox/` was checked and contained no entries. Three scoped local commits preserve the reviewed R74 work: `8ed8158` (14 implementation/test paths), `8d35451` (10 rules/process/task/report paths), and `3512345` (final TASKS/report evidence). Each isolated staged set passed `python tools/check_publication_safety.py --staged` with zero findings and `git diff --cached --check`; no unrelated path was included. Git object writes were initially denied by the default sandbox, then the authorized scoped operation passed the permission review. The real index still contains only the original CAP deletions and U-THROW rename among staged changes; committed paths were synchronized by path-scoped index updates without altering them.
+`TASKS.md` remains the sole live status register and records U-ACT-FULL-003 as the only ACTIVE program. `docs/ideas/inbox/` was checked and contained no entries. Earlier scoped commits are `8ed8158`, `8d35451`, `3512345`, `3b25aec`, and `7d7e727`. This continuation adds `12f4e3f` (Pull physical kernels and initial Siege profiles) and `6e76222` (adopted Strength conversion/support-profile coverage). Both new commits used isolated staged sets, each passed `python tools/check_publication_safety.py --staged` with zero findings and `git diff --cached --check`, and excluded unrelated paths. A path-scoped shared-index synchronization was completed after the commits; the original CAP deletions and U-THROW rename remain staged as before. No push or history rewrite occurred.
 
-**Engineering status:** partial; independently executable scopes remain. **Owner acceptance:** NOT YET ACCEPTED. **Next continuation point:** implement the R74 Pull solver (including bounded coupled tug), then Catapult/Trebuchet Location-only Shoot and remaining projectile combinations. In-situ facing/posture and Unarmed Break are verified and closed bounded. Preserve the current R74 rules, accepted DONE scopes, all seven archives, and local Git safety boundaries.
+**Engineering status:** partial; independently executable acceptance remains. **Owner acceptance:** NOT YET ACCEPTED. The Pull contribution is a tested kernel only; no Action can yet be selected or applied. There is no Catapult/Trebuchet Shoot route. The next executable step is to add the typed Pull force/displacement effect and evaluator grouping against the common snapshot, then carry Object/Being velocity through interval staging, atomic publication and native checkpoints; expose the same native eligibility through Arena and verify deterministic fresh-process continuation. After that, integrate adopted full/minimum-crew location-only siege Shoot profiles and continue the open projectile contact/chronology/persistence matrix. Preserve current R74 rules, accepted DONE scopes, all seven archives, and local Git safety boundaries.
 
-**Execution interval:** Start `2026-11-27T23:38:21-03:00` (`2026-11-28T02:38:21Z`). End `2026-11-28T01:11:48-03:00` (`2026-11-28T04:11:48Z`). Elapsed `PT1H33M27S`.
+The last known-good commit at this checkpoint is `6e76222`. No temporary verification server remains running. The cause of this execution ending while further independently executable work remains is **unknown**; no external or adopted-rule blocker was verified. This is a continuation checkpoint, not acceptance.
+
+**Execution intervals:**
+
+1. Start `2026-11-27T23:38:21-03:00` (`2026-11-28T02:38:21Z`). End `2026-11-28T01:11:48-03:00` (`2026-11-28T04:11:48Z`). Elapsed `PT1H33M27S`.
+2. Start `2026-11-28T01:17:29-03:00` (`2026-11-28T04:17:29Z`). End `2026-11-28T01:37:43-03:00` (`2026-11-28T04:37:43Z`). Elapsed `PT20M14S`.
+
+Summed active execution time: `PT1H53M41S`. Calendar span from first Start to latest End: `PT1H59M22S`.
