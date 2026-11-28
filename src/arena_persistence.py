@@ -519,8 +519,14 @@ def decode(wire):
         try:
             from native_persistence import load_save
             native_roots = load_save(native_wire)
-            from arena_native_snapshot import capture as capture_arena_native
-            decoded = capture_arena_native(*native_roots)
+            # load_save has already strictly validated and restored the native
+            # graph, including its compact authenticated history. Re-capturing
+            # that whole live graph into the Arena inventory here expanded the
+            # compact history back into the legacy representation and could
+            # exceed the Arena inventory's node bound on long Encounters.
+            # Arena restoration consumes these exact native roots below; no
+            # second detached inventory projection is needed.
+            decoded = None
         except (TypeError,ValueError,RuntimeError) as exc:
             raise ArenaSaveRejected(
                 f'embedded native Save refused for Arena restoration: {exc}') from exc

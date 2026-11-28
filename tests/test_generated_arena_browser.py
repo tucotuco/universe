@@ -4155,6 +4155,14 @@ print(json.dumps({'time':c.encounter.time,'outcome':facts.outcome,'shield_id':sh
         native_roots = load_save(native_inner)
         self.assertEqual(native_roots[1].id,
                          self.session.active_candidate.encounter.id)
+        with patch("arena_native_snapshot.capture",
+                   side_effect=AssertionError(
+                       "native Arena Load must not expand compact history")):
+            from arena_persistence import decode as decode_arena_save
+            decoded_native_session = decode_arena_save(wire)
+        self.assertIsNone(decoded_native_session["decoded_native"])
+        self.assertEqual(decoded_native_session["native_roots"][1].id,
+                         self.session.active_candidate.encounter.id)
         malformed_metadata = dict(native_envelope)
         malformed_metadata["session"] = dict(native_envelope["session"])
         malformed_metadata["session"]["player_id"] = ""
