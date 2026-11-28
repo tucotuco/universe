@@ -418,8 +418,9 @@ def _load_v2_save(wire, value):
                 # strict graph host binding supplies the missing internal
                 # store ID; retain the fully verified current projection.
                 expected_wire = actual_wire
-            native_history.NativeHistoryRecorder.restore(
-                saved, actual_log, current_history=actual_wire)
+            native_history.NativeHistoryRecorder._restore_verified(
+                saved, actual_log, verified_wire=actual_wire,
+                token=native_history._RESTORE_VERIFICATION_TOKEN)
         return world, selected, selected_rng
     except NativeSaveRejected:
         raise
@@ -455,8 +456,12 @@ def _load_v1_save(wire):
         from native_graph_snapshot import decode as decode_graph, restore as restore_graph
         if value["history"] is not None:
             native_history.validate(value["history"])
-            expected_history_log = native_history.upgrade(value["history"])
-            expected_history = native_history.encode(expected_history_log)
+            if value["history"].get("schema") == native_history.SCHEMA:
+                expected_history_log = value["history"]
+                expected_history = native_history._canonical(value["history"])
+            else:
+                expected_history_log = native_history.upgrade(value["history"])
+                expected_history = native_history.encode(expected_history_log)
         else:
             expected_history_log = None
         world, encounter, rng_owner = restore_graph(
@@ -519,8 +524,9 @@ def _load_v1_save(wire):
                 actual_history = expected_history = native_history.encode(actual_log)
         if encounter.id != value["history"]["initial"]["encounter_id"]:
             raise NativeSaveRejected("restored Encounter logical identity differs")
-        native_history.NativeHistoryRecorder.restore(
-            encounter, actual_log, current_history=actual_history)
+        native_history.NativeHistoryRecorder._restore_verified(
+            encounter, actual_log, verified_wire=actual_history,
+            token=native_history._RESTORE_VERIFICATION_TOKEN)
         return world, encounter, rng_owner
     except NativeSaveRejected:
         raise

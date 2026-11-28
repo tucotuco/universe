@@ -81,6 +81,7 @@ _RECORDERS = WeakKeyDictionary()
 _INITIAL_SCHEDULES = WeakKeyDictionary()
 _INITIAL_ENTITIES = WeakKeyDictionary()
 _RECORDER_LOCK = RLock()
+_RESTORE_VERIFICATION_TOKEN = object()
 
 
 def _canonical(value):
@@ -1444,7 +1445,10 @@ def upgrade(log):
     """Upgrade legacy history without inventing unrecorded EntityInspection facts."""
     validate(log)
     if log["schema"] == SCHEMA:
-        return decode(encode(log))
+        # `validate` has authenticated the complete plain-data tree. Serialize
+        # and parse it once to detach the caller's mutable record without
+        # repeating the same full validation in encode() and decode().
+        return json.loads(_canonical(log).decode('ascii'))
     previous = log["initial"].get("rng_before_first_commit")
     # Upgrade into detached data: shallow-copying only the envelope lets field
     # additions mutate the caller's authenticated history and invalidate its
@@ -2314,8 +2318,34 @@ class NativeHistoryRecorder:
             if encounter in _RECORDERS:
                 raise NativeHistoryRejected(
                     'a native history recorder is already attached')
-            recorder = cls(encounter, decode(encode(log)),
+            recorder = cls(encounter, log,
                            full_chain_append=needs_full_chain)
+            _RECORDERS[encounter] = recorder
+            _remember_record_initial_schedule(encounter, log)
+            _remember_record_initial_entities(encounter, log)
+            return recorder
+
+    @classmethod
+    def _restore_verified(cls, encounter, log, *, verified_wire, token):
+        """Attach a just-validated cut after the native loader's exact comparison.
+
+        This private path is only for Load after strict archive-history
+        validation and equality against a freshly captured, encoded graph cut.
+        It avoids revalidating and round-tripping that same current-schema log.
+        """
+        if (token is not _RESTORE_VERIFICATION_TOKEN
+                or type(verified_wire) is not bytes or not verified_wire
+                or type(log) is not dict or log.get("schema") != SCHEMA
+                or log.get("initial", {}).get("encounter_id") != encounter.id
+                or log.get("initial", {}).get("universe_id") != encounter.universe.id
+                or log.get("latest_boundary") != encounter.last_processed_boundary):
+            raise NativeHistoryRejected(
+                "verified native history cut does not match the restored Encounter")
+        with _RECORDER_LOCK:
+            if encounter in _RECORDERS:
+                raise NativeHistoryRejected(
+                    "a native history recorder is already attached")
+            recorder = cls(encounter, log)
             _RECORDERS[encounter] = recorder
             _remember_record_initial_schedule(encounter, log)
             _remember_record_initial_entities(encounter, log)
