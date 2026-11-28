@@ -323,6 +323,7 @@ def _load_v2_save(wire, value):
     ids = []
     companion_owners = {}
     restore_histories = {}
+    restore_history_wires = {}
     from atomic_publication import RNGCursor
     for row in rows:
         if type(row) is not dict or set(row) != {"encounter_id", "rng_state", "history"}:
@@ -339,13 +340,24 @@ def _load_v2_save(wire, value):
             raise NativeSaveRejected("native Save Encounter RNG state is invalid") from exc
         if row["history"] is not None:
             native_history.validate(row["history"])
-            restore_histories[identity] = native_history.upgrade(row["history"])
+            if row["history"].get("schema") == native_history.SCHEMA:
+                # This exact current record has passed strict validation. The
+                # graph restorer and final cut comparison can reuse it; legacy
+                # schemas still pass through their authenticated migration.
+                restore_histories[identity] = row["history"]
+                restore_history_wires[identity] = native_history._canonical(
+                    row["history"])
+            else:
+                upgraded = native_history.upgrade(row["history"])
+                restore_histories[identity] = upgraded
+                restore_history_wires[identity] = native_history.encode(upgraded)
             initial = row["history"]["initial"]
             if (initial["encounter_id"] != identity
                     or row["history"]["latest_boundary"] < 0):
                 raise NativeSaveRejected("native history belongs to another Encounter")
         else:
             restore_histories[identity] = None
+            restore_history_wires[identity] = None
         if identity != value["selected_encounter_id"]:
             companion_owners[identity] = RNGCursor(state)
     if ids != sorted(set(ids)) or value["selected_encounter_id"] not in ids:
@@ -383,8 +395,8 @@ def _load_v2_save(wire, value):
                         "history-free native Encounter is not at its initial boundary")
                 native_history.NativeHistoryRecorder.restore_pending(saved)
                 continue
-            expected_log = native_history.upgrade(log)
-            expected_wire = native_history.encode(expected_log)
+            expected_log = restore_histories[row["encounter_id"]]
+            expected_wire = restore_history_wires[row["encounter_id"]]
             initial = expected_log["initial"]
             actual_log = native_history.capture(
                 saved, initial_schedule=initial["initial_schedule"],
