@@ -7,6 +7,44 @@ and for committing the returned velocity/position atomically.
 from dataclasses import dataclass
 import math
 
+POUNDS_TO_KILOGRAMS = 0.45359237
+STANDARD_GRAVITY_M_S2 = 10.0
+SUPPORT_TRACTION_COEFFICIENTS = {
+    'ice': 0.10,
+    'wet/slippery ground': 0.25,
+    'loose ground': 0.40,
+    'ordinary firm ground': 0.60,
+    'high traction': 0.90,
+}
+OBJECT_STATIC_FRICTION = 0.50
+OBJECT_KINETIC_FRICTION = 0.35
+OBJECT_ROLLING_RESISTANCE = 0.05
+
+
+def support_traction_coefficient(surface):
+    try:
+        return SUPPORT_TRACTION_COEFFICIENTS[surface]
+    except (KeyError, TypeError) as exc:
+        raise ValueError('Pull support surface has no adopted traction profile') from exc
+
+
+def supported_mass_kg(body_mass_lb, equipment_masses_lb=()):
+    """Convert represented body plus applicable carried equipment to kg."""
+    values = (body_mass_lb, *tuple(equipment_masses_lb))
+    if any(type(value) not in (int, float) or not math.isfinite(value) or value < 0
+           for value in values):
+        raise ValueError('supported masses must be finite nonnegative pounds')
+    return sum(values) * POUNDS_TO_KILOGRAMS
+
+
+def intrinsic_reference_force_n(effective_strength):
+    """R74 horizontal reference force from the adopted heavy-load table."""
+    from movement_intent import effective_lift_limit_lb
+    heavy_load_lb = effective_lift_limit_lb(effective_strength)
+    if heavy_load_lb is None:
+        raise ValueError('effective Strength is outside the adopted carrying-capacity table')
+    return (heavy_load_lb * POUNDS_TO_KILOGRAMS * STANDARD_GRAVITY_M_S2)
+
 
 @dataclass(frozen=True)
 class PullMotion:
@@ -43,6 +81,19 @@ def sample_force_epsilon(rng):
         raise TypeError('native RNG required')
     numerator = rng.getrandbits(53)
     return -0.01 + 0.02 * (numerator / ((1 << 53) - 1))
+
+
+def varied_pull_force(nominal_force_n, direction, epsilon, *, transmission_limit_n=None):
+    """Apply one participant's sampled variation, then enforce grip limits."""
+    if (type(nominal_force_n) not in (int, float)
+            or not math.isfinite(nominal_force_n) or nominal_force_n < 0
+            or type(epsilon) not in (int, float) or not math.isfinite(epsilon)
+            or not -0.01 <= epsilon <= 0.01):
+        raise ValueError('Pull force and epsilon are outside their adopted domain')
+    unit = unit_horizontal(direction)
+    sampled = nominal_force_n * (1.0 + epsilon)
+    applied, clipped = _limit_force(sampled, transmission_limit_n)
+    return tuple(value * applied for value in unit), clipped
 
 
 def combine_force_vectors(vectors):
@@ -99,9 +150,9 @@ def _limit_force(force, limit):
 def resolve_horizontal_pull(*, position, velocity, force, mass_kg,
                             support_mass_kg, gravity_m_s2,
                             support_static_coefficient,
-                            object_static_coefficient=0.50,
-                            object_kinetic_coefficient=0.35,
-                            rolling_resistance_coefficient=0.05,
+                            object_static_coefficient=OBJECT_STATIC_FRICTION,
+                            object_kinetic_coefficient=OBJECT_KINETIC_FRICTION,
+                            rolling_resistance_coefficient=OBJECT_ROLLING_RESISTANCE,
                             rolling=False, duration_s=1.0,
                             transmission_limit_n=None):
     """Resolve one horizontal force over a bounded constant-force interval.

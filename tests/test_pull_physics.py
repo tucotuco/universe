@@ -2,7 +2,9 @@ import random
 import unittest
 
 from pull_physics import (combine_force_vectors, resolve_horizontal_pull,
-                          resolve_one_axis_tug, sample_force_epsilon)
+                          intrinsic_reference_force_n, resolve_one_axis_tug,
+                          sample_force_epsilon, supported_mass_kg,
+                          support_traction_coefficient, varied_pull_force)
 from archery_catalog import (SIEGE_ENGINE_PROFILES,
                              siege_engine_profile_for, siege_reference_velocity)
 
@@ -72,6 +74,35 @@ class PullPhysicsTests(unittest.TestCase):
             self.assertEqual(profile.reference_velocity_m_s, velocity)
             self.assertAlmostEqual(siege_reference_velocity(profile), velocity)
         self.assertEqual(siege_engine_profile_for('Ballista'), None)
+
+    def test_strength_capacity_maps_through_adopted_pounds_to_newtons(self):
+        self.assertAlmostEqual(intrinsic_reference_force_n(10),
+            100 * .45359237 * 10)
+        self.assertAlmostEqual(intrinsic_reference_force_n(28),
+            1200 * .45359237 * 10)
+        self.assertAlmostEqual(supported_mass_kg(150, (20, 5)),
+            175 * .45359237)
+        with self.assertRaises(ValueError):
+            intrinsic_reference_force_n(24)
+
+    def test_independent_force_variation_is_clipped_only_by_hard_grip_limit(self):
+        force, clipped = varied_pull_force(100, (1, 1, 0), .01,
+                                           transmission_limit_n=101.5)
+        self.assertFalse(clipped)
+        self.assertAlmostEqual((force[0]**2 + force[1]**2)**.5, 101)
+        capped, clipped = varied_pull_force(100, (1, 0, 0), .01,
+                                             transmission_limit_n=100)
+        self.assertTrue(clipped)
+        self.assertEqual(capped, (100.0, 0.0, 0.0))
+
+    def test_adopted_support_surface_profiles(self):
+        self.assertEqual(support_traction_coefficient('ice'), .10)
+        self.assertEqual(support_traction_coefficient('wet/slippery ground'), .25)
+        self.assertEqual(support_traction_coefficient('loose ground'), .40)
+        self.assertEqual(support_traction_coefficient('ordinary firm ground'), .60)
+        self.assertEqual(support_traction_coefficient('high traction'), .90)
+        with self.assertRaises(ValueError):
+            support_traction_coefficient('unknown')
 
 
 if __name__ == '__main__':
