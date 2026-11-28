@@ -43,7 +43,30 @@ def _unique(pairs):
     return value
 
 
-def _encounter_rows(world, selected, selected_rng_owner):
+def _validated_encounter_histories(world):
+    """Capture each completed fact history once for this quiescent Save cut.
+
+    A Recorder export performs full-chain validation and returns a detached
+    copy. Reusing that exact copy for compaction selection and archive rows
+    avoids repeating large-history validation within one coordinated Save.
+    Histories without a Recorder are captured and fully validated here too.
+    """
+    from encounter import Encounter
+    from native_history import current_recording, capture, validate
+
+    histories = {}
+    encounters = sorted((event for event in world.event_history.values()
+                         if type(event) is Encounter), key=lambda row: row.id)
+    for encounter in encounters:
+        history = current_recording(encounter)
+        if history is None and encounter.__dict__.get("_atomic_interval_history"):
+            history = capture(encounter)
+            validate(history)
+        histories[encounter.id] = history
+    return histories
+
+
+def _encounter_rows(world, selected, selected_rng_owner, histories):
     from encounter import Encounter
     from interval_staging import _rng_input
     from transactional_progression import _BINDINGS
@@ -60,10 +83,7 @@ def _encounter_rows(world, selected, selected_rng_owner):
             raise NativeSaveRejected(
                 "every registered Encounter requires a separately owned native RNG")
         state = _rng_input(saved, None, owner)[2]
-        history = native_history.current_recording(saved)
-        receipts = saved.__dict__.get("_atomic_interval_history")
-        if history is None and receipts:
-            history = native_history.capture(saved)
+        history = histories.get(saved.id)
         rows.append({"encounter_id": saved.id,
                      "rng_state": _rng_json(state),
                      "history": history})
@@ -72,20 +92,17 @@ def _encounter_rows(world, selected, selected_rng_owner):
     return rows
 
 
-def _entity_context_history_available(world):
+def _entity_context_history_available(world, histories):
     """Use graph compaction only when every committed root has exact facts."""
     from encounter import Encounter
-    from native_history import (NativeHistoryQuery, current_recording,
-                                capture, upgrade, validate)
+    from native_history import NativeHistoryQuery, upgrade
 
     encounters = [event for event in world.event_history.values()
                   if type(event) is Encounter]
     for encounter in encounters:
         if not encounter.__dict__.get("_atomic_interval_history"):
             continue
-        history = current_recording(encounter)
-        if history is None:
-            history = capture(encounter)
+        history = histories.get(encounter.id)
         if history is None:
             return False
         # Earlier native fact versions can expose EntityInspection while
@@ -94,8 +111,11 @@ def _entity_context_history_available(world):
         # sufficient to replace the full receipt field.
         if history.get("schema") != native_history.SCHEMA:
             return False
-        normalized = upgrade(history)
-        validate(normalized)
+        # Current Recorder snapshots have already passed full validation in
+        # `_validated_encounter_histories`. Legacy schemas still need their
+        # strict migration/normalization path.
+        normalized = (history if history.get("schema") == native_history.SCHEMA
+                      else upgrade(history))
         context = normalized.get("entity_context")
         if (normalized["latest_boundary"] != encounter.last_processed_boundary
                 or type(context) is not dict or context.get("available") is not True
@@ -176,8 +196,9 @@ def _export_save_coordinated(encounter, *, recipient_bindings=()):
                                           validate_checkpoint_candidate)
         from native_graph_snapshot import encode as encode_graph
         from encounter import Encounter
+        histories = _validated_encounter_histories(encounter.universe)
         compact_entity_context = _entity_context_history_available(
-            encounter.universe)
+            encounter.universe, histories)
         compact_boundary_history = compact_entity_context
         candidate = capture_checkpoint_candidate(
             encounter.universe, encounter, quiescent=True,
@@ -201,7 +222,7 @@ def _export_save_coordinated(encounter, *, recipient_bindings=()):
             raise NativeSaveRejected("native semantic closure refused: " + codes)
         graph = encode_graph(candidate.envelope, native=True)
         encounter_rows = _encounter_rows(encounter.universe, encounter,
-                                         _native_rng_owner(encounter))
+                                         _native_rng_owner(encounter), histories)
         # Bind the detached history copy to the exact graph candidate. A
         # commit racing Save between graph capture and recorder export must
         # refuse this bundle rather than mix two valid but different cuts.

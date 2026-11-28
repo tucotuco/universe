@@ -769,9 +769,20 @@ print(json.dumps({'universe':world.id,'encounter':enc.id,
         action = DelayAction(encounter, actor_id, defense=0, start_time=4,
                              id="native-save-pending-delay")
         encounter.schedule_action(action)
+        original_export = NativeHistoryRecorder.export
+        export_calls = []
+
+        def counted_export(current):
+            export_calls.append(current)
+            return original_export(current)
+
         with patch.object(native_history, "capture",
-                          side_effect=AssertionError("recorder history was recaptured")):
+                          side_effect=AssertionError("recorder history was recaptured")), \
+                patch.object(NativeHistoryRecorder, "export", new=counted_export):
             save = export_save(encounter)
+        self.assertLessEqual(len(export_calls), 4,
+            "Save should reuse history for compaction and archive row construction")
+        self.assertTrue(all(current is recorder for current in export_calls))
         before_ids = {
             "world": encounter.universe.id,
             "encounter": encounter.id,

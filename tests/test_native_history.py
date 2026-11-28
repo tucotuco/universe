@@ -1147,6 +1147,9 @@ class NativeHistoryTests(unittest.TestCase):
         self.assertEqual(recorder.latest_boundary, 5)
         self.assertEqual(events_at(log, 5)["action_ids"], [action.id])
         self.assertEqual(log, capture(encounter))
+        log["initial"]["universe_id"] = "caller-mutated-copy"
+        self.assertNotEqual(recorder.export()["initial"]["universe_id"],
+                            "caller-mutated-copy")
 
     def test_recorder_refuses_a_mutated_cached_prefix_before_incremental_append(self):
         demo = encounter_delta_headless.build_demo(until=4)

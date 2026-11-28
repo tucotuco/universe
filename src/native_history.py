@@ -2338,7 +2338,11 @@ class NativeHistoryRecorder:
                 raise NativeHistoryRejected("native history has no committed boundary yet")
             if self.encounter.last_processed_boundary != self.latest_boundary:
                 raise NativeHistoryRejected("native history recorder is behind the Encounter")
-            return decode(encode(self._log))
+            # encode performs the strict full-chain and canonicality checks.
+            # Parse that authenticated canonical byte string for a detached
+            # caller copy without validating the same immutable log a second
+            # time; untrusted input still enters through decode().
+            return json.loads(encode(self._log).decode('ascii'))
 
 
 def has_recorder(encounter):
