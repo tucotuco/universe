@@ -122,3 +122,11 @@ Use Generate with **Starting XP 10000**, **map 10 × 10**, **ground-loadout prof
 Start the Encounter. In **Shoot at Location**, choose the authored emplacement, first stone and all five distinct nearby crew handles. Choose fixed Location `(100, 0, 0) m`, radius `0.5 m`; submit and optionally Save/Load while it is pending. After that full-crew initial aim/cycle, select the second stone and the adopted minimum crew (two Beings), repeat the same fixed Location/direction, then Advance until release and contact/landing.
 
 Expected: the first shot uses full crew and establishes the fixed aim. The second stone supports the adopted minimum-crew same-direction repeat. The same contained stone Object is released into physical flight and the pending Action survives Save/Load. The HTTP suite covers generated Heavy Catapult and Trebuchet selection/persistence; native tests cover physical contact and damage for both engines.
+
+To reproduce the seed-74031 t=265 performance and persistence cut without 265 HTTP round-trips, run from the repository root:
+
+```sh
+PYTHONPATH=src:examples:../npc-generator .venv/bin/python -c 'import benchmark_r75_generated_siege_history as benchmark; benchmark.run(arena_wrapper=True)'
+```
+
+This uses the production Generate and Action APIs, then native interval progression, followed by the production Arena Save/Load wrapper. It prints factual-history section sizes, Save/Load timings, and the deterministic post-Load continuation result. The measured t=265 Save and Load were 219.521 s and 316.274 s for the 105,774,270-byte history; both completed below six minutes, and the pending Action plus RNG continued identically. The 105,620,697-byte `entity_context` section is the principal history-size source. Strict Save/Load validation remains enabled; no timeout or size limit was changed in this continuation.
