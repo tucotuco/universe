@@ -27,6 +27,33 @@ class BowProfile:
     mechanism: str
 
 
+@dataclass(frozen=True)
+class SiegeEngineProfile:
+    """Owner-adopted R74 calibrated data for a location-only engine."""
+    weapon_type: str
+    reference_mass_kg: float
+    reference_energy_j: float
+    reference_velocity_m_s: float
+    full_crew: int
+    minimum_crew: int
+    initial_aim_seconds: int
+    directional_reaim_seconds: int
+    full_crew_cycle_seconds: int
+    minimum_crew_cycle_seconds: int
+    angular_sigma_degrees: float = 0.25
+    relative_energy_sigma: float = 0.02
+
+
+SIEGE_ENGINE_PROFILES = {
+    'Light catapult': SiegeEngineProfile('Light catapult', 1.5, 1200, 40, 2, 1,
+        120, 120, 15, 60),
+    'Heavy catapult': SiegeEngineProfile('Heavy catapult', 8, 8100, 45, 5, 2,
+        240, 240, 24, 96),
+    'Trebuchet': SiegeEngineProfile('Trebuchet', 15, 18750, 50, 5, 2,
+        240, 240, 24, 96),
+}
+
+
 # R61 weapon timing, damage, penetration and increments are retained. Values
 # for transferred energy, compatible mass envelope, first preparation and
 # minimum Strength are proposed in the 2026-11-20 implementation supplement.
@@ -46,6 +73,17 @@ PROFILES = {
 
 def profile_for(weapon_type):
     return PROFILES.get(weapon_type)
+
+
+def siege_engine_profile_for(weapon_type):
+    return SIEGE_ENGINE_PROFILES.get(weapon_type)
+
+
+def siege_reference_velocity(profile):
+    """Compute the adopted reference velocity from energy and payload mass."""
+    if type(profile) is not SiegeEngineProfile:
+        raise ValueError('an adopted R74 siege profile is required')
+    return math.sqrt(2.0 * profile.reference_energy_j / profile.reference_mass_kg)
 
 
 def validate_pairing(weapon_type, ammunition_type, mass_kg):
