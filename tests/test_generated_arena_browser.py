@@ -441,6 +441,9 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         grab = next(row for row in selected['action_catalog']['entries']
                     if row['action_id'] == 'grab-object')
         self.assertEqual(grab['status'], 'available', grab['reason'])
+        import native_history
+        self.assertTrue(native_history.has_recorder(before.encounter),
+            'Arena activation must attach incremental compact factual history')
         self.assertEqual(self.request('/api/generated/grappling', {
             'action': 'grab object', 'handle': handle, 'hand': 'left hand'})[0], 200)
         self.assertEqual(self.request('/api/generated/advance', {'seconds': 1})[0], 200)

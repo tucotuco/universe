@@ -1185,6 +1185,12 @@ class Encounter(Event):
                 else:
                     book.publish(accepted.id)
                 self._ensure_arena_progression_mode(rng_owner)
+                # Generated Arena progress must append compact factual history
+                # as each boundary commits. Deferring capture until Save
+                # expands every quiet boundary from the retained interval log,
+                # which can exceed the portable history bound on long scenes.
+                from native_history import NativeHistoryRecorder
+                NativeHistoryRecorder.ensure_pending_attached(self)
                 return book.view(accepted.id), activation
             except BaseException:
                 # Transactional selection is the final operation. If it failed
