@@ -2,6 +2,7 @@
 
 import json
 import io
+import http.client
 import math
 import os
 from pathlib import Path
@@ -10,7 +11,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+from http.server import ThreadingHTTPServer
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -63,6 +66,96 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         self.assertEqual(result["catalog_refresh"]["nockSubmission"],
             ["bow-1", "nock", "arrow-1", 1, 1])
         self.assertEqual(result["catalog_refresh"]["storedPreference"], "true")
+
+    @unittest.skipUnless(sys.platform == "darwin" and shutil.which("swift"),
+                         "JavaScriptCore via Swift is available on macOS only")
+    def test_shipped_page_initialization_generate_and_load_controls(self):
+        _, page = self.request("/")
+        initial = self.session.public_view()
+        with tempfile.TemporaryDirectory(prefix="arena-controls-js-") as directory:
+            page_path = Path(directory) / "page.html"
+            state_path = Path(directory) / "initial-state.json"
+            cell_path = Path(directory) / "target-cell.json"
+            pickup_path = Path(directory) / "pickup-view.json"
+            page_path.write_text(page, encoding="utf-8")
+            state_path.write_text(json.dumps(initial), encoding="utf-8")
+            cell_path.write_text(json.dumps({"column": 0, "row": 0}), encoding="utf-8")
+            pickup_path.write_text(json.dumps(initial), encoding="utf-8")
+            module_cache = Path(tempfile.gettempdir()) / "universe-arena-jsc-module-cache"
+            module_cache.mkdir(parents=True, exist_ok=True)
+            harness = ROOT / "tests" / "arena_browser_js_harness.swift"
+            run = subprocess.run(
+                [shutil.which("swift"), "-module-cache-path", str(module_cache),
+                 str(harness), str(page_path), str(state_path), str(cell_path),
+                 str(pickup_path), "null", "controls-only"],
+                check=False, capture_output=True, text=True, timeout=60)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        result = json.loads(run.stdout)
+        self.assertEqual(result["defaults"], {"xp": "10000", "width": "12", "height": "10"})
+        self.assertTrue(result["generateEnabled"])
+        self.assertEqual((result["generateBody"]["starting_experience"],
+                          result["generateBody"]["width_cells"],
+                          result["generateBody"]["height_cells"]),
+                         ("10000", "12", "10"))
+        self.assertTrue(result["loadPickerActivated"])
+        self.assertEqual(result["loadContentType"], "application/octet-stream")
+        self.assertEqual(result["loadBody"]["size"], 123)
+
+        _, fresh = self.request("/api/generated/generate", {
+            "starting_experience": "10000", "width_cells": "12",
+            "height_cells": "10", "equipment_mode": "equipped",
+            "opponent_strategy": "attack_only", "encounter_mode": "player_vs_arena"})
+        self.assertEqual(fresh["time_seconds"], 0)
+        self.assertEqual(fresh["map"]["width_cells"], 12)
+        self.assertEqual(fresh["map"]["height_cells"], 10)
+        archive = (ROOT / "workspace/projectile-playtest/01-shortbow-fixed-shoot.uarena").read_bytes()
+        status, loaded = self.request("/api/generated/load", raw_body=archive)
+        self.assertEqual(status, 200)
+        self.assertEqual(loaded["time_seconds"], 0)
+
+    def test_generate_defaults_and_original_archive_load_on_production_http_server(self):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(self.session))
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=90)
+        try:
+            connection.request("GET", "/")
+            response = connection.getresponse()
+            page = response.read().decode("utf-8")
+            self.assertEqual(response.status, 200)
+            self.assertIn('id="xp" type="text" inputmode="numeric" autocomplete="off" value="10000"', page)
+            self.assertIn('id="width" type="text" inputmode="numeric" autocomplete="off" value="12"', page)
+            self.assertIn('id="height" type="text" inputmode="numeric" autocomplete="off" value="10"', page)
+            self.assertIn("function openEncounterFilePicker()", page)
+            self.assertIn("$('loadFile').addEventListener('click',openEncounterFilePicker)", page)
+
+            payload = json.dumps({
+                "starting_experience": "10000", "width_cells": "12",
+                "height_cells": "10", "equipment_mode": "equipped",
+                "opponent_strategy": "attack_only", "encounter_mode": "player_vs_arena",
+            })
+            connection.request("POST", "/api/generated/generate", payload,
+                               {"Content-Type": "application/json"})
+            response = connection.getresponse()
+            generated = json.loads(response.read())
+            self.assertEqual(response.status, 200, generated)
+            self.assertEqual(generated["time_seconds"], 0)
+            self.assertEqual((generated["map"]["width_cells"], generated["map"]["height_cells"]),
+                             (12, 10))
+
+            archive = (ROOT / "workspace/projectile-playtest/01-shortbow-fixed-shoot.uarena").read_bytes()
+            connection.request("POST", "/api/generated/load", archive,
+                               {"Content-Type": "application/octet-stream"})
+            response = connection.getresponse()
+            loaded = json.loads(response.read())
+            self.assertEqual(response.status, 200, loaded)
+            self.assertEqual(loaded["time_seconds"], 0)
+            self.assertEqual(len(loaded["action_catalog"]["entries"]), 65)
+        finally:
+            connection.close()
+            server.shutdown()
+            server.server_close()
+            worker.join(timeout=5)
 
     def test_action_catalog_reconciles_native_controls_without_duplicate_rows(self):
         _, page = self.request("/")
@@ -170,22 +263,22 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         ids(restored.load_encounter_bytes(wire))
         self.assertEqual(restored._rng_cursor.state, self.session._rng_cursor.state)
 
-    def request(self, path, payload=None, headers=None):
+    def request(self, path, payload=None, headers=None, raw_body=None):
         handler_type = make_handler(self.session)
         handler = object.__new__(handler_type)
         handler.path = path
         handler.server = type("FakeServer", (), {"server_port": 8000})()
         handler.wfile = io.BytesIO()
         handler.headers = dict(headers or {})
-        if payload is not None:
-            body = json.dumps(payload).encode("utf-8")
+        if payload is not None or raw_body is not None:
+            body = raw_body if raw_body is not None else json.dumps(payload).encode("utf-8")
             handler.rfile = io.BytesIO(body)
             handler.headers["Content-Length"] = str(len(body))
-            handler.headers.setdefault("Content-Type", "application/json")
+            handler.headers.setdefault("Content-Type", "application/octet-stream" if raw_body is not None else "application/json")
         result = {}
         handler._send = lambda status, body, content_type="application/json; charset=utf-8": result.update(
             status=status, body=body, content_type=content_type)
-        (handler.do_GET if payload is None else handler.do_POST)()
+        (handler.do_GET if payload is None and raw_body is None else handler.do_POST)()
         body = result["body"]
         if result["content_type"].startswith("application/json"):
             body = json.loads(json.dumps(body) if type(body) is not str else body)
@@ -491,6 +584,106 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         self.assertEqual(target.spatial_state.velocity_m_s,
                          restored_target.spatial_state.velocity_m_s)
         self.assertEqual(self.session._rng_cursor.state, restored._rng_cursor.state)
+
+    def test_r76_two_participant_rope_tug_arena_http_save_load_continuation(self):
+        from arena_browser_session import GeneratedArenaSession
+        from physical_contact import active_pull_object_grip_state
+
+        status, initial = self.request('/api/generated/generate', {
+            'starting_experience': '1000', 'width_cells': '10',
+            'height_cells': '10', 'root_seed': '74081',
+            'equipment_mode': 'unequipped', 'opponent_strategy': 'none',
+            'encounter_mode': 'player_vs_arena',
+            'authored_scenario': 'physical-rope-tug-demo'})
+        self.assertEqual(status, 200, initial)
+        candidate = self.session.active_candidate
+        rope_id = next(identity for identity in candidate.encounter.non_being_object_list
+            if candidate.universe.get_object_by_id(identity).current.obj_type == 'Rope tug line')
+        rope_handle = self.session._view_handles[rope_id]
+        actors = [(row.native.being.id,
+                   self.session._view_handles[row.native.being.id])
+                  for row in candidate.participants]
+        self.assertEqual(self.request('/api/generated/run', {})[0], 200)
+        self.assertEqual(self.request('/api/generated/advance', {'seconds': 1})[0], 200)
+
+        for _identity, actor_handle in actors:
+            status, response = self.request('/api/generated/action-program', {
+                'components': [{'kind': 'object-contact',
+                    'action': 'grab object', 'handle': rope_handle,
+                    'actor_handle': actor_handle, 'hand': 'left hand'}]})
+            self.assertEqual(status, 200, response)
+            self.assertTrue(response['action_programs'])
+            self.assertEqual(self.request('/api/generated/advance',
+                {'seconds': 1})[0], 200)
+        self.assertEqual({row[2] for row in active_pull_object_grip_state(
+            candidate.encounter, (rope_id,))}, {row[0] for row in actors})
+
+        status, selected = self.request('/api/generated/inspect', {
+            'handle': rope_handle})
+        self.assertEqual(status, 200, selected)
+        pull = next(row for row in selected['action_catalog']['entries']
+                    if row['action_id'] == 'pull')
+        self.assertEqual(pull['status'], 'available')
+        self.assertEqual({row['handle'] for row in pull['actor_options']},
+                         {row[1] for row in actors})
+        before_pull_positions = {
+            identity: candidate.universe.get_object_by_id(identity).get_position()
+            for identity, _handle in actors + [(rope_id, rope_handle)]}
+        status, accepted = self.request('/api/generated/action-program', {
+            'components': [
+                {'kind': 'pull', 'handle': rope_handle,
+                 'actor_handle': actors[0][1], 'direction': 6, 'willing': True},
+                {'kind': 'pull', 'handle': rope_handle,
+                 'actor_handle': actors[1][1], 'direction': 0, 'willing': True},
+            ]})
+        self.assertEqual(status, 200, accepted)
+        wire = self.session.save_encounter_bytes()
+        restored = GeneratedArenaSession(root_seed_factory=lambda: 74082)
+        restored.load_encounter_bytes(wire)
+        self.assertEqual(self.request('/api/generated/advance',
+            {'seconds': 1})[0], 200)
+        restored.advance_one_second()
+        self.assertEqual(self.request('/api/generated/advance',
+            {'seconds': 1})[0], 200)
+        restored.advance_one_second()
+
+        continued = restored.active_candidate
+        original_pulls = [event for event in candidate.universe.event_history.values()
+            if getattr(event, 'event_type', None) == 'pull'
+            and event.start_time == 3]
+        restored_pulls = [event for event in continued.universe.event_history.values()
+            if getattr(event, 'event_type', None) == 'pull'
+            and event.start_time == 3]
+        self.assertEqual([event.resolution.outcome for event in original_pulls],
+                         [event.resolution.outcome for event in restored_pulls])
+        self.assertEqual(len(original_pulls), 2)
+        post_pull_state = {identity: (candidate.universe.get_object_by_id(identity).get_position(),
+            candidate.universe.get_object_by_id(identity).spatial_state.velocity_m_s)
+            for identity, _handle in actors + [(rope_id, rope_handle)]}
+        self.assertTrue(any(position != before_pull_positions[identity]
+            for identity, (position, _velocity) in post_pull_state.items()),
+            f'the coupled Rope Pull must publish actual participant or Rope displacement: '
+            f'{[event.resolution.outcome for event in original_pulls]} / {post_pull_state}')
+        self.assertEqual([candidate.universe.get_object_by_id(row[0]).get_position()
+                          for row in actors],
+                         [continued.universe.get_object_by_id(row[0]).get_position()
+                          for row in actors])
+        self.assertEqual(self.session._rng_cursor.state, restored._rng_cursor.state)
+        status, selected = self.request('/api/generated/inspect', {
+            'handle': rope_handle})
+        self.assertEqual(status, 200, selected)
+        release = next(row for row in selected['action_catalog']['entries']
+                       if row['action_id'] == 'release-grip')
+        self.assertEqual(release['status'], 'available')
+        self.assertEqual(self.request('/api/generated/action-program', {
+            'components': [{'kind': 'object-contact',
+                'action': 'release grip', 'handle': rope_handle,
+                'actor_handle': actors[0][1], 'hand': 'left hand'}]})[0], 200)
+        self.assertEqual(self.request('/api/generated/advance',
+            {'seconds': 1})[0], 200)
+        remaining_grips = active_pull_object_grip_state(candidate.encounter,
+            (rope_id,))
+        self.assertEqual({row[2] for row in remaining_grips}, {actors[1][0]})
 
     def test_arena_serves_direction_selector_and_accepts_native_deflect_readiness(self):
         from melee_defense import MeleeDefense

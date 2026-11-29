@@ -133,12 +133,6 @@ class SpatialState:
             raise ValueError("SpatialState velocity must be a finite 3-vector")
         self.velocity_m_s = velocity
 
-    def __setattr__(self, name, value) -> None:
-        if name == "position":
-            from measured_values import truncate_position
-            value = truncate_position(value)
-        object.__setattr__(self, name, value)
-
     def __post_init__(self) -> None:
         if not isinstance(self.position, CartesianPosition):
             raise TypeError("position must be a CartesianPosition")

@@ -969,27 +969,14 @@ def restore(envelope, *, native=False, companion_rng_owners=None,
     from object import ObjectDefinition
     from object import ObjectInstance
     from weapon import WeaponInstance
-    from spatial.state import SpatialState
     from spatial.geometry import AxisAlignedBox, OrientedPanel, Sphere
-    from throwing import ProjectileFlight
     from measured_values import is_truncated_measurement
-    exact_projectile_spatial_ids = {
-        id(obj.spatial_state) for obj in cache.values()
-        if type(obj) in (ObjectInstance, WeaponInstance)
-        and type(obj.spatial_state) is SpatialState
-        and type(obj.__dict__.get('_projectile_flight')) is ProjectileFlight
-    }
     for obj in cache.values():
         if isinstance(obj, ObjectDefinition):
             for name in ObjectDefinition._MEASURED_ATTRIBUTES:
                 if not is_truncated_measurement(getattr(obj, name, None)):
                     raise ArenaNativeSnapshotRejected(
                         f'native {name} measurement is not canonically truncated')
-        if type(obj) is SpatialState and id(obj) not in exact_projectile_spatial_ids:
-            if any(not is_truncated_measurement(value)
-                   for value in obj.position.as_tuple()):
-                raise ArenaNativeSnapshotRejected(
-                    'native Cartesian position is not canonically truncated')
         if type(obj) in (Sphere, AxisAlignedBox, OrientedPanel):
             if any(not is_truncated_measurement(getattr(obj, name))
                    for name in obj._MEASURED_ATTRIBUTES):

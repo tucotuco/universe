@@ -65,6 +65,55 @@ class TugMotion:
     force_b_n: float
 
 
+@dataclass(frozen=True)
+class RopeCapture:
+    """State immediately after an inelastic, axial slack-Rope capture."""
+    velocity_a: tuple
+    velocity_b: tuple
+    velocity_rope: tuple
+    axis: tuple
+
+
+def resolve_slack_rope_capture(*, position_a, velocity_a, position_b,
+                               velocity_b, rope_velocity, mass_a_kg,
+                               mass_b_kg, rope_mass_kg):
+    """Apply the one-axis inelastic capture impulse with half the Rope mass
+    allocated to each endpoint. Tangential components remain unchanged.
+
+    The caller detects the exact instant at which the available Rope span is
+    reached. This function conserves axial momentum and makes endpoint axial
+    velocities equal, so the unilateral constraint can remain taut.
+    """
+    vectors = (position_a, velocity_a, position_b, velocity_b, rope_velocity)
+    if any(type(row) not in (tuple, list) or len(row) != 3 for row in vectors):
+        raise ValueError('Rope capture requires finite three-vectors')
+    vectors = tuple(tuple(float(value) for value in row) for row in vectors)
+    if any(not math.isfinite(value) for row in vectors for value in row):
+        raise ValueError('Rope capture requires finite three-vectors')
+    if any(type(value) not in (int, float) or not math.isfinite(value)
+           for value in (mass_a_kg, mass_b_kg, rope_mass_kg)) or min(
+               mass_a_kg, mass_b_kg) <= 0 or rope_mass_kg < 0:
+        raise ValueError('Rope capture masses are outside their physical domain')
+    pa, va, pb, vb, vr = vectors
+    delta = tuple(pb[i] - pa[i] for i in range(3))
+    distance = math.sqrt(sum(value * value for value in delta))
+    if distance <= 1e-12:
+        raise ValueError('Rope capture axis is undefined at coincident endpoints')
+    axis = tuple(value / distance for value in delta)
+    half_rope = float(rope_mass_kg) / 2
+    total = float(mass_a_kg) + float(mass_b_kg) + 2 * half_rope
+    axial = (float(mass_a_kg) * sum(va[i] * axis[i] for i in range(3))
+             + float(mass_b_kg) * sum(vb[i] * axis[i] for i in range(3))
+             + half_rope * sum(vr[i] * axis[i] for i in range(3)) * 2) / total
+
+    def constrained(vector):
+        current = sum(vector[i] * axis[i] for i in range(3))
+        return tuple(vector[i] + (axial - current) * axis[i]
+                     for i in range(3))
+
+    return RopeCapture(constrained(va), constrained(vb), constrained(vr), axis)
+
+
 def unit_horizontal(vector):
     if type(vector) not in (tuple, list) or len(vector) != 3:
         raise ValueError('Pull direction must be a three-component vector')

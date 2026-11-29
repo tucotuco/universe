@@ -617,6 +617,130 @@ print(json.dumps({'flight':asdict(arrow.__dict__['_projectile_flight']),
                          list(board.get_position().as_tuple()))
         self.assertEqual(fresh_process_result['rng'], json.loads(json.dumps(rng.state)))
 
+    def test_native_throw_resolves_explicit_nonpenetrating_stone_profiles(self):
+        from object import ObjectDefinition, ObjectInstance
+        from projectile_physics import COLLISION_PROFILE_TAG
+        from spatial.geometry import AxisAlignedBox
+        from throwing import project_drag_free_trajectory, release_velocity_yd_s
+        from native_persistence import export_save, load_save
+
+        for index, profile_id in enumerate((
+                'blunt_stone_wood_no_penetration',
+                'blunt_stone_stone_no_penetration')):
+            with self.subTest(profile=profile_id):
+                world, enc, actor, stone, rng, _original = build_native_scene(
+                    seed=614+index)
+                speed = release_velocity_yd_s(strength=actor.STR(),
+                    throw_skill_level=1, projectile_weight_lb=1.0,
+                    heavy_load_reference_lb=100.0, height_inches=69.0)
+                release = CartesianPosition(0.0, 0.0, 69.0 * .0254)
+                nominal = project_drag_free_trajectory(
+                    release_velocity_yd_s=speed, release_position=release,
+                    landing_elevation_m=0.0, elevation_degrees=45.0,
+                    azimuth_degrees=0.0)
+                contact_time = .45
+                contact = CartesianPosition(
+                    release.x + nominal.velocity_m_s[0] * contact_time,
+                    release.y + nominal.velocity_m_s[1] * contact_time,
+                    release.z + nominal.velocity_m_s[2] * contact_time
+                        - 5.0 * contact_time * contact_time)
+                board_definition = ObjectDefinition(
+                    'Explicitly profiled material body', .1, .1, .1,
+                    100.0, 0.0, 2.0, 100.0,
+                    tags={COLLISION_PROFILE_TAG: profile_id})
+                board = ObjectInstance(board_definition,
+                    'Profiled material body',
+                    id=f'throw-demo/stone-profile-board-{index}')
+                board.set_position(contact)
+                board.set_geometry(AxisAlignedBox(.5, 5.0, 5.0))
+                world.add_object(board); enc.add_object(board.id)
+
+                enc.step(5)
+                flight = stone.__dict__['_projectile_flight']
+                self.assertEqual(stone.id, 'throw-demo/projectile')
+                self.assertEqual(flight.collision_receipts[-1][0], profile_id)
+                self.assertEqual(flight.collision_receipts[-1][1], 'rebound')
+                self.assertEqual(flight.collision_receipts[-1][2], board.id)
+                self.assertEqual(flight.status, 'in_flight')
+
+                restored_world, restored_enc, restored_rng = load_save(
+                    export_save(enc))
+                restored_stone = restored_world.get_object_by_id(stone.id)
+                self.assertEqual(restored_stone.id, stone.id)
+                self.assertEqual(
+                    restored_stone.__dict__['_projectile_flight'], flight)
+                self.assertEqual(restored_stone.get_position(),
+                                 stone.get_position())
+                self.assertEqual(restored_enc.time, enc.time)
+                enc.step(1)
+                restored_enc.step(1)
+                restored_stone = restored_world.get_object_by_id(stone.id)
+                self.assertEqual(
+                    restored_stone.__dict__['_projectile_flight'],
+                    stone.__dict__['_projectile_flight'])
+                self.assertEqual(restored_stone.get_position(),
+                                 stone.get_position())
+                self.assertEqual(restored_rng.state, rng.state)
+
+    def test_native_throw_routes_registered_material_profile_pairs(self):
+        from object import ObjectDefinition, ObjectInstance
+        from projectile_physics import COLLISION_PROFILE_TAG
+        from spatial.geometry import AxisAlignedBox
+        from throwing import project_drag_free_trajectory, release_velocity_yd_s
+
+        pairs = (('wood_wood', 'wooden ball'),
+                 ('metal_metal', 'metal ball'),
+                 ('stone_stone', 'stone'),
+                 ('elastic_ball_rigid', 'elastic ball'))
+        for index, (profile_id, projectile_type) in enumerate(pairs):
+            with self.subTest(profile=profile_id):
+                world, enc, actor, _fixture_stone, _rng, original = (
+                    build_native_scene(seed=720+index))
+                enc._choice_book.undo(enc._choice_book.for_action(
+                    original.id).id)
+                projectile = ObjectInstance(ObjectDefinition(projectile_type,
+                    1.0, .05, .05, 1.0, 0.0, 2.0, 100.0),
+                    'Profiled test projectile', id=f'throw-demo/cal-{index}')
+                projectile.set_position(CartesianPosition(0.0, 0.0, 0.0))
+                world.add_object(projectile); enc.add_object(projectile.id)
+                actor.add_possession(projectile.id)
+                projectile.parent_container_id = actor.id
+                actor.set_body_part_holds_object('right hand', projectile.id)
+                speed = release_velocity_yd_s(strength=actor.STR(),
+                    throw_skill_level=1, projectile_weight_lb=1.0,
+                    heavy_load_reference_lb=100.0, height_inches=69.0)
+                release = CartesianPosition(0.0, 0.0, 69.0 * .0254)
+                nominal = project_drag_free_trajectory(
+                    release_velocity_yd_s=speed, release_position=release,
+                    landing_elevation_m=0.0, elevation_degrees=45.0,
+                    azimuth_degrees=0.0)
+                contact_time = .45
+                contact = CartesianPosition(
+                    nominal.velocity_m_s[0] * contact_time,
+                    nominal.velocity_m_s[1] * contact_time,
+                    release.z + nominal.velocity_m_s[2] * contact_time
+                        - 5.0 * contact_time * contact_time)
+                target = ObjectInstance(ObjectDefinition(
+                    'Explicit profile target', .1, .1, .1, 100.0,
+                    0.0, 2.0, 100.0,
+                    tags={COLLISION_PROFILE_TAG: profile_id}),
+                    'Explicit target', id=f'throw-demo/cal-target-{index}')
+                target.set_position(contact)
+                target.set_geometry(AxisAlignedBox(.5, 5.0, 5.0))
+                world.add_object(target); enc.add_object(target.id)
+                action = ThrowAction(world, actor.id, projectile.id,
+                    enc.time, heavy_load_reference_lb=100.0,
+                    elevation_degrees=45.0, azimuth_degrees=0.0,
+                    landing_elevation_m=0.0,
+                    id=f'throw-demo/cal-action-{index}')
+                enc.schedule_choice((action,))
+                enc.step(5)
+                flight = projectile.__dict__['_projectile_flight']
+                self.assertEqual(flight.collision_receipts[-1][0], profile_id)
+                self.assertEqual(flight.collision_receipts[-1][1], 'rebound')
+                self.assertEqual(flight.collision_receipts[-1][2], target.id)
+                self.assertEqual(flight.status, 'in_flight')
+
     def test_native_throw_uses_explicit_soft_tissue_profile_on_being_contact(self):
         from object import ObjectDefinition, ObjectInstance
         from projectile_physics import COLLISION_PROFILE_TAG

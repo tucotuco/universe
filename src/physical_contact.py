@@ -104,7 +104,7 @@ def active_object_grip_state(encounter):
     return tuple(sorted(valid))
 
 
-def active_pull_object_grip_state(encounter):
+def active_pull_object_grip_state(encounter, object_ids=None):
     """Fold non-custodial physical Grips on positioned free Objects.
 
     Each row is ``(object_id, grip_id, puller_id, hand, location_m, boundary)``.
@@ -112,7 +112,11 @@ def active_pull_object_grip_state(encounter):
     """
     objects = encounter.universe.object_registry.object_instances
     active = {}
-    for object_id, obj in objects.items():
+    candidate_ids = objects if object_ids is None else object_ids
+    for object_id in candidate_ids:
+        obj = objects.get(object_id)
+        if obj is None:
+            continue
         history = object.__getattribute__(obj, '__dict__').get(
             '_atomic_target_history', ())
         for record in history:

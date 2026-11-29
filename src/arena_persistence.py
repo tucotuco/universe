@@ -16,7 +16,7 @@ from arena_native_snapshot import encode as encode_native, decode as decode_nati
 SCHEMA = 'universe.generated-arena-save/12'
 _PREVIOUS_SCHEMAS = frozenset(('universe.generated-arena-save/11', 'universe.generated-arena-save/10', 'universe.generated-arena-save/9', 'universe.generated-arena-save/8', 'universe.generated-arena-save/7', 'universe.generated-arena-save/6', 'universe.generated-arena-save/5', 'universe.generated-arena-save/4'))
 MAX_BYTES = 64 * 1024 * 1024
-MAX_NATIVE_STATE_BYTES = 128 * 1024 * 1024
+MAX_NATIVE_STATE_BYTES = 64 * 1024 * 1024
 MAX_ARCHIVE_ENTRIES = 4098
 MAX_ARCHIVE_CONTENT_BYTES = 64 * 1024 * 1024
 _FIELDS = frozenset(('schema','native_state_base64','session','sha256'))
@@ -509,6 +509,7 @@ def decode(wire):
             'physical-archery-repeating-crossbow',
             'physical-projectile-deflect-demo',
             'physical-pull-object-demo',
+            'physical-rope-tug-demo',
             'physical-siege-light-catapult', 'physical-siege-heavy-catapult',
             'physical-siege-trebuchet'):
         raise ArenaSaveRejected('Arena authored scenario provenance is unsupported')

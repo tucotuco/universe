@@ -3,6 +3,7 @@ import unittest
 
 from pull_physics import (combine_force_vectors, resolve_horizontal_pull,
                           intrinsic_reference_force_n, resolve_one_axis_tug,
+                          resolve_slack_rope_capture,
                           sample_force_epsilon, supported_mass_kg,
                           support_traction_coefficient, varied_pull_force)
 from archery_catalog import (SIEGE_ENGINE_PROFILES,
@@ -82,6 +83,21 @@ class PullPhysicsTests(unittest.TestCase):
             mass_a_kg=70, mass_b_kg=65, rope_mass_kg=5)
         self.assertAlmostEqual(moving.acceleration_m_s2, 60 / 140)
         self.assertAlmostEqual(moving.tension_n, 90)
+
+    def test_r76_slack_rope_capture_conserves_axial_momentum_and_tangential_motion(self):
+        capture = resolve_slack_rope_capture(position_a=(-.6, 0, 0),
+            velocity_a=(-2, 3, 0), position_b=(.6, 0, 0),
+            velocity_b=(2, -1, 0), rope_velocity=(0, 0, 0),
+            mass_a_kg=10, mass_b_kg=30, rope_mass_kg=4)
+        # Half the four-kilogram Rope mass contributes to either endpoint.
+        self.assertAlmostEqual(capture.velocity_a[0], 40 / 44)
+        self.assertAlmostEqual(capture.velocity_b[0], 40 / 44)
+        self.assertAlmostEqual(capture.velocity_rope[0], 40 / 44)
+        self.assertEqual(capture.velocity_a[1], 3)
+        self.assertEqual(capture.velocity_b[1], -1)
+        before = 10 * -2 + 30 * 2 + 4 * 0
+        after = 10 * capture.velocity_a[0] + 30 * capture.velocity_b[0] + 4 * capture.velocity_rope[0]
+        self.assertAlmostEqual(before, after)
 
     def test_adopted_siege_profiles_match_reference_energy_calibration(self):
         self.assertEqual(tuple(SIEGE_ENGINE_PROFILES),

@@ -3504,6 +3504,8 @@ class TestActionEvaluation(unittest.TestCase):
         self.assertTrue(all(row.resolution.outcome == 'success' for row in grabs),
             [row.resolution.outcome for row in grabs])
         self.assertEqual(len(active_pull_object_grip_state(self.enc)), 2)
+        self.assertAlmostEqual(math.dist(self.a.get_position().as_tuple(),
+            self.b.get_position().as_tuple()), length, places=3)
 
         pulls = []
         for actor, direction in ((self.a, (-1.0, 0.0, 0.0)),
@@ -3517,8 +3519,20 @@ class TestActionEvaluation(unittest.TestCase):
         velocity = rope.spatial_state.velocity_m_s
         self.assertEqual(self.a.spatial_state.velocity_m_s, velocity)
         self.assertEqual(self.b.spatial_state.velocity_m_s, velocity)
+        from interval_staging import _taut_rope_motion_groups
+        group_objects = self.world.object_registry.object_instances
+        group_positions = {identity: member.get_position()
+            for identity, member in ((self.a.id, self.a), (self.b.id, self.b),
+                                     (rope.id, rope))}
+        group_motion = {identity: velocity for identity in group_positions}
+        self.assertEqual(_taut_rope_motion_groups(self.enc, group_objects,
+            group_positions, group_motion), ((self.a.id, self.b.id, rope.id),))
         self.enc.step(1)
         self.assertNotEqual(self.a.get_position(), CartesianPosition(-length / 2, 0, 0))
+        self.assertAlmostEqual(math.dist(self.a.get_position().as_tuple(),
+            self.b.get_position().as_tuple()), length, places=3,
+            msg=(self.a.get_position(), self.b.get_position(),
+                 rope.get_position()))
         cut = export_save(self.enc)
         world, encounter, rng = load_save(cut)
         members = [world.get_object_by_id(identity) for identity in (self.a.id,
@@ -3538,6 +3552,21 @@ class TestActionEvaluation(unittest.TestCase):
             (encounter.time, tuple(member.get_position() for member in members),
              tuple(member.spatial_state.velocity_m_s for member in members),
              repr(rng.state)))
+
+        # Taut Rope grouping carries continuous offsets through each boundary,
+        # so the second one-second Pull remains available without precision loss.
+        after_motion = []
+        for actor, direction in ((self.a, (-1.0, 0.0, 0.0)),
+                                 (self.b, (1.0, 0.0, 0.0))):
+            action = Action(self.world, self.enc.time, self.enc.time + 1,
+                'pull', actor.id, rope.id, None)
+            action.pull_direction = direction
+            after_motion.append(action)
+            self.enc.schedule_action(action)
+        self.enc.step(1)
+        self.assertTrue(all(row.resolution.outcome == 'success'
+                            for row in after_motion),
+                        [row.resolution.outcome for row in after_motion])
 
         # A coupled system cannot publish motion through an unknown physical
         # Object, even though the rope itself has a clear one-axis solution.
@@ -3565,6 +3594,84 @@ class TestActionEvaluation(unittest.TestCase):
                             for row in blocked_pulls))
         self.assertEqual(rope.get_position(), old_rope_position)
         self.assertEqual(rope.spatial_state.velocity_m_s, (0.0, 0.0, 0.0))
+
+        # Releasing one designated Rope Grip preserves the other independent
+        # physical connection and does not transfer Rope custody.
+        grips = active_pull_object_grip_state(self.enc)
+        self.assertEqual(len(grips), 2)
+        release = Action(self.world, self.enc.time, self.enc.time + 1,
+            'release grip', grips[0][2], rope.id, None)
+        release.grip_id = grips[0][1]
+        self.enc.schedule_action(release)
+        self.enc.step(1)
+        self.assertEqual(release.resolution.outcome, 'success')
+        remaining_grips = active_pull_object_grip_state(self.enc)
+        self.assertEqual(len(remaining_grips), 1)
+        self.assertEqual(remaining_grips[0][1], grips[1][1])
+        self.assertIsNone(rope.parent_container_id)
+
+    def test_r76_slack_rope_captures_subsecond_and_persists_full_precision(self):
+        from object import ObjectDefinition, ObjectInstance
+        from atomic_publication import RNGCursor
+        from native_persistence import export_save, load_save
+
+        length = 1.2
+        self.a.set_position(CartesianPosition(-.55, 0, 0))
+        self.b.set_position(CartesianPosition(.55, 0, 0))
+        self.a.current.body_parts['left hand'] = None
+        self.b.current.body_parts['left hand'] = None
+        rope = ObjectInstance(ObjectDefinition('Slack Rope', length / .0254,
+            .03, .03, .05, 1, 1, 10,
+            tags={'rope_tensile_strength_n': 500}), name='Slack Rope')
+        rope.set_position(CartesianPosition(0, 0, 0))
+        self.world.add_object(rope)
+        self.enc.add_object(rope.id)
+        self.enc.mark_aware(self.a.id, rope.id)
+        self.enc.mark_aware(self.b.id, rope.id)
+        self.enc.enable_transactional_progression(quiescent=True,
+            rng_owner=RNGCursor(random.Random(7611).getstate()))
+        grabs = []
+        for actor, location in ((self.a, 0.0), (self.b, length)):
+            action = Action(self.world, 0, 1, 'grab object', actor.id,
+                rope.id, None)
+            action.pull_object_anchor = True
+            action.grab_hand = 'left hand'
+            action.grip_location_m = location
+            grabs.append(action)
+            self.enc.schedule_action(action)
+        with patch.object(_ProvisionalRandom, 'roll', side_effect=[20, 20]):
+            self.enc.step(1)
+        self.assertTrue(all(action.resolution.outcome == 'success'
+                            for action in grabs))
+        self.assertLess(math.dist(self.a.get_position().as_tuple(),
+                                  self.b.get_position().as_tuple()), length)
+        self.assertEqual(self.a.get_position(), CartesianPosition(-.55, 0, 0))
+        self.a.spatial_state.velocity_m_s = (-.4, 0, 0)
+        self.b.spatial_state.velocity_m_s = (.4, 0, 0)
+        self.enc.step(1)
+        self.assertEqual(self.a.get_position(), CartesianPosition(-.6, 0, 0),
+                         'subsecond Rope capture must stop at the inextensible span')
+        self.assertEqual(self.b.get_position(), CartesianPosition(.6, 0, 0))
+        self.assertAlmostEqual(math.dist(self.a.get_position().as_tuple(),
+            self.b.get_position().as_tuple()), length, places=12)
+        self.assertEqual(self.a.spatial_state.velocity_m_s,
+                         self.b.spatial_state.velocity_m_s)
+        cut = export_save(self.enc)
+        world, encounter, rng = load_save(cut)
+        restored = tuple(world.get_object_by_id(identity) for identity in
+                         (self.a.id, self.b.id, rope.id))
+        encounter.step(1)
+        expected = (encounter.time, tuple(row.get_position() for row in restored),
+                    tuple(row.spatial_state.velocity_m_s for row in restored),
+                    repr(rng.state))
+        world2, encounter2, rng2 = load_save(cut)
+        restored2 = tuple(world2.get_object_by_id(identity) for identity in
+                          (self.a.id, self.b.id, rope.id))
+        encounter2.step(1)
+        self.assertEqual((encounter2.time,
+            tuple(row.get_position() for row in restored2),
+            tuple(row.spatial_state.velocity_m_s for row in restored2),
+            repr(rng2.state)), expected)
 
     def test_r74_simultaneous_cooperating_pullers_aggregate_before_motion(self):
         # Two independently established receipt-backed Grips pull the same

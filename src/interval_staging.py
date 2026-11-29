@@ -18,7 +18,7 @@ from action_evaluation import (EvaluationIntegrityError, UnsupportedEvaluation,
 from observer_proposals import capture_observer_context, build_supported_candidate
 from spatial.state import CartesianPosition, SpatialState, integrate_position
 from spatial.frame import LocalFrame
-from measured_values import truncate_position
+from measured_values import truncate_position, truncate_measurement
 from encounter import Encounter
 from universe import Universe
 from action_choice import ChoiceBook, ChoiceView, ChoiceMember, Reservation, _Accepted, declaration
@@ -235,10 +235,29 @@ def _profile_supported_collision(snapshot, flight, projectile_id, contact,
             f'explicit collision profile {profile_id!r} is not registered')
     arrow_pair = (profile.projectile_kind == 'pointed arrow/bolt'
         and ('arrow' in projectile_type or 'bolt' in projectile_type))
+    blunt_stone_pair = (profile.profile_id in (
+            'blunt_stone_wood_no_penetration',
+            'blunt_stone_stone_no_penetration')
+        and profile.projectile_kind == 'blunt thrown stone'
+        and 'stone' in projectile_type and target.category == 'object')
+    # These four versioned rows are the explicit low-speed calibration pairs.
+    # The target's profile ID supplies its authored geometry; require the
+    # native projectile Object type to identify the paired material/kind.
+    calibrated_pair_material = {
+        'wood_wood': 'wood',
+        'metal_metal': 'metal',
+        'stone_stone': 'stone',
+        'elastic_ball_rigid': 'elastic ball',
+    }.get(profile.profile_id)
+    calibrated_object_pair = (calibrated_pair_material is not None
+        and profile.projectile_kind in ('any', calibrated_pair_material)
+        and calibrated_pair_material in projectile_type
+        and target.category == 'object')
     siege_stone_pair = (profile.profile_id == 'blunt_stone_wood'
         and profile.projectile_kind == 'blunt stone'
         and 'stone' in projectile_type and target.category == 'object')
-    if not (arrow_pair or siege_stone_pair):
+    if not (arrow_pair or blunt_stone_pair or calibrated_object_pair
+            or siege_stone_pair):
         raise UnsupportedEvaluation(
             f'collision profile {profile_id!r} does not support projectile '
             f'{projectile.obj_type!r}')
@@ -1262,6 +1281,104 @@ def _motion(positions, velocities, frame, velocity_frame, duration):
     return MappingProxyType(result)
 
 
+def _taut_rope_motion_groups(encounter, objects, positions, motion):
+    """Return currently taut two-Grip Rope systems with shared velocities.
+
+    A taut Rope is inextensible while its participants translate together.
+    Use full-precision committed positions; R63 forbids spatial quantization.
+    """
+    from physical_contact import active_pull_object_grip_state
+    rope_ids = {identity for identity, obj in objects.items()
+        if type(obj) is ObjectInstance
+        and 'rope_tensile_strength_n' in obj.current.tags}
+    if not rope_ids:
+        return ()
+    grouped = {}
+    for row in active_pull_object_grip_state(encounter, rope_ids):
+        grouped.setdefault(row[0], []).append(row)
+    result = []
+    for rope_id, rows in grouped.items():
+        rope = objects.get(rope_id)
+        if type(rope) is not ObjectInstance:
+            continue
+        definition = native_data(rope.current, (ObjectDefinition,))
+        tags = definition['tags']
+        length = (definition['length'] or 0) * .0254
+        if (type(tags) is not dict or type(length) not in (int, float)
+                or length <= 0
+                or len(rows) != 2):
+            continue
+        anchors = sorted(rows, key=lambda row: (row[4], row[2]))
+        member_ids = (anchors[0][2], anchors[1][2], rope_id)
+        if (any(identity not in positions or positions[identity] is None
+                or identity not in motion for identity in member_ids)
+                or len({tuple(motion[identity]) for identity in member_ids}) != 1):
+            continue
+        first, second = (positions[identity] for identity in member_ids[:2])
+        separation = math.hypot(second.x - first.x, second.y - first.y)
+        if abs((anchors[1][4] - anchors[0][4]) - length) > .001 \
+                or abs(separation - length) > .001:
+            continue
+        result.append(member_ids)
+    return tuple(result)
+
+
+def _slack_rope_capture(encounter, objects, positions, motion, duration):
+    """Find the earliest one-axis Rope endpoint capture inside a segment."""
+    from physical_contact import active_pull_object_grip_state
+    from pull_physics import (resolve_slack_rope_capture,
+                              supported_mass_kg)
+
+    rope_ids = {identity for identity, obj in objects.items()
+        if type(obj) is ObjectInstance
+        and 'rope_tensile_strength_n' in obj.current.tags}
+    grouped = {}
+    for row in active_pull_object_grip_state(encounter, rope_ids):
+        grouped.setdefault(row[0], []).append(row)
+    candidates = []
+    for rope_id, rows in grouped.items():
+        if len(rows) != 2:
+            continue
+        anchors = sorted(rows, key=lambda row: (row[4], row[2]))
+        first_id, second_id = anchors[0][2], anchors[1][2]
+        if (any(identity not in positions or positions[identity] is None
+                for identity in (first_id, second_id, rope_id))
+                or any(identity not in motion
+                       for identity in (first_id, second_id))):
+            continue
+        span = anchors[1][4] - anchors[0][4]
+        if not math.isfinite(span) or span <= 0:
+            continue
+        first, second = positions[first_id], positions[second_id]
+        delta = tuple(second.as_tuple()[i] - first.as_tuple()[i]
+                      for i in range(3))
+        distance = math.sqrt(sum(value * value for value in delta))
+        if distance >= span - 1e-12 or distance <= 1e-12:
+            continue
+        axis = tuple(value / distance for value in delta)
+        relative = tuple(motion[second_id][i] - motion[first_id][i]
+                         for i in range(3))
+        radial_speed = sum(relative[i] * axis[i] for i in range(3))
+        if radial_speed <= 1e-12:
+            continue
+        capture_after = (span - distance) / radial_speed
+        if not 1e-12 < capture_after <= duration + 1e-12:
+            continue
+        rope = objects[rope_id]
+        rope_definition = native_data(rope.current, (ObjectDefinition,))
+        first_mass = supported_mass_kg(objects[first_id].current.weight)
+        second_mass = supported_mass_kg(objects[second_id].current.weight)
+        rope_mass = supported_mass_kg(rope_definition['weight'])
+        candidates.append((capture_after, rope_id, first_id, second_id,
+            resolve_slack_rope_capture(position_a=first.as_tuple(),
+                velocity_a=motion[first_id], position_b=second.as_tuple(),
+                velocity_b=motion[second_id],
+                rope_velocity=motion.get(rope_id, (0.0, 0.0, 0.0)),
+                mass_a_kg=first_mass, mass_b_kg=second_mass,
+                rope_mass_kg=rope_mass)))
+    return min(candidates, key=lambda row: (row[0], row[1])) if candidates else None
+
+
 def _data_metadata(updates, encounter):
     return MappingProxyType({aid:MappingProxyType({key:(AuthorityReference('encounter',encounter.id,id(encounter))
         if key=='_encounter' else value) for key,value in data.items()}) for aid,data in updates.items()})
@@ -1323,7 +1440,7 @@ def _validate_closure(candidate):
     due={aid for aid,a in snapshot.actions.items() if a.boundary==candidate.boundary and a.lifecycle!='paused'}
     _require(set(supported.boundary.actions)==due and set(supported.lifecycle)==due, 'missing interval due Action')
     changes=candidate.proposed_authoritative_changes
-    _require(set(changes)=={'clock','positions','facings','environment','fatigue_history','targets','objective','recipients',
+    _require(set(changes)=={'clock','positions','velocities','facings','environment','fatigue_history','targets','objective','recipients',
         'lifecycle','action_metadata','queues','rng'}, 'incomplete authoritative recipient inventory')
     _require(changes['targets'] is supported.boundary.targets and changes['objective'] is supported.objective
         and changes['recipients'] is supported.recipients and changes['lifecycle'] is supported.lifecycle,
@@ -1548,7 +1665,9 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
         staged_velocities = dict(continued)
         if velocities is not None:
             staged_velocities.update(velocities)
-        motion=_motion(positions,staged_velocities,ed['local_frame'],velocity_frame,next_boundary-ed['time'])
+        motion=dict(_motion(positions,staged_velocities,ed['local_frame'],velocity_frame,next_boundary-ed['time']))
+        taut_rope_groups = _taut_rope_motion_groups(
+            encounter, objects, positions, motion)
         movement_stop_times = {} if movement_stop_times is None else dict(movement_stop_times)
         movement_targets = {} if movement_targets is None else dict(movement_targets)
         _require(set(movement_stop_times) == set(movement_targets),
@@ -1568,6 +1687,7 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
                or validate_facing(value) != value for key, value in facing_updates.items()):
             raise UnsupportedEvaluation('facing updates require a moving participant Being and legal native orientation')
         projectile_updates=[]
+        velocity_updates={}
         for key in tuple(positions):
             flight=object.__getattribute__(objects[key],'__dict__').get('_projectile_flight')
             if flight is None:continue
@@ -1581,10 +1701,8 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
                 and prior_state.boundary==ed['time']
                 and prior_state.source_action_id==flight.source_action_id
                 and prior_state.source_effect_identity==flight.source_effect_identity
-                and truncate_position(prior_state.position)==truncate_position(
-                    flight.position_at(ed['time']))
-                and truncate_position(prior_state.position)==truncate_position(
-                    positions[key]),
+                and prior_state.position == flight.position_at(ed['time'])
+                and prior_state.position == positions[key],
                 'projectile starting position disagrees with its committed boundary state')
             continuing_miss = (flight.is_missile and flight.impact_outcome in ('miss','location_reached','accurate_no_contact')
                 and flight.collision_object_id is None)
@@ -1596,12 +1714,11 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
                     impact_time=float(next_boundary+1),landing_recorded_at=None)
                 next_flight=replace(next_flight,
                     landing_position=next_flight.position_at(next_flight.impact_time))
-                target_position=truncate_position(
-                    next_flight.position_at(next_boundary))
+                target_position=next_flight.position_at(next_boundary)
                 landed=False
             else:
                 landed=flight.impact_time<=next_boundary
-                target_position=truncate_position(flight.landing_position if landed
+                target_position=(flight.landing_position if landed
                     else flight.position_at(next_boundary))
                 next_flight=replace(flight,status='landed' if landed else 'in_flight',
                     landing_recorded_at=float(next_boundary) if landed else None)
@@ -1623,12 +1740,36 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
             times=[r.view.first_start for cid,r in records.items() if choice_states[cid]=='accepted' and r.view.first_start>now]
             times += [packet.start_time for aid,(_,packet,_) in registered.items() if states[aid]=='registered' and packet.start_time>now]
             times += [value for value in movement_stop_times.values() if value > now]
+            capture = _slack_rope_capture(encounter, objects, positions,
+                motion, next_boundary - now)
+            capture_time = None if capture is None else now + capture[0]
+            if capture_time is not None:
+                times.append(capture_time)
             dest=min([next_boundary]+times)
             segment_motion = {key: vector for key, vector in motion.items()
                               if key not in movement_stop_times or now < movement_stop_times[key]}
             old={key:positions[key] for key in segment_motion}
             new={key:integrate_position(positions[key],vector,dest-now)
                  for key,vector in segment_motion.items()}
+            constrained = set()
+            for member_ids in taut_rope_groups:
+                if (not set(member_ids) <= set(segment_motion)
+                        or constrained.intersection(member_ids)):
+                    continue
+                reference_id = member_ids[0]
+                reference_new = new[reference_id]
+                reference_old = old[reference_id]
+                # R63 positions remain continuous at every commitment. Apply
+                # one common displacement so a coupled taut Rope cannot gain
+                # or lose span through per-member quantization.
+                displacement = tuple(
+                    reference_new.as_tuple()[index]
+                    - reference_old.as_tuple()[index] for index in range(3))
+                for identity in member_ids:
+                    prior = old[identity]
+                    new[identity] = CartesianPosition(*(prior.as_tuple()[index]
+                        + displacement[index] for index in range(3)))
+                constrained.update(member_ids)
             for key, stop_time in movement_stop_times.items():
                 if stop_time == dest:
                     new[key] = movement_targets[key]
@@ -1636,6 +1777,14 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
             movement.append(MovementSegment(now,dest,MappingProxyType(segment_motion),
                                              MappingProxyType(old),MappingProxyType(new)))
             now=dest
+            if capture is not None and abs(now - capture_time) <= 1e-12:
+                _elapsed, rope_id, first_id, second_id, captured = capture
+                motion[first_id] = captured.velocity_a
+                motion[second_id] = captured.velocity_b
+                motion[rope_id] = captured.velocity_rope
+                velocity_updates.update({first_id: captured.velocity_a,
+                    second_id: captured.velocity_b,
+                    rope_id: captured.velocity_rope})
             if now<next_boundary:start(now,'before_boundary')
         # Embedded missiles retain their own Object identity while following
         # the containing Object's committed position at each boundary.
@@ -1671,11 +1820,7 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
                 positions[key] = positions[next(iter(owners))]
             else:
                 positions[key] = positions[target_id]
-        # Native Object positions use centimeter precision, including moving
-        # projectiles. Their subsecond path and contact coordinates remain at
-        # full precision in ProjectileFlight and its receipts.
-        positions={key:(None if value is None else truncate_position(value))
-                   for key,value in positions.items()}
+        # R63 commits the authoritative full-precision spatial position.
         boundary_motion = {key: vector for key, vector in motion.items()
                            if key not in movement_stop_times
                            or movement_stop_times[key] >= next_boundary}
@@ -1786,7 +1931,7 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
                 initialization.setdefault(view.id,{})['end_run_phase_result'] = (outcome,metadata)
                 if outcome == 'success' and view.id in prepared:
                     row=prepared[view.id]
-                    positions[view.actor_id]=truncate_position(row.intent.destination)
+                    positions[view.actor_id]=row.intent.destination
                     if row.facing_update is not None:
                         facing_updates[view.actor_id]=row.facing_update
                     movement.append(MovementSegment(next_boundary-1,next_boundary,
@@ -2210,7 +2355,7 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
         # produced (for example, a fixed physical ray reaching its endpoint).
         projectile_updates = [replace(update,
             state=replace(update.state,
-                position=truncate_position(update.state.position)))
+                position=update.state.position))
             for update in updated_projectiles]
         for update in projectile_updates:
             positions[update.object_id] = update.state.position
@@ -2294,7 +2439,7 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
         # collision receipts retain their own full precision.
         for identity, final_position in tuple(positions.items()):
             if final_position is not None:
-                positions[identity] = truncate_position(final_position)
+                positions[identity] = final_position
         start(next_boundary,'after_settlement')
         revision=wd['_schedule_revision']+sum(len(f.published_choices) for f in fences)+sum(
             a.lifecycle!='cancelled' for a in context.snapshot.actions.values() if a.boundary==next_boundary)+1
@@ -2319,7 +2464,9 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
             'views':context.snapshot.fatigue}),)
         changes=MappingProxyType({'clock':freeze({'time':next_boundary,'coordinator_time':next_boundary,
             'last_processed_boundary':next_boundary,'interval_start':next_boundary,'active_boundary':None}),
-            'positions':MappingProxyType(dict(positions)), 'facings':MappingProxyType(facing_updates), 'environment':freeze({'adapter':'native_update_environment_noop',
+            'positions':MappingProxyType(dict(positions)),
+            'velocities':MappingProxyType(dict(velocity_updates)),
+            'facings':MappingProxyType(facing_updates), 'environment':freeze({'adapter':'native_update_environment_noop',
                 'fatigue':context.snapshot.fatigue,'physiology':context.snapshot.physiology}),
             'fatigue_history':history,'targets':supported.boundary.targets,'objective':supported.objective,
             'recipients':supported.recipients,'lifecycle':supported.lifecycle,

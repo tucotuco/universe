@@ -596,6 +596,12 @@ class GeneratedArenaSession:
                         or not validate_scenario(universe, encounter)):
                     raise ArenaBrowserRequestError(
                         'Saved Object Pull scenario provenance is inconsistent')
+            elif meta.get('authored_scenario_id') == 'physical-rope-tug-demo':
+                from arena_authored_rope_tug_scenario import validate_scenario
+                if (meta['equipment_mode'] != 'unequipped'
+                        or not validate_scenario(universe, encounter)):
+                    raise ArenaBrowserRequestError(
+                        'Saved Rope tug scenario provenance is inconsistent')
             elif meta.get('authored_scenario_id') in (
                     'ordinary-dagger-draw', 'physical-archery-shortbow',
                     'physical-archery-light-crossbow',
@@ -736,17 +742,24 @@ class GeneratedArenaSession:
         """Project live declared program members without exposing native IDs."""
         result = []
         now = candidate.encounter.time
+        visible_actor_ids = {player.id}
+        if self._authored_scenario_id == "physical-rope-tug-demo":
+            visible_actor_ids.update(row.native.being.id for row in candidate.participants)
         for record in candidate.encounter._choice_book._choices.values():
             if (record.view.state not in ("accepted", "executing")
-                    or not any(member.action.actor_id == player.id for member in record.members)):
+                    or not any(member.action.actor_id in visible_actor_ids for member in record.members)):
                 continue
             components = []
             for index, (member, packet) in enumerate(zip(record.members, record.prepared), 1):
                 action = member.action
-                if action.actor_id != player.id:
+                if action.actor_id not in visible_actor_ids:
                     continue
+                actor = candidate.encounter.get_being(action.actor_id)
+                actor_ledger = (None if actor is None else
+                    object.__getattribute__(actor, "__dict__").get("_arena_perception_ledger"))
                 target_evidence = (None if action.target_id is None else next(
-                    (row for row in ledger.current if row.entity_id == action.target_id), None))
+                    (row for row in (actor_ledger.current if actor_ledger is not None else ())
+                     if row.entity_id == action.target_id), None))
                 components.append({
                     "order": index,
                     "name": action.event_type.replace("_", " ").title(),
@@ -2798,6 +2811,7 @@ class GeneratedArenaSession:
                    "aim_mode", "aim_position", "aim_radius_m", "aim_feature_id",
                    "body_region",
                    "projectile_handle",
+                   "actor_handle",
                    "coup_de_grace", "direction", "willing",
                    "deflect_polar_degrees", "deflect_azimuth_degrees",
                    "start_offset_seconds", "priority_penalty", "strategy"}
@@ -2855,13 +2869,31 @@ class GeneratedArenaSession:
             members = []
             selected_handles = []
             for index, component in enumerate(normalized):
+                actor = player
+                actor_handle = component.get("actor_handle")
+                if actor_handle is not None:
+                    actor_id = next((key for key, value in self._view_handles.items()
+                                     if value == actor_handle), None)
+                    actor = next((row.native.being for row in candidate.participants
+                                  if row.native.being.id == actor_id), None)
+                    if (self._authored_scenario_id != "physical-rope-tug-demo"
+                            or actor is None or actor.id not in encounter.being_list):
+                        raise ArenaBrowserRequestError(
+                            "This Action actor selector is only available to the authored Rope tug participants.")
+                actor_ledger = object.__getattribute__(actor, "__dict__").get(
+                    "_arena_perception_ledger")
+                if actor_ledger is None or actor_ledger.observer_id != actor.id:
+                    raise ArenaBrowserRequestError("Selected Action actor has no observer-owned evidence.")
                 fixed_shoot = component["kind"] == "shoot" and component.get("aim_mode") == "fixed"
                 entity_id = (None if component["kind"] in ("dodge-prepare", "delay", "deflect", "in-situ-position") or fixed_shoot else
                     next((key for key, value in self._view_handles.items()
                           if value == component["handle"]), None))
                 evidence = None if entity_id is None else next(
-                    (row for row in ledger.current if row.entity_id == entity_id), None)
+                    (row for row in actor_ledger.current if row.entity_id == entity_id), None)
                 kind = component["kind"]
+                if actor_handle is not None and kind not in ("pull", "object-contact"):
+                    raise ArenaBrowserRequestError(
+                        "The authored two-participant selector is limited to ordinary Object Grip and Pull Actions.")
                 motion = component.get("motion")
                 if kind == "stun" or kind == "subdue":
                     from activities import declare_stun, declare_subdue
@@ -2885,8 +2917,10 @@ class GeneratedArenaSession:
                     if type(component.get("willing")) is not bool:
                         raise ArenaBrowserRequestError("Pull requires the selected Being's represented willingness to be stated.")
                     angle = math.radians(heading * 30.0)
+                    if actor.id != player.id and self._authored_scenario_id != "physical-rope-tug-demo":
+                        raise ArenaBrowserRequestError("Only an authored two-participant Rope tug permits a second Puller.")
                     action = Action(candidate.universe, start, start + 1, "pull",
-                        player.id, entity_id, None, strategy=strategy)
+                        actor.id, entity_id, None, strategy=strategy)
                     action.pull_direction = unit_horizontal((math.cos(angle), math.sin(angle), 0.0))
                     action.pull_target_willing = component["willing"]
                     action.end_time = start + 1
@@ -3019,8 +3053,8 @@ class GeneratedArenaSession:
                         entity_id, evidence, component["action"],
                         component.get("hand"), component.get("position"),
                         allow_composition=True)
-                elif kind == "object-contact" and component.get("action") in ("grab object", "wrest"):
-                    action, _ = self._object_grappling_preflight(candidate, player,
+                elif kind == "object-contact" and component.get("action") in ("grab object", "wrest", "release grip"):
+                    action, _ = self._object_grappling_preflight(candidate, actor,
                         entity_id, evidence, component["action"], component.get("hand"))
                 else:
                     raise ArenaBrowserRequestError(
@@ -3298,6 +3332,20 @@ class GeneratedArenaSession:
         from physical_contact import active_object_grip_state
         encounter=candidate.encounter
         obj=candidate.universe.get_object_by_id(object_id) if type(object_id) is str else None
+        if event_type == 'release grip' and obj is not None:
+            from physical_contact import active_pull_object_grip_state
+            grip = next((row for row in active_pull_object_grip_state(encounter,
+                (object_id,)) if row[2] == player.id), None)
+            if grip is None:
+                raise ArenaBrowserRequestError('Release grip requires your receipt-backed physical Grip on this Object.')
+            action = Action(candidate.universe, encounter.time, encounter.time + 1,
+                'release grip', player.id, obj.id, None)
+            action.grip_id = grip[1]
+            try:
+                prepared = encounter.prepare_action(action)
+            except (ValueError, TypeError, KeyError) as exc:
+                raise ArenaBrowserRequestError(str(exc)) from exc
+            return action, prepared
         free_anchor = (event_type=='grab object' and evidence is not None
             and evidence.category=='object' and evidence.present_state=='ground'
             and type(obj) in (ObjectInstance,WeaponInstance)
@@ -3320,6 +3368,11 @@ class GeneratedArenaSession:
                 raise ArenaBrowserRequestError('The Object is outside native arm reach or its physical path is blocked/uncertain.')
             action=Action(candidate.universe,encounter.time,encounter.time+1,event_type,player.id,obj.id,None)
             action.pull_object_anchor=True; action.grab_hand=hand
+            if (grip_location_m is None
+                    and getattr(obj.current,'tags',{}).get('rope_tensile_strength_n') is not None):
+                length_m=float(obj.current.length)*.0254
+                grip_location_m=(0.0 if player.get_position().x <= obj.get_position().x
+                    else length_m)
             if grip_location_m is not None: action.grip_location_m=grip_location_m
             try: prepared=encounter.prepare_action(action)
             except (ValueError,TypeError,KeyError) as exc:
@@ -3369,7 +3422,7 @@ class GeneratedArenaSession:
         return action,prepared
 
     def choose_grappling(self, payload):
-        if (type(payload) is not dict or set(payload) - {"handle", "action", "hand", "position", "exit_cell", "grip_location_m"}
+        if (type(payload) is not dict or set(payload) - {"handle", "action", "hand", "position", "exit_cell", "grip_location_m", "actor_handle"}
                 or not {"handle", "action"}.issubset(payload)
                 or type(payload.get("handle")) is not str
                 or payload.get("action") not in ("grab", "grab object", "wrest", "hold", "break hold", "release grip", "grapple", "grapple escape", "takedown", "reverse", "pin", "trip", "bull rush", "overrun", "end-run")
@@ -3388,6 +3441,14 @@ class GeneratedArenaSession:
                 raise ArenaBrowserRequestError("Generate an Encounter before choosing a physical-contact Action.")
             candidate = self._active
             player = candidate.participants[0].native.being
+            actor = player
+            if payload.get('actor_handle') is not None:
+                actor_id = next((key for key, value in self._view_handles.items()
+                                 if value == payload['actor_handle']), None)
+                actor = next((row.native.being for row in candidate.participants
+                              if row.native.being.id == actor_id), None)
+                if self._authored_scenario_id != 'physical-rope-tug-demo' or actor is None:
+                    raise ArenaBrowserRequestError('The selected contact actor is unavailable.')
             entity_id = next((key for key, value in self._view_handles.items()
                               if value == payload["handle"]), None)
             ledger = object.__getattribute__(player, "__dict__").get("_arena_perception_ledger")
@@ -3400,7 +3461,7 @@ class GeneratedArenaSession:
                     payload['action'],payload.get('hand'),payload.get('grip_location_m'))
             else:
                 action, prepared = self._grappling_preflight(
-                    candidate, player, entity_id, evidence, payload["action"], payload.get("hand"), payload.get("position"),
+                    candidate, actor, entity_id, evidence, payload["action"], payload.get("hand"), payload.get("position"),
                     None if "exit_cell" not in payload else
                         (payload["exit_cell"]["column"],payload["exit_cell"]["row"]))
             try:
@@ -4881,7 +4942,7 @@ class GeneratedArenaSession:
                              math.sin(math.radians(index * 30)), 0.0)).value == 'non_forward'),
                     "requires_willingness": True, "duration_seconds": 1})
                 continue
-            elif name.casefold() in ("grab being", "hold being", "break hold", "release grip", "grapple", "grapple escape", "takedown", "reverse", "pin from above", "pin from below", "trip", "bull rush", "overrun", "end-run"):
+            elif name.casefold() in ("grab being", "hold being", "break hold", "release grip", "grapple", "grapple escape", "takedown", "reverse", "pin from above", "pin from below", "trip", "bull rush", "overrun", "end-run") and not (name.casefold() == "release grip" and selected is not None and selected.get("category") == "object"):
                 event_type = {"grab being":"grab", "hold being":"hold",
                               "break hold":"break hold", "release grip":"release grip", "grapple":"grapple",
                               "grapple escape":"grapple escape", "takedown":"takedown",
@@ -4979,7 +5040,7 @@ class GeneratedArenaSession:
                     "target":target_view,"hands":hands,"exit_cells":exit_cells,"duration_seconds":duration,
                     "event_type":event_type})
                 continue
-            elif name.casefold() in ("grab object","wrest"):
+            elif name.casefold() in ("grab object","wrest") or (name.casefold() == "release grip" and selected is not None and selected.get("category") == "object"):
                 event_type=name.casefold()
                 target_view=(None if selected is None else {"handle":handle,"name":selected["name"],
                     "type":selected["type"],"present_state":selected["present_state"]})
@@ -5001,20 +5062,56 @@ class GeneratedArenaSession:
                             if not hands:raise ArenaBrowserRequestError('No explicitly represented free receiving hand is available.')
                             if free_ground and getattr(native_object.current,'tags',{}).get('rope_tensile_strength_n') is not None:
                                 grip_locations=[0.0,float(native_object.current.length)*.0254]
-                        _,prepared=self._object_grappling_preflight(candidate,player,entity_id,evidence,event_type,
-                            hands[0] if hands else None,
-                            grip_locations[0] if grip_locations else None)
-                        status='available';duration=prepared.end_time-prepared.start_time
-                        reason=(('One-second non-custodial native physical Grip on this free Object; possession and custody are unchanged.'
-                            if free_ground else 'One-second native held-Object Grab using the holder’s Defense, Object-size DC modifier, and +5 DC.')
-                            if event_type=='grab object' else
-                            'One-second native Wrest: 3d6 plus Strength bonus against the holder; a strict win transfers the same Object ID atomically.')
+                        elif event_type == 'release grip':
+                            from physical_contact import active_pull_object_grip_state
+                            grips = [row for row in active_pull_object_grip_state(
+                                candidate.encounter, (entity_id,)) if row[2] == player.id]
+                            if not grips and self._authored_scenario_id == "physical-rope-tug-demo":
+                                grips = [row for row in active_pull_object_grip_state(
+                                    candidate.encounter, (entity_id,))]
+                            if not grips:
+                                raise ArenaBrowserRequestError('Release grip requires a receipt-backed physical Grip on this Object.')
+                            hands = [grips[0][3]]
+                        if event_type == 'release grip' and grips:
+                            status='available';duration=1
+                            reason='One-second Release grip terminates only the selected participant’s receipt-backed Rope connection.'
+                        else:
+                            _,prepared=self._object_grappling_preflight(candidate,player,entity_id,evidence,event_type,
+                                hands[0] if hands else None,
+                                grip_locations[0] if grip_locations else None)
+                            status='available';duration=prepared.end_time-prepared.start_time
+                            reason=(('One-second non-custodial native physical Grip on this free Object; possession and custody are unchanged.'
+                                if free_ground else 'One-second native held-Object Grab using the holder’s Defense, Object-size DC modifier, and +5 DC.')
+                                if event_type=='grab object' else
+                                'One-second native Wrest: 3d6 plus Strength bonus against the holder; a strict win transfers the same Object ID atomically.')
                     except ArenaBrowserRequestError as exc:reason=str(exc)
+                actor_options = ([{"handle": self._view_handles.get(row.native.being.id),
+                    "name": row.native.being.name or ("Player" if index == 0 else "Other participant"),
+                    "direction_options": tuple(direction for direction in range(12)
+                        if row.native.being.hex_facing is not None
+                        and __import__('hex_facing').classify_vector(
+                            row.native.being.hex_facing,
+                            (math.cos(math.radians(direction * 30)),
+                             math.sin(math.radians(direction * 30)), 0.0)).value == 'non_forward')}
+                    for index, row in enumerate(candidate.participants)
+                    if self._authored_scenario_id == "physical-rope-tug-demo"
+                    and self._view_handles.get(row.native.being.id) is not None]
+                    if event_type == 'grab object' else
+                    [{"handle": self._view_handles.get(row.native.being.id),
+                        "name": row.native.being.name or ("Player" if index == 0 else "Other participant")}
+                        for index, row in enumerate(candidate.participants)
+                        if self._authored_scenario_id == "physical-rope-tug-demo"
+                        and any(grip[2] == row.native.being.id
+                            for grip in __import__('physical_contact').active_pull_object_grip_state(
+                                candidate.encounter, (entity_id,)))
+                        and self._view_handles.get(row.native.being.id) is not None]
+                    if event_type == 'release grip' else [])
                 catalog_rows.append({'name':name,'group':'Physical contact','target_type':'object',
                     'required_skill':source_row['required_skill'],'is_melee':source_row['is_melee'],
-                    'status':status,'display_name':(('Grab Object' if evidence is not None and evidence.present_state=='ground' else 'Grab held Object') if event_type=='grab object' else 'Wrest')+
+                    'status':status,'display_name':(('Grab Object' if evidence is not None and evidence.present_state=='ground' else 'Grab held Object') if event_type=='grab object' else ('Release grip' if event_type=='release grip' else 'Wrest'))+
                         f' ({duration:g} s)','reason':reason,'target':target_view,'hands':hands,
-                    'grip_locations':grip_locations,'duration_seconds':duration,'event_type':event_type})
+                    'grip_locations':grip_locations,'actor_options':actor_options,
+                    'duration_seconds':duration,'event_type':event_type})
                 continue
             elif name.casefold() == "draw":
                 reason = (ready_reason if supported_actions.get(ReadyWeaponAction, False)
@@ -6068,7 +6165,31 @@ class GeneratedArenaSession:
                             for row in active_grips) if selected.get("category") == "being"
                 else any(row[0] == entity_id and row[2] == player.id
                          for row in active_pull_object_grip_state(candidate.encounter)))
-            if has_grip:
+            actor_options = []
+            if self._authored_scenario_id == "physical-rope-tug-demo":
+                from physical_contact import active_pull_object_grip_state
+                rope_grips = active_pull_object_grip_state(candidate.encounter,
+                    (entity_id,) if selected.get("category") == "object" else ())
+                for participant in candidate.participants:
+                    being = participant.native.being
+                    if selected.get("category") == "object":
+                        held = any(row[0] == entity_id and row[2] == being.id
+                                   for row in rope_grips)
+                    else:
+                        held = any(row[1] == being.id and row[2] == entity_id
+                                   for row in active_grips)
+                    actor_handle = self._view_handles.get(being.id)
+                    if held and actor_handle is not None:
+                        actor_options.append({"handle": actor_handle,
+                            "name": being.name or ("Player" if being.id == player.id else "Other participant"),
+                            "direction_options": tuple(index for index in range(12)
+                                if being.hex_facing is not None and
+                                __import__('hex_facing').classify_vector(being.hex_facing,
+                                    (math.cos(math.radians(index * 30)),
+                                     math.sin(math.radians(index * 30)), 0.0)).value == 'non_forward')})
+            else:
+                actor_options = []
+            if has_grip or actor_options:
                 pull_status, pull_reason = "available", ("One-second Pull; state willingness and choose a non-forward heading."
                     if selected.get("category") == "being" else
                     "One-second physical Pull on the receipt-gripped free Object; choose a non-forward heading.")
@@ -6082,6 +6203,7 @@ class GeneratedArenaSession:
             {"name": "Pull", "action_id": "pull", "event_type": "pull",
              "group": "Physical contact", "status": pull_status,
              "reason": pull_reason, "direction_options": pull_directions,
+             "actor_options": actor_options,
              "requires_willingness": bool(selected is not None and selected.get("category") == "being"), "duration_seconds": 1,
              "target": selected_view},
         ))
@@ -7090,6 +7212,7 @@ class GeneratedArenaSession:
                 "physical-archery-repeating-crossbow",
                 "physical-projectile-deflect-demo",
                 "physical-pull-object-demo",
+                "physical-rope-tug-demo",
                 "physical-siege-light-catapult",
                 "physical-siege-heavy-catapult", "physical-siege-trebuchet"):
             raise ArenaBrowserRequestError("authored_scenario is not an available opt-in scenario")
@@ -7117,6 +7240,11 @@ class GeneratedArenaSession:
                 or encounter_mode != "player_vs_arena"):
             raise ArenaBrowserRequestError(
                 "Object Pull practice requires unequipped Beings in Player vs Arena with no autonomous opponent strategy")
+        if scenario_id == "physical-rope-tug-demo" and (
+                equipment_mode != "unequipped" or opponent_strategy != "none"
+                or encounter_mode != "player_vs_arena"):
+            raise ArenaBrowserRequestError(
+                "Rope tug practice requires unequipped Beings in Player vs Arena with no autonomous opponent strategy")
         if (scenario_id is not None and scenario_id.startswith('physical-siege-')
                 and (equipment_mode != 'unequipped' or opponent_strategy != 'none'
                     or encounter_mode != 'player_vs_arena')):
@@ -7170,6 +7298,11 @@ class GeneratedArenaSession:
                         author_scenario(candidate)
                     elif scenario_id == "physical-pull-object-demo":
                         from arena_authored_pull_scenario import author_scenario
+                        candidate = author_scenario(candidate)
+                        from arena_perception import initialize_arena_perception
+                        initialize_arena_perception(candidate.encounter)
+                    elif scenario_id == "physical-rope-tug-demo":
+                        from arena_authored_rope_tug_scenario import author_scenario
                         candidate = author_scenario(candidate)
                         from arena_perception import initialize_arena_perception
                         initialize_arena_perception(candidate.encounter)
@@ -7283,8 +7416,6 @@ class GeneratedArenaSession:
                 raise ArenaBrowserRequestError(_MOVEMENT_DISABLED)
             current = player.get_position()
             destination = layout.center_position(address, z=current.z)
-            from measured_values import truncate_position
-            destination = truncate_position(destination)
             if destination == current:
                 self._movement_plan = None
                 self._movement_outcome = "already_at_destination"
@@ -7834,7 +7965,9 @@ class GeneratedArenaSession:
                     in ("accepted", "preparing", "committed")))
             action_program_pending = any(
                 record.view.state in ("accepted", "executing")
-                and any(member.action.actor_id == player.id
+                and any(member.action.actor_id in ({player.id} | (
+                            {row.native.being.id for row in candidate.participants}
+                            if self._authored_scenario_id == "physical-rope-tug-demo" else set()))
                         and type(member.action.end_time) in (int, float)
                         and member.action.end_time > before_time
                         for member in record.members)

@@ -59,7 +59,8 @@ from native_history import (NativeHistoryRejected, capture, decode, encode,
                             objective_inspection_at,
                             objective_use_at, schedule_at, action_state_at,
                             choice_state_at, capture_initial_schedule,
-                            _plain, _expand_rows, _target_candidates)
+                            _plain, _expand_rows, _target_candidates,
+                            _diff, _apply)
 from native_history import _boundary_payload
 
 
@@ -69,6 +70,16 @@ class NativeHistoryTests(unittest.TestCase):
         cls.demo = encounter_delta_headless.build_demo(until=4)
         cls.log = capture(cls.demo["encounter"])
         cls.wire = encode(cls.log)
+
+    def test_entity_context_patch_omits_duplicate_preimages_but_replays_exactly(self):
+        before = {"being": {"large_fact": "old" * 1000, "stable": 7}}
+        after = {"being": {"large_fact": "new" * 1000, "stable": 7}}
+        changes = _diff(before, after, include_before_value=False)
+        self.assertEqual(_apply(before, changes), after)
+        self.assertTrue(changes)
+        self.assertTrue(all("before_value" not in row for row in changes))
+        self.assertLess(len(json.dumps(changes)),
+                        len(json.dumps(_diff(before, after))))
 
     def test_native_inspection_boundaries_round_trip_as_atomic_history(self):
         log = decode(self.wire)
@@ -183,6 +194,20 @@ class NativeHistoryTests(unittest.TestCase):
         detached.clear()
         self.assertTrue(query.entity_at(entity_id, 0))
         self.assertIsNone(query.entity_at("unregistered-entity", 0))
+
+    def test_entity_inspection_does_not_duplicate_deflect_awareness_history(self):
+        query = NativeHistoryQuery(self.log)
+        encounter = self.demo["encounter"]
+        actor_id = encounter.being_list[0]
+        for boundary in range(1, self.log["latest_boundary"] + 1):
+            inspection = query.entity_at(actor_id, boundary)
+            if inspection is None:
+                continue
+            pre_action = inspection["fields"]["pre_action"]
+            self.assertNotIn("target_awareness_history", pre_action)
+        self.assertTrue(any(query.target_history_at(identity)
+            for identity in encounter.being_list),
+            "authoritative Target facts remain available in their owning stream")
 
     def test_boundary_facts_reconstruct_all_portable_receipt_fields(self):
         encounter = self.demo["encounter"]

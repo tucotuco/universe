@@ -1436,7 +1436,7 @@ def _pull_batch(snapshot, actions, rng):
                         or abs(separation - length) > .001):
                     for action, _vector, _clipped in valid:
                         proposals[action.id] = ActionProposal(action.id,
-                            action.actor_id, (target_id,), 'rope_not_taut')
+                            action.actor_id, (target_id,), 'unavailable')
                     continue
                 axis = (dx / separation, dy / separation, 0.0)
                 force_by_actor = {row[0].actor_id: row[1] for row in valid}

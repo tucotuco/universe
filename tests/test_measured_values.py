@@ -15,16 +15,16 @@ class TestMeasuredValues(unittest.TestCase):
         self.assertTrue(is_truncated_measurement(70.99))
         self.assertFalse(is_truncated_measurement(70.999))
 
-    def test_definition_measures_and_every_spatial_state_assignment_truncate(self):
+    def test_definition_measures_truncate_but_spatial_state_preserves_precision(self):
         definition = ObjectDefinition("Test", 70.999, 1.239, 2.349, 150.678,
                                       0, 0, 1)
         self.assertEqual((definition.length, definition.width,
                           definition.height, definition.weight),
                          (70.99, 1.23, 2.34, 150.67))
         state = SpatialState(CartesianPosition(-1.239, 70.999, 0.009))
-        self.assertEqual(state.position.as_tuple(), (-1.23, 70.99, 0.0))
+        self.assertEqual(state.position.as_tuple(), (-1.239, 70.999, 0.009))
         state.position = CartesianPosition(1.239, -70.999, 0.018)
-        self.assertEqual(state.position.as_tuple(), (1.23, -70.99, 0.01))
+        self.assertEqual(state.position.as_tuple(), (1.239, -70.999, 0.018))
 
 
 if __name__ == "__main__":

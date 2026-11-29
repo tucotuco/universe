@@ -9,11 +9,60 @@ crew same-direction sequence. No file is written.
 import json
 import sys
 import time
+from collections import defaultdict
 
 from arena_browser_session import GeneratedArenaSession
 from archery_catalog import siege_engine_profile_for
 from native_history import _canonical, current_recording
 from native_persistence import export_save, load_save
+
+
+def entity_context_breakdown(history):
+    """Profile exact EntityInspection fields without changing recorded facts."""
+    context = history.get("entity_context", {})
+    if context.get("available") is not True:
+        return {"available": False}
+    encode = lambda value: len(_canonical(value))
+    initial_by_field = defaultdict(int)
+    for identity, record in context.get("initial", {}).items():
+        fields = record.get("fields", {}) if type(record) is dict else {}
+        for name, value in fields.items():
+            initial_by_field[name] += encode(value)
+            if name == "pre_action" and type(value) is dict:
+                for detail, item in value.items():
+                    initial_by_field[f"pre_action.{detail}"] += encode(item)
+
+    changed_by_field = defaultdict(lambda: {"bytes": 0, "value_bytes": 0,
+                                             "changes": 0})
+    largest = []
+    for boundary in context.get("changes", ()):
+        for change in boundary.get("changes", ()):
+            path = change.get("path", ())
+            if len(path) < 3 or path[1] != "fields":
+                continue
+            name = path[2]
+            if name == "pre_action" and len(path) > 3:
+                name = f"pre_action.{path[3]}"
+            target = changed_by_field[name]
+            target["bytes"] += encode(change)
+            target["value_bytes"] += encode(change.get("value"))
+            target["changes"] += 1
+            if "value" in change:
+                largest.append((encode(change.get("value")), {
+                    "boundary": boundary.get("boundary"),
+                    "entity_id": path[0], "path": list(path),
+                    "value_type": type(change["value"]).__name__,
+                    "value_preview": _canonical(change["value"])[:240].decode(
+                        "ascii", errors="replace"),
+                }))
+    largest.sort(key=lambda row: row[0], reverse=True)
+    return {
+        "initial_bytes_by_entity_field": dict(sorted(initial_by_field.items(),
+            key=lambda row: (-row[1], row[0]))),
+        "changed_bytes_by_field": dict(sorted(changed_by_field.items(),
+            key=lambda row: (-row[1]["bytes"], row[0]))),
+        "largest_changed_values": [row[1] for row in largest[:8]],
+    }
 
 
 def run(*, arena_steps=False, arena_wrapper=False):
@@ -108,6 +157,7 @@ def run(*, arena_steps=False, arena_wrapper=False):
             "t265_time": encounter.time,
             "raw_history_bytes": raw_history_bytes,
             "history_component_bytes": component_bytes,
+            "entity_context_field_breakdown": entity_context_breakdown(history),
             "recorder_export_error": export_error,
             "production_arena_save_error": save_error,
             "route": "production Arena session one-second progression",
@@ -157,6 +207,7 @@ def run(*, arena_steps=False, arena_wrapper=False):
         "full_crew_progression_seconds": round(full_crew_seconds, 3),
         "history_bytes": raw_history_bytes,
         "history_component_bytes": component_bytes,
+        "entity_context_field_breakdown": entity_context_breakdown(history),
         "native_archive_bytes": len(archive),
         "save_seconds": round(save_seconds, 3),
         "load_seconds": round(load_seconds, 3),

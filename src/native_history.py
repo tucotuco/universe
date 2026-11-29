@@ -67,7 +67,7 @@ _EMPTY_EVENTS = {"action_ids": [], "effect_ids": [], "actions": {},
                  "effects": {}, "starts": [], "participants": []}
 _RECIPIENT_BINDING_LOCK = RLock()
 _RECIPIENT_BINDING_IDS = WeakKeyDictionary()
-MAX_BYTES = 128 * 1024 * 1024
+MAX_BYTES = 64 * 1024 * 1024
 MAX_NODES = 10_000_000
 MAX_BOUNDARIES = 10_000_000
 MAX_DEPTH = 128
@@ -347,7 +347,7 @@ def _materialize_plain(value, depth=0):
     raise NativeHistoryRejected("native history fact mapping is unsupported")
 
 
-def _diff(before, after, path=()):
+def _diff(before, after, path=(), *, include_before_value=True):
     if type(before) is dict and type(after) is dict:
         output = []
         for key in sorted(set(before) | set(after)):
@@ -355,22 +355,31 @@ def _diff(before, after, path=()):
                 output.append({"path": list(path + (key,)), "before": False,
                                "after": True, "value": after[key]})
             elif key not in after:
-                output.append({"path": list(path + (key,)), "before": True,
-                               "before_value": before[key], "after": False})
+                row = {"path": list(path + (key,)), "before": True,
+                       "after": False}
+                if include_before_value:
+                    row["before_value"] = before[key]
+                output.append(row)
             else:
-                output.extend(_diff(before[key], after[key], path + (key,)))
+                output.extend(_diff(before[key], after[key], path + (key,),
+                                    include_before_value=include_before_value))
         return output
     if type(before) is not type(after) or before != after:
-        return [{"path": list(path), "before": True, "before_value": before,
-                 "after": True, "value": after}]
+        row = {"path": list(path), "before": True,
+               "after": True, "value": after}
+        if include_before_value:
+            row["before_value"] = before
+        return [row]
     return []
 
 
-def _apply(state, changes):
-    result = json.loads(_canonical(state).decode("ascii"))
+def _apply(state, changes, *, copy_state=True):
+    result = (json.loads(_canonical(state).decode("ascii"))
+              if copy_state else state)
     seen = set()
     for row in changes:
         if type(row) is not dict or set(row) not in (
+                {"path", "before", "after"},
                 {"path", "before", "after", "value"},
                 {"path", "before", "before_value", "after"},
                 {"path", "before", "before_value", "after", "value"}):
@@ -384,6 +393,9 @@ def _apply(state, changes):
         seen.add(key)
         if type(row["before"]) is not bool or type(row["after"]) is not bool:
             raise NativeHistoryRejected("native history property presence flags are not Boolean")
+        if (row["after"] != ("value" in row)
+                or "before_value" in row and not row["before"]):
+            raise NativeHistoryRejected("native history change values contradict presence flags")
         parent = result
         for part in path[:-1]:
             if type(parent) is not dict or part not in parent:
@@ -395,10 +407,17 @@ def _apply(state, changes):
         present = leaf in parent
         if present is not row["before"]:
             raise NativeHistoryRejected("native history property preimage presence differs")
-        if present and parent[leaf] != row.get("before_value"):
+        if (present and "before_value" in row
+                and parent[leaf] != row["before_value"]):
             raise NativeHistoryRejected("native history property preimage value differs")
         if row["after"]:
-            parent[leaf] = row["value"]
+            # Recorder/query in-place replay may later update a nested path
+            # below this value. Never install a reference into the immutable
+            # change log itself or a query would mutate the authenticated
+            # history and stale its envelope digest.
+            value = row["value"]
+            parent[leaf] = (json.loads(_canonical(value).decode("ascii"))
+                            if type(value) in (dict, list) else value)
         else:
             parent.pop(leaf)
     return result
@@ -1854,7 +1873,8 @@ def capture(encounter, *, initial_schedule=None,
             recipient_state, payload["recipients"])
         recipient_state = payload["recipients"]
         if payload["entity_context"] != entity_context_state:
-            context_changes = _diff(entity_context_state, payload["entity_context"])
+            context_changes = _diff(entity_context_state,
+                payload["entity_context"], include_before_value=False)
             entity_context_state = payload["entity_context"]
             entity_context_changes.append({
                 "boundary": receipt.boundary,
@@ -2148,7 +2168,8 @@ def _append_committed(log, encounter, *, recorder_owned, cache=None):
         prior_context = (cache["entity_context"] if recorder_owned else
                          entity_context_at(log, log["latest_boundary"]))
         if prior_context != payload["entity_context"]:
-            changes = _diff(prior_context, payload["entity_context"])
+            changes = _diff(prior_context, payload["entity_context"],
+                            include_before_value=False)
             entity_context["changes"].append({
                 "boundary": expected,
                 "changes": changes,
@@ -2830,7 +2851,7 @@ def _validate_entity_context(context, latest_boundary, schema, origin_boundary=0
     if type(context["initial"]) is not dict:
         raise NativeHistoryRejected("native EntityInspection initial state is missing")
     _validate_plain_record(context["initial"])
-    state = context["initial"]
+    state = json.loads(_canonical(context["initial"]).decode("ascii"))
     if schema in current_context_schemas and context["fatigue_available"]:
         _validate_fatigue_context_entities(state)
     previous = origin_boundary
@@ -2841,7 +2862,7 @@ def _validate_entity_context(context, latest_boundary, schema, origin_boundary=0
                 or type(row["changes"]) is not list or not row["changes"]
                 or type(row["state_sha256"]) is not str):
             raise NativeHistoryRejected("native EntityInspection change chronology differs")
-        state = _apply(state, row["changes"])
+        state = _apply(state, row["changes"], copy_state=False)
         _validate_plain_record(state)
         if schema in current_context_schemas and context["fatigue_available"]:
             _validate_fatigue_context_entities(state)
@@ -3016,7 +3037,7 @@ def entity_context_at(log, boundary):
     for row in context["changes"]:
         if row["boundary"] > boundary:
             break
-        state = _apply(state, row["changes"])
+        state = _apply(state, row["changes"], copy_state=False)
         if hashlib.sha256(_canonical(state)).hexdigest() != row["state_sha256"]:
             raise NativeHistoryRejected("native EntityInspection query digest differs")
     return state
@@ -3926,7 +3947,7 @@ class NativeHistoryQuery:
         for current in range(first, boundary + 1):
             row = self._context_changes.get(current)
             if row is not None:
-                context = _apply(context, row["changes"])
+                context = _apply(context, row["changes"], copy_state=False)
                 if hashlib.sha256(_canonical(context)).hexdigest() != row["state_sha256"]:
                     raise NativeHistoryRejected("native EntityInspection query digest differs")
         if boundary >= self._context_boundary:

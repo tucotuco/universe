@@ -1,7 +1,7 @@
 import Foundation
 import JavaScriptCore
 
-guard CommandLine.arguments.count == 5 || CommandLine.arguments.count == 6 || CommandLine.arguments.count == 7 || CommandLine.arguments.count == 8 else {
+guard CommandLine.arguments.count == 5 || CommandLine.arguments.count == 6 || CommandLine.arguments.count == 7 || CommandLine.arguments.count == 8 || CommandLine.arguments.count == 9 else {
     fputs("usage: arena_browser_js_harness.swift PAGE_HTML INITIAL_VIEW_JSON TARGET_CELL_JSON PICKED_UP_VIEW_JSON\n", stderr)
     exit(2)
 }
@@ -17,6 +17,7 @@ let pickedUpView = read(CommandLine.arguments[4])
 let movementRefusal = CommandLine.arguments.count == 6 ? read(CommandLine.arguments[5]) : "null"
 let drawOnly = CommandLine.arguments.count == 7 && CommandLine.arguments[6] == "draw-only"
 let meleeOnly = CommandLine.arguments.count == 8 && CommandLine.arguments[7] == "melee-only"
+let controlsOnly = CommandLine.arguments.last == "controls-only"
 guard let start = html.range(of: "<script>"),
       let end = html.range(of: "</script>", range: start.upperBound..<html.endIndex) else {
     fputs("generated page has no inline script\n", stderr)
@@ -33,10 +34,11 @@ var __elements = Object.create(null);
 var __canvasContext = new Proxy({}, {get:(o,k)=>o[k]||(o[k]=function(){})});
 function __element(id){
   if(!__elements[id]){
-    const e={id,value:id==='xp'?'10000':id==='width'?'10':id==='height'?'5':id==='rate'?'walk':'turn',
+    const e={id,value:id==='xp'?'10000':id==='width'?'12':id==='height'?'10':id==='rate'?'walk':'turn',
       disabled:false,textContent:'',listeners:Object.create(null),clientWidth:800,clientHeight:520,
-      children:[],dataset:Object.create(null),replaceChildren(){this.children=[]},appendChild(e){this.children.push(e)},append(...items){this.children.push(...items)},
+      children:[],files:[],clickCount:0,pickerCount:0,dataset:Object.create(null),replaceChildren(){this.children=[]},appendChild(e){this.children.push(e)},append(...items){this.children.push(...items)},
       addEventListener(name,fn){this.listeners[name]=fn},showModal(){this.open=true},close(){this.open=false;if(this.listeners.close)this.listeners.close()},focus(){this.focused=true},getContext(){return __canvasContext},
+      click(){this.clickCount++;if(this.onclick)return this.onclick()},showPicker(){this.pickerCount++},
       getBoundingClientRect(){return {left:0,top:0}}};
     __elements[id]=e;
   }
@@ -75,7 +77,7 @@ function __clickMap(clientX,clientY){
 }
 function __clickPlayer(){const p=currentView.player.position_meters;return __clickMap(mapView.toX(p.x),mapView.toY(p.y))}
 function fetch(path,options={}){
-  const body=options.body===undefined?null:JSON.parse(options.body);
+  const body=options.body===undefined?null:(typeof options.body==='string'?JSON.parse(options.body):{size:options.body.size});
   __calls.push({path,method:options.method||'GET',body,headers:options.headers||{}});
   if(path==='/api/generated/advance'&&__enableMovementRefusal&&__movementRefusal&&!__movementRefusalUsed){
     __movementRefusalUsed=true;
@@ -152,7 +154,35 @@ let preparedPrelude = prelude
     .replacingOccurrences(of: "__MELEE_ONLY__", with: meleeOnly ? "true" : "false")
 context.evaluateScript(preparedPrelude)
 context.evaluateScript(pageScript)
-let scenario = meleeOnly ? #"""
+let scenario = controlsOnly ? #"""
+globalThis.__done=false;globalThis.__failure='';globalThis.__result='';
+(async()=>{
+  await Promise.resolve();
+  const generate=__element('generate'),hint=__element('generateHint');
+  if(generate.disabled)throw Error('valid fresh-page defaults left Generate Encounter disabled: '+hint.textContent);
+  if(__element('xp').value!=='10000'||__element('width').value!=='12'||__element('height').value!=='10')throw Error('fresh-page defaults are not XP 10000 and map 12 x 10');
+  __element('xp').value='';__element('xp').listeners.input();
+  if(!generate.disabled||!hint.textContent.includes('Starting XP must be a whole number at least 0'))throw Error('missing XP did not disable Generate with a specific explanation');
+  __element('xp').value='10000';__element('xp').listeners.input();
+  __element('width').value='4';__element('width').listeners.input();
+  if(!generate.disabled||!hint.textContent.includes('Width must be a whole number of at least 5 hex columns'))throw Error('invalid width did not disable Generate with a specific explanation');
+  __element('width').value='12';__element('width').listeners.input();
+  __element('height').value='4';__element('height').listeners.input();
+  if(!generate.disabled||!hint.textContent.includes('Height must be a whole number of at least 5 hex rows'))throw Error('invalid height did not disable Generate with a specific explanation');
+  __element('height').value='10';__element('height').listeners.input();
+  if(generate.disabled||!hint.textContent.startsWith('Ready to generate'))throw Error('corrected width did not enable Generate with a ready explanation');
+  await generate.onclick();
+  const generateRequest=__calls.find(call=>call.path==='/api/generated/generate');
+  if(!generateRequest||generateRequest.body.starting_experience!=='10000'||generateRequest.body.width_cells!=='12'||generateRequest.body.height_cells!=='10')throw Error('Generate did not submit the displayed XP/map defaults');
+  await __element('loadFile').listeners.click();
+  if(__element('saveFileInput').pickerCount!==1&&__element('saveFileInput').clickCount!==1)throw Error('Load Encounter did not activate the native file picker');
+  const input=__element('saveFileInput');input.files=[{size:123,name:'saved.uarena'}];
+  await input.listeners.change({target:input});
+  const loadRequest=__calls.find(call=>call.path==='/api/generated/load');
+  if(!loadRequest||loadRequest.method!=='POST'||loadRequest.body.size!==123||loadRequest.headers['Content-Type']!=='application/octet-stream')throw Error('selected native save file was not submitted to the Load route');
+  globalThis.__result=JSON.stringify({defaults:{xp:__element('xp').value,width:__element('width').value,height:__element('height').value},generateEnabled:!generate.disabled,invalidWidthExplanation:'specific',generateBody:generateRequest.body,loadPickerActivated:true,loadBody:loadRequest.body,loadContentType:loadRequest.headers['Content-Type']});
+})().then(()=>globalThis.__done=true).catch(e=>{globalThis.__failure=String(e);globalThis.__done=true});
+"""# : meleeOnly ? #"""
 globalThis.__done=false;globalThis.__failure='';globalThis.__result='';
 (async()=>{
   await Promise.resolve();

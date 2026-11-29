@@ -310,6 +310,11 @@ def prepare_record(encounter, candidate, anchors, events):
         obj = objects[key]
         label = object.__getattribute__(obj, '__dict__').get('name')
         pre_action = dict(entity.data)
+        # Deflect consumes this complete history only from the transient
+        # snapshot. Its owning Target/observer stream already persists these
+        # facts; repeating the entire prefix in every boundary inspection is
+        # semantically redundant and quadratic in Encounter duration.
+        pre_action.pop('target_awareness_history', None)
         if key in snap.fatigue:
             # Q/B and the resolved definition version are authoritative
             # boundary facts, not values that may be recomputed from the

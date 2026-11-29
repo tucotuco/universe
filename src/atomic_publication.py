@@ -247,8 +247,7 @@ def choose_disarm_landing(encounter, weapon_id, column, row):
     if (owner is None or actor is None or len(slots)!=1 or owner.weapons.count(weapon_id)!=1
             or obj.parent_container_id not in (None,owner.id) or obj.spatial_state is not None):
         raise PublicationRejected('pending Disarm custody changed before the landing choice')
-    from measured_values import truncate_position
-    position=truncate_position(layout.center_position(address,0.0))
+    position=layout.center_position(address,0.0)
     receipt=DisarmLandingReceipt(action.id,weapon_id,owner.id,actor.id,
         encounter.last_processed_boundary,pending['origin_cell'],(column,row),pending['margin'],
         pending['max_landing_hexes'],position.as_tuple())
@@ -592,6 +591,14 @@ def _make_plan(encounter,candidate,rng_owner):
     for key,pos in changes['positions'].items():
         if pos is not None and objects[key].spatial_state.position!=pos:
             plan.attr('movement',objects[key].spatial_state,'position',pos)
+    for key,velocity in changes['velocities'].items():
+        target=objects.get(key)
+        if (target is None or target.spatial_state is None
+                or type(velocity) is not tuple or len(velocity)!=3
+                or any(type(value) not in (int,float)
+                       or not math.isfinite(value) for value in velocity)):
+            raise PublicationRejected('Rope capture velocity target or value is invalid')
+        plan.attr('movement',target.spatial_state,'velocity_m_s',velocity)
     for row in supported.boundary.effects.values():
         effect=row.effect
         if type(effect) is PositionEffect:
@@ -2461,7 +2468,7 @@ def _register_arena_restored_disarm_landings(encounter, authority):
                 or not layout.contains(origin) or not layout.contains(landing)
                 or receipt.margin<=0 or receipt.maximum_landing_hexes!=receipt.margin//3
                 or layout.distance(origin,landing)>receipt.maximum_landing_hexes
-                or __import__('measured_values').truncate_position(layout.center_position(landing,0.0)).as_tuple()!=receipt.position
+                or layout.center_position(landing,0.0).as_tuple()!=receipt.position
                 or obj.parent_container_id is not None or obj.get_position()!=CartesianPosition(*receipt.position)
                 or receipt.boundary>encounter.last_processed_boundary):
             raise PublicationRejected('native Disarm landing receipt contradicts its Action, map or Object')

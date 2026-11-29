@@ -1858,7 +1858,7 @@ print(json.dumps({'receipt':flight.collision_receipts,'segments':flight.trajecto
         self.assertEqual(restored_arrow.get_position(),
             restored_world.get_object_by_id(board.id).get_position())
 
-    def test_115_j_native_impacts_cover_wood_leather_and_supported_steel_profiles(self):
+    def test_115_j_native_impacts_cover_wood_leather_and_metal_profiles(self):
         from object import ObjectDefinition
         from spatial.geometry import AxisAlignedBox
         from archery_physics import ARCHERY_PROFILE_TAG
@@ -1866,7 +1866,10 @@ print(json.dumps({'receipt':flight.collision_receipts,'segments':flight.trajecto
         expected = {
             'arrow_bare_limewood_9mm': 'pass_through',
             'arrow_leather_limewood_9mm': 'embedded',
+            'arrow_wood_nonpenetrating': 'rebound',
+            'arrow_metal_nonpenetrating': 'rebound',
             'arrow_supported_steel_1mm': 'rebound',
+            'arrow_masonry_no_penetration': 'rebound',
         }
         outcomes = {}
         for index, (profile_id, mode) in enumerate(expected.items()):
