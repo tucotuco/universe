@@ -52,8 +52,8 @@ ACCEPTED_SCOPE_SENTINELS = (
 
 PARTIAL_SCOPE_SENTINELS = (
     ("ready-object", "no native general-Object readiness state/action"),
-    ("search", "neither has a native candidate/DC resolution"),
-    ("bull-rush", "no displacement amount or movement rate for that resisted success"),
+    ("search", "Object/area candidates"),
+    ("bull-rush", "momentum/coupling effects"),
 )
 
 
