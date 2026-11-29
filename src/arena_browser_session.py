@@ -2973,7 +2973,8 @@ class GeneratedArenaSession:
                         aim_position=component.get("aim_position"),
                         aim_radius_m=component.get("aim_radius_m", .05),
                         aim_feature_id=component.get("aim_feature_id"),
-                        crew_handles=component.get("crew_handles", ()))
+                        crew_handles=component.get("crew_handles", ()),
+                        coup_de_grace=component.get("coup_de_grace", False))
                 elif kind == "ready-weapon":
                     from activities import ReadyWeaponAction
                     if evidence is None or evidence.category not in ("object", "weapon"):
@@ -5349,11 +5350,22 @@ class GeneratedArenaSession:
                                     entity_id, evidence, launcher["handle"], ammo["handle"],
                                     aim_feature_id=feature_id)
                                 duration = prepared.end_time-prepared.start_time
+                                coup_available = False
+                                if (evidence.category == 'being'
+                                        and selected_object.is_helpless()):
+                                    try:
+                                        self._shoot_preflight(candidate, player,
+                                            entity_id, evidence, launcher["handle"],
+                                            ammo["handle"], coup_de_grace=True)
+                                        coup_available = True
+                                    except ArenaBrowserRequestError:
+                                        pass
                                 row = {"launcher_handle": launcher["handle"],
                                     "launcher_name": launcher["name"],
                                     "ammunition_handle": ammo["handle"],
                                     "ammunition_name": ammo["name"],
-                                    "duration_seconds": duration}
+                                    "duration_seconds": duration,
+                                    "coup_de_grace": coup_available}
                                 if feature_id is not None:
                                     row["aim_feature_id"] = feature_id
                                     row["aim_feature_name"] = feature_id.replace('_', ' ')
@@ -5363,7 +5375,7 @@ class GeneratedArenaSession:
                     if shoot_options:
                         status = "available"
                         duration = shoot_options[0]["duration_seconds"]
-                        reason = "Select a held launcher and compatible carried ammunition. Range is physical; range increments add attack difficulty."
+                        reason = "Select a held launcher and compatible carried ammunition. Range is physical; range increments add attack difficulty. An eligible helpless Being also permits Bow Coup de grace."
                     elif matching:
                         reason = "No compatible launcher and ammunition pair is currently usable. " + reason
                     else:
@@ -6435,7 +6447,7 @@ class GeneratedArenaSession:
     def _shoot_preflight(self, candidate, player, target_id, evidence,
                          launcher_handle, ammunition_handle, *, aim_mode='tracked',
                          aim_position=None, aim_radius_m=.05, aim_feature_id=None,
-                         crew_handles=()):
+                         crew_handles=(), coup_de_grace=False):
         from archery_catalog import (ENERGY_TAG, profile_for, validate_pairing,
             siege_engine_profile_for, siege_shoot_plan)
         from archery_physics import POUNDS_TO_KILOGRAMS
@@ -6444,6 +6456,8 @@ class GeneratedArenaSession:
         from being import BeingInstance
         from spatial.geometry import AxisAlignedBox, Sphere
         fixed_aim = aim_mode == 'fixed'
+        if type(coup_de_grace) is not bool:
+            raise ArenaBrowserRequestError("Shoot Coup de grace mode must be Boolean.")
         if aim_mode not in ('fixed', 'tracked'):
             raise ArenaBrowserRequestError("Shoot aim mode must be fixed or tracked.")
         if fixed_aim:
@@ -6480,6 +6494,12 @@ class GeneratedArenaSession:
         launcher = None if launcher_id is None else candidate.universe.get_object_by_id(launcher_id)
         missile = None if ammunition_id is None else candidate.universe.get_object_by_id(ammunition_id)
         target = None if fixed_aim else candidate.universe.get_object_by_id(target_id)
+        if coup_de_grace and (fixed_aim or not target_is_being
+                or player.is_helpless() or target is None
+                or not target.is_helpless()
+                or not candidate.encounter.is_aware(player.id, target_id)):
+            raise ArenaBrowserRequestError(
+                "Bow Coup de grace requires an aware, helpless Being target and an able Actor.")
         if fixed_aim:
             target_geometry_ok = True
         elif target_is_being:
@@ -6590,7 +6610,7 @@ class GeneratedArenaSession:
             aim_mode=aim_mode,
             aim_position=None if aim_position is None else tuple(aim_position),
             aim_radius_m=aim_radius_m, aim_feature_id=aim_feature_id,
-            crew_ids=crew_ids)
+            crew_ids=crew_ids, coup_de_grace=coup_de_grace)
         try:
             prepared = action.prepare_schedule(candidate.encounter)
         except (TypeError, ValueError) as exc:

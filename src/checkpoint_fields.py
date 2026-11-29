@@ -588,7 +588,7 @@ _ACTION_ADDITIONS = {
     'activities.ReadyPreparationAction': ('encounter', 'ready_motion', 'readying_seconds', 'pole_set', 'ammunition_ids', 'nocked_ammunition_id'),
     'activities.ReadyWeaponAction': ('encounter', 'hand'),
     'activities.ShieldEquipmentAction': ('encounter', 'facing', 'hand', 'operation', 'reference_facing'),
-    'activities.ShootAction': ('launcher_id', 'aim_mode', 'aim_position', 'aim_radius_m', 'aim_feature_id', 'crew_ids'),
+    'activities.ShootAction': ('launcher_id', 'aim_mode', 'aim_position', 'aim_radius_m', 'aim_feature_id', 'crew_ids', 'coup_de_grace'),
     'activities.ThrowAction': ('heavy_load_reference_lb', 'elevation_degrees',
         'azimuth_degrees', 'landing_elevation_m', 'coup_de_grace'),
 }

@@ -642,7 +642,7 @@ class TestArenaMeleeAttack(unittest.TestCase):
             pending_path = Path(directory) / "end-run-pending.json"
             committed_path = Path(directory) / "end-run-committed.json"
             pending_path.write_bytes(self.session.save_encounter_bytes())
-            env = dict(os.environ, PYTHONPATH=f"{ROOT / 'src'}:{ROOT / 'examples'}")
+            env = dict(os.environ, PYTHONPATH=f"{ROOT.parent / 'npc-generator'}:{ROOT / 'src'}:{ROOT / 'examples'}")
             code = (
                 "import json,sys; from arena_browser_session import GeneratedArenaSession; "
                 "s=GeneratedArenaSession(root_seed_factory=lambda: 13); "
@@ -738,7 +738,7 @@ class TestArenaMeleeAttack(unittest.TestCase):
             pending_path = Path(directory) / "pending.json"
             committed_path = Path(directory) / "committed.json"
             pending_path.write_bytes(self.session.save_encounter_bytes())
-            env = dict(os.environ, PYTHONPATH=f"{ROOT / 'src'}:{ROOT / 'examples'}")
+            env = dict(os.environ, PYTHONPATH=f"{ROOT.parent / 'npc-generator'}:{ROOT / 'src'}:{ROOT / 'examples'}")
             code = (
                 "import json,sys; from arena_browser_session import GeneratedArenaSession; "
                 "s=GeneratedArenaSession(root_seed_factory=lambda: 9); "
@@ -811,7 +811,7 @@ class TestArenaMeleeAttack(unittest.TestCase):
                 "'target':s.active_candidate.participants[1].native.being.get_position().as_tuple(), "
                 "'rng':s._rng_cursor.state}))"
             )
-            env = dict(os.environ, PYTHONPATH=f"{ROOT / 'src'}:{ROOT / 'examples'}")
+            env = dict(os.environ, PYTHONPATH=f"{ROOT.parent / 'npc-generator'}:{ROOT / 'src'}:{ROOT / 'examples'}")
             restored = subprocess.run([sys.executable, "-B", "-c", code, str(saved)],
                 cwd=ROOT, env=env, check=True, capture_output=True, text=True)
         expected = json.loads(json.dumps({"time": before["time"],
@@ -893,7 +893,7 @@ class TestArenaMeleeAttack(unittest.TestCase):
                 "print(json.dumps({'status':v['grappling_action']['status'], "
                 "'outcome':v['grappling_action']['outcome']}))"
             )
-            env = dict(os.environ, PYTHONPATH=f"{ROOT / 'src'}:{ROOT / 'examples'}")
+            env = dict(os.environ, PYTHONPATH=f"{ROOT.parent / 'npc-generator'}:{ROOT / 'src'}:{ROOT / 'examples'}")
             restored = subprocess.run([sys.executable, "-B", "-c", code, str(saved)],
                 cwd=ROOT, env=env, check=True, capture_output=True, text=True)
         outcome = json.loads(restored.stdout)

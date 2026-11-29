@@ -5752,6 +5752,74 @@ print(json.dumps({'encounter_id':e.id,
         self.assertEqual(completed_nock["status"], "unavailable", completed_nock["reason"])
         self.assertEqual(fixed["shoot_options"][0]["ammunition_handle"], ammunition_handle)
 
+    def test_bow_coup_de_grace_is_offered_only_for_helpless_target_and_restores(self):
+        from states import StatesList
+        self.session.generate({"starting_experience": "10000",
+            "width_cells": "10", "height_cells": "5",
+            "root_seed": "20261130", "equipment_mode": "unequipped",
+            "opponent_strategy": "none",
+            "authored_scenario": "physical-archery-shortbow"})
+        candidate = self.session.active_candidate
+        player = candidate.participants[0].native.being
+        target = candidate.participants[1].native.being
+        launcher = candidate.universe.get_object_by_id(player.weapons[0])
+        ammunition_id = player.current.body_parts["left hand"]
+        launcher_handle = self.session._view_handles[launcher.id]
+        ammunition_handle = self.session._view_handles[ammunition_id]
+        target_handle = self.session._view_handles[target.id]
+        states = StatesList()
+        states.load_states(str(ROOT / "src/config/states.tsv"))
+        target.stun(states)
+        status, accepted = self.request("/api/generated/ready-preparation", {
+            "handle": launcher_handle, "motion": "nock",
+            "ammunition_handle": ammunition_handle})
+        self.assertEqual(status, 200, accepted)
+        for _ in range(2):
+            status, advanced = self.request("/api/generated/advance", {"seconds": 1})
+            self.assertEqual(status, 200, advanced)
+        inspected = self.request("/api/generated/inspect", {"handle": target_handle})
+        self.assertEqual(inspected[0], 200, inspected[1])
+        shoot = next(row for row in inspected[1]["action_catalog"]["entries"]
+            if row["name"] == "Shoot at Object")
+        option = next(row for row in shoot["shoot_options"]
+            if row["launcher_handle"] == launcher_handle
+            and row["ammunition_handle"] == ammunition_handle)
+        self.assertTrue(option["coup_de_grace"])
+        status, accepted = self.request("/api/generated/action-program", {
+            "components": [{"kind": "shoot", "handle": target_handle,
+                "launcher_handle": launcher_handle,
+                "ammunition_handle": ammunition_handle,
+                "aim_mode": "tracked", "coup_de_grace": True}]})
+        self.assertEqual(status, 200, accepted)
+        action = next(member.action
+            for choice in candidate.encounter._choice_book._choices.values()
+            for member in choice.members
+            if type(member.action).__name__ == "ShootAction")
+        self.assertTrue(action.coup_de_grace)
+        restored = GeneratedArenaSession(root_seed_factory=lambda: 20261131)
+        restored.load_encounter_bytes(self.session.save_encounter_bytes())
+        restored_action = next(member.action
+            for choice in restored.active_candidate.encounter._choice_book._choices.values()
+            for member in choice.members
+            if type(member.action).__name__ == "ShootAction")
+        self.assertTrue(restored_action.coup_de_grace)
+        restored_candidate = restored.active_candidate
+        restored_target = restored_candidate.universe.get_object_by_id(target.id)
+        for _ in range(restored_action.end_time - restored_candidate.encounter.time):
+            restored.advance_one_second()
+        projectile = restored_candidate.universe.get_object_by_id(ammunition_id)
+        flight = projectile.__dict__["_projectile_flight"]
+        for _ in range(12):
+            if flight.status != "in_flight":
+                break
+            restored.advance_one_second()
+            flight = projectile.__dict__["_projectile_flight"]
+        self.assertEqual(flight.collision_object_id, restored_target.id, flight)
+        from atomic_publication import target_effects_from
+        effects = target_effects_from(restored_target, restored_action.id)
+        self.assertTrue(any(type(row.effect).__name__ == "DamageEffect"
+            and row.effect.component == "critical_bypass" for row in effects), effects)
+
     def test_action_catalog_exposes_draw_drop_and_regrip_from_native_choices(self):
         scenario = json.loads((ROOT / "examples/arena_scenarios/ordinary-dagger-draw.json")
                               .read_text(encoding="utf-8"))

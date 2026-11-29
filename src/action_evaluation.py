@@ -374,6 +374,7 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
                 else tuple(freeze(value) for value in ad['aim_position']))
             selected['aim_radius_m'] = freeze(ad.get('aim_radius_m', 0.05))
             selected['aim_feature_id'] = freeze(ad.get('aim_feature_id'))
+            selected['coup_de_grace'] = freeze(ad.get('coup_de_grace', False))
             from archery_catalog import siege_engine_profile_for, siege_shoot_plan
             launcher_native = encounter.universe.get_object_by_id(ad['launcher_id'])
             if (launcher_native is not None and siege_engine_profile_for(
@@ -1570,10 +1571,9 @@ def _pull_batch(snapshot, actions, rng):
 def _siege_shoot(snapshot, action, rng):
     """Resolve an R74 Location-only catapult/trebuchet physical release.
 
-    The energy dispersion uses a mean-corrected lognormal with the adopted
-    relative standard deviation, the simplest positive distribution matching
-    the stated R74 constraint. This is a distribution choice, not an adopted
-    extra aiming or miss rule.
+    The energy dispersion uses the owner-adopted mean-corrected lognormal
+    distribution at the R74 relative standard deviation. It adds no separate
+    aiming or miss rule.
     """
     from archery_catalog import siege_engine_profile_for
     from archery_physics import POUNDS_TO_KILOGRAMS
@@ -2065,9 +2065,10 @@ def resolve_targeted_throw_arrival(snapshot, flight, projectile_id, rng):
         return saving_throw(rng.roll('1d20'), difficulty,
             saving_throw_experience_modifier(experience_level(being.data['experience'])))
     coup_de_grace = getattr(flight, 'coup_de_grace', False)
-    if coup_de_grace and _helpless(target):
+    coup_contact = coup_de_grace and collision_id == flight.target_id
+    if coup_contact and _helpless(target):
         attack = 'critical'
-    elif coup_de_grace:
+    elif coup_contact:
         return 'target_moved', None, (), 0
     elif getattr(flight, 'is_missile', False):
         attack = 'normal'
@@ -4226,6 +4227,11 @@ def _activity(snapshot, action, rng):
                 or target.category not in ('being', 'object', 'weapon')
                 or target.position is None
                 or not action.data.get('observed_target_samples')))
+                or type(action.data.get('coup_de_grace', False)) is not bool
+                or (action.data.get('coup_de_grace', False)
+                    and (fixed_aim or target is None
+                        or target.category != 'being' or not _helpless(target)
+                        or _helpless(actor)))
                 or (fixed_aim and (action.data.get('aim_position') is None
                     or action.data.get('aim_radius_m', 0) <= 0))
                 or actor.position is None or bow.category != 'weapon'
@@ -4408,7 +4414,8 @@ def _activity(snapshot, action, rng):
                     None if fixed_aim else target.id, attack_bonus, range_dc,
                     actor.id in snapshot.moving_ids, actor.id,
                     action.data.get('strategy', {}).get('extra_damage', 0),
-                    profile.damage, profile.penetration, False, True,
+                    profile.damage, profile.penetration,
+                    action.data.get('coup_de_grace', False), True,
                     'fixed' if fixed_aim else 'tracked', declared_aim.as_tuple(),
                     aim.as_tuple(),
                     (action.data['aim_radius_m'] if fixed_aim else

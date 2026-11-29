@@ -1849,6 +1849,38 @@ class TestActionEvaluation(unittest.TestCase):
         self.assertEqual(object_damage, 6)
         self.assertEqual(target.hit_points(), 0)
 
+    def test_native_one_handed_swing_object_uses_same_bounded_strike_path(self):
+        from object import ObjectDefinition, ObjectInstance
+        target = ObjectInstance(ObjectDefinition('authored hardwood swing target',
+            12, 12, 12, 20, 1, 2, 20), name='Hardwood swing target')
+        target.set_position(CartesianPosition(.5, 0, 0))
+        self.world.add_object(target)
+        self.enc.add_object(target.id)
+        self.enc.mark_aware(self.a.id, target.id)
+        self.enc.enable_transactional_progression(quiescent=True)
+        weapon = self.world.get_object_by_id(self.w1)
+        action = Action(self.world, 0, 1, 'strike object', self.a.id,
+            target.id, self.w1)
+        action.object_motion = 'swing'
+        from melee_combat import effective_melee_reach_meters
+        action.reach = effective_melee_reach_meters(self.a.current, weapon.current)
+        action.end_time = max(1, math.ceil(
+            weapon.current.attacks['S']['t']))
+        self.enc.schedule_action(action)
+        values = iter((15, 3))
+        def roll(ctx, dice):
+            value = next(values)
+            ctx.trace.append(RandomDraw(ctx.action_id, dice,
+                int(dice[2:].split('+')[0]), value))
+            return value
+        with patch.object(_ProvisionalRandom, 'roll', roll):
+            self.enc.step(action.end_time)
+        receipt = self.enc.inspect_committed(action.end_time).action(action.id)
+        object_damage = next(effect.amount for effect in receipt.facts.effects
+            if type(effect) is DamageEffect and effect.component == 'object')
+        self.assertGreater(object_damage, 0)
+        self.assertEqual(target.hit_points(), 20 - object_damage)
+
     def test_two_handed_object_strike_uses_native_grip_and_damage_multiplier(self):
         from object import ObjectDefinition, ObjectInstance
         target = ObjectInstance(ObjectDefinition('two-handed hardwood target', 12, 12, 12,
@@ -4074,6 +4106,14 @@ class TestActionEvaluation(unittest.TestCase):
         self.assertEqual(flight.aim_mode, 'fixed')
         self.assertGreater(flight.sampled_launch_energy_j, 0)
         self.assertIn(flight.energy_quantile_d100, range(1, 101))
+        from statistics import NormalDist
+        from archery_catalog import siege_engine_profile_for
+        profile = siege_engine_profile_for('Light catapult')
+        log_sigma = math.sqrt(math.log1p(profile.relative_energy_sigma ** 2))
+        z = NormalDist().inv_cdf((flight.energy_quantile_d100 - .5) / 100.0)
+        expected_energy = profile.reference_energy_j * math.exp(
+            log_sigma * z - .5 * log_sigma ** 2)
+        self.assertAlmostEqual(flight.sampled_launch_energy_j, expected_energy)
         self.assertGreater(flight.impact_time, self.enc.time)
         self.enc.step(1)
         self.assertEqual(payload.__dict__['_projectile_flight'].status,
@@ -4118,6 +4158,39 @@ class TestActionEvaluation(unittest.TestCase):
             self.assertEqual(source_flight.position_at(self.enc.time),
                              restored_flight.position_at(restored_encounter.time))
         self.assertEqual(siege_rng.state, restored_rng.state)
+
+    def test_r74_siege_same_direction_range_adjustment_uses_minimum_crew_cycle(self):
+        from activities import ShootAction
+        from action_evaluation import ActionProposal
+        from object import ObjectDefinition, ObjectInstance
+        engine_id = self.world.make_weapon('Light catapult', 'Range-adjustable engine')
+        engine = self.world.get_object_by_id(engine_id)
+        engine.set_position(CartesianPosition(0, 0, 0))
+        self.world.add_object(engine) if engine_id not in self.world.object_registry.object_instances else None
+        self.enc.add_object(engine_id)
+
+        def payload(name, identity):
+            item = ObjectInstance(ObjectDefinition(name, .2, .2, .2,
+                1.5 / .45359237, 1, 1, 10), name=name, id=identity)
+            item.parent_container_id = engine_id
+            self.world.add_object(item)
+            self.enc.add_object(item.id)
+            return item
+
+        first_payload = payload('first range stone', 'siege/range-first')
+        first = ShootAction(self.world, self.a.id, None, engine_id,
+            first_payload.id, self.enc.time, aim_mode='fixed',
+            aim_position=(100, 0, 0), aim_radius_m=.5,
+            crew_ids=(self.a.id, self.b.id), id='siege/range-first-shot')
+        first.resolution = ActionProposal(first.id, self.a.id, (), 'released')
+        self.world.event_history[first.id] = first
+
+        second_payload = payload('second range stone', 'siege/range-second')
+        second = ShootAction(self.world, self.a.id, None, engine_id,
+            second_payload.id, self.enc.time, aim_mode='fixed',
+            aim_position=(200, 0, 0), aim_radius_m=.5,
+            crew_ids=(self.a.id,), id='siege/range-second-shot')
+        self.assertEqual(second.end_time - second.start_time, 60)
 
     def test_r74_siege_repeat_uses_last_released_fixed_location(self):
         from types import SimpleNamespace

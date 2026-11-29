@@ -217,7 +217,9 @@ class ShootAction(Action):
     def __init__(self, universe, actor_id, target_id, launcher_id, ammunition_id,
                  start_time, *, strategy=None, aim_mode='tracked',
                  aim_position=None, aim_radius_m=0.05, aim_feature_id=None,
-                 crew_ids=(), id=None):
+                 crew_ids=(), coup_de_grace=False, id=None):
+        if type(coup_de_grace) is not bool:
+            raise ValueError('Shoot Coup de grace mode must be an explicit Boolean')
         if aim_mode not in ('tracked', 'fixed'):
             raise ValueError('Shoot aim mode must be tracked or fixed')
         if aim_mode == 'tracked' and (type(target_id) is not str or not target_id
@@ -274,6 +276,7 @@ class ShootAction(Action):
         self.aim_position = None if aim_position is None else tuple(float(value) for value in aim_position)
         self.aim_radius_m = float(aim_radius_m)
         self.aim_feature_id = aim_feature_id
+        self.coup_de_grace = coup_de_grace
 
     def resolve(self, difficulty_class):
         guard_legacy_action(self, effect=True)
