@@ -1,6 +1,6 @@
 # U-ACT-FULL-003 — Engineering reconciliation and continuation
 
-**Status:** ACTIVE / NOT YET ACCEPTED. Engineering completion for the bounded Arena usability correction is verified; final visual and interactive review is **OWNER VERIFY**. By owner direction, Action-completeness work is suspended while Git authorization and Arena usability are addressed. This execution fixes the shipped Arena page parse failure and verifies Generate/Load controls. R76 Rope and persistence corrections remain preserved. The current Action matrix and owner playtest README are linked below; no interactive browser authorization was requested.
+**Status:** ACTIVE / NOT YET ACCEPTED. Engineering completion for the bounded Arena usability correction is verified; final visual and interactive review is **OWNER VERIFY**. This continuation resumes the existing program under the current owner invocation and repository-root operating contract; it does not change the program's acceptance criteria or adopted rules. R76 Rope and persistence corrections remain preserved. The current Action matrix and owner playtest README are linked below; no interactive browser authorization was requested.
 
 ## Current engineering assessment
 
@@ -157,3 +157,31 @@ Arena usability/Git-permissions execution — Start: `2026-11-29T08:49:45-03:00`
 Root `AGENTS.md` was read from this checkout and applied. The checkout is `main` at `12cfc23ef6c586f34bd7aa4c022fe567f3107766`, tracking `origin/main` and 276 commits ahead. The index and worktree contained pre-existing staged and unstaged modifications plus unrelated untracked files. This execution did not stage or alter the index, and all seven archives were preserved. No blanket staging, reset, clean, stash, push or history rewrite occurred. The active managed execution profile denies writes to `.git`, so no audited commit was possible; the reviewed source/docs changes remain in the worktree. The temporary HTTP server was shut down by the focused test.
 
 **Disposition:** U-ACT-FULL-003 remains ACTIVE / NOT YET ACCEPTED. By the current owner direction, do not resume Action-completeness implementation until the new Generate/Load controls are owner-verified and scoped Git write authorization is effective. Once that operational/usability boundary is accepted, continue the matrix’s 54 PARTIAL Action scopes; this execution did not change them. No Git commit was attempted because the session’s effective managed profile makes `.git` read-only. The next owner verification is to restart the production command above, hard-refresh `http://127.0.0.1:8053/`, confirm defaults/validation, Generate one Encounter, then load `01-shortbow-fixed-shoot.uarena`; after owner review, create a fresh Codex session using the `universe-local` profile and verify its effective `.git` write scope before scoped audited local commits. No cause is unknown: this execution completed the owner-authorized operational diagnosis and Arena control correction, while broader Action work remains explicitly suspended by the owner.
+
+## Fresh Codex continuation — one Deflect against two same-boundary projectiles
+
+The current owner invocation explicitly continued the existing U-ACT-FULL-003 assignment under the repository-root operating contract. The earlier session's visual walkthrough remains **OWNER VERIFY**; it is no longer treated as a blocker to independent native, HTTP, shipped-JavaScript or persistence engineering. The non-destructive approved-path Git metadata write probe passed before the scoped local commit; no remote publication is authorized or performed.
+
+Added a native integration regression with two independent Throwers, two profile-backed arrows, one readied Deflect and a shared profiled Being. Both projectiles arrive in the same Encounter boundary. The earlier eligible reach event consumes the one-shot Deflect; the other arrow contacts the Being. Saving immediately before impact and continuing in a fresh interpreter reproduces the Encounter time, both full projectile states/receipts, target HP and RNG. The scenario uses represented facing for the lying Being and does not introduce an additional timing or combat rule. The 65-Action register remains 11 bounded DONE / 54 PARTIAL; U-ACT-029 remains PARTIAL.
+
+The Arena usability acceptance checks were also rerun for the layered hex inspector/icon contract and observer weapon-family recognition. No interactive browser action was performed. During test development, one combined invocation used a nonexistent test class name; the corrected selector passed. An initial native fixture run lacked the adopted facing fact for a lying Being; the fixture was corrected, with no production defect found.
+
+Focused verification:
+
+```text
+PYTHONPATH=../npc-generator:src:examples:tests .venv/bin/python -B -m unittest \
+  tests.test_generated_arena_browser.TestGeneratedArenaBrowser.test_hex_inspector_and_consistent_accessible_equipment_icon_contract \
+  tests.test_generated_arena_browser.TestGeneratedArenaBrowser.test_observer_equipment_recognition_uses_group_skill_before_exact_weapon_type -v
+# 2 passed, 0.352 s
+
+PYTHONPATH=src:tests .venv/bin/python -B -m unittest \
+  tests.test_projectile_deflect \
+  tests.test_native_throw_arena.NativeThrowTests.test_single_readied_deflect_intercepts_only_one_of_two_native_throws \
+  tests.test_native_throw_arena.NativeThrowTests.test_three_simultaneous_throws_combine_observed_deflect_block_and_movement \
+  tests.test_native_throw_arena.NativeThrowTests.test_two_simultaneous_projectiles_allocate_distinct_carried_shields -v
+# 24 passed, 41.144 s
+```
+
+U-ACT-FULL-003 remains ACTIVE / NOT YET ACCEPTED. The exact one-Deflect/two-Throw case is now integrated and fresh-process verified; broader supported material × shield × Block × armor combinations and phase-specific failure/replay cases remain in the existing assignment. Armored-Being contact without an adopted profile remains unsupported. The complete manual served Shoot/Throw/Block/Save/Open walkthrough remains OWNER VERIFY. Continue the same assignment from those matrix gaps; do not reopen the adopted tie rule or infer new material data.
+
+Execution interval — Start: `2026-11-29T15:08:22Z`; End: `2026-11-29T15:26:31Z`; Elapsed: `PT18M09S`.

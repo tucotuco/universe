@@ -249,6 +249,139 @@ print(json.dumps({'time':e.time,'block':w.get_event_by_id(block_id).resolution.o
                     f'{identity} observation row {index}')
         self.assertEqual(resumed_state, expected_state)
 
+    def test_single_readied_deflect_intercepts_only_one_of_two_native_throws(self):
+        from arena_perception import initialize_arena_perception
+        from activities import DelayAction
+        from melee_defense import MeleeDefense
+        from object import ObjectDefinition, ObjectInstance
+        from projectile_physics import COLLISION_PROFILE_TAG
+
+        world, encounter, first_thrower, stone, rng, initial = build_native_scene(
+            seed=141)
+        encounter._choice_book.undo(encounter._choice_book.for_action(initial.id).id)
+        first_thrower.possessions.remove(stone.id)
+        stone.parent_container_id = None
+
+        definition = world.library.being_dictionary.get_object_definition('Human')
+        second_thrower = BeingInstance(definition, 'Second native thrower',
+            id='throw-demo/single-deflect-second-thrower')
+        second_thrower.current.height = 69.0
+        second_thrower.current.weight = 150.0
+        second_thrower.current.abilities.set_ability('STR', 10)
+        second_thrower.set_skill_level(world.library.skill_dictionary, 'throw', 1)
+        second_thrower.set_position(CartesianPosition(0.0, 3.0, 0.0))
+        world.add_object(second_thrower)
+        encounter.add_being(second_thrower.id)
+
+        throwers = (first_thrower, second_thrower)
+        for thrower in throwers:
+            thrower.current.height = 69.0
+            thrower.current.weight = 150.0
+            thrower.current.abilities.set_ability('STR', 10)
+            thrower.set_skill_level(world.library.skill_dictionary, 'throw', 1)
+        first_thrower.set_position(CartesianPosition(0.0, 0.0, 0.0))
+
+        defender = BeingInstance(definition, 'Single native Deflector',
+            id='throw-demo/single-native-deflector')
+        defender.current.height = 69.0
+        defender.current.weight = 150.0
+        defender.current.abilities.set_ability('DEX', 100)
+        defender.current.tags[COLLISION_PROFILE_TAG] = 'arrow_soft_tissue_030m'
+        defender.set_skill_level(world.library.skill_dictionary,
+            'unarmed combat', 1)
+        defender.set_position(CartesianPosition(16.0, 1.5, 0.0))
+        defender.set_hex_facing(0)
+        defender.set_posture('lying')
+        world.add_object(defender)
+        encounter.add_being(defender.id)
+
+        arrows = []
+        for index, thrower in enumerate(throwers, 1):
+            arrow = ObjectInstance(ObjectDefinition('Arrow (war)', .25,
+                .05, .05, 1.0, 0.0, 0.0, 4.0), f'Single-deflect arrow {index}',
+                id=f'throw-demo/single-deflect-arrow-{index}')
+            world.add_object(arrow)
+            encounter.add_object(arrow.id)
+            thrower.add_possession(arrow.id)
+            arrow.parent_container_id = thrower.id
+            thrower.set_body_part_holds_object('right hand', arrow.id)
+            arrows.append(arrow)
+
+        initialize_arena_perception(encounter)
+        encounter.initiated = False
+        encounter.arena_activation_enabled = True
+        encounter.activate_arena_for_player_action(first_thrower.id,
+            DelayAction(encounter, first_thrower.id, defense=0,
+                start_time=encounter.time), rng_owner=rng)
+        ready = MeleeDefense(encounter, defender.id, kind='deflect',
+            deflect_polar_degrees=90.0, deflect_azimuth_degrees=90.0,
+            id='throw-demo/single-native-deflect-ready')
+        encounter.schedule_choice((ready,))
+        encounter.step(1)
+        self.assertEqual(ready.resolution.outcome, 'ready')
+
+        for index, (thrower, arrow) in enumerate(zip(throwers, arrows), 1):
+            action = ThrowAction(world, thrower.id, arrow.id, encounter.time,
+                heavy_load_reference_lb=100.0, elevation_degrees=45.0,
+                target_id=defender.id,
+                id=f'throw-demo/single-deflect-action-{index}')
+            encounter.schedule_choice((action,))
+        encounter.step(4)
+        self.assertEqual(encounter.time, 5)
+        flights = [arrow.__dict__['_projectile_flight'] for arrow in arrows]
+        self.assertEqual(math.ceil(flights[0].impact_time),
+            math.ceil(flights[1].impact_time))
+
+        # Both incoming paths are valid in the same native boundary. The
+        # earlier actual reach-entry event consumes the one-shot Deflect, and
+        # it cannot be spent twice. Save at this pre-impact boundary and
+        # compare the combined result in a fresh interpreter.
+        from dataclasses import asdict
+        from native_persistence import export_save
+        steps_to_impact = math.ceil(flights[0].impact_time) - encounter.time
+        save_wire = export_save(encounter)
+        with tempfile.TemporaryDirectory(prefix='single-deflect-resume-') as folder:
+            save_path = Path(folder) / 'single-deflect-pre-impact.json'
+            save_path.write_bytes(save_wire)
+            child = r'''import json,sys
+from dataclasses import asdict
+from pathlib import Path
+from native_persistence import load_save
+world,enc,rng=load_save(Path(sys.argv[1]).read_bytes())
+enc.step(int(sys.argv[2]))
+print(json.dumps({'time':enc.time,
+ 'flights':[asdict(world.get_object_by_id(identity).__dict__['_projectile_flight'])
+            for identity in sys.argv[3:5]],
+ 'target_hp':world.get_object_by_id(sys.argv[5]).get_hit_points(),
+ 'rng':rng.state},sort_keys=True))'''
+            env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1',
+                PYTHONNOUSERSITE='1', PYTHONPATH=str(
+                    Path(__file__).resolve().parents[1] / 'src'))
+            resumed = subprocess.run([sys.executable, '-B', '-c', child,
+                str(save_path), str(steps_to_impact),
+                *(arrow.id for arrow in arrows), defender.id],
+                cwd=Path(__file__).resolve().parents[1], env=env,
+                check=False, capture_output=True, text=True, timeout=60)
+        self.assertEqual(resumed.returncode, 0, resumed.stderr)
+
+        encounter.step(steps_to_impact)
+        resolved = [arrow.__dict__['_projectile_flight'] for arrow in arrows]
+        deflected = [flight for flight in resolved if any(
+            row[0] == 'deflect' and row[1] == 'deflected'
+            for row in flight.collision_receipts)]
+        self.assertEqual(len(deflected), 1, repr(resolved))
+        self.assertEqual(deflected[0].collision_receipts[-1][2], ready.id)
+        landed_contact = [flight for flight in resolved
+            if flight.collision_object_id == defender.id]
+        self.assertEqual(len(landed_contact), 1, repr(resolved))
+        self.assertEqual(landed_contact[0].collision_receipts[-1][0],
+            'arrow_soft_tissue_030m')
+        expected = json.loads(json.dumps({'time': encounter.time,
+            'flights': [asdict(flight) for flight in resolved],
+            'target_hp': defender.get_hit_points(), 'rng': rng.state},
+            sort_keys=True))
+        self.assertEqual(json.loads(resumed.stdout), expected)
+
     def test_explicit_unsupported_collision_profile_refuses_instead_of_falling_through(self):
         from types import SimpleNamespace
         from action_evaluation import UnsupportedEvaluation
