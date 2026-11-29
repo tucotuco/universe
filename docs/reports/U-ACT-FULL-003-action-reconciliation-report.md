@@ -61,6 +61,6 @@ Code checkpoint at task entry: `d1092fad79a1023c5a351a1f3af8eeb42d8566b2`.
 Engineering closeout commits: `b33113a23f6471547a0238c744d04e44376514e8`
 
 1. Start: `2026-11-29T13:47:45-03:00` | End: `2026-11-29T14:30:37-03:00` | Elapsed: `PT42M52S`
-2. Start: `2026-11-29T14:53:44-03:00` | End: `2026-11-29T15:40:13-03:00` | Elapsed: `PT46M29S`
+2. Start: `2026-11-29T14:53:44-03:00` | End: `2026-11-29T15:43:12-03:00` | Elapsed: `PT49M28S`
 
-Summed active execution time: `PT1H29M21S`. Calendar span from the first Start to the last End: `PT1H52M28S`. The prior R74/R75 execution history is preserved in the [archived reconciliation history](archive/U-ACT-FULL-003-action-reconciliation-history-through-2026-11-29.md). This current report is an engineering checkpoint, not owner acceptance or authorization to begin Phase 2 or Phase 3.
+Summed active execution time: `PT1H32M20S`. Calendar span from the first Start to the last End: `PT1H55M27S`. The prior R74/R75 execution history is preserved in the [archived reconciliation history](archive/U-ACT-FULL-003-action-reconciliation-history-through-2026-11-29.md). This current report is an engineering checkpoint, not owner acceptance or authorization to begin Phase 2 or Phase 3.
