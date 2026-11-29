@@ -88,6 +88,6 @@ Engineering closeout commits: `92ca99d4b55fcfdf5c77248057b2718005368ce4`
 1. Start: `2026-11-29T13:47:45-03:00` | End: `2026-11-29T14:30:37-03:00` | Elapsed: `PT42M52S`
 2. Start: `2026-11-29T14:53:44-03:00` | End: `2026-11-29T15:43:12-03:00` | Elapsed: `PT49M28S`
 3. Start: `2026-11-29T17:03:26-03:00` | End: `2026-11-29T17:20:15-03:00` | Elapsed: `PT16M49S` (reported interval; app diagnostics showed 17m50.276s as described above)
-4. Start: `2026-11-29T18:32:13-03:00` | End: `2026-11-29T19:09:52-03:00` | Elapsed: `PT37M39S`
+4. Start: `2026-11-29T18:32:13-03:00` | End: `2026-11-29T19:11:41-03:00` | Elapsed: `PT39M28S`
 
-Summed active execution time: `PT2H26M48S`. Calendar span from first Start to the last End: `PT5H22M07S`. The prior R74/R75 execution history is preserved in the [archived reconciliation history](archive/U-ACT-FULL-003-action-reconciliation-history-through-2026-11-29.md). This report records engineering completion pending coordinator review, not owner acceptance or authorization to begin Phase 2 or Phase 3.
+Summed active execution time: `PT2H28M37S`. Calendar span from first Start to the last End: `PT5H23M56S`. The prior R74/R75 execution history is preserved in the [archived reconciliation history](archive/U-ACT-FULL-003-action-reconciliation-history-through-2026-11-29.md). This report records engineering completion pending coordinator review, not owner acceptance or authorization to begin Phase 2 or Phase 3.
