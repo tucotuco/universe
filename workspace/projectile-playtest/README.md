@@ -12,6 +12,8 @@ PYTHONPATH=../npc-generator .venv/bin/python examples/generated_arena_browser.py
 
 Open [http://127.0.0.1:8053/](http://127.0.0.1:8053/). Use **Load Encounter** to select a `.uarena` file in this folder. The archives were each submitted to the running application's native Load endpoint and returned an active time-zero Encounter. The saved files are initial states; perform the actions below after loading.
 
+A fresh Generate form now defaults to **Starting XP 10000**, **Width 12**, and **Height 10**. The scenarios below explicitly list their own values; use those when reproducing a saved scenario. If a required numeric value is invalid, the page explains which field to correct.
+
 ## Reproduce with Generate Encounter
 
 For every entry below, set all Generate fields as listed. Both size categories are **Unspecified**. Encounter mode is **Player vs Arena**. The Arena strategy — Being A field is **Attack only (native Dagger)** and Being B is **Defense only (native Dodge)** (these spectator-mode defaults have no effect in Player vs Arena). Upload no local profile except where explicitly stated. Generate and save before starting or performing any Action.
@@ -104,16 +106,19 @@ Run the Encounter. Inspect the stone, then choose **Grab Object** and the availa
 
 Expected: Grab establishes a non-custodial physical Grip (the stone does not enter inventory), and lateral Pull starts continuous stone displacement. Save/Load retains the same Object identity, position, velocity and RNG continuation. The current HTTP regression also verifies the blocked direction remains unavailable and replayed post-load displacement is identical.
 
-### Rope tug-of-war — native regression scenario
+### Two-participant Rope tug — `physical-rope-tug-demo`
 
-The production Arena does not yet provide two independently controlled Pullers in one Action boundary, so the tug is currently a reproducible native scenario rather than a two-controller UI walkthrough. Reproduce the implemented taut-Rope case with:
+Use the production Generate UI with **Starting XP 1000**, **map 10 × 10**, **root seed 74081**, **ground-loadout profile No ground Objects · 0**, **no uploaded profile**, **Physical Rope tug · two participants**, **Unequipped protagonists**, **Player vs Arena**, **No autonomous opponent strategy**, and both size categories **Unspecified**. Leave other fields at their defaults. Generate at Encounter time 0. This opt-in scenario supplies only this Encounter's Rope, endpoint geometry and facing; it does not change general anatomy or Action rules.
+
+Start the Encounter and resolve its initial Run Action. Select the Rope and use the Action composer to submit **Grab Object** with the left hand for each participant, one at a time, advancing one second after each. Seed 74081 resolves both initial Grabs successfully. Select the Rope again; the Pull row lists the currently gripping participants. Add both participants' Pull Actions to one ordered program for the same second: choose the outward heading for each participant (the default authored headings are 180° for the left participant and 0° for the right). Save while this paired Pull is pending, then Load the save and Advance twice. Optionally select **Release grip** for one participant and Advance once.
+
+Expected: each Grip is a separate receipt-backed, non-custodial physical connection. The paired Pull uses the native one-axis coupled force model, publishes shared velocity and then continuous displacement, and preserves both participant and Rope identity. Fresh Save/Load continuation matches positions, velocities and RNG; Release grip removes only the selected connection. Native slack-to-taut and continuous-force regressions remain independently available with:
 
 ```sh
 PYTHONPATH=src:examples:../npc-generator:tests .venv/bin/python -m unittest \
+  tests.test_action_evaluation.TestActionEvaluation.test_r76_slack_rope_captures_subsecond_and_persists_full_precision \
   tests.test_action_evaluation.TestActionEvaluation.test_r75_taut_rope_tug_couples_two_pullers_and_persists -v
 ```
-
-Expected: two independent physical Grips at opposite Rope endpoints; each participant receives its own ±1% force sample and support/tensile clipping; the 0.05 lb Rope uses the adopted default Object static/kinetic friction scaled by its own mass during continuous coupled motion; friction and stopping prevent reversal; fresh Save/Load continuation reproduces positions, velocities and RNG. Slack-to-taut transition, dynamic Grip slip/release, and the two-controller Arena route remain unfinished.
 
 ### Heavy Catapult and Trebuchet Location-only Shoot
 
@@ -129,4 +134,4 @@ To reproduce the seed-74031 t=265 performance and persistence cut without 265 HT
 PYTHONPATH=src:examples:../npc-generator .venv/bin/python -c 'import benchmark_r75_generated_siege_history as benchmark; benchmark.run(arena_wrapper=True)'
 ```
 
-This uses the production Generate and Action APIs, then native interval progression, followed by the production Arena Save/Load wrapper. It prints factual-history section sizes, Save/Load timings, and the deterministic post-Load continuation result. The measured t=265 Save and Load were 219.521 s and 316.274 s for the 105,774,270-byte history; both completed below six minutes, and the pending Action plus RNG continued identically. The 105,620,697-byte `entity_context` section is the principal history-size source. Strict Save/Load validation remains enabled; no timeout or size limit was changed in this continuation.
+This uses the production Generate and Action APIs, then native interval progression, followed by the production Arena Save/Load wrapper. It prints factual-history section sizes, Save/Load timings, and the deterministic post-Load continuation result. The matched seed-74031 t=265 run before the EntityInspection projection correction measured 53,274,670 history bytes, 351.790 s progression, 152.502 s Save and 185.730 s Load. After the correction, the same Generate/Action API and Arena Save/Load wrapper measured 178,241 history bytes, 177.726 s progression, 6.754 s Save and 11.139 s Load; its 521,328-byte archive restored the pending Action and RNG continuation. This is a matched in-process wrapper benchmark, not a new 265-request served-HTTP timing. Strict Save/Load validation and 64 MiB history/archive bounds remain enabled; no timeout or size limit was changed.

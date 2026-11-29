@@ -1,272 +1,159 @@
-# U-ACT-FULL-003 — R74/R75 completion continuation report
+# U-ACT-FULL-003 — Engineering reconciliation and continuation
 
-## 1. Status and outcome
+**Status:** ACTIVE / NOT YET ACCEPTED. Engineering completion for the bounded Arena usability correction is verified; final visual and interactive review is **OWNER VERIFY**. By owner direction, Action-completeness work is suspended while Git authorization and Arena usability are addressed. This execution fixes the shipped Arena page parse failure and verifies Generate/Load controls. R76 Rope and persistence corrections remain preserved. The current Action matrix and owner playtest README are linked below; no interactive browser authorization was requested.
 
-U-ACT-FULL-003 remains the sole ACTIVE program and is **NOT YET ACCEPTED**. Revisions 74 and 75 are adopted and included in the generated operative read. Prior work and accepted bounded Action scopes are retained. This continuation adds native non-custodial free-Object Grip, heavy Object Pull/displacement and Release grip; a two-Puller taut-Rope solver with independent force samples, support/tensile limits, Rope-surface friction and stopping; a lawful production-HTTP Arena Object Pull path; and corrected compact-history Arena Load. Native tests verify deterministic Save/Load for Object and taut Rope motion; the Arena HTTP route verifies free-Object Grab/Pull, path refusal, continuing displacement and deterministic Save/Load. Remaining R75 gaps are slack-to-taut transitions, dynamic Rope grip/slip, custom support/environment inputs, coupled path/occupancy constraints and a two-controller Arena tug route. The seven original playtest archives loaded unchanged in the corrected served application. On the reproducible five-Being t=265 siege cut, production Generate/Action APIs plus native interval progression and the full Arena Save/Load wrapper took 219.521 s to Save and 316.274 s to Load; the pending Action and RNG continued identically. The original HTTP Load refusal was traced to a redundant post-Load inventory recapture and is corrected without changing limits or strict validation. Heavy Catapult/Trebuchet production-Arena Shoot and the accepted mean-corrected lognormal distribution remain intact. Original projectile work remains PARTIAL for specific material, chronology and persistence edges in the coverage matrix.
+## Current engineering assessment
 
-Root `AGENTS.md` was present in this fresh Codex conversation and loaded. The prior execution ended with executable work outstanding; its report did not give a cause, so the reason remains **unknown**. This report distinguishes implemented engineering evidence from owner-led visual review, which remains **OWNER VERIFY** and is not an engineering blocker.
+Root `AGENTS.md` was loaded and applied in this fresh Codex conversation. The detailed permanent process in `docs/process/DEVELOPMENT-PROCESS.md` was also read. The current adopted Encounter read is R76. `TASKS.md` remains the only live status register; U-ACT-FULL-003 is the sole ACTIVE program. Prior execution history is preserved in [the archived report](archive/U-ACT-FULL-003-action-reconciliation-history-through-2026-11-29.md).
 
-## 2. R74 authority, Action inventory, and durable closure
+The canonical 65-entry inventory in `src/config/arena_action_inventory.tsv` remains invariant; current eligibility changes without changing membership.
 
-The owner-adopted sources are [R74 consistency decisions](../encounters/encounters-consistency-decisions-r74.md) and [R75 consistency decisions](../encounters/encounters-consistency-decisions-r75.md). The generated [operative R75 rules](../encounters/operative-encounter-rules-r75.md) were rebuilt from 20 adopted sources. `docs/encounters/README.md` points to R75 as current. The adopted crossbow timing, Touch Object procedure, provisional Pull model, catapult/trebuchet physical profiles, Unarmed Parry/Break rules, in-situ facing/posture rules, and generalized physical Grips/Rope now govern implementation; no mechanics were inferred to fill remaining data gaps.
+## Current owner priority: Arena controls and Git permissions
 
-The [canonical Action inventory and implementation coverage](../encounters/action-implementation-coverage.md) retains the invariant 65-entry R73 catalog and reconciles its per-entry status through R75. At this checkpoint the 65 rows account for **11 DONE (bounded), 54 PARTIAL, 0 OPEN and 0 BLOCKED**. The DONE rows are Touch; Unarmed Parry; two-handed Being Swing and Thrust; two-handed Object Swing and Thrust; Unarmed Break weapon; Change facing; Change posture; Span crossbow; and Load crossbow. The other 54 catalog entries are PARTIAL: Deflect, Delay, Pick up, Ready Object, Run, Shoot at Location, Spot, Block, Dodge, armed Parry, Yield, Charge, Coup de grace, armed Feint, unarmed Feint, Shield Bash, Shoot at Object, Stun, Subdue, Being Swing, Throw, Being Thrust, Listen, Search, Don Shield, Draw, Drop, Orient Tower Shield, Plant Tower Shield, Regrip, Remove Shield, armed Break weapon, armed Disarm, unarmed Disarm, Object Swing, Object Thrust, Break Hold, Bull Rush, End Run, Grab Being, Grab Object, Grapple, Grapple Escape, Overrun, Pin from Above, Pin from Below, Pull, Release Grip, Reverse, Takedown, Trip, Wrest, Nock, and Move. Each PARTIAL catalog row now names its specific remaining functional gap; rows retain previously accepted bounded DONE scopes in TASKS.md and do not upgrade broader Actions to FULL. The denominator remains fixed across Beings, gear, targets, Awareness, time, and persistence. Native eligibility remains the sole authority for selectable status. A consistency check confirmed exactly 65 unique inventory IDs, 65 coverage rows, and no generic per-Action placeholder gaps.
+### Arena defect diagnosis and correction
 
-`TASKS.md` restores accepted bounded closure rather than letting later variants reopen earlier scopes:
+The owner-reported production page failure was reproduced from the exact HTML returned by the generated Arena `/` route. Parsing its shipped inline JavaScript with Node reported `SyntaxError: Unexpected token 'else'`: the Pull variant branch had been changed to a braced `if` body followed by `};else if(...)`. That stray semicolon is illegal between the `if` block and its `else`. Because the browser rejected the entire inline script during parsing, the initial validation call and all later event-handler registrations were absent: Generate stayed disabled from its HTML default, and Load Encounter had no click handler. This explains both reported failures. The invalid source is part of the pre-existing dirty working-tree variant, not a new rules or Action-mechanics change.
 
-- U-ACT-002 is DONE for accepted armed Break weapon branches; the adopted Unarmed Break variant is now DONE (bounded) for unarmored and configured single-armor forms.
-- U-ACT-008 Disarm and U-ACT-010 Feint remain DONE for their accepted U-CAP-006/U-ARENA-018D forms.
-- U-ACT-023 Touch is DONE bounded for represented Being, unprotected Object, and protected-Object-by-Being cases; an absent magic Defense Level remains unavailable.
-- U-ACT-025 two-handed Being and Object strikes, U-ACT-039 catalog, crossbow Span/Load, represented Unarmed Parry, the Change facing/posture entries and Unarmed Break are DONE bounded.
-- U-CAP-006, U-ARENA-018, U-PER-SCALE-001 and U-SHIELD-001 retain their accepted DONE scopes. U-ACT-FULL-003 remains open.
+The syntax is corrected and the complete shipped page now executes in the JavaScriptCore handler harness. Starting XP/map defaults are **10000 / 12 / 10** in the HTML and are submitted unchanged by the Generate click handler. Initialization validates those fields immediately; invalid XP, width, or height disables Generate and displays the specific required correction in the live status message. Load Encounter is registered with `addEventListener` and activates `showPicker()` when supported, falling back to the file input’s click; the input is visually concealed rather than `hidden`, and a selected `.uarena` file is submitted as `application/octet-stream` to the strict native Load route. The selected-file JavaScript path and a real loopback HTTP Load of the preserved `01-shortbow-fixed-shoot.uarena` both pass.
 
-## 3. Implementation and remaining deficiencies
-
-Implemented in this continuation:
-
-- Crossbow Hand/Light/Heavy/Repeating Span, Load and Shoot timings; repeating crossbow per-bolt Span and twenty-second cartridge Load persist through Save/Load. Normal six-bolt cycle is 44 seconds.
-- Two-handed Swing and Thrust at Objects use native hand, shield/buckler, size and grip checks, hardness-adjusted Object damage, and the adopted 1.5 multiplier only where ordinary rules require it. The Arena selector carries the choice into native scheduling and persistence.
-- One-second Touch supports unprotected Objects as willing and carried Objects as unwilling against their protecting Being's Defense Level. Observer-aware selection and actual physical path/Reach checks remain in force.
-- Unarmed Parry uses a designated functional arm, positive Unarmed skill, arm Swing−1 timing (three seconds by default), the adopted 5%-body-weight/three-times eligibility limit, retained readiness and the existing +2 defense effect. The served catalog exposes preparation and assignment controls without a client-side eligibility rule.
-- Unarmed Break weapon uses the native Arm Swing and Unarmed skill, a free functional arm, exact observed pending target weapon, ordinary Reach and timing, snapshot hardness/HP comparison, and reciprocal body injury reduced by Constitution when the fist is less durable. Configured arm-covering armor substitutes its hardness and HP; configured torso-only/no-cover armor leaves the fist profile. An Arena route and composer selector use the same native Choice; pending Save/Load into two sessions produced equal receipts, target HP and RNG. Unknown custom coverage remains fail-closed.
-- Change facing and Change posture are one-second native in-situ Actions. Facing composes with a compatible simultaneous Delay; the scheduler does not automatically repeat these one-shot destination changes. Lying→standing requires an intermediate kneel unless Tumble applies. Pending Save/Load resumes the same facing Action, with no translation.
-- The permanent process documents retain bounded DONE status and classify interactive UI checks as OWNER VERIFY.
-
-The R74 Pull work now includes a playable native one-second Being Action that requires an already established receipt-backed physical Grip. Readiness and direction are checked in the native schedule preflight; Arena offers a native-eligibility-backed direction/willingness selector. Successful same-second Pulls for one Being are grouped in stable Action order, their vectors are combined once, each Puller receives an independent deterministic ±1% force sample and the adopted Strength-to-newton reference is capped by ordinary-firm-ground traction. A resisting Being first participates in the ordinary opposed Strength contest and, on a successful Pull, contributes one separately sampled opposing force under their traction cap. Exactly one Target-owned `PullMotionEffect` publishes the resulting Being velocity atomically. Later Encounter intervals displace the Being from that velocity. Native Save/Load and a fresh-process continuation reproduce the resulting position, velocity and RNG state. Focused tests also demonstrate two cooperating Pullers moving their target and two opposing Pullers nearly cancelling.
-
-Pull remains **PARTIAL**. The generated-Arena HTTP test establishes a real receipt-backed Being Grip, inspects the target, confirms the native catalog marks Pull available, submits a one-second direction/willingness program, saves the pending program, restores it, and compares later displacement, velocity and RNG. Focused native checks show successful same-boundary vectors combine once, cooperating Pullers move a Being, opposing Pullers nearly cancel, a resisting Being contributes separately, and a fresh Python process resumes the same position, velocity and RNG.
-
-Pull remains **PARTIAL**. R75 now represents independent non-custodial Grip receipts on free Objects, including Objects too heavy to Pick up, and native continuous Object displacement plus Release grip. Production HTTP verifies `physical-pull-object-demo`: lawful explicit geometry and Object profile, generation, pre-start unavailability, Encounter start, Grab, rejection of the through-body pull path, lateral Pull, Save/Load, and repeatable later displacement/velocity/RNG. The native taut-Rope test represents a persistent Rope Object, two Grip locations, independently clipped participant forces, endpoint tensile limits, Rope-mass static/kinetic friction, coupled velocity and deterministic Save/Load. Focused physics tests verify stopping without reversal and preserve that friction during the Rope continuation. The earlier report text that no such state/routes existed was stale and is superseded by these results. Actual remaining R75 gaps are slack-to-taut evolution, dynamic Grip slip/release, custom support/environment inputs, full coupled path/occupancy treatment and a two-controller Arena tug route. The generated-NPC Beings still lack general body geometry; the authored Object Pull fixture uses explicit encounter-only geometry and does not infer general anatomy.
-
-Catapult/Trebuchet Location-only Shoot now has a native physical-flight path. The native evaluator accepts contained positive-mass payloads, requires adopted full/minimum distinct crew, holds fixed world-space Location aim with mechanically retained direction, derives launch velocity from reference profile energy/payload mass, samples positive 2% energy variation and 0.25-degree angular dispersion, then uses the R72 physical-flight pipeline and publishes the same payload Object in flight. The Arena composer exposes represented ground engine and contained payload identities by opaque handles and submits fixed Location plus known crew. Lawful Heavy Catapult and Trebuchet generated scenarios now create five distinct nearby Beings and two separately identified contained stones. The second stone is available after the first full-crew shot establishes aim, permitting the adopted same-direction minimum-crew repeat.
-
-Focused native checks verify Light, Heavy Catapult and Trebuchet full-crew initial and minimum-crew same-direction repeated releases; Heavy/Trebuchet both physically collide with a profile-tagged wooden Object and apply ordinary damage. Generated-Arena tests verify Heavy/Trebuchet full-crew Action selection and pending Save/Load. A production HTTP request sequence additionally verifies pending Save/Load for Heavy full-crew Shoot. The two-payload layout closes the previous Arena payload gap. Production HTTP verified Heavy Catapult full-crew fixed-Location initial shot, minimum-crew same-direction repeat using the second stone, pending Save at t=265 (2,358,395-byte archive), Load restoring the pending 96-second Shoot and invariant 65-entry catalog, and a further Advance to t=266 with 95 seconds remaining. Native Heavy/Trebuchet tests cover both profiles; generated-Arena Save/Load tests cover full-crew pending routes for both. The siege scope remains **PARTIAL** only for any mechanically supported setting/range adjustment not represented by current engine facts, plus the broader R72 projectile collision/armor/chronology/persistence matrix. R74 specifies positive energy and 2% relative sigma but does not name a distribution; the current mean-corrected lognormal is an explicit implementation inference, not adopted lore. No magic contact or historical performance facts are inferred. Intermediate crew counts and a distinct preparation/release split remain unspecified, so they are neither invented nor required.
-
-Original projectile work still has the specific gaps in the matrix: supported material and armor variants outside evidenced profiles, broader collision tie ordering, and phase-specific failure/Save/Load cases. The focused Deflect, projectile-physics and Throw suite passed 47 tests in this interval, including complete-flight observer awareness, reach and one-roll direction control, failed attempts, same-projectile later contact, landing, and fresh-process cases. The native Throw chronology and canonical Shoot suites passed 73 focused tests in 388.935 seconds, as recorded below. No R74 decision deficiency was identified in the adopted full/minimum siege-crew cases. Unknown magical Defense Levels and future/custom armor coverage remain fail-closed where no represented facts exist. Owner visual walkthrough remains OWNER VERIFY, not an engineering blocker.
-
-## 4. Verification performed
-
-Focused native checks passed:
-
-```text
-python -m unittest \
-  tests.test_action_evaluation.TestActionEvaluation.test_r74_unarmed_parry_requires_functional_arm_skill_and_is_ready_after_three_seconds \
-  tests.test_action_evaluation.TestActionEvaluation.test_revision61_parry_uses_explicit_defender_weapon_motion_timing \
-  tests.test_action_evaluation.TestActionEvaluation.test_touch_unprotected_object_and_opposed_touch_of_being_protected_object \
-  tests.test_action_evaluation.TestActionEvaluation.test_two_handed_object_strike_uses_native_grip_and_damage_multiplier
-# 4 passed
-```
-
-The following shipped HTTP/JavaScript and persistence-focused tests passed:
-
-```text
-PYTHONPATH="../npc-generator:tests" python -m unittest \
-  tests.test_action_choices \
-  tests.test_action_evaluation.TestActionEvaluation.test_r74_in_situ_facing_and_posture_change_without_translation \
-  tests.test_generated_arena_browser.TestGeneratedArenaBrowser.test_r74_in_situ_facing_and_posture_are_selectable_native_http_actions \
-  tests.test_generated_arena_browser.TestGeneratedArenaBrowser.test_shipped_action_filter_counts_refreshes_and_restores_session_preference
-# 67 passed
-```
-
-The in-situ HTTP test composes Change facing with Delay in one native Choice, saves the pending group, restores it in a new `GeneratedArenaSession`, and advances to commit the new facing while checking the Being position is unchanged. It then exercises Change posture via the native HTTP route. The native test covers lying→standing refusal without Tumble, the ordinary lying→kneeling→standing path, and the adopted Tumble exception. Shipped Action-filter JavaScript ran through the JavaScriptCore harness; the generated page source also exposes the new composer component type.
-
-
-```text
-PYTHONPATH="../npc-generator:tests" python -m unittest \
-  test_generated_arena_browser.TestGeneratedArenaBrowser.test_r74_unarmed_parry_is_exposed_and_prepared_through_native_http_route \
-  test_generated_arena_browser.TestGeneratedArenaBrowser.test_object_strike_has_shipped_selector_and_native_http_choice
-# 2 passed
-
-python -m unittest \
-  tests.test_canonical_shoot.CanonicalShootTests.test_repeating_crossbow_uses_two_second_span_and_twenty_second_reload
-# 1 passed
-
-PYTHONPATH="../npc-generator:tests" python -m unittest \
-  test_generated_arena_browser.TestGeneratedArenaBrowser.test_shipped_action_filter_counts_refreshes_and_restores_session_preference \
-  test_generated_arena_browser.TestGeneratedArenaBrowser.test_r74_unarmed_parry_is_exposed_and_prepared_through_native_http_route \
-  test_generated_arena_browser.TestGeneratedArenaBrowser.test_authored_archery_loadouts_expose_real_native_shoot_and_crossbow_ready
-# 3 passed
-```
-
-The current Pull native route and cooperating/opposing aggregation passed focused tests:
-
-```text
-PYTHONPATH=src .venv/bin/python -m unittest \
-  tests.test_action_evaluation.TestActionEvaluation.test_r74_pull_requires_grip_moves_a_being_and_retains_velocity \
-  tests.test_action_evaluation.TestActionEvaluation.test_r74_simultaneous_cooperating_pullers_aggregate_before_motion \
-  tests.test_action_evaluation.TestActionEvaluation.test_r74_simultaneous_opposing_pullers_nearly_cancel_before_motion \
-  tests.test_generated_arena_browser.TestGeneratedArenaBrowser.test_action_catalog_reconciles_native_controls_without_duplicate_rows \
-  tests.test_generated_arena_browser.TestGeneratedArenaBrowser.test_action_inventory_is_invariant_across_beings_targets_time_and_save_load \
-  tests.test_pull_physics -q
-# 14 passed; Pull continuation is compared across a fresh Python process, including exact RNG state.
-```
-
-This interval's focused vertical-slice tests:
-
-```text
-PYTHONPATH=../npc-generator:tests .venv/bin/python -m unittest \
-  test_generated_arena_browser.TestGeneratedArenaBrowser.test_r74_pull_native_http_composer_accepts_established_grip -q
-# 1 passed: real generated-Arena HTTP Action-program submission, pending Save/Load,
-# matching resolution, later Being displacement/velocity and session RNG.
-
-PYTHONPATH=src .venv/bin/python -m unittest \
-  tests.test_action_evaluation.TestActionEvaluation.test_r74_light_catapult_full_crew_releases_location_only_physical_flight -q
-# 1 passed: full-crew initial aim/cycle and actual minimum-crew repeated release.
-
-PYTHONPATH=../npc-generator:tests .venv/bin/python -m unittest \
-  test_generated_arena_browser.TestGeneratedArenaBrowser.test_r74_siege_shoot_is_exposed_with_lawful_full_crew_route -q
-# 1 passed: Arena Light Catapult Location-only Choice and pending Save/Load continuation.
-```
-
-```text
-PYTHONPATH=src:examples:../npc-generator:tests .venv/bin/python -m unittest \
-  tests.test_action_evaluation.TestActionEvaluation.test_r74_siege_repeat_uses_last_released_fixed_location \
-  tests.test_generated_arena_browser.TestGeneratedArenaBrowser.test_r74_generated_heavy_catapult_and_trebuchet_full_crew_save_load -q
-# 2 passed: a repeat previews the last released fixed Location; generated full crew, two payloads, and pending Save/Load.
-
-PYTHONPATH=src:examples .venv/bin/python -m unittest \
-  tests.test_projectile_deflect tests.test_projectile_physics tests.test_throwing -q
-# 47 passed: Deflect, flight physics, Throw, observer awareness, stable tie ordering, later contact, landing, and persistence.
-
-PYTHONPATH=src:examples .venv/bin/python -m unittest \
-  tests.test_native_throw_arena tests.test_canonical_shoot -q
-# 73 passed in 388.935 seconds: canonical Shoot, native Throw chronology, shield/Block/armor, physical contact, and Save/Load.
-
-PYTHONPATH=src:examples:../npc-generator:tests .venv/bin/python -m unittest \
-  tests.test_action_evaluation.TestActionEvaluation.test_r74_pull_requires_grip_moves_a_being_and_retains_velocity \
-  tests.test_action_evaluation.TestActionEvaluation.test_r74_simultaneous_cooperating_pullers_aggregate_before_motion \
-  tests.test_action_evaluation.TestActionEvaluation.test_r74_simultaneous_opposing_pullers_nearly_cancel_before_motion \
-  test_generated_arena_browser.TestGeneratedArenaBrowser.test_r74_pull_native_http_composer_accepts_established_grip \
-  test_generated_arena_browser.TestGeneratedArenaBrowser.test_r74_siege_shoot_is_exposed_with_lawful_full_crew_route -q
-# 5 passed: Pull effects and Arena submission, plus generated Light siege route.
-```
-
-The Heavy Catapult and Trebuchet full/minimum-crew native physical-flight test passed in 597.284 seconds; both launches contacted their profile-tagged wooden target and applied damage. A production HTTP sequence verified Heavy Catapult full-crew initial shot, second-payload same-direction minimum-crew selection/submission, pending Save/Load and one-second post-load continuation. The native full/minimum physical-flight/contact test covers both Heavy Catapult and Trebuchet; generated-Arena full-crew pending Save/Load covers both scenarios. Earlier fixture failures were corrected: crew moved out of the firing line, a supported stone profile was supplied, and Pull Beings were positioned on-map. These were fixture corrections, not product defects.
-
-All seven untouched `workspace/projectile-playtest/*.uarena` regression files loaded with HTTP 200 at time zero through the current production Arena at `http://127.0.0.1:18059/`; their SHA-256 hashes were unchanged. The same service accepted a Heavy Catapult fixed-Location Shoot and saved/reloaded its pending native state at t=1 with the invariant 65-entry catalog. At t=265, after the full-crew initial shot and minimum-crew repeat were accepted through production HTTP, Save returned 200 with a 2,358,395-byte compressed archive. The production Load endpoint restored the scenario at t=265, with the pending 96-second Shoot accepted and all 65 Action IDs; a subsequent HTTP Advance reached t=266 with 95 seconds remaining. The long-history Save and Load each exceeded the first client timeout but completed server-side; the restored state remained usable. The temporary service was stopped after these checks.
-
-The siege Save refusal was caused by the Arena perception checkpoint validator's intentional rule that visible carried Object ownership must resolve to a participating Being (except known crossbow ammunition). A siege stone is authoritatively contained by a ground WeaponInstance, so the old observer sidecar tried to serialize that engine ID as Being ownership and failed with `visible carried Object owner is not a participating native Being`. The correction keeps the native Object parent/custody identity in the saved graph, but omits the Object-parent ID from the observer ledger; checkpoint validation only permits that hidden owner for a positioned, participating adopted siege engine containing a tagged payload. It does not relax unknown custody or general compatibility rejection. The full 264-second initial action then exposed a second limit: complete native history exceeded the preexisting 64 MiB uncompressed history bound even with the lawful minimum five-Beings crew. The native history/save payload limit and bounded Arena nested-native decoder were raised to 128 MiB; the portable Arena archive/upload cap remains 64 MiB and the strict validators remain enabled. Production full-crew-to-minimum-crew Save/Load now passes under those limits. The native payload is compressed in the portable envelope; actual t=265 archive size is 2,358,395 bytes. Long-history Save and Load each exceeded a six-minute client request timeout, but a subsequent state request confirmed completion and correct restoration, so this path is functional with a long response time. The seven earlier original archives remained byte-identical and loadable.
-
-The focused R74 physical-kernel and compatibility checks performed in the latest continuation passed:
-
-```text
-PYTHONPATH=src .venv/bin/python -m unittest tests.test_pull_physics -v
-# 9 passed
-
-PYTHONPATH=../npc-generator:tests .venv/bin/python -m unittest \
-  test_arena_persistence.TestArenaPersistence.test_segmented_reader_migrates_only_exact_pre_catalog_fingerprint -v
-# 1 passed; exact legacy fingerprint migration and strict unknown-fingerprint rejection
-```
-
-`python docs/encounters/tools/build_operative_rules.py`, focused `py_compile`, and `git diff --check` passed. The production application was served at `http://127.0.0.1:18056/` with:
+Reproduction and owner verification use the production launch command from the repository root:
 
 ```sh
-PYTHONPATH=../npc-generator .venv/bin/python examples/generated_arena_browser.py --port 18056
+PYTHONPATH=../npc-generator .venv/bin/python examples/generated_arena_browser.py --port 8053
 ```
 
-All seven original, unmodified `workspace/projectile-playtest/*.uarena` files previously returned HTTP 200 on Load, accepted Run and one-second Advance, and completed a production HTTP Save/Load continuation at t=1. In this continuation, after adding the R74 reference siege profiles, the production HTTP loader again accepted each original file at t=0; each source archive's SHA-256 was unchanged. The temporary server at `http://127.0.0.1:18056/` was stopped. Shipped JavaScript was exercised through prior focused generated-Arena harnesses; no interactive browser walkthrough was performed by Codex.
+Open `http://127.0.0.1:8053/`. After restarting any older server and hard-refreshing the page, verify that Generate is enabled with XP 10000, width 12, height 10; enter a width below 5 and confirm the visible explanation, then restore a valid value and Generate. For Load, use **New Encounter** if necessary, click **Load Encounter**, select `workspace/projectile-playtest/01-shortbow-fixed-shoot.uarena`, and confirm the loaded Encounter displays time zero. All seven originals remain untouched and their recorded SHA-256 values still pass the delivery check. Interactive browser verification remains owner-led.
 
-## 5. Repository safety and continuation
+### Codex and Git permission findings
 
-The working tree contains pre-existing unrelated staged CAP archive deletions and U-THROW report rename, plus unrelated README and untracked assignment/design/data/archive files. They were preserved and excluded from U-ACT-FULL-003 staging. Original playtest archives were preserved. The independent `npc-generator` repository was read-only. No push or history rewrite occurred.
+Observed versions: Codex CLI `codex-cli 0.171.0-alpha.13.2`; ChatGPT/Codex desktop bundle `CFBundleShortVersionString 26.1120.50957`, build `30866`. The repository root is the current Universe checkout; its Git directory and common directory are `.git`. The current branch is `main`, HEAD is `12cfc23ef6c586f34bd7aa4c022fe567f3107766`, upstream is `origin/main`, and the checkout was 276 commits ahead. `.git/config` contains the repository’s Git metadata; no remote credential was read or disclosed. The effective execution environment provided to that session was a managed restricted profile with `workspace-write` for the Universe root, explicit read-only access to `.git`, and command network access enabled; approval review was `auto_review`. The user-level `~/.codex/config.toml` then set legacy `sandbox_mode = "workspace-write"`, `approval_policy = "on-request"`, and `[sandbox_workspace_write].network_access = true`. No applicable repo-local `.codex/config.toml`, `/etc/codex/config.toml`, or local `requirements.toml` was found in the inspected locations. The managed execution envelope, not a Git repository setting, was the immediate reason Git metadata writes were unavailable in that earlier session.
 
-`TASKS.md` remains the sole live status register and records U-ACT-FULL-003 as the only ACTIVE program. `docs/ideas/inbox/` was checked and contained no entries. Earlier scoped commits are `8ed8158`, `8d35451`, `3512345`, `3b25aec`, and `7d7e727`. The current checkout HEAD is `91c8f20` (descendant of the accepted `6e76222` baseline); prior audited commits `12f4e3f` and `6e76222` are retained. No new commit was made in this interval: a scoped alternate-index staging attempt failed with `Operation not permitted` while writing the repository `.git` object/index database. The main index and all pre-existing unrelated staged/unstaged/untracked paths were left untouched. No push or history rewrite occurred.
+OpenAI documents named permission profiles as a beta replacement for legacy sandbox settings. Profiles are selected through `default_permissions`, combine filesystem and network policy, and require `features.network_proxy = true` for their domain allowlist to be enforced. A loaded `sandbox_mode` or `--sandbox` selects the legacy system instead; more restrictive managed requirements still take precedence. See the [permission profile guide](https://developers.openai.com/codex/permissions) and its [managed profile allowlist guidance](https://learn.chatgpt.com/codex/enterprise/managed-configuration#control-available-permission-profiles).
 
-**Engineering status:** partial; independently executable acceptance remains. **Owner acceptance:** NOT YET ACCEPTED. R75 free-Object non-custodial Grip/Pull/Release is verified in native tests and in the production HTTP Arena using the authored explicit-geometry Object scenario. The HTTP test verifies the native catalog and choice flow, path rejection, actual continuous Object displacement, pending Save/Load and deterministic later position/velocity/RNG. Native taut-Rope tests verify independently sampled Pullers, coupled motion and deterministic Save/Load. The Arena still lacks simultaneous control of both Rope Pullers; slack-to-taut transition, active-tug Release/slip, evolving tensile/Grip constraints, coupled friction/traction/stopping/environment and complete path/occupancy rules remain open. Seven preserved original archives were previously loaded against the served production application with HTTP 200 and unchanged file hashes. The direct-native benchmark shows a 7.2% total improvement over the matched legacy-recorder workload, but Save and Load remain about 72 s and 218 s respectively, and the generated-NPC production-Arena performance case remains unverified after the optimization.
+Owner-side user configuration: edit `~/.codex/config.toml`, retain unrelated settings and the existing `approval_policy = "on-request"`, remove only the legacy `sandbox_mode` line and `[sandbox_workspace_write]` table, then add this profile. Merge `network_proxy = true` into an existing `[features]` table if one exists rather than duplicating it. Replace the two `<..._ROOT>` placeholders below with the local absolute checkout paths. This grants writes to the Universe tree (including `.git`, for audited local staging/commits), keeps the sibling `npc-generator` tree read-only, grants temp access for tests, and permits only loopback command networking; external command network destinations remain blocked by the active proxy’s allowlist.
 
-The previous history recorder serialized and hashed the complete prefix before and after every committed second and fully revalidated the chain every 32 quiet seconds, in addition to full validation at Save/Load. Append now authenticates the fixed initial anchor and newly appended boundary/receipt locally, validates every Action boundary, and retains full-chain validation at Save/Load. This removes repeated growing-prefix hashing and periodic full-chain scans without relaxing archive checks. `examples/benchmark_r75_siege_history.py` now accepts `--legacy-recorder-workload` to reapply precisely those redundant recorder scans to the same deterministic direct-native encounter (seed 74004, five Human Beings, adopted 264-second Heavy Catapult full-crew initial cycle, then one pending minimum-crew second at t=265). The legacy comparison is a benchmark-only emulation of the prior recorder workload, not a run from a second source checkout.
+```toml
+default_permissions = "universe-local"
 
-Matched direct-native measurements: the permanent `--legacy-recorder-workload` run completed full-crew progression in 305.349 s and the t=265 boundary in 2.322 s; native history encoded to 10,955,853 bytes in 2.208 s; Save took 61.947 s, Load 239.445 s, and the native archive was 11,915,152 bytes. Total measured progression/Save/Load was 609.063 s. The incremental-recorder run completed full-crew progression in 273.809 s and the t=265 boundary in 1.925 s; history was the same 10,955,853 bytes in 2.739 s; Save took 72.598 s, Load 221.188 s, and the archive was 11,915,172 bytes. Total was 569.520 s. The append/progression path was 31.937 s faster (10.4%); total elapsed was 39.543 s faster (6.5%), with no history-size reduction. Save/Load together differed by only 7.606 s (2.5%); the individual Save and Load timings moved in opposite directions and have high run-to-run variation, so no repeatable Save/Load improvement is established. Both runs restored t=265 with exactly one pending Action and deterministic RNG. This confirms that repeated prefix work existed and was removed; it does not explain the original generated-NPC Arena result by itself.
+[features]
+network_proxy = true
 
-The owner's original production-Arena siege workload previously produced uncompressed history above 64 MiB and Save/Load each exceeded six-minute client timeouts. The compact factual-history graph is still used by the direct-native save route: R75 export sets compact boundary/entity-context/receipt/publication/recipient/projectile sections when their exact facts are available, and the benchmark reported a 10,955,853-byte history at t=265 rather than repeated full state snapshots. The confirmed append CPU cost was repeated full-prefix serialization/hash and periodic full-chain validation; Save/Load continue to perform strict whole-graph and full-history capture, validation and reconstruction. Those passes remain a measured cost, not a correctness regression. The exact generated-NPC Arena route has not been remeasured after the correction; its >64 MiB component-level source is therefore not established, and this performance acceptance remains open. The compact architecture is not bypassed in the measured direct-native case; whether a specific generated Arena save falls back from compaction is unknown without its matched route trace. No size cap or client timeout was increased in this continuation. Do not present the native benchmark as proof that the generated-NPC six-minute requirement is resolved.
+[permissions.universe-local]
+description = "Universe local development; npc-generator remains read-only"
+extends = ":read-only"
 
-The last known-good local commit before this interval was `91c8f20` (the accepted R74 baseline in the chain includes `6e76222`). No new commit was made: a scoped alternate-index staging attempt failed with `Operation not permitted` while writing the repository `.git` object/index database. The shared index and pre-existing staged/unstaged/untracked paths remain untouched. The temporary production server `http://127.0.0.1:18059/` was stopped after the HTTP checks; the downloaded temporary verification archive was removed. The cause of the previous execution ending with work outstanding remains **unknown**. This continuation is not acceptance.
+[permissions.universe-local.filesystem]
+":minimal" = "read"
+":tmpdir" = "write"
+"/private/tmp" = "write"
+"<UNIVERSE_ROOT>" = "write"
+"<NPC_GENERATOR_ROOT>" = "read"
 
-**Execution intervals:**
+[permissions.universe-local.network]
+enabled = true
 
-1. Start `2026-11-27T23:38:21-03:00` (`2026-11-28T02:38:21Z`). End `2026-11-28T01:11:48-03:00` (`2026-11-28T04:11:48Z`). Elapsed `PT1H33M27S`.
-2. Start `2026-11-28T01:17:29-03:00` (`2026-11-28T04:17:29Z`). End `2026-11-28T01:37:43-03:00` (`2026-11-28T04:37:43Z`). Elapsed `PT20M14S`.
-3. Start `2026-11-28T08:32:36-03:00` (`2026-11-28T11:32:36Z`). End `2026-11-28T12:33:09-03:00` (`2026-11-28T15:33:09Z`). Elapsed `PT4H00M33S`.
-4. Start `2026-11-28T12:35:17-03:00` (`2026-11-28T15:35:17Z`). End `2026-11-28T12:52:27-03:00` (`2026-11-28T15:52:27Z`). Elapsed `PT17M10S`.
-5. Start `2026-11-28T13:30:29-03:00` (`2026-11-28T16:30:29Z`). End `2026-11-28T14:46:35-03:00` (`2026-11-28T17:46:35Z`). Elapsed `PT1H16M06S`.
-
-The first five intervals sum to `PT7H27M30S`.
-
-This fresh Codex conversation loaded the repository-root `AGENTS.md` and followed its permanent operating contract. It also read the relevant development-process requirements, checked the idea inbox at start, preserved the staged CAP deletions and U-THROW rename, and did not modify or push history. Focused verification in this interval:
-
-```text
-PYTHONPATH=src:examples:../npc-generator:tests .venv/bin/python -m unittest \
-  test_action_evaluation.TestActionEvaluation.test_r75_grab_pull_and_release_free_heavy_object_with_persistent_displacement \
-  test_action_evaluation.TestActionEvaluation.test_r75_taut_rope_tug_couples_two_pullers_and_persists \
-  test_action_evaluation.TestActionEvaluation.test_r74_simultaneous_cooperating_pullers_aggregate_before_motion \
-  test_action_evaluation.TestActionEvaluation.test_r74_simultaneous_opposing_pullers_nearly_cancel_before_motion \
-  test_native_history.NativeHistoryTests.test_recorder_refuses_a_mutated_cached_prefix_before_incremental_append \
-  test_generated_arena_browser.TestGeneratedArenaBrowser.test_r74_pull_native_http_composer_accepts_established_grip \
-  test_generated_arena_browser.TestGeneratedArenaBrowser.test_shipped_action_filter_counts_refreshes_and_restores_session_preference -v
-# 7 passed in 22.474 s
-
-PYTHONPATH=src:examples:../npc-generator:tests .venv/bin/python -m py_compile \
-  src/action.py src/action_evaluation.py src/action_settlement.py \
-  src/atomic_publication.py src/arena_browser_session.py src/native_history.py \
-  tests/test_action_evaluation.py tests/test_generated_arena_browser.py \
-  examples/arena_web.py
-PYTHONPATH=src:examples:../npc-generator .venv/bin/python -u \
-  examples/benchmark_r75_siege_history.py
-# t=265 Save/Load completed; first run caught a fixture guard referencing a
-# nonexistent lifecycle attribute, corrected to inspect pending_action_list
-python docs/encounters/tools/build_operative_rules.py
-# Wrote docs/encounters/operative-encounter-rules-r75.md from 20 adopted sources
-git diff --check
+[permissions.universe-local.network.domains]
+"localhost" = "allow"
+"127.0.0.1" = "allow"
 ```
 
-The generated production application at `http://127.0.0.1:18061/` returned HTTP 200 for all seven untouched projectile-playtest archives at t=0, each with exactly 65 Action entries. The server was stopped. Their current SHA-256 values are recorded by `sha256sum workspace/projectile-playtest/*.uarena`; this execution did not write any of those archives. No new commit was made because this checkout's scoped alternate-index writes to `.git` were previously rejected with `Operation not permitted`; the same main index with unrelated staged paths was preserved. Last known-good commit remains `91c8f20`. `docs/ideas/inbox/` contained no entries on the existing start check; it will be rechecked at this interval's closeout.
+Then fully restart ChatGPT Desktop and start a fresh Codex session in Universe. If the runtime still reports `.git` read-only, the externally managed execution policy must be updated by its administrator to allow the `universe-local` profile and stop imposing that `.git` restriction; a user config cannot broaden a higher-priority managed denial. The supported managed allowlist is `[allowed_permission_profiles]` with `universe-local = true`, alongside a compatible `default_permissions`. No authorization setting was changed by this Codex execution, and no attempt was made to bypass the current sandbox.
 
-### Current continuation (2026-11-28)
+The requested current artifacts are the [65-entry Action coverage matrix](../encounters/action-implementation-coverage.md) and [playtest README with the seven original scenarios](../../workspace/projectile-playtest/README.md). The profile scope does not authorize pushing, and none was performed.
 
-**Start:** `2026-11-28T18:00:28Z` (`2026-11-28T15:00:28-03:00`). Root `AGENTS.md` and the relevant permanent process were verified from this fresh Codex session. The execution started at HEAD `91c8f20`, then created audited local implementation commit `a0ae658`; the shared staged CAP deletions/U-THROW rename and unrelated unstaged/untracked work were preserved. No push or history rewrite occurred.
+## 65-Action status accounting
 
-Focused R75 verification passed:
+The reconciled per-entry matrix is **11 DONE (bounded), 54 PARTIAL, 0 OPEN, 0 BLOCKED**. DONE means the described bounded scope has evidence, not that the Action is complete under the global Action Completeness gate. The full 65-name/status table and each PARTIAL gap are in [the canonical coverage matrix](../encounters/action-implementation-coverage.md).
+
+The 11 bounded DONE entries are: Parry (unarmed), Touch, two-handed swing at being, two-handed thrust at being, two-handed swing at object, two-handed thrust at object, break weapon (unarmed), Change facing, Change posture, Span crossbow, and Load crossbow. The other 54 named entries are: Deflect, Delay, Pick up, ready object, Run, Shoot at Location, Spot, Block, Dodge, Parry (armed), Yield, Charge, coup de grace, feint (armed), feint (unarmed), Shield bash, Shoot at Object, Stun, Subdue, swing at being, Throw, thrust at being, Listen, Search, don shield, Draw, Drop, Orient Tower Shield, Plant Tower Shield, Regrip, remove shield, break weapon (armed), disarm (armed), disarm (unarmed), swing at object, thrust at object, break hold, bull rush, end-run, grab being, grab object, grapple, grapple escape, overrun, pin from above, pin from below, Pull, release grip, reverse, takedown, trip, wrest, Nock, and Move. Their specific remaining bounds appear in the matrix; catalog membership does not itself count as implementation.
+
+The owner’s permanent operating decisions and accepted R74/R75 bounded scopes were preserved. No interactive browser authorization was requested. This report distinguishes native tests, Save/Load, shipped JavaScript and actual production HTTP checks; it does not claim an interactive browser walkthrough.
+
+## Persistence performance and compatibility
+
+The demonstrated seed-74031, 265-second, five-Being Heavy Catapult Encounter was profiled at EntityInspection field level. The source of excessive history growth was the complete `pre_action.target_awareness_history` field copied into every Being’s EntityInspection at every committed second. That history is derived from observer-owned Target history and is needed transiently for full-trajectory Deflect eligibility. It is not a separate authoritative fact. The duplication entered with commit `5abedf3b43e21330005e39b1dfdf5abbb10fc1cc`, which attached the trajectory-awareness snapshot to evaluation context. The accepted U-PER-SCALE-001 architecture reconstructs historical projections from compact factual history; persisting the whole derived awareness projection bypassed that design.
+
+Matched seed-74031 wrapper profiles establish the change:
+
+| Profile | History | Progression | Save | Load | Archive |
+|---|---:|---:|---:|---:|---:|
+| After compact-delta/in-place replay, before derived-field removal | 53,274,670 B | 351.790 s | 152.502 s | 185.730 s | 1,510,724 B |
+| After excluding duplicated trajectory awareness from stored EntityInspection updates | 178,241 B | 177.726 s | 6.754 s | 11.139 s | 521,328 B |
+
+Both runs use the production Generate and Action APIs, native interval progression to the same t=265 state, and the Arena Save/Load wrapper. Both restored the pending Action and continued with the same result and RNG. The second run reduces history by 99.67% relative to the first. It is not a new 265-request served-HTTP timing. The accepted U-PER-SCALE-001 scale profile measured 1,193,049 B of factual history and 2,497,480 B of saved data on its distinct 64-Action/200-quiet-boundary workload; that workload is not a same-scenario timing comparison. The current siege profile is again smaller than that accepted history payload.
+
+The earlier 105,774,270-byte capture was before compact delta encoding; compact deltas reduced it to 53,274,670 B, and excluding the derived awareness field removed the remaining repeated growth. History still preserves committed facts, native identities, pending Actions, RNG, boundary digests, source-receipt checks, legacy reads and whole-archive validation. Native history, native Save, nested Arena native state, and portable Arena archive caps are all **64 MiB**. The nested Arena cap previously raised to 128 MiB has been returned to 64 MiB. No client timeout or validation rule was relaxed.
+
+A second integrity defect affected repeated Save after replay: `native_history._apply(..., copy_state=False)` installed nested dictionaries/lists from the change log by reference. A later nested-path update then mutated the log value and invalidated its recorded digest. Replay now detaches nested values on installation. The successful Deflect → later Being contact → Save/Load/continue → second Save/Load test passes with strict digest checks. This corrects replay aliasing without substituting state or weakening compatibility rejection.
+
+The seven original playtest archives were loaded through the served production HTTP Load endpoint after these corrections. Each returned HTTP 200 at time zero with the 65-entry Action catalog. SHA-256 matched the original inputs; none was overwritten. The temporary HTTP server was stopped after verification.
+
+## R76 Rope integration
+
+The owner-adopted [R76 decision](../encounters/encounters-consistency-decisions-r76.md) is included in generated [operative rules R76](../encounters/operative-encounter-rules-r76.md). Slack-to-taut capture occurs at its actual subsecond instant, is inelastic and conserves axial momentum with half the active Rope span’s mass allocated to each side. Authoritative positions retain R63 precision. Slack/taut state continues to derive from persistent Rope identity, Grip receipts, represented span and endpoint positions.
+
+`pull_physics.resolve_slack_rope_capture` and interval staging apply the adopted one-axis capture while preserving tangential components. The native test `test_r76_slack_rope_captures_subsecond_and_persists_full_precision` establishes actual capture, equal captured axial velocity, precise endpoint separation and deterministic fresh Save/Load continuation. The existing taut tug regression continues to cover independent force samples, coupled motion, traction/tensile constraints, Rope friction, stopping and Save/Load.
+
+The production Generate UI now offers `physical-rope-tug-demo`, seed **74081**, 10 × 10 map, 1000 XP, no ground profile/upload, unequipped Beings, Player vs Arena, no autonomous strategy, unspecified size categories. It places two explicitly shaped Beings at opposite ends of a persistent Rope. The Action composer lets each participant make ordinary Grab Object, Pull and Release grip selections; a paired same-second Pull is submitted as one native Choice. The focused route test checks both successful Grips, dynamic Pull availability and both actor choices, actual participant/Rope displacement, pending Save/Load and matching continuation, then releases one Grip and verifies the other remains. An additional real loopback production-HTTP session exercised Generate, Run, both Grabs, actor-specific Pull choices, simultaneous opposing Pull, Save, Load, and two seconds of continuation at Encounter second 5. The exact owner reproduction steps are in [the playtest README](../../workspace/projectile-playtest/README.md).
+
+The supported Rope model remains deliberately one-axis. Flexible shape/bending, tying or joining Rope to other Objects, changing Rope length, shock-induced failure/injury and arbitrary multi-axis environmental systems are not inferred. Further supported path/occupancy and environmental cases remain in the Pull matrix.
+
+## Verified remaining deficiencies
+
+- The 54 PARTIAL Action rows retain their exact named bounds in the canonical matrix. In particular, Draw, Drop, Nock, Delay and Move all have working ordinary pathways, but their rows still require broader equipment/custody provenance, compatible projectile/launcher context, interruption/continuation, or Action-level chronology and cross-mode acceptance. They remain PARTIAL; no new mechanics or stronger completion claims were inferred.
+- Projectile work still lacks some supported material/armor pairings, broader same-boundary collision orderings, and phase-specific failure/Save/Load cases. Unmodeled armored-Being tissue interaction, magic Defense Levels, future custom armor coverage, and unsupported target materials remain fail-closed. No new adopted rule deficiency was identified for the R74 full/minimum-crew siege cases or the R76 one-axis Rope capture decision.
+- The canonical Action matrix also retains explicit narrower gaps for other PARTIAL actions, including generic Object readiness, crossbow/hand/custody combinations, remaining Grapple/Grip concurrency, broad shield interactions, custom environmental forces and unsupported geometry. The matrix is the source of the named next outcomes; deferred mounts, flexible Rope mechanics, and unadopted magic are not silently treated as accepted work.
+- **OWNER VERIFY:** owner-led visual review and exploratory Arena walkthrough. This is separate from engineering acceptance and does not block focused native, persistence, HTTP or shipped-JavaScript work.
+
+## Verification performed
+
+## 2026-11-29 — Git authorization verification and local commit recovery
+
+The configured user profile is `universe-local`; it grants write access to the Universe tree and read-only access to the sibling NPC Generator checkout. A temporary exclusive file create/write/fsync/remove probe in `.git` returned `EPERM` under the ordinary session command sandbox. `os.access` confirmed the NPC Generator directory is readable and not writable. The same non-destructive `.git` probe succeeded through the approved elevated command path, creating, fsyncing, and removing its temporary file. Thus local Git writes were authorized for this request through that path, while the ordinary session command sandbox still imposes a higher-priority `.git` restriction. No NPC Generator write was attempted.
+
+The reviewed U-ACT implementation, Arena integration, persistence, and focused regression paths were secured in local commit `5b92da0` (`Secure reviewed U-ACT Arena and persistence fixes`). Only the explicit implementation/test path list was committed; unrelated staged deletions/renames and unrelated untracked operating-contract, reference, and local archive material remain outside the commit. No Action-completeness work was resumed, no push occurred, and no history was rewritten. The staged publication-safety audit reported `staged-audit files=40 findings=0 result=PASS` before the commit.
+
+The session start timestamp was not captured at task entry. End: `2026-11-29T14:39:57Z`; elapsed duration is not calculable without inventing a start time.
+
+Focused checks passed:
 
 ```text
-PYTHONPATH=src:examples:../npc-generator:tests .venv/bin/python -m unittest \
-  tests.test_action_evaluation.TestActionEvaluation.test_r75_grab_pull_and_release_free_heavy_object_with_persistent_displacement \
+PYTHONPATH=src:tests:examples .venv/bin/python -B -m unittest \
+  test_generated_arena_browser.TestGeneratedArenaBrowser.test_r76_two_participant_rope_tug_arena_http_save_load_continuation \
+  test_generated_arena_browser.TestGeneratedArenaBrowser.test_r75_authored_object_pull_arena_path_and_http_save_load_continuation -v
+# 2 passed
+
+PYTHONPATH=src:tests:examples .venv/bin/python -B -m unittest \
+  tests.test_action_evaluation.TestActionEvaluation.test_r76_slack_rope_captures_subsecond_and_persists_full_precision \
   tests.test_action_evaluation.TestActionEvaluation.test_r75_taut_rope_tug_couples_two_pullers_and_persists \
-  tests.test_action_evaluation.TestActionEvaluation.test_r74_simultaneous_cooperating_pullers_aggregate_before_motion \
-  tests.test_action_evaluation.TestActionEvaluation.test_r74_simultaneous_opposing_pullers_nearly_cancel_before_motion \
-  test_native_history.NativeHistoryTests.test_recorder_refuses_a_mutated_cached_prefix_before_incremental_append \
-  test_generated_arena_browser.TestGeneratedArenaBrowser.test_r75_authored_object_pull_arena_path_and_http_save_load_continuation \
-  test_generated_arena_browser.TestGeneratedArenaBrowser.test_r74_pull_native_http_composer_accepts_established_grip -v
-# 7 passed in 26.765 s
+  tests.test_projectile_deflect.ProjectileDeflectTests.test_native_throw_is_intercepted_by_prepared_deflect_and_keeps_object_id \
+  tests.test_native_history.NativeHistoryTests.test_entity_inspection_does_not_duplicate_deflect_awareness_history -v
+# 4 passed
+
+PYTHONPATH=src:tests:examples .venv/bin/python -B -m unittest \
+  test_generated_arena_browser.TestGeneratedArenaBrowser.test_shipped_action_filter_counts_refreshes_and_restores_session_preference -v
+# 1 passed (shipped JavaScriptCore harness)
+
+PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 PYTHONPATH=src:tests:examples .venv/bin/python -B -m unittest \
+  test_generated_arena_browser.TestGeneratedArenaBrowser.test_shipped_page_initialization_generate_and_load_controls \
+  test_generated_arena_browser.TestGeneratedArenaBrowser.test_generate_defaults_and_original_archive_load_on_production_http_server \
+  test_generated_arena_browser.TestGeneratedArenaBrowser.test_shipped_action_filter_counts_refreshes_and_restores_session_preference -v
+# 3 passed: complete shipped-page JavaScriptCore initialization/handlers; real loopback production HTTP GET, Generate, and Load of the original fixed-Shoot archive; and Action filter refresh regression.
+
 ```
 
-The actual served production app at `http://127.0.0.1:18065/` loaded each original seven `.uarena` input via `/api/generated/load`; each returned HTTP 200 at time 0 with 65 Action entries. Before/after SHA-256 checks showed the input files unchanged. The temporary service was stopped and ports 18065, 18062, 18061 and 18059 were checked closed. The README now gives Generate selections and steps for the free-heavy-Object Pull and full/minimum-crew Heavy Catapult/Trebuchet scenarios. It provides the native taut-Rope regression command and explicitly records that a two-controller Arena tug route is not implemented.
+Production HTTP Load returned 200 for all seven untouched original archives with time 0 and 65 Action entries; the route response schema reports `time_seconds`. Their exact hashes are guarded by the delivery checker. The matched t=265 profile completed the same pending Save/Load continuation. The reproducible production-API benchmark and field-level history breakdown are retained in [benchmark_r75_generated_siege_history.py](../../examples/benchmark_r75_generated_siege_history.py); the native graph comparison is retained in [benchmark_r75_siege_history.py](../../examples/benchmark_r75_siege_history.py). No broad regression suite or interactive browser walkthrough was run in this execution.
 
-The generated-NPC performance route was then exercised through the production server at `http://127.0.0.1:18066/`, root seed `74031`, authored five-Being Heavy Catapult. After the full-crew Location Shoot, the minimum-crew same-direction repeat was accepted at t=265. The 264 one-second production HTTP Advance requests took 784.4 s. Save returned HTTP 409 with `native history exceeds portable byte limit`; no archive was published, so fresh-process Load/continuation could not be tested on this route. The native history limit remained 128 MiB and no timeout was changed. This demonstrates that the remaining production performance failure is also an oversized canonical fact history, not simply a slow successful Save/Load. The temporary service was stopped and port 18066 verified closed. A same-seed in-process recorder capture is running to measure top-level factual-history section sizes.
+The lightweight delivery gate is `python tools/check_uact_delivery.py --report`; it checks report structure and execution timing, exact ID/status reconciliation, retained bounded DONE sentinels, original archive hashes, the single ACTIVE program, compact-history/R63 invariants and the 64 MiB bound. It passed after this report was reconciled.
 
-`py_compile`, the operative R75 rules regeneration from 20 adopted sources, and `git diff --check` passed. The first benchmark invocation failed at strict Save checkpoint validation because a whitespace-only edit to a Python source file changed the source-compatibility fingerprint while that run was still active. This was a verification-run race, not a gameplay defect or accepted performance result. After Python sources were stable, the reproducible legacy-recorder rerun completed successfully with the measurements recorded above; no partial values from the failed run were used.
+No full suite or interactive browser run was performed. The three focused controls/filter tests ran in 3.201 s and passed. The documented launcher was also started at port 8053: its served `/` returned HTTP 200 with the requested defaults/handler, its Generate route created a time-zero 12×10 Encounter, and its Load route accepted the untouched original fixed-Shoot archive at time zero with 65 Action entries. The launcher was stopped after verification. The test’s ephemeral loopback server also shuts down in `finally`; the owner’s visual/interactive check remains owner-led.
 
-### Siege history follow-up and closeout evidence (2026-11-28 continuation)
+## Execution record
 
-After the production failure, transactional Arena activation was changed to attach the native incremental Recorder before its first committed boundary. This prevents a later Arena Save from reconstructing the history through the deferred `capture()` fallback. The change is committed as `454e18c` with a focused assertion in the authored Object-Pull HTTP test. It does **not** resolve the siege Save refusal: the served production application at `http://127.0.0.1:18067/` again accepted the same-seed five-Being Heavy Catapult full-crew Shoot through t=264 and the pending minimum-crew repeat at t=265, but returned HTTP 409 at Save with `native history exceeds portable byte limit`. The 264 one-second HTTP advances took 1,357.3 seconds in this run; a subsequent Save request failed in 6.9 seconds. No archive was produced, so fresh-process Load on this exact production cut remains unverified. The temporary server was stopped.
+R76/persistence execution — Start: `2026-11-29T00:06:45-03:00` | End: `2026-11-29T00:38:20-03:00` | Elapsed: `PT31M35S`.
 
-A direct-native diagnostic on the same Arena-generated seed/scenario and same t=265 pending minimum-crew repeat completed full-crew progression in 526.212 seconds. Its canonical factual-history record was 105,774,270 bytes, including 105,620,697 bytes in `entity_context` (about 99.85% of the record), 91,380 bytes in boundary facts, 32,098 bytes initial state, and 29,853 bytes observer knowledge. Strict Save **passed** in 394.356 seconds and emitted a 2,354,228-byte compressed archive in memory. That probe did not perform Load and did not use Arena's one-second HTTP progression path. An earlier production HTTP run before Recorder attachment also refused Save with the same oversized-history error; the run after attachment proves that recorder bypass was not the sole cause. The exact production-versus-direct per-section byte delta is unknown. Evidence therefore indicates that generated-Being entity context is the dominant factual-history size source and repeated whole-history validation/reconstruction is a major processing cost, while the compact factual-history architecture remains in use. It does not establish a precise cause for the production-only excess or resolve production Save/Load performance. No byte limit, archive limit, request timeout, history fact, identity, Action, or RNG requirement was relaxed.
+Arena usability/Git-permissions execution — Start: `2026-11-29T08:49:45-03:00` | End: `2026-11-29T09:05:47-03:00` | Elapsed: `PT16M02S`.
 
-The permanent matched direct-native seed-74004 baseline remains: full-crew progression 305.349 s, t=265 boundary 2.322 s, Save 61.947 s, Load 239.445 s; the incremental-recorder comparison was 273.809 s, 1.925 s, 72.598 s, and 221.188 s. Same canonical history size (10,955,853 bytes), 11,915,152 vs 11,915,172-byte native archive, and one pending Action after Load. This improves append/progression by 10.4%; Save/Load together differed only 2.5% in opposite directions, not a demonstrated repeatable improvement. The generated-NPC production case remains materially slower and now has a reproduced Save refusal despite the Recorder attachment. Reducing authenticated `entity_context` size and the whole-archive processing cost without loss or limit changes remains executable work; U-ACT-004 stays PARTIAL / U-ACT-FULL-003 ACTIVE.
+Root `AGENTS.md` was read from this checkout and applied. The checkout is `main` at `12cfc23ef6c586f34bd7aa4c022fe567f3107766`, tracking `origin/main` and 276 commits ahead. The index and worktree contained pre-existing staged and unstaged modifications plus unrelated untracked files. This execution did not stage or alter the index, and all seven archives were preserved. No blanket staging, reset, clean, stash, push or history rewrite occurred. The active managed execution profile denies writes to `.git`, so no audited commit was possible; the reviewed source/docs changes remain in the worktree. The temporary HTTP server was shut down by the focused test.
 
-The Recorder attachment and focused persistence route passed the focused native/HTTP checks recorded above; the exact seven original `workspace/projectile-playtest/*.uarena` files also loaded through the served application at port 18065 with HTTP 200, time zero, and 65 Action entries, and their hashes were unchanged. Ports 18065, 18066, 18067, 18062, 18061, and 18059 were stopped/checked closed. `docs/ideas/inbox/` was empty at closeout. The R75 source/rule coverage remains 11 DONE (bounded), 54 PARTIAL, 0 OPEN, and 0 BLOCKED of the 65 invariant Actions. The governing matrix and `TASKS.md` now describe the production-size failure and direct-native measurements without representing the latter as production acceptance. The latest scoped implementation commit is `454e18c`; R75 implementation and reconciliation commits are `a0ae658` and `5ae5737`. The shared index and unrelated staged/unstaged/untracked work remain preserved; no push or history rewrite occurred.
-
-#### Arena native-Load node-limit correction (2026-11-28 continuation)
-
-The t=265 actual production HTTP round trip saved successfully but its Load endpoint returned HTTP 409: `embedded native Save refused for Arena restoration: inventory graph node limit exceeded`. The same-seed current serving session’s Recorder export succeeded and had 105,774,270 canonical history bytes, 105,620,697 in compact `entity_context`, 91,380 boundary bytes, 32,098 initial bytes, 29,853 observer-knowledge bytes, and 265 boundaries. Inspection located the exact failure: `arena_persistence.decode()` called strict `native_persistence.load_save()` and then unnecessarily called `arena_native_snapshot.capture()` on the already restored roots. This expanded the validated compact history into a second detached Arena inventory and tripped `_Inventory.value()`’s existing 250,000-node bound. `GeneratedArenaSession.load_encounter_bytes()` consumes the restored native roots directly; it does not need that second projection. The decoder now leaves `decoded_native` empty for this native-session schema and returns the strictly loaded roots. It neither changes graph limits nor skips any compatibility/history checks.
-
-The same seed-74031 five-Being Heavy Catapult scenario was rerun after the fix through production Generate/Action APIs, native interval progression, and the full Arena Save/Load wrapper. The t=265 state had the full-crew initial release completed and the minimum-crew repeat accepted. Progression took 439.899 s; wrapper Save took 219.521 s; wrapper Load took 316.274 s; native history remained 105,774,270 bytes and the Arena archive was 2,356,336 bytes. The pending Action resolved identically after restore and the session RNG matched. This is the first successful exact-cut Arena wrapper Load evidence; the earlier 409 now has an established cause. Both Save and Load completed under six minutes on this matched API/progression route. The archive remains subject to strict compatibility/history validation; no timeout or size limit was changed in this continuation. Focused production Arena persistence and R75 Object/Rope tests passed after the correction.
-
-The native taut-Rope path now passes the coupled system through the existing constant-force friction resolver, with total coupled inertia and Rope mass used separately, default static/kinetic coefficients, force/tensile clipping, continuous displacement, and no friction-induced reversal. A focused native test confirms an unmodeled Object on the Rope path refuses the coupled motion before velocity publication. The regression uses the adopted ordinary Object friction profile and a represented 0.05 lb Rope; it introduces no test-only mechanics. Twelve focused Pull/physics tests pass, including fresh Save/Load continuation and the path refusal. Slack-to-taut capture remains open; a reproduction after prior displacement showed the current endpoint geometry no longer exactly matches the represented Grip separation, so the next step must implement a persistent slack/tension state transition rather than treating every later Pull as an initially taut Rope.
-
-After the Load correction, the current production Arena was served at `http://127.0.0.1:18069/`. All seven original playtest archives returned HTTP 200 at t=0 and exposed 65 unique Action IDs. The archives' exact SHA-256 values match the previously recorded originals. The temporary server was stopped. Ports 18069 and the earlier task-owned verification ports were closed; port 8053 remains open from the prior owner-facing process and was not started or stopped in this continuation.
-
-The execution report records **11 DONE (bounded), 54 PARTIAL, 0 OPEN, and 0 BLOCKED** of 65 Actions. U-ACT-FULL-003 remains ACTIVE/PARTIAL and owner acceptance remains NOT YET ACCEPTED. The specific remaining R75 work is slack-to-taut transitions and evolving grip/tension/slip, multi-actor Arena tug selection/submission, and environment/path/occupancy integration beyond the verified blocker. The canonical inventory lists a specific remaining functionality for every PARTIAL Action. Interactive walkthrough and visual assessment are OWNER VERIFY. This fresh conversation loaded repository-root `AGENTS.md`; the earlier execution's stop cause remains **unknown**.
-
-Audited local commits created in this continuation: `e3bd7e9` (Arena Load recapture fix, regression, and reproducible benchmarks), `fbca103` (status/matrix/report/playtest reconciliation), `fa82b54` (R75 coupled Rope friction), `3d0100f` (ordinary-default Rope fixture), `fc6a310` (coupled Rope path guard), and `6c3e520` (final status/matrix/report/playtest reconciliation). Each used a separate index and passed `python tools/check_publication_safety.py --staged`; no push or history rewrite occurred. The shared index and unrelated staged, unstaged, and untracked work were preserved. `docs/ideas/inbox/` was empty at closeout.
-
-**Execution Start:** `2026-11-28T18:00:28Z` (`2026-11-28T15:00:28-03:00`). **End:** `2026-11-28T23:29:25Z` (`2026-11-28T20:29:25-03:00`). **Elapsed:** `PT5H28M57S`. **Next executable step:** implement the one-axis slack-to-taut transition with persistent Grip/tension state, then add multi-actor Arena Pull declaration for a reproducible Rope scenario; keep U-ACT-FULL-003 ACTIVE until those scopes and the remaining matrix entries are closed.
+**Disposition:** U-ACT-FULL-003 remains ACTIVE / NOT YET ACCEPTED. By the current owner direction, do not resume Action-completeness implementation until the new Generate/Load controls are owner-verified and scoped Git write authorization is effective. Once that operational/usability boundary is accepted, continue the matrix’s 54 PARTIAL Action scopes; this execution did not change them. No Git commit was attempted because the session’s effective managed profile makes `.git` read-only. The next owner verification is to restart the production command above, hard-refresh `http://127.0.0.1:8053/`, confirm defaults/validation, Generate one Encounter, then load `01-shortbow-fixed-shoot.uarena`; after owner review, create a fresh Codex session using the `universe-local` profile and verify its effective `.git` write scope before scoped audited local commits. No cause is unknown: this execution completed the owner-authorized operational diagnosis and Arena control correction, while broader Action work remains explicitly suspended by the owner.
