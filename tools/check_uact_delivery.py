@@ -155,19 +155,23 @@ def main() -> None:
         fail("elapsed duration does not match the recorded timestamps")
 
     checkpoint = re.search(r"Code checkpoint at task entry: `([0-9a-f]{40})`", report)
-    closeout_commit = re.search(r"Engineering closeout commit: `([0-9a-f]{40})`", report)
-    if not checkpoint or not closeout_commit:
-        fail("task-entry checkpoint or engineering closeout commit is missing")
+    closeout_commits = re.search(r"Engineering closeout commits: (.+)", report)
+    if not checkpoint or not closeout_commits:
+        fail("task-entry checkpoint or engineering closeout commits are missing")
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, check=True, capture_output=True, text=True).stdout.strip()
     parent = subprocess.run(["git", "rev-parse", "HEAD^"], cwd=ROOT, check=False, capture_output=True, text=True).stdout.strip()
-    engineering = closeout_commit.group(1)
-    engineering_parent = subprocess.run(["git", "rev-parse", f"{engineering}^"], cwd=ROOT, check=False, capture_output=True, text=True).stdout.strip()
-    if engineering not in (head, parent):
+    engineering = re.findall(r"`([0-9a-f]{40})`", closeout_commits.group(1))
+    if not engineering or closeout_commits.group(1).strip() != ", ".join(f"`{commit}`" for commit in engineering):
+        fail("engineering closeout commits must be a comma-separated ordered hash list")
+    if engineering[-1] not in (head, parent):
         fail("report engineering commit is stale relative to the current closeout commit")
-    if checkpoint.group(1) != engineering_parent:
-        fail("report task-entry code checkpoint is not the parent of its engineering commit")
+    chain = [checkpoint.group(1), *engineering]
+    for previous, commit in zip(chain, chain[1:]):
+        commit_parent = subprocess.run(["git", "rev-parse", f"{commit}^"], cwd=ROOT, check=False, capture_output=True, text=True).stdout.strip()
+        if commit_parent != previous:
+            fail("reported engineering commits are not a contiguous chain from the task-entry checkpoint")
     hashes = re.findall(r"(?<![0-9a-f])[0-9a-f]{40}(?![0-9a-f])", report)
-    if set(hashes) != {checkpoint.group(1), engineering}:
+    if set(hashes) != set(chain):
         fail("report contains an unverified or stale commit hash")
 
     tasks = tasks_text
