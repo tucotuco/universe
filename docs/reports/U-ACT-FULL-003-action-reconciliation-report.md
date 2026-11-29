@@ -1,6 +1,26 @@
-# U-ACT-FULL-003 — R76 Action closure checkpoint
+# U-ACT-FULL-003 — R77 Action closure engineering report
 
 **Program status: ACTIVE / NOT YET ACCEPTED.** Phase 1 remains underway. The owner-directed Phase 2 comprehensive reassessment and Phase 3 owner-led Arena playtesting have not started.
+
+## R77 continuation update — 29 November 2026
+
+This update supersedes the three R76 gap descriptions below where they conflict. The owner adopted R77 decisions for Bull Rush axial inelastic momentum transfer, unified native Ready, and six-second Search of explicitly authored reachable/examinable Objects and areas. The exact adopted rules are in [R77](../encounters/encounters-consistency-decisions-r77.md), and the operative rules were regenerated at [R77 consolidated rules](../encounters/operative-encounter-rules-r77.md). R76 Throw timing was checked directly: preparation and release remain inside the Throw Action duration; no separate Ready is required and no preparation is counted twice.
+
+The [canonical 65-Action matrix](../encounters/action-implementation-coverage.md#current-canonical-inventory-and-per-entry-status) remains **62 DONE (bounded), 3 PARTIAL, 0 OPEN, 0 BLOCKED**. No accepted DONE scope was reopened. Current implementation gaps are:
+
+1. **Bull Rush:** evaluation still publishes only the Strength contest. Momentum transfer, coupled velocity/displacement, continuation without a second collision, failure/tie termination that preserves velocity, lawful obstruction handling and deterministic persistence are not implemented.
+2. **Ready Object:** the native mechanism still accepts weapon motions and adopted crossbow operations only. Generic Object-intrinsic preparation properties and unified scheduling/resource/completion/consumption/invalidation/Delay/persistence/Arena behavior are not implemented. The complete [198-entry readiness inventory](../encounters/object-readiness-inventory-r77.md) records existing profiles and unresolved proposals.
+3. **Search:** target-free discovery still only admits Being candidates. Object/area candidates, authored premises/DC resolution, observer-private evidence, Arena projection and deterministic persistence are not implemented.
+
+The inventory proposes one second for a simple preparation of an already-held ordinary tool/item, with Draw, Pick up, retrieval and the use Action remaining distinct. This is not adopted. Owner decisions remain: approve/revise that proposed value per eligible type; define use-specific preparation properties/timing for food, drink, medicine, ingredients, clothing and materials where Ready is desired; and confirm the not-applicable treatment for creature/anatomical definitions and No armor. Until those properties are approved, unknown preparation stays distinct from no preparation and fail-closed. No further owner decision is needed for the adopted Bull Rush or Search mechanics.
+
+The delivery checker’s PARTIAL sentinels were updated to require the new implementation gaps rather than the resolved R76 Bull Rush decision gap. `python tools/check_uact_delivery.py --report` passes with 65 IDs, 62 DONE, 3 PARTIAL, sole active program, accepted-scope sentinels, R63/history invariants and seven original archive hashes. This is a structural check only. No focused Bull Rush, generic Ready, or Object/area Search implementation verification has yet been performed because those code paths remain to be implemented. Phase 2 and Phase 3 remain unstarted, pending coordinator review of Phase 1 closeout.
+
+### R77 execution interval
+
+Start: `2026-11-29T17:03:26-03:00` | End: `2026-11-29T17:18:16-03:00` | Elapsed: `PT14M50S`.
+
+This is an engineering continuation checkpoint, not Phase 1 disposition or acceptance. Termination cause: unknown; no external blocker was verified. Last known-good commit: `5fa4b1071e61e1eb30bbeb832b5c6e4fe611fc7f`. The pre-existing staged deletions/rename and unrelated unstaged/untracked files remain preserved. Next executable work: implement and focus-verify Bull Rush momentum/coupled movement first, then generic Ready and Search, updating this report and matrix at verified boundaries. No push occurred.
 
 ## Assignment and current state
 
@@ -58,7 +78,7 @@ The implementation commit used a separate `GIT_INDEX_FILE`, contained only the n
 ## Execution record
 
 Code checkpoint at task entry: `d1092fad79a1023c5a351a1f3af8eeb42d8566b2`.
-Engineering closeout commits: `b33113a23f6471547a0238c744d04e44376514e8`
+Engineering closeout commits: `b33113a23f6471547a0238c744d04e44376514e8`, `2f93dbe8e6b0e1cdb1a31629a0d9cdafff7d4232`, `16d93fb66a7819e24c2382145c00f4c1cc3b3402`, `5fa4b1071e61e1eb30bbeb832b5c6e4fe611fc7f`
 
 1. Start: `2026-11-29T13:47:45-03:00` | End: `2026-11-29T14:30:37-03:00` | Elapsed: `PT42M52S`
 2. Start: `2026-11-29T14:53:44-03:00` | End: `2026-11-29T15:43:12-03:00` | Elapsed: `PT49M28S`
