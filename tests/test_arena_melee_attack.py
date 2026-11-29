@@ -304,10 +304,13 @@ class TestArenaMeleeAttack(unittest.TestCase):
                 "'position':t.get_position().as_tuple()})); "
                 "open(sys.argv[2],'wb').write(s.save_encounter_bytes())"
             )
-            env = dict(os.environ, PYTHONPATH=f"{ROOT / 'src'}:{ROOT / 'examples'}")
+            env = dict(os.environ, PYTHONPATH=os.pathsep.join((
+                str(ROOT / "src"), str(ROOT / "examples"),
+                os.environ.get("PYTHONPATH", ""))))
             completed = subprocess.run([sys.executable, "-B", "-c", code,
                 str(pending_path), str(completed_path)], cwd=ROOT, env=env,
-                check=True, capture_output=True, text=True)
+                check=False, capture_output=True, text=True)
+            self.assertEqual(completed.returncode, 0, completed.stderr)
             restored_result = json.loads(completed.stdout)
             self.assertEqual((restored_result["status"], restored_result["outcome"],
                               restored_result["posture"]), ("completed", "success", "lying"))
