@@ -1092,9 +1092,12 @@ def _materialize_quarantined_movement_native(decoded, projection=None):
             'original', 'parent_container_id', 'personal_history', 'physical_fatigue',
             'physiology_id', 'possessions', 'skill_experience', 'skill_use_history',
             'spatial_state', 'strategy', 'top_facing', 'type', 'visual_occlusion',
-            'weapons', '_posture'}
-        _need(set(fields) == expected_fields,
-              'Being checkpoint has missing or unsupported movement state fields')
+            'weapons', '_posture', 'size_category'}
+        actual_fields = set(fields)
+        _need(actual_fields == expected_fields,
+              'Being checkpoint field mismatch: '
+              f'missing={sorted(expected_fields - actual_fields)}, '
+              f'unsupported={sorted(actual_fields - expected_fields)}')
         _need(graph.data(fields['personal_history']) is None,
               'personal-history-bearing Beings are outside movement restoration')
         name = graph.data(fields['name'])
@@ -1109,8 +1112,11 @@ def _materialize_quarantined_movement_native(decoded, projection=None):
         for field in ('top_facing', 'front_facing', 'parent_container_id',
                       'physiology_id', 'fatigue_level', 'effective_fitness',
                       'skill_experience', '_skill_practice_baselines',
-                      'possessions', 'weapons'):
+                      'possessions', 'weapons', 'size_category'):
             setattr(being, field, graph.value(fields[field]))
+        size_category = graph.data(fields['size_category'])
+        _need(size_category is None or type(size_category) is str and size_category,
+              'Being size category must be null or a nonempty string')
         facing = graph.data(fields['hex_facing'])
         posture = graph.data(fields['_posture'])
         being.set_hex_facing(facing)

@@ -305,8 +305,10 @@ def _admit_trusted_movement_arena(decoded, plan_wire):
         destination = CartesianPosition(*plan.destination)
     except (TypeError, ValueError, RuntimeError) as exc:
         raise RestorePreparationRejected(f'movement Arena admission inputs are invalid: {exc}') from exc
-    from measured_values import truncate_position
-    expected = truncate_position(layout.center_position(address, z=destination.z))
+    # R63 position is authoritative at full precision. Reconstruct the native
+    # cell center directly; truncation changes the accepted destination and can
+    # also make an otherwise valid continuation fail admission.
+    expected = layout.center_position(address, z=destination.z)
     if (not is_quarantined(world) or not is_quarantined(encounter)
             or encounter.progression_mode != 'quarantined_inspection'
             or boundary < 1 or inspection.boundary != boundary
@@ -498,8 +500,7 @@ def _trusted_continue_imported_movement_boundary(import_handle, movement_plan, *
         layout = ArenaHexLayout.rectangle(*plan.layout)
         address = HexAddress(*plan.cell)
         destination = CartesianPosition(*plan.destination)
-        from measured_values import truncate_position
-        expected_destination = truncate_position(layout.center_position(address, z=destination.z))
+        expected_destination = layout.center_position(address, z=destination.z)
     except (TypeError, ValueError) as exc:
         raise RestorePreparationRejected(f'movement-plan destination cannot be reconstructed: {exc}') from exc
     if destination != expected_destination:
@@ -597,7 +598,8 @@ def _trusted_continue_imported_movement_boundary(import_handle, movement_plan, *
             being.hex_facing, _projection(being.original), _projection(being.current),
             tuple(sorted(encounter.awareness[being_id])),
             tuple(record.boundary for record in after.histories[being_id]),
-            tuple(fingerprint(record) for record in being._atomic_target_history)))
+            tuple(fingerprint(record) for record in being._atomic_target_history),
+            being.size_category))
         observer_rows.append((being_id, encode_arena_perception_ledger(
             being._arena_perception_ledger, observer=being, encounter=encounter,
             registry=registry)))

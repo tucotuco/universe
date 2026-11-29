@@ -6546,7 +6546,22 @@ print(json.dumps({'missile_id':missile.id,'status':flight.status,
         addresses = [HexAddress(column, row)
                      for column in range(candidate.arena_map.width_cells)
                      for row in range(candidate.arena_map.height_cells)]
-        target_address = max(addresses, key=lambda address: math.dist(
+        from movement_intent import _movement_hexes
+        origin = layout.cell_at_position(start)
+        occupied = {layout.cell_at_position(part.native.being.get_position())
+                    for part in candidate.participants if part.native.being.id != being.id}
+        legal_destinations = []
+        for address in addresses:
+            if address == origin:
+                continue
+            target_position = layout.center_position(address, z=start.z)
+            try:
+                traversed = _movement_hexes(start, target_position, layout) - {origin}
+            except ValueError:
+                continue
+            if not traversed.intersection(occupied):
+                legal_destinations.append(address)
+        target_address = max(legal_destinations, key=lambda address: math.dist(
             start.as_tuple(), layout.center_position(address, z=start.z).as_tuple()))
         target = layout.center_position(target_address, z=start.z)
         self.assertGreater(math.dist(start.as_tuple(), target.as_tuple()), 0)
@@ -6601,8 +6616,8 @@ print(json.dumps({'missile_id':missile.id,'status':flight.status,
                 self.assertEqual(being.hex_facing, expected_facing)
         final = self.session.public_view()
         self.assertGreater(len(committed), 1)
-        self.assertEqual(being.get_position(), truncate_position(target))
-        committed_target = truncate_position(target)
+        self.assertEqual(being.get_position(), target)
+        committed_target = target
         self.assertEqual(final["player"]["position_meters"],
                          {"x": committed_target.x, "y": committed_target.y,
                           "z": committed_target.z})

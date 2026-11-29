@@ -44,7 +44,7 @@ assert after_followup==before_followup
 digest=lambda value: hashlib.sha256(repr(value).encode()).hexdigest()
 inspection=result.inspection
 rows=[(row[0], row[1], row[2], row[3], digest(row[4]), digest(row[5]),
-       row[6], row[7], row[8]) for row in result.native_beings]
+       row[6], row[7], row[8], row[9]) for row in result.native_beings]
 observers=[(row[0],digest(row[1])) for row in result.observer_evidence]
 print(json.dumps({
   'schema':result.schema, 'plan':digest(plan),
@@ -137,7 +137,7 @@ for being_id, being in sorted(private.native.beings):
     digest(_projection(being.original)),digest(_projection(being.current)),
     tuple(sorted(encounter.awareness[being_id])),
     tuple(row.boundary for row in being._atomic_target_history),
-    tuple(fingerprint(row) for row in being._atomic_target_history)))
+    tuple(fingerprint(row) for row in being._atomic_target_history),being.size_category))
   observers.append((being_id,digest(encode_arena_perception_ledger(
     being._arena_perception_ledger,observer=being,encounter=encounter,registry=registry))))
 print(json.dumps({'boundary':result.inspection.boundary,'latest':result.inspection.latest_boundary,
@@ -209,7 +209,8 @@ class NativeMovementContinuationTests(unittest.TestCase):
                 _digest(_projection(being.current)),
                 tuple(sorted(encounter.awareness[being.id])),
                 tuple(row.boundary for row in inspection.histories[being.id]),
-                tuple(fingerprint(row) for row in being._atomic_target_history)))
+                tuple(fingerprint(row) for row in being._atomic_target_history),
+                being.size_category))
             ledger = encode_arena_perception_ledger(being._arena_perception_ledger,
                 observer=being, encounter=encounter, registry=registry)
             observers.append((being.id, _digest(ledger)))

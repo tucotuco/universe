@@ -40,19 +40,53 @@ def fixture(seed=20261107):
 
 def move_player_to(session, candidate, player, address):
     layout = candidate.arena_map.layout
-    # R63 native positions retain full precision; the map center is the
-    # destination, without an older two-decimal display truncation.
-    destination = layout.center_position(address, z=player.get_position().z)
-    if player.get_position() == destination:
+    from collections import deque
+    from movement_intent import _movement_hexes
+
+    start = player.get_position()
+    origin = layout.cell_at_position(start)
+    if origin == address:
         return
-    session.choose_destination({"column": address.column, "row": address.row,
-                                "rate": "sprint", "facing_policy": "turn"})
-    for _ in range(100):
-        if session.public_view()["movement_plan"] is None:
-            break
-        session.advance_one_second()
-    if player.get_position() != destination:
-        raise AssertionError("native destination plan did not arrive")
+    occupied = {layout.cell_at_position(part.native.being.get_position())
+                for part in candidate.participants if part.native.being.id != player.id}
+    paths = deque([(origin, ())])
+    visited = {origin}
+    route = None
+    while paths:
+        cell, path = paths.popleft()
+        for neighbor in layout.neighbors(cell):
+            if not layout.contains(neighbor) or neighbor in visited:
+                continue
+            cell_start = layout.center_position(cell, z=start.z)
+            cell_end = layout.center_position(neighbor, z=start.z)
+            try:
+                crossed = _movement_hexes(cell_start, cell_end, layout) - {cell}
+            except ValueError:
+                continue
+            if crossed.intersection(occupied):
+                continue
+            next_path = (*path, neighbor)
+            if neighbor == address:
+                route = next_path
+                paths.clear()
+                break
+            visited.add(neighbor)
+            paths.append((neighbor, next_path))
+    if route is None:
+        raise AssertionError("fixture has no lawful path to the ground Object cell")
+    for destination_cell in route:
+        destination = layout.center_position(destination_cell, z=start.z)
+        if player.get_position() == destination:
+            continue
+        session.choose_destination({"column": destination_cell.column,
+                                    "row": destination_cell.row,
+                                    "rate": "sprint", "facing_policy": "turn"})
+        for _ in range(100):
+            if session.public_view()["movement_plan"] is None:
+                break
+            session.advance_one_second()
+        if player.get_position() != destination:
+            raise AssertionError("native destination plan did not arrive")
 
 
 class TestArenaGroundPickup(unittest.TestCase):
