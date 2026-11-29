@@ -90,6 +90,14 @@ FIELD_ADAPTERS = {
         "allowed": 'clipped_action_ids coupled_velocities source_action_id target_id velocity_m_s'.split(),
         "required": 'clipped_action_ids source_action_id target_id velocity_m_s'.split(),
     },
+    'action_evaluation.BullRushMotionEffect': {
+        "allowed": 'attacker_id attacker_mass_kg attacker_velocity_m_s axis common_axial_velocity_m_s defender_mass_kg defender_velocity_m_s source_action_id target_id'.split(),
+        "required": 'attacker_id attacker_mass_kg attacker_velocity_m_s axis common_axial_velocity_m_s defender_mass_kg defender_velocity_m_s source_action_id target_id'.split(),
+    },
+    'action_evaluation.BullRushTerminationEffect': {
+        "allowed": 'attacker_id source_action_id target_id'.split(),
+        "required": 'attacker_id source_action_id target_id'.split(),
+    },
     'action_evaluation.DefenseEffect': {
         "allowed": 'eligible kind source_action_id strike_id success'.split(),
         "required": 'eligible kind source_action_id strike_id success'.split(),
@@ -135,8 +143,8 @@ FIELD_ADAPTERS = {
         "required": '_encounter actor_id declared_roll end_time event_type group_fully_visible instrument_id ledger location name parent_event_id path_status resolution roll spotting_conditions start_time strategy target_id type universe'.split(),
     },
     'armor.ArmorDefinition': {
-        "allowed": 'armor_check_penalty cost defenses dexterity_check_penalty discovery_dc hardness height hit_points is_magical length obj_type tags weapon_categories weight width'.split(),
-        "required": 'armor_check_penalty cost defenses dexterity_check_penalty discovery_dc hardness height hit_points is_magical length obj_type tags weapon_categories weight width'.split(),
+        "allowed": 'armor_check_penalty cost defenses dexterity_check_penalty discovery_dc hardness height hit_points is_magical length obj_type ready_profiles tags weapon_categories weight width'.split(),
+        "required": 'armor_check_penalty cost defenses dexterity_check_penalty discovery_dc hardness height hit_points is_magical length obj_type ready_profiles tags weapon_categories weight width'.split(),
     },
     'armor.ArmorDictionary': {
         "allowed": 'object_categories objects'.split(),
@@ -159,15 +167,15 @@ FIELD_ADAPTERS = {
         "required": 'boundary encounter_id state'.split(),
     },
     'being.BeingDefinition': {
-        "allowed": 'abilities actions alignment armor_class armor_id body_parts challenge_rating cost discovery_dc experience hardness height hit_dice hit_points immunities is_magical languages length max_speed obj_type physiology_id psionics race reactions resistances senses skills spells states tags traits vulnerabilities weapon_categories weight width'.split(),
-        "required": 'abilities actions alignment armor_class armor_id body_parts challenge_rating cost discovery_dc experience hardness height hit_dice hit_points immunities is_magical languages length max_speed obj_type physiology_id psionics race reactions resistances senses skills spells states tags traits vulnerabilities weapon_categories weight width'.split(),
+        "allowed": 'abilities actions alignment armor_class armor_id body_parts challenge_rating cost discovery_dc experience hardness height hit_dice hit_points immunities is_magical languages length max_speed obj_type physiology_id psionics race reactions resistances senses skills spells states tags traits vulnerabilities weapon_categories ready_profiles weight width'.split(),
+        "required": 'abilities actions alignment armor_class armor_id body_parts challenge_rating cost discovery_dc experience hardness height hit_dice hit_points immunities is_magical languages length max_speed obj_type physiology_id psionics race reactions resistances senses skills spells states tags traits vulnerabilities weapon_categories ready_profiles weight width'.split(),
     },
     'being.BeingDictionary': {
         "allowed": 'object_categories objects'.split(),
         "required": 'object_categories objects'.split(),
     },
     'being.BeingInstance': {
-        "allowed": '_arena_initial_profile _arena_perception_ledger _atomic_target_history _posture _skill_practice_baselines alignment current current_armor_class effective_fitness exertion fatigue_level front_facing geometry hex_facing id name original parent_container_id personal_history physical_fatigue physiology_id possessions size_category skill_experience skill_use_history spatial_state strategy top_facing type visual_occlusion weapons'.split(),
+        "allowed": '_arena_initial_profile _arena_perception_ledger _arena_search_object_ledger _atomic_target_history _posture _skill_practice_baselines alignment current current_armor_class effective_fitness exertion fatigue_level front_facing geometry hex_facing id name original parent_container_id personal_history physical_fatigue physiology_id possessions size_category skill_experience skill_use_history spatial_state strategy top_facing type visual_occlusion weapons'.split(),
         "required": '_posture _skill_practice_baselines current effective_fitness exertion fatigue_level front_facing geometry hex_facing name original parent_container_id personal_history physical_fatigue physiology_id possessions skill_experience skill_use_history spatial_state strategy top_facing type visual_occlusion weapons'.split(),
     },
     'conditional_attributes.ConditionalAttributes': {
@@ -315,8 +323,8 @@ FIELD_ADAPTERS = {
         "required": 'actor_id defended_action_ids encounter end_time event_type instrument_id kind location name parent_event_id ready_at resolution result start_time strategy success target_action_id target_id threat_at_schedule type universe'.split(),
     },
     'object.ObjectDefinition': {
-        "allowed": 'cost discovery_dc hardness height hit_points is_magical length obj_type tags weapon_categories weight width'.split(),
-        "required": 'cost discovery_dc hardness height hit_points is_magical length obj_type tags weapon_categories weight width'.split(),
+        "allowed": 'cost discovery_dc hardness height hit_points is_magical length obj_type ready_profiles tags weapon_categories weight width'.split(),
+        "required": 'cost discovery_dc hardness height hit_points is_magical length obj_type ready_profiles tags weapon_categories weight width'.split(),
     },
     'object.ObjectDictionary': {
         "allowed": 'object_categories objects'.split(),
@@ -555,8 +563,8 @@ FIELD_ADAPTERS = {
         "required": 'critical_floor critical_fresh fast_budget fast_recovery peak_curve peak_floor slow_baseline slow_depletion slow_recovery_awake slow_recovery_sleep'.split(),
     },
     'weapon.WeaponDefinition': {
-        "allowed": 'attacks cost discovery_dc hardness height hit_points is_magical length magic_bonus obj_type tags weapon_categories weapon_size weight width'.split(),
-        "required": 'attacks cost discovery_dc hardness height hit_points is_magical length obj_type tags weapon_categories weapon_size weight width'.split(),
+        "allowed": 'attacks cost discovery_dc hardness height hit_points is_magical length magic_bonus obj_type ready_profiles tags weapon_categories weapon_size weight width'.split(),
+        "required": 'attacks cost discovery_dc hardness height hit_points is_magical length obj_type ready_profiles tags weapon_categories weapon_size weight width'.split(),
     },
     'weapon.WeaponDictionary': {
         "allowed": 'object_categories objects'.split(),
@@ -707,7 +715,8 @@ RUN_SPOT_FIELD_CLOSURE = {
                           'effective_fitness', 'exertion', 'size_category', 'skill_experience',
                           'skill_use_history', '_skill_practice_baselines',
                           'personal_history', '_atomic_target_history',
-                          '_arena_perception_ledger', '_arena_initial_profile'),
+                          '_arena_perception_ledger', '_arena_search_object_ledger',
+                          '_arena_initial_profile'),
         'derived': ('type',),
         'optional_values': {
             'spatial_state': ('null', 'spatial.SpatialState'),
@@ -722,6 +731,7 @@ RUN_SPOT_FIELD_CLOSURE = {
             'personal_history': ('null-only-in-this-subset',),
             '_arena_perception_ledger': ('absent-for-non-Arena',
                                          'arena_perception-ledger/1'),
+            '_arena_search_object_ledger': ('null-or-object-observation-ledger/1',),
             '_arena_initial_profile': ('absent-for-non-Arena',
                                        'npcgen-arena-initial-profile/1'),
         },
@@ -737,7 +747,7 @@ RUN_SPOT_FIELD_CLOSURE = {
                           'immunities', 'languages', 'psionics', 'spells',
                           'traits', 'states', 'actions', 'reactions',
                           'body_parts', 'armor_id', 'physiology_id', 'race',
-                          'discovery_dc'),
+                          'discovery_dc', 'ready_profiles'),
         'derived': (),
     },
     'object.ObjectDictionary': {
@@ -755,20 +765,22 @@ RUN_SPOT_FIELD_CLOSURE = {
     'object.ObjectDefinition': {
         'authoritative': ('obj_type', 'length', 'width', 'height', 'weight', 'cost',
                           'hardness', 'hit_points', 'is_magical', 'tags',
-                          'weapon_categories', 'discovery_dc'),
+                          'weapon_categories', 'discovery_dc', 'ready_profiles'),
         'derived': (),
     },
     'weapon.WeaponDefinition': {
         'authoritative': ('obj_type', 'length', 'width', 'height', 'weight', 'cost',
                           'hardness', 'hit_points', 'is_magical', 'magic_bonus', 'tags',
-                          'weapon_categories', 'discovery_dc', 'weapon_size', 'attacks'),
+                          'weapon_categories', 'discovery_dc', 'weapon_size', 'attacks',
+                          'ready_profiles'),
         'derived': (),
     },
     'armor.ArmorDefinition': {
         'authoritative': ('obj_type', 'length', 'width', 'height', 'weight', 'cost',
                           'hardness', 'hit_points', 'is_magical', 'tags',
                           'weapon_categories', 'discovery_dc', 'defenses',
-                          'armor_check_penalty', 'dexterity_check_penalty'),
+                          'armor_check_penalty', 'dexterity_check_penalty',
+                          'ready_profiles'),
         'derived': (),
     },
     'object.ObjectInstance': {

@@ -1665,7 +1665,81 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
         staged_velocities = dict(continued)
         if velocities is not None:
             staged_velocities.update(velocities)
-        motion=dict(_motion(positions,staged_velocities,ed['local_frame'],velocity_frame,next_boundary-ed['time']))
+        interval_duration=next_boundary-ed['time']
+        motion=dict(_motion(positions,staged_velocities,ed['local_frame'],velocity_frame,interval_duration))
+        # A Bull Rush pair shares one conserved velocity after contact. Arena
+        # hex occupancy remains a hard spatial constraint: if either member's
+        # destination is outside the authored layout or occupied by a third
+        # Being, clamp both translations for this interval while retaining
+        # their authoritative velocities for subsequent movement/stopping.
+        if ed['map'] is not None:
+            from arena_hex_map import layout_from_encounter_map
+            layout=layout_from_encounter_map(ed['map'])
+            if layout is not None:
+                from movement_intent import _movement_hexes
+                coupling_key='universe.native_bull_rush_coupling'
+                pairs=[]
+                for being_id in ed['being_list']:
+                    being=objects[being_id]
+                    tag=being.current.tags.get(coupling_key)
+                    if type(tag) is not dict:continue
+                    other_id=tag.get('counterpart_id')
+                    if (type(other_id) is str and being_id < other_id
+                            and other_id in ed['being_list']
+                            and objects[other_id].current.tags.get(coupling_key,{}).get('counterpart_id')==being_id):
+                        pairs.append((being_id,other_id))
+                for left_id,right_id in pairs:
+                    blocked=False
+                    destinations={}
+                    routes={}
+                    for identity in (left_id,right_id):
+                        start=positions[identity]
+                        vector=motion.get(identity,(0.0,0.0,0.0))
+                        end=CartesianPosition(start.x+vector[0]*interval_duration,
+                            start.y+vector[1]*interval_duration,start.z+vector[2]*interval_duration)
+                        cell=layout.cell_at_position(end)
+                        if cell is None:
+                            blocked=True
+                        destinations[identity]=(start,end,cell)
+                        routes[identity]=_movement_hexes(start,end,layout)
+                    pair_ids={left_id,right_id}
+                    for occupant_id in ed['being_list']:
+                        if occupant_id in pair_ids:continue
+                        occupant_start=positions.get(occupant_id)
+                        if occupant_start is None:continue
+                        occupant_vector=motion.get(occupant_id,(0.0,0.0,0.0))
+                        occupant_end=CartesianPosition(occupant_start.x+occupant_vector[0]*interval_duration,
+                            occupant_start.y+occupant_vector[1]*interval_duration,
+                            occupant_start.z+occupant_vector[2]*interval_duration)
+                        occupied_cell=layout.cell_at_position(occupant_start)
+                        occupied_route=_movement_hexes(occupant_start,occupant_end,layout)
+                        if (occupied_cell is None
+                                or layout.cell_at_position(occupant_end) is None):
+                            blocked=True
+                        else:
+                            for identity,(start,_,_) in destinations.items():
+                                route=routes[identity]-{layout.cell_at_position(start)}
+                                if (occupied_cell in route
+                                        or route & (occupied_route-{occupied_cell})):
+                                    blocked=True
+                    for object_id in ed['non_being_object_list']:
+                        obstacle=objects[object_id]
+                        if obstacle.parent_container_id is not None:continue
+                        if type(obstacle) not in (ObjectInstance,WeaponInstance,ArmorInstance):
+                            blocked=True
+                            continue
+                        obstacle_position=positions.get(object_id)
+                        if obstacle_position is None:continue
+                        obstacle_cell=layout.cell_at_position(obstacle_position)
+                        for identity,(start,end,_) in destinations.items():
+                            route=routes[identity]-{layout.cell_at_position(start)}
+                            if obstacle.geometry is None:
+                                if obstacle_cell in route:blocked=True
+                            elif obstacle.segment_intersection(start,end) is not None:
+                                blocked=True
+                    if blocked:
+                        motion[left_id]=(0.0,0.0,0.0)
+                        motion[right_id]=(0.0,0.0,0.0)
         taut_rope_groups = _taut_rope_motion_groups(
             encounter, objects, positions, motion)
         movement_stop_times = {} if movement_stop_times is None else dict(movement_stop_times)

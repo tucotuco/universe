@@ -29,9 +29,9 @@ def accept_spot_attention(encounter, actor_id, *, location_ledger=None):
 def accept_discovery_attention(encounter, actor_id, sense, *, location_ledger=None):
     """Accept a target-free authored Search, Spot, or Listen declaration.
 
-    Search/Listen candidates are admitted only by the explicit native source
-    facts carried in their tags; no location reach or sound propagation is
-    inferred by this adapter.
+    Search candidates are resolved privately from authored premises. The
+    caller supplies no hidden target identity; Search accepts the first
+    reachable/examinable candidate in stable identity order.
     """
     from activities import SpotAction
 
@@ -55,13 +55,23 @@ def accept_discovery_attention(encounter, actor_id, sense, *, location_ledger=No
                 return AttentionIntentResult(False, 'not_accepted')
 
         candidates = eligible_discovery_targets(encounter, actor_id, sense)
-        if len(candidates) != 1:
+        if not candidates:
             return AttentionIntentResult(False, 'not_accepted')
 
-        target_id = candidates[0]
+        target_id = candidates[0] if sense != 'search' else sorted(candidates)[0]
+        object_ledger = None
+        target = encounter.get_entity(target_id)
+        from object import ObjectInstance
+        if sense == 'search' and type(target) is ObjectInstance:
+            from object_observation import ObjectObservationLedger
+            actor = encounter.get_being(actor_id)
+            object_ledger = actor.__dict__.get('_arena_search_object_ledger')
+            if object_ledger is None:
+                object_ledger = ObjectObservationLedger(actor_id)
+                actor._arena_search_object_ledger = object_ledger
         action = SpotAction(encounter.universe, actor_id, target_id,
                             encounter.time, location_ledger=location_ledger,
-                            sense=sense)
+                            object_ledger=object_ledger, sense=sense)
         book = encounter._choice_book
         prior_drafts = set(book._drafts)
         try:
@@ -91,4 +101,22 @@ def eligible_discovery_targets(encounter, actor_id, sense):
         if sense == 'listen' and target.current.tags.get('arena_audible') is not True:
             continue
         candidates.append(being_id)
-    return tuple(dict.fromkeys(candidates))
+    if sense == 'search':
+        from object import ObjectInstance
+        actor = encounter.get_being(actor_id)
+        ledger = actor.__dict__.get('_arena_search_object_ledger')
+        known_objects = (set() if ledger is None else
+            {row.object_id for row in ledger.observations})
+        for identity, target in encounter.universe.object_registry.object_instances.items():
+            if (type(target) is not ObjectInstance
+                    or not (target.current.tags.get('arena_search_accessible') is True
+                            or target.current.tags.get('arena_searchable_area') is True)):
+                continue
+            if identity in known_objects or target.get_position() is None:
+                continue
+            distance = encounter.distance_between_entities(actor_id, identity)
+            if (type(distance) in (int, float) and distance <= 0.9144
+                    or target.current.tags.get('arena_search_examinable') is True):
+                candidates.append(identity)
+    return tuple(sorted(dict.fromkeys(candidates)) if sense == 'search'
+                 else dict.fromkeys(candidates))

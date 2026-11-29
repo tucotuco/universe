@@ -50,10 +50,10 @@ ACCEPTED_SCOPE_SENTINELS = (
     ("load-crossbow", "DONE (bounded)"),
 )
 
-PARTIAL_SCOPE_SENTINELS = (
-    ("ready-object", "no native general-Object readiness state/action"),
-    ("search", "Object/area candidates"),
-    ("bull-rush", "momentum/coupling effects"),
+R77_CLOSURE_SENTINELS = (
+    ("ready-object", "Object-intrinsic use timing"),
+    ("search", "observer-owned evidence only on success"),
+    ("bull-rush", "perfectly inelastic axial momentum transfer"),
 )
 
 
@@ -105,14 +105,16 @@ def main() -> None:
         counts[status] += 1
     if sum(counts.values()) != 65:
         fail("Action status accounting does not total 65")
+    if counts != {"DONE": 65, "PARTIAL": 0, "OPEN": 0, "BLOCKED": 0}:
+        fail("R77 Phase 1 closeout requires all 65 bounded Actions DONE")
     for action_id, sentinel in ACCEPTED_SCOPE_SENTINELS:
         detail = records.get(action_id, (None, ""))[1]
         if sentinel not in detail:
             fail(f"accepted bounded scope {action_id} lost its DONE evidence")
-    for action_id, sentinel in PARTIAL_SCOPE_SENTINELS:
+    for action_id, sentinel in R77_CLOSURE_SENTINELS:
         detail = records.get(action_id, (None, ""))[1]
         if sentinel not in detail:
-            fail(f"remaining PARTIAL scope {action_id} lost its specific gap")
+            fail(f"R77 closure evidence for {action_id} is missing")
     for action_id in ("grapple", "grapple-escape", "overrun", "pin-from-above",
             "pin-from-below", "reverse", "takedown", "trip", "bull-rush"):
         if action_id not in records:
@@ -198,6 +200,9 @@ def main() -> None:
         "docs/encounters/encounters-consistency-decisions-r74.md",
         "docs/encounters/operative-encounter-rules-r76.md",
         "docs/reports/U-ACT-FULL-003-action-reconciliation-report.md",
+        "docs/assignments/U-ACT-FULL-003-R76-action-closure.md",
+        "docs/process/DEVELOPMENT-PROCESS.md",
+        "AGENTS.md",
         "tools/check_uact_delivery.py",
         "workspace/projectile-playtest/README.md",
     }

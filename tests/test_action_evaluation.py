@@ -929,7 +929,7 @@ class TestActionEvaluation(unittest.TestCase):
 
     def test_voluntary_release_releases_only_the_selected_grip_without_rng(self):
         from physical_contact import active_contact_state
-        self.a.set_position(CartesianPosition(0,0,0)); self.b.set_position(CartesianPosition(.2,0,0))
+        self.a.set_position(CartesianPosition(-3,0,0)); self.b.set_position(CartesianPosition(.2,0,0))
         self.a.current.body_parts['left hand'] = None
         self.a.current.body_parts['right hand'] = None
         self.a.current.skills.skills['improved grapple'] = 100
@@ -1242,6 +1242,177 @@ class TestActionEvaluation(unittest.TestCase):
         result=self.enc.inspect_committed(1).action(rush.id)
         self.assertEqual(result.facts.outcome,'success_pending_displacement')
         self.assertEqual((self.a.get_position(),self.b.get_position()),before)
+
+    def test_r77_bull_rush_conserves_axial_momentum_and_moves_coupled_pair(self):
+        self.a.set_position(CartesianPosition(0,0,0)); self.b.set_position(CartesianPosition(.8,0,0))
+        self.a.set_hex_facing(0)
+        self.a.size_category=self.b.size_category='medium'
+        # Configuration weights are pounds; R77's reference masses are 90 kg and 45 kg.
+        equipment_lb = lambda being: sum(
+            self.world.get_object_by_id(identity).current.weight
+            for identity in being.possessions
+            if self.world.get_object_by_id(identity) is not None)
+        self.a.current.weight=90/0.45359237-equipment_lb(self.a)
+        self.b.current.weight=45/0.45359237-equipment_lb(self.b)
+        self.a.spatial_state.set_velocity((.5,0,0))
+        self.b.spatial_state.set_velocity((0,0,0))
+        self.enc.enable_transactional_progression(quiescent=True)
+        rush=Action(self.world,0,1,'bull rush',self.a.id,self.b.id,None)
+        rush.bull_rush_target_willing=True
+        actor_mass=(self.a.current.weight+equipment_lb(self.a))*0.45359237
+        defender_mass=(self.b.current.weight+equipment_lb(self.b))*0.45359237
+        self.enc.schedule_action(rush)
+        self.enc.step(1)
+        common=actor_mass*.5/(actor_mass+defender_mass)
+        self.assertAlmostEqual(self.a.spatial_state.velocity_m_s[0],common,places=6)
+        self.assertAlmostEqual(self.b.spatial_state.velocity_m_s[0],common,places=6)
+        self.assertAlmostEqual(actor_mass*.5,(actor_mass+defender_mass)*common,places=6)
+        first_gap=self.b.get_position().x-self.a.get_position().x
+        self.enc.step(1)
+        self.assertAlmostEqual(self.a.get_position().x,.5+common,places=6)
+        self.assertAlmostEqual(self.b.get_position().x,.8+common,places=6)
+        self.assertAlmostEqual(self.b.get_position().x-self.a.get_position().x,first_gap,places=12)
+        from types import SimpleNamespace
+        first_view=SimpleNamespace(id=self.a.id,position=CartesianPosition(0,0,0),
+                                   data={'moving_mass_kg':90.0})
+        second_view=SimpleNamespace(id=self.b.id,position=CartesianPosition(.2,0,0),
+                                    data={'moving_mass_kg':45.0})
+        reference=SimpleNamespace(
+            entity=lambda identity: first_view if identity == self.a.id else second_view,
+            motion_velocities_m_s={self.a.id:(3.0,0.0,0.0),
+                                   self.b.id:(0.0,0.0,0.0)})
+        from action_evaluation import _bull_rush_momentum_effect
+        example=_bull_rush_momentum_effect(reference,SimpleNamespace(
+            actor_id=self.a.id,target_id=self.b.id,id='r77-reference'))
+        self.assertAlmostEqual(example.common_axial_velocity_m_s,2.0,places=12)
+        self.assertAlmostEqual(90*3.0,
+            90*example.common_axial_velocity_m_s+45*example.common_axial_velocity_m_s,places=12)
+
+    def test_r77_bull_rush_obstruction_clamps_pair_without_erasing_momentum(self):
+        from arena_hex_map import ArenaHexLayout, HexAddress, encounter_map_descriptor
+        layout=ArenaHexLayout.rectangle(6,3)
+        self.enc.map=encounter_map_descriptor(layout)
+        origin=layout.center_position(HexAddress(1,1))
+        blocker_id=self.world.make_being('Human','R77 Bull Rush obstruction')
+        blocker=self.world.get_object_by_id(blocker_id)
+        blocker.set_position(layout.center_position(HexAddress(4,1)))
+        self.enc.add_being(blocker_id)
+        self.a.set_position(origin)
+        self.b.set_position(CartesianPosition(origin.x+.2,origin.y,origin.z))
+        self.a.set_hex_facing(0)
+        self.a.size_category=self.b.size_category='medium'
+        self.a.spatial_state.set_velocity((3,0,0))
+        self.b.spatial_state.set_velocity((3,0,0))
+        self.a.current.tags['universe.native_bull_rush_coupling']={
+            'counterpart_id':self.b.id,'source_action_id':'r77-test-coupling'}
+        self.b.current.tags['universe.native_bull_rush_coupling']={
+            'counterpart_id':self.a.id,'source_action_id':'r77-test-coupling'}
+        self.enc.enable_transactional_progression(quiescent=True)
+        before=(self.a.get_position(),self.b.get_position())
+        self.enc.step(1)
+        coupled_velocity=self.a.spatial_state.velocity_m_s
+        self.enc.step(1)
+        self.assertEqual((self.a.get_position(),self.b.get_position()),before)
+        self.assertEqual(self.a.spatial_state.velocity_m_s,coupled_velocity)
+        self.assertEqual(self.b.spatial_state.velocity_m_s,coupled_velocity)
+
+    def test_r77_bull_rush_failed_continuation_ends_coupling_and_keeps_velocity(self):
+        self.a.set_position(CartesianPosition(0,0,0));self.b.set_position(CartesianPosition(.2,0,0))
+        self.a.set_hex_facing(0)
+        self.a.size_category=self.b.size_category='medium'
+        self.enc.enable_transactional_progression(quiescent=True)
+        first=Action(self.world,0,1,'bull rush',self.a.id,self.b.id,None)
+        first.bull_rush_target_willing=True
+        self.enc.schedule_action(first);self.enc.step(1)
+        self.a.spatial_state.set_velocity((.7,0,0))
+        self.b.spatial_state.set_velocity((.7,0,0))
+        retained=self.a.spatial_state.velocity_m_s
+        follow=Action(self.world,1,2,'bull rush',self.a.id,self.b.id,None)
+        follow.bull_rush_continuation=True
+        follow.charge_continuation_source_id=first.id
+        self.enc.schedule_action(follow)
+        with patch.object(_ProvisionalRandom,'roll',side_effect=(1,1,1,6,6,6)):
+            self.enc.step(1)
+        self.assertEqual(self.enc.inspect_committed(2).action(follow.id).facts.outcome,'failed')
+        self.assertNotIn('universe.native_bull_rush_coupling',self.a.current.tags)
+        self.assertNotIn('universe.native_bull_rush_coupling',self.b.current.tags)
+        self.assertEqual(self.a.spatial_state.velocity_m_s,retained)
+        self.assertEqual(self.b.spatial_state.velocity_m_s,retained)
+
+    def test_r77_bull_rush_tied_continuation_ends_coupling_without_velocity_loss(self):
+        self.a.set_position(CartesianPosition(0,0,0));self.b.set_position(CartesianPosition(.2,0,0))
+        self.a.set_hex_facing(0)
+        self.a.size_category=self.b.size_category='medium'
+        self.enc.enable_transactional_progression(quiescent=True)
+        first=Action(self.world,0,1,'bull rush',self.a.id,self.b.id,None)
+        first.bull_rush_target_willing=True
+        self.enc.schedule_action(first);self.enc.step(1)
+        self.a.spatial_state.set_velocity((.7,0,0))
+        self.b.spatial_state.set_velocity((.7,0,0))
+        continuation=Action(self.world,1,2,'bull rush',self.a.id,self.b.id,None)
+        continuation.bull_rush_continuation=True
+        continuation.charge_continuation_source_id=first.id
+        self.enc.schedule_action(continuation)
+        with patch.object(_ProvisionalRandom,'roll',side_effect=(1,1,1,1,1,2)):
+            self.enc.step(1)
+        result=self.enc.inspect_committed(2).action(continuation.id)
+        self.assertEqual(result.facts.outcome,'failed')
+        self.assertNotIn('universe.native_bull_rush_coupling',self.a.current.tags)
+        self.assertNotIn('universe.native_bull_rush_coupling',self.b.current.tags)
+        self.assertEqual(self.a.spatial_state.velocity_m_s,(.7,0,0))
+        self.assertEqual(self.b.spatial_state.velocity_m_s,(.7,0,0))
+
+    def test_r77_unified_ready_uses_loaded_object_configuration_and_persists(self):
+        import csv, json, tempfile
+        from object import ObjectDictionary
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'objects.tsv'
+            with open(ROOT/'src/config/objects.tsv',newline='',encoding='utf-8') as source:
+                rows=list(csv.DictReader(source,delimiter='\t'))
+                columns=list(rows[0])
+            for row in rows:
+                if row['obj_type']=='Rock':
+                    row['ready_profiles']=json.dumps({'use':2})
+            with open(path,'w',newline='',encoding='utf-8') as target:
+                writer=csv.DictWriter(target,fieldnames=columns,delimiter='\t',lineterminator='\n')
+                writer.writeheader();writer.writerows(rows)
+            self.world.library.object_dictionary=ObjectDictionary(str(path))
+            object_id=self.world.make_object('Rock','Test rock')
+            self.enc.add_object(object_id)
+            obj=self.world.get_object_by_id(object_id)
+            obj.parent_container_id=self.a.id
+            self.a.possessions.append(object_id)
+            self.a.current.body_parts['left hand']=object_id
+            self.enc.enable_transactional_progression(quiescent=True)
+            ready=ReadyPreparationAction(self.enc,self.a.id,object_id,'use')
+            self.enc.schedule_action(ready)
+            self.enc.step(2)
+            from weapon import native_ready_preparation
+            record=native_ready_preparation(obj)
+            self.assertEqual(record['motion'],'use')
+            self.assertEqual(record['readying_seconds'],2)
+
+    def test_r77_ordinary_object_readiness_inventory_keeps_zero_unknown_and_included_distinct(self):
+        import csv,json
+        with open(ROOT/'src/config/objects.tsv',newline='',encoding='utf-8') as source:
+            objects={row['obj_type']:json.loads(row['ready_profiles'])
+                for row in csv.DictReader(source,delimiter='\t')}
+        zero={'Linen pillow','Silk pillow','Ale (pint)','Beer (pint)',
+            'Awl (leather)','Backpack (80 lb. capacity)',
+            "Adder's-tongue ointment (oz.)",'Birthwort (oz.)',
+            'Amaryllis stalk (ea.)','Belladonna (oz.)','Brick','Brocade (yd.)',
+            'Barley, rye, corn  (lb.)','Beef (lb.)','Acid (strong, oz.)',
+            'Acorns (lb.)','Rock'}
+        not_applicable={'Breeches','Cap','Bit and Bridle','Halter','Barge',
+            'Canoe (small)','Boar','Bull'}
+        self.assertEqual(len(objects),37)
+        self.assertTrue(all(objects[name]=={'*':0} for name in zero))
+        self.assertTrue(all(objects[name]=={'*':'not_applicable'}
+            for name in not_applicable))
+        included={name for name,profile in objects.items()
+            if profile=={'*':'included'}}
+        self.assertEqual(len(included),12)
+        self.assertEqual(len(zero|not_applicable|included),37)
 
     def test_explicitly_willing_bull_rush_skips_contest_draws_and_keeps_displacement_bounded(self):
         self.a.set_position(CartesianPosition(0,0,0)); self.b.set_position(CartesianPosition(.2,0,0))

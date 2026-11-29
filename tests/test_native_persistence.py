@@ -5425,6 +5425,161 @@ print(json.dumps({'time':enc.time,'rng':rng.state,
         self.assertEqual(actual['outcomes'], expected['outcomes'])
         self.assertEqual(actual['awareness'], expected['awareness'])
 
+    def test_r77_ready_object_configuration_and_completed_state_restore_in_fresh_process(self):
+        import csv, json, os
+        from object import ObjectDictionary
+        from activities import ReadyPreparationAction
+        world, encounter, rng, actor, _target, _weapon_id = self._combat_encounter()
+        with tempfile.TemporaryDirectory() as directory:
+            config=Path(directory)/'objects.tsv'
+            with open(ROOT/'src/config/objects.tsv',newline='',encoding='utf-8') as source:
+                rows=list(csv.DictReader(source,delimiter='\t')); fields=list(rows[0])
+            for row in rows:
+                if row['obj_type']=='Rock': row['ready_profiles']=json.dumps({'use':2})
+            with open(config,'w',newline='',encoding='utf-8') as output:
+                writer=csv.DictWriter(output,fieldnames=fields,delimiter='\t',lineterminator='\n')
+                writer.writeheader();writer.writerows(rows)
+            world.library.object_dictionary=ObjectDictionary(str(config))
+            object_id=world.make_object('Rock','Configured rock')
+            encounter.add_object(object_id)
+            obj=world.get_object_by_id(object_id)
+            obj.parent_container_id=actor.id
+            actor.possessions.append(object_id)
+            actor.current.body_parts['left hand']=object_id
+            ready=ReadyPreparationAction(encounter,actor.id,object_id,'use')
+            encounter.schedule_action(ready)
+            encounter.step(2)
+            wire=export_save(encounter)
+            path=Path(directory)/'r77-ready-save.json'
+            path.write_bytes(wire)
+            child=r'''import json,sys
+from native_persistence import load_path
+from weapon import native_ready_preparation
+world,encounter,rng=load_path(sys.argv[1])
+obj=world.get_object_by_id(sys.argv[2])
+record=native_ready_preparation(obj)
+assert obj.current.ready_profiles=={'use':2}
+assert record['motion']=='use' and record['readying_seconds']==2
+print(json.dumps({'time':encounter.time,'rng':repr(rng.state),'record':record},sort_keys=True))'''
+            result=subprocess.run([sys.executable,'-B','-c',child,str(path),object_id],
+                cwd=ROOT,env={**os.environ,'PYTHONPATH':f'{ROOT / "src"}:{ROOT / "examples"}'},
+                text=True,capture_output=True,check=False,timeout=45)
+        self.assertEqual(result.returncode,0,result.stderr)
+        restored=json.loads(result.stdout)
+        self.assertEqual(restored['time'],2)
+        self.assertEqual(restored['record']['ready_action_id'],ready.id)
+
+    def test_r77_search_finds_objects_and_areas_without_failure_evidence_leak(self):
+        import os
+        world, encounter, _rng, actor, _target, _weapon_id = self._combat_encounter()
+        from object_observation import ObjectObservationLedger
+        ledger=ObjectObservationLedger(actor.id)
+        actor._arena_search_object_ledger=ledger
+        hidden_id=world.make_object('Rock','Hidden rock')
+        encounter.add_object(hidden_id)
+        hidden=world.get_object_by_id(hidden_id)
+        hidden.set_position(CartesianPosition(.5,0,0))
+        hidden.current.discovery_dc=30
+        hidden.current.tags['arena_search_accessible']=True
+        failed=SpotAction(world,actor.id,hidden_id,0,die_roll=1,
+                          object_ledger=ledger,sense='search',
+                          id='r77-search-object-failure')
+        encounter.schedule_action(failed)
+        encounter.step(6)
+        self.assertEqual(failed.resolution.outcome,'failure')
+        self.assertEqual(ledger.observations,())
+
+        area_id=world.make_object('Brick','Hidden searchable area')
+        encounter.add_object(area_id)
+        area=world.get_object_by_id(area_id)
+        area.set_position(CartesianPosition(.6,0,0))
+        area.current.discovery_dc=1
+        area.current.tags['arena_searchable_area']=True
+        area.current.tags['arena_search_examinable']=True
+        found=SpotAction(world,actor.id,area_id,6,die_roll=20,
+                         object_ledger=ledger,sense='search',
+                         id='r77-search-area-success')
+        encounter.schedule_action(found)
+        encounter.step(6)
+        self.assertEqual(found.resolution.outcome,'success')
+        self.assertEqual(len(ledger.observations),1)
+        observation=ledger.observations[0]
+        self.assertEqual(observation.object_id,area_id)
+        self.assertEqual(observation.basis,'successful_deliberate_search')
+        self.assertEqual(observation.position,area.get_position())
+        binding=RecipientBinding(world,encounter.id,'r77-search-ledger',
+            'observer_object_evidence',(actor.id,),ledger)
+        wire=export_save(encounter,recipient_bindings=(binding,))
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'r77-search-save.json';path.write_bytes(wire)
+            child=r'''import json,sys
+from native_persistence import load_path
+world,enc,rng=load_path(sys.argv[1])
+actor=world.get_object_by_id(sys.argv[2])
+ledger=actor.__dict__['_arena_search_object_ledger']
+assert len(ledger.observations)==1
+row=ledger.observations[0]
+assert row.object_id==sys.argv[3] and row.basis=='successful_deliberate_search'
+print(json.dumps({'time':enc.time,'row':[row.id,row.object_id,row.basis,
+ row.boundary,list(row.position.as_tuple())]},sort_keys=True))'''
+            result=subprocess.run([sys.executable,'-B','-c',child,str(path),actor.id,area_id],
+                cwd=ROOT,env={**os.environ,'PYTHONPATH':f'{ROOT / "src"}:{ROOT / "examples"}'},
+                text=True,capture_output=True,check=False,timeout=45)
+        self.assertEqual(result.returncode,0,result.stderr)
+        restored=json.loads(result.stdout)
+        self.assertEqual(restored['time'],12)
+        self.assertEqual(restored['row'][1],area_id)
+
+    def test_r77_bull_rush_coupling_restores_and_continues_in_fresh_process(self):
+        import os
+        from action import Action
+        world,encounter,_rng,actor,target,_weapon_id=self._combat_encounter()
+        actor.set_position(CartesianPosition(0,0,0))
+        target.set_position(CartesianPosition(.8,0,0))
+        actor.set_hex_facing(0)
+        actor.size_category=target.size_category='medium'
+        actor.spatial_state.set_velocity((.5,0,0))
+        rush=Action(world,0,1,'bull rush',actor.id,target.id,None)
+        rush.bull_rush_target_willing=True
+        encounter.schedule_action(rush);encounter.step(1)
+        initial_gap=target.get_position().x-actor.get_position().x
+        wire=export_save(encounter)
+        encounter.step(1)
+        expected={
+            'time':encounter.time,
+            'positions':[actor.get_position().as_tuple(),target.get_position().as_tuple()],
+            'velocities':[actor.spatial_state.velocity_m_s,target.spatial_state.velocity_m_s],
+            'rng':repr(_rng.state),
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'r77-bull-rush.json';path.write_bytes(wire)
+            child=r'''import json,sys
+from native_persistence import load_path
+world,enc,rng=load_path(sys.argv[1])
+a=world.get_object_by_id(sys.argv[2]);b=world.get_object_by_id(sys.argv[3])
+key='universe.native_bull_rush_coupling'
+assert a.current.tags[key]['counterpart_id']==b.id
+assert b.current.tags[key]['counterpart_id']==a.id
+assert a.spatial_state.velocity_m_s==b.spatial_state.velocity_m_s
+before=(a.get_position().x,b.get_position().x)
+enc.step(1)
+a=world.get_object_by_id(sys.argv[2]);b=world.get_object_by_id(sys.argv[3])
+assert abs((b.get_position().x-a.get_position().x)-(before[1]-before[0]))<1e-12
+print(json.dumps({'time':enc.time,'positions':[a.get_position().as_tuple(),b.get_position().as_tuple()],
+ 'velocities':[a.spatial_state.velocity_m_s,b.spatial_state.velocity_m_s],
+ 'rng':repr(rng.state)},sort_keys=True))'''
+            result=subprocess.run([sys.executable,'-B','-c',child,str(path),actor.id,target.id],
+                cwd=ROOT,env={**os.environ,'PYTHONPATH':f'{ROOT / "src"}:{ROOT / "examples"}'},
+                text=True,capture_output=True,check=False,timeout=45)
+        self.assertEqual(result.returncode,0,result.stderr)
+        restored=json.loads(result.stdout)
+        self.assertEqual(restored['time'],expected['time'])
+        self.assertEqual(restored['positions'],[list(row) for row in expected['positions']])
+        self.assertEqual(restored['velocities'],[list(row) for row in expected['velocities']])
+        self.assertEqual(restored['rng'],expected['rng'])
+        self.assertAlmostEqual(restored['positions'][1][0]-restored['positions'][0][0],
+            initial_gap,places=12)
+
     def test_simultaneous_native_melee_batch_restores_causal_effects_and_continues(self):
         from melee_combat import MeleeStrike, effective_melee_reach_meters
         world, encounter, rng, first, second, first_weapon_id = self._combat_encounter()

@@ -18,9 +18,10 @@ class ArmorDefinition(ObjectDefinition):
     def __init__(self, obj_type, cost, weight, Bh, Ph, Sh, Bd, Pd, Sd, 
                  armor_check_penalty, dexterity_check_penalty, hit_points, 
                  length=0, width=0, height=0, hardness=0, is_magical=False, tags=None, 
-                 weapon_categories=None):
+                 weapon_categories=None, ready_profiles=None):
         super().__init__(obj_type, length, width, height, weight, cost, hardness, 
-                         hit_points, is_magical, tags, weapon_categories)
+                         hit_points, is_magical, tags, weapon_categories,
+                         ready_profiles=ready_profiles)
         self.defenses = {
             'B': {'h': convert_to_numeric(Bh), 
                   'd': convert_to_numeric(Bd)},
@@ -55,7 +56,8 @@ class ArmorDefinition(ObjectDefinition):
             self.hardness,
             self.is_magical,
             self.tags.copy(),
-            self.weapon_categories.copy())
+            self.weapon_categories.copy(),
+            self.ready_profiles)
         return new_armor_definition
 
     def to_json(self):
@@ -264,17 +266,14 @@ class ArmorDictionary(ObjectDictionary):
         '''
         Get ArmorDefinitions from a CSV file.
         '''
-        p = True
-        with open(filename, 'r') as f:
-            lines = f.readlines()
-            headers = lines[0].strip().split('\t')
-            if p==True:
-                p = False
-            for line in lines[1:]:
-                fields = line.strip().split('\t')
-                armor_dict = {}
-                for i in range(len(headers)):
-                    armor_dict[headers[i]] = fields[i]
+        import csv, json
+        with open(filename, 'r', newline='', encoding='utf-8') as f:
+            for armor_dict in csv.DictReader(f, delimiter='\t'):
+                armor_dict = {key: value for key, value in armor_dict.items()
+                    if key is not None and key != ''}
+                raw_profiles = armor_dict.get('ready_profiles')
+                armor_dict['ready_profiles'] = (None if raw_profiles in (None, '')
+                    else json.loads(raw_profiles))
                 armor = ArmorDefinition(**armor_dict)
                 self.objects[armor.obj_type] = armor
 

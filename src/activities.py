@@ -396,17 +396,47 @@ class PickUpAction(Action):
 
 
 class ReadyPreparationAction(Action):
-    """Prepare a held Weapon for an attack motion or the adopted pole set."""
+    """Prepare a held Object from its configured, use-specific requirement."""
 
     def __init__(self, encounter, actor_id, weapon_id, motion, start_time=None, *, strategy=None, ammunition_id=None, id=None):
         from being import BeingInstance
         from weapon import WeaponInstance, weapon_readying_time
         from strategy import Strategy
-        if type(motion) is not str or motion not in ('swing', 'thrust', 'set pole', 'span', 'reload', 'nock', 'load'):
-            raise ValueError('weapon Ready requires swing, thrust, set-pole, crossbow-span, or magazine-reload preparation')
+        if type(motion) is not str or not motion:
+            raise ValueError('Ready requires a nonempty intended-use key')
         weapon = encounter.universe.get_object_by_id(weapon_id)
         if type(weapon) is not WeaponInstance:
-            raise ValueError('weapon Ready requires an exact native WeaponInstance')
+            from object import ObjectInstance, ready_preparation_requirement
+            if type(weapon) is not ObjectInstance:
+                raise ValueError('Ready requires a registered native ObjectInstance')
+            if motion in ('set pole', 'span', 'reload', 'nock', 'load'):
+                raise ValueError('Action-specific weapon preparation remains a distinct mechanism')
+            seconds = ready_preparation_requirement(weapon, motion)
+            if seconds in (None, 'unknown'):
+                raise ValueError('Object Ready timing is unknown in its configuration')
+            if seconds == 'not_applicable':
+                raise ValueError('Ready is not applicable to this Object use')
+            if seconds == 'included':
+                raise ValueError('preparation is included in its distinct Action and cannot be scheduled as Ready')
+            if seconds == 0:
+                raise ValueError('this Object use requires no preparation; no Ready Action is scheduled')
+            if type(seconds) is not int or seconds < 1:
+                raise ValueError('configured Object Ready timing is invalid')
+            start = encounter.time if start_time is None else start_time
+            if (type(start) not in (int, float) or not math.isfinite(start)
+                    or start < 0 or not float(start).is_integer()):
+                raise ValueError('Ready must begin at an integer Encounter second')
+            super().__init__(encounter.universe, start, start + seconds, 'ready object',
+                             actor_id, weapon_id, instrument_id=None,
+                             parent_event_id=encounter.id, id=id)
+            self.encounter = encounter
+            self.ready_motion = motion
+            self.readying_seconds = seconds
+            self.pole_set = False
+            self.ammunition_ids = ()
+            self.nocked_ammunition_id = None
+            self.end_time = start + seconds
+            return
         pole_set = motion == 'set pole'
         ammunition_ids = ()
         if motion == 'load':
@@ -478,8 +508,7 @@ class ReadyPreparationAction(Action):
         elif motion == 'span':
             from archery_catalog import profile_for
             profile = profile_for(weapon.current.obj_type)
-            span_seconds = {'Hand crossbow': 3, 'Light crossbow': 4,
-                            'Heavy crossbow': 5, 'Repeating crossbow': 2}.get(weapon.current.obj_type)
+            span_seconds = weapon.current.ready_profiles.get('span') if weapon.current.ready_profiles else None
             if profile is None or profile.mechanism not in (
                     'manual-spanning', 'mechanical-spanning', 'six-bolt-magazine') or span_seconds is None:
                 raise ValueError('span requires a supported crossbow')
@@ -495,7 +524,10 @@ class ReadyPreparationAction(Action):
                 raise ValueError('set pole requires an adopted spear- or lance-group weapon with a thrust')
             from strategy import Strategy
             selected_strategy = strategy or Strategy()
-            seconds = max(1, 4 - selected_strategy.timing_adjustment())
+            configured = weapon.current.ready_profiles.get('set pole') if weapon.current.ready_profiles else None
+            if type(configured) is not int or configured < 1:
+                raise ValueError('set-pole Ready timing is missing from the weapon configuration')
+            seconds = max(1, configured - selected_strategy.timing_adjustment())
             ready_motion = 'set pole'
         else:
             seconds = weapon_readying_time(weapon, motion)
@@ -519,6 +551,7 @@ class ReadyPreparationAction(Action):
     def prepare_schedule(self, encounter):
         from being import BeingInstance
         from weapon import WeaponInstance, native_ready_preparation
+        from object import ObjectInstance
         from atomic_publication import publication_owned
         activation = (encounter.arena_activation_enabled and publication_owned(encounter)
                       and (not encounter.initiated or encounter.arena_activation is not None))
@@ -527,8 +560,20 @@ class ReadyPreparationAction(Action):
             raise ValueError('weapon Ready requires its native transactional Encounter')
         actor = encounter.get_being(self.actor_id)
         weapon = encounter.universe.get_object_by_id(self.target_id)
-        if (type(actor) is not BeingInstance or type(weapon) is not WeaponInstance
-                or self.target_id not in actor.weapons
+        if type(actor) is not BeingInstance or type(weapon) not in (WeaponInstance, ObjectInstance):
+            raise ValueError('Ready requires a Being and a native carried Object')
+        if type(weapon) is not WeaponInstance:
+            from object import ready_preparation_requirement
+            requirement = ready_preparation_requirement(weapon, self.ready_motion)
+            held = self.target_id in actor.current.body_parts.values()
+            if (self.target_id not in actor.possessions or weapon.parent_container_id != actor.id
+                    or not held or requirement != self.readying_seconds
+                    or requirement in (None, 0, 'not_applicable')):
+                raise ValueError('Object Ready requires a positively timed configured use and same-owner held Object')
+            if native_ready_preparation(weapon) is not None:
+                raise ValueError('Object already has completed Ready preparation')
+            return PreparedSchedule.from_action(self)
+        if (self.target_id not in actor.weapons
                 or self.target_id not in actor.armed_with(encounter.universe).values()):
             raise ValueError('Ready requires a currently held weapon')
         if (self.ready_motion not in ('reload', 'load')
@@ -1051,9 +1096,9 @@ class SpotAction(Action):
         else:
             conditions = (HearingConditions(tuple(spotting_conditions)) if sense == 'listen'
                           else SpottingConditions(tuple(spotting_conditions)))
-        if sense != 'spot' and (ledger is not None or group_fully_visible
-                                or location_ledger is not None or object_ledger is not None):
-            raise ValueError('Search and Listen use observer-owned Arena evidence only')
+        if sense == 'listen' and (ledger is not None or group_fully_visible
+                                  or location_ledger is not None or object_ledger is not None):
+            raise ValueError('Listen uses observer-owned Arena evidence only')
         super().__init__(universe, start_time, None, sense, actor_id,
                          target_id, instrument_id=None, id=id)
         self.end_time = start_time + 6
@@ -1078,13 +1123,27 @@ class SpotAction(Action):
         if self.start_time < encounter.time:
             raise ValueError("spotting activity cannot begin before scheduling time")
         if self.event_type in ('search', 'listen'):
-            target = encounter.get_being(self.target_id)
+            target = encounter.get_entity(self.target_id)
             if target is None:
-                raise ValueError(f'{self.event_type.title()} requires a participating Being target')
+                raise ValueError(f'{self.event_type.title()} requires a participating target')
+            from being import BeingInstance
+            from object import ObjectInstance
+            if self.event_type == 'listen' and type(target) is not BeingInstance:
+                raise ValueError('Listen requires a Being target')
+            if self.event_type == 'search' and type(target) not in (BeingInstance, ObjectInstance):
+                raise ValueError('Search requires a Being or searchable Object target')
             tags = target.current.tags
             premise = 'arena_search_accessible' if self.event_type == 'search' else 'arena_audible'
-            if tags.get(premise) is not True:
+            searchable_object = (self.event_type == 'search'
+                and type(target) is ObjectInstance
+                and tags.get('arena_searchable_area') is True)
+            if tags.get(premise) is not True and not searchable_object:
                 raise ValueError(f'{self.event_type.title()} lacks its explicitly represented prerequisite')
+            if self.event_type == 'search' and type(target) is ObjectInstance:
+                distance = encounter.distance_between_entities(self.actor_id, self.target_id)
+                if not (type(distance) in (int, float) and distance <= 0.9144
+                        or tags.get('arena_search_examinable') is True):
+                    raise ValueError('Search Object must be reachable or explicitly examinable')
         if self.group_fully_visible:
             from statistical_group import StatisticalGroup
             if type(encounter.get_entity(self.target_id)) is not StatisticalGroup:

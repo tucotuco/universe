@@ -72,6 +72,8 @@ _SUPPORTED_TAGS = frozenset({
     'action_evaluation.GrappleStateEffect',
     'action_evaluation.PositionEffect',
     'action_evaluation.PullMotionEffect',
+    'action_evaluation.BullRushMotionEffect',
+    'action_evaluation.BullRushTerminationEffect',
     'action_evaluation.ObjectGripEffect',
     'observer_proposals.ActionOutcomeEffect',
     'action_settlement.TargetCandidate',
@@ -229,7 +231,8 @@ class _Graph:
         from experience import SkillUse, BatchSkillUse
         from action_evaluation import (IdentifiedEffect, EffectIdentity,
                                        AwarenessEffect, PracticeEffect, DropObjectEffect, DisarmTakeEffect, DisarmLandingPendingEffect,
-                                       GrappleStateEffect, PositionEffect, ObjectGripEffect, PullMotionEffect)
+                                       GrappleStateEffect, PositionEffect, ObjectGripEffect, PullMotionEffect,
+                                       BullRushMotionEffect, BullRushTerminationEffect)
         from observer_proposals import LifecycleEffect, ActionOutcomeEffect
         from arena_perception import ArenaPerceptionEvidence, ArenaPerceptionLedger
         if tag == 'abilities.Abilities':
@@ -320,6 +323,8 @@ class _Graph:
         elif tag == 'action_evaluation.GrappleStateEffect': obj = GrappleStateEffect(**values)
         elif tag == 'action_evaluation.PositionEffect': obj = PositionEffect(**values)
         elif tag == 'action_evaluation.PullMotionEffect': obj = PullMotionEffect(**values)
+        elif tag == 'action_evaluation.BullRushMotionEffect': obj = BullRushMotionEffect(**values)
+        elif tag == 'action_evaluation.BullRushTerminationEffect': obj = BullRushTerminationEffect(**values)
         elif tag == 'action_evaluation.ObjectGripEffect': obj = ObjectGripEffect(**values)
         elif tag == 'action_evaluation.EffectIdentity': obj = EffectIdentity(**values)
         elif tag == 'action_evaluation.AwarenessEffect': obj = AwarenessEffect(**values)

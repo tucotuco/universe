@@ -8,12 +8,45 @@ __version__ = "object.py 2024-03-15T22:50-03:00"
 # TODO: Make ''' comments on classes and methods
 
 import json
+import csv
 
 from identifiable import Identifiable
 from spatial.state import CartesianPosition, SpatialState
 from spatial.geometry import Geometry3D
 from spatial.occlusion import VisualOcclusion
 from utils import convert_to_numeric
+
+
+def validate_ready_profiles(value):
+    """Validate Object-authored, use-keyed Ready requirements from config."""
+    if value is None:
+        return None
+    if type(value) is not dict or not value:
+        raise ValueError('ready_profiles must be a nonempty use-to-requirement mapping or unknown')
+    result = {}
+    for use, requirement in value.items():
+        if type(use) is not str or not use.strip():
+            raise ValueError('Ready profile use keys must be nonempty strings')
+        if requirement in ('not_applicable', 'included', 'formula', 'unknown'):
+            result[use] = requirement
+        elif type(requirement) is int and requirement >= 0:
+            result[use] = requirement
+        else:
+            raise ValueError('Ready profile values must be integer seconds or a reviewed readiness state')
+    return result
+
+
+def ready_preparation_requirement(obj, use):
+    """Return seconds or the distinct included, not-applicable, or unknown state."""
+    if type(use) is not str or not use:
+        raise ValueError('Ready use key must be a nonempty string')
+    definition = obj if type(obj) is ObjectDefinition else getattr(obj, 'current', None)
+    if type(definition) is not ObjectDefinition:
+        raise TypeError('Ready properties require an Object definition or instance')
+    profiles = definition.ready_profiles
+    if profiles is None:
+        return None
+    return profiles.get(use, profiles.get('*'))
 
 class ObjectDefinition:
     '''
@@ -29,7 +62,7 @@ class ObjectDefinition:
 
     def __init__(self, obj_type, length, width, height, weight, cost, hardness, 
                  hit_points, is_magical=False, tags=None, weapon_categories=None,
-                 discovery_dc=None):
+                 discovery_dc=None, ready_profiles=None):
         self.obj_type = obj_type
         self.length = convert_to_numeric(length)
         self.width = convert_to_numeric(width)
@@ -46,6 +79,7 @@ class ObjectDefinition:
         if discovery_dc is not None and (type(discovery_dc) is not int or discovery_dc < 0):
             raise ValueError("discovery_dc must be a nonnegative integer or None")
         self.discovery_dc = discovery_dc
+        self.ready_profiles = validate_ready_profiles(ready_profiles)
 
     def copy(self):
         '''
@@ -63,7 +97,8 @@ class ObjectDefinition:
             self.is_magical,
             self.tags.copy(),
             self.weapon_categories,
-            self.discovery_dc)
+            self.discovery_dc,
+            self.ready_profiles)
         return new_definition
 
     def to_json(self):
@@ -83,6 +118,7 @@ class ObjectDefinition:
             'tags': self.tags,
             'weapon_categories': self.weapon_categories,
             'discovery_dc': self.discovery_dc
+            , 'ready_profiles': self.ready_profiles
         }
         return json.dumps(data)
 
@@ -396,19 +432,15 @@ class ObjectDictionary:
         '''
         Get predefined ObjectDefinitions from a CSV file.
         '''
-        p = True
-        with open(filename, 'r') as f:
-            lines = f.readlines()
-            headers = lines[0].strip().split('\t')
-            if p==True:
-                p = False
-            for line in lines[1:]:
-                fields = line.strip().split('\t')
-                object_dict = {}
-                for i in range(len(headers)):
-                    object_dict[headers[i]] = fields[i]
-                object = ObjectDefinition(**object_dict)
-                self.objects[object.obj_type] = object
+        with open(filename, 'r', newline='', encoding='utf-8') as f:
+            for row in csv.DictReader(f, delimiter='\t'):
+                row = {key: value for key, value in row.items()
+                       if key is not None and key != ''}
+                raw_profiles = row.get('ready_profiles')
+                row['ready_profiles'] = (None if raw_profiles in (None, '')
+                    else json.loads(raw_profiles))
+                definition = ObjectDefinition(**row)
+                self.objects[definition.obj_type] = definition
 
     def load_from_dict(self, object_dict):
         self.object_categories = object_dict.get('object_categories')

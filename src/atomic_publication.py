@@ -18,7 +18,7 @@ from action_evaluation import UnsupportedEvaluation, EvaluationIntegrityError, f
 from interval_staging import (IntervalCandidate, AuthorityReference, _ISSUED_CANDIDATES,
     validate_interval_candidate, _read_set, _rng_input, _native_lock, _preflight, _semantic, _validate_closure, _digest, _guard_methods)
 from action_choice import declaration
-from action_evaluation import ProjectileReleaseEffect, PickupEffect, ReadyWeaponEffect, ShieldEquipmentEffect, ReadyPreparationEffect, ReadyConsumptionEffect, DelayDefenseEffect, DropObjectEffect, DisarmTakeEffect, DisarmLandingPendingEffect, GrappleStateEffect, PositionEffect, InSituPositionEffect, ObjectGripEffect, StunEffect, SubdualEffect, PullMotionEffect
+from action_evaluation import ProjectileReleaseEffect, PickupEffect, ReadyWeaponEffect, ShieldEquipmentEffect, ReadyPreparationEffect, ReadyConsumptionEffect, DelayDefenseEffect, DropObjectEffect, DisarmTakeEffect, DisarmLandingPendingEffect, GrappleStateEffect, PositionEffect, InSituPositionEffect, ObjectGripEffect, StunEffect, SubdualEffect, PullMotionEffect, BullRushMotionEffect, BullRushTerminationEffect
 from throwing import ProjectileFlight, ProjectileBoundaryState
 from encounter import Encounter
 from experience import BatchSkillUse
@@ -632,6 +632,42 @@ def _make_plan(encounter,candidate,rng_owner):
                 plan.attr('movement', member.spatial_state, 'velocity_m_s',
                     tuple(velocity), chain=True)
             continue
+        if type(effect) is BullRushMotionEffect:
+            source = events.get(effect.source_action_id)
+            attacker = objects.get(effect.attacker_id)
+            defender = objects.get(effect.target_id)
+            if (source is None or source.event_type != 'bull rush'
+                    or source.actor_id != effect.attacker_id
+                    or source.target_id != effect.target_id
+                    or type(attacker) is not BeingInstance or type(defender) is not BeingInstance
+                    or attacker.spatial_state is None or defender.spatial_state is None):
+                raise PublicationRejected('Bull Rush momentum participants or successful initial contact changed')
+            plan.attr('movement', attacker.spatial_state, 'velocity_m_s',
+                tuple(effect.attacker_velocity_m_s), chain=True)
+            plan.attr('movement', defender.spatial_state, 'velocity_m_s',
+                tuple(effect.defender_velocity_m_s), chain=True)
+            for being, counterpart in ((attacker, defender), (defender, attacker)):
+                tags=dict(being.current.tags)
+                tags['universe.native_bull_rush_coupling']={
+                    'counterpart_id': counterpart.id,
+                    'source_action_id': effect.source_action_id}
+                plan.contents('targets',being.current.tags,tags)
+            continue
+        if type(effect) is BullRushTerminationEffect:
+            source=events.get(effect.source_action_id)
+            attacker=objects.get(effect.attacker_id)
+            defender=objects.get(effect.target_id)
+            tag='universe.native_bull_rush_coupling'
+            if (source is None or source.event_type!='bull rush'
+                    or source.actor_id!=effect.attacker_id or source.target_id!=effect.target_id
+                    or type(attacker) is not BeingInstance or type(defender) is not BeingInstance
+                    or attacker.current.tags.get(tag,{}).get('counterpart_id')!=defender.id
+                    or defender.current.tags.get(tag,{}).get('counterpart_id')!=attacker.id):
+                raise PublicationRejected('Bull Rush coupling termination no longer matches its paired Beings')
+            for being in (attacker,defender):
+                tags=dict(being.current.tags);tags.pop(tag,None)
+                plan.contents('targets',being.current.tags,tags)
+            continue
         if type(effect) is InSituPositionEffect:
             source=events.get(effect.source_action_id)
             target=objects.get(effect.target_id)
@@ -1082,6 +1118,28 @@ def _make_plan(encounter,candidate,rng_owner):
             crossbow_load_updates.append((obj, actor, ammunition, held_slots[0],
                 effect.source_action_id))
             continue
+        if type(obj) is ObjectInstance:
+            from object import ready_preparation_requirement
+            requirement = ready_preparation_requirement(obj, effect.motion)
+            if (source is None or source.event_type != 'ready object'
+                    or source.actor_id != effect.target_id or source.target_id != effect.object_id
+                    or getattr(source, 'ready_motion', None) != effect.motion
+                    or source.readying_seconds != effect.readying_seconds
+                    or effect.pole_set or effect.nocked_ammunition_id is not None
+                    or type(actor) is not BeingInstance
+                    or effect.object_id not in actor.possessions
+                    or effect.object_id not in actor.current.body_parts.values()
+                    or obj.parent_container_id != actor.id
+                    or requirement != effect.readying_seconds
+                    or type(requirement) is not int or requirement < 1
+                    or native_ready_preparation(obj) is not None):
+                raise PublicationRejected('Object Ready identity, configured timing, or held custody changed')
+            ready_preparations.append((obj, {
+                'owner_id': actor.id, 'motion': effect.motion,
+                'ready_action_id': effect.source_action_id,
+                'completed_at': candidate.boundary,
+                'readying_seconds': effect.readying_seconds}))
+            continue
         if (source is None or source.event_type!='ready object'
                 or source.actor_id!=effect.target_id or source.target_id!=effect.object_id
                 or ('thrust' if source.ready_motion=='set pole' else source.ready_motion)!=effect.motion
@@ -1149,7 +1207,8 @@ def _make_plan(encounter,candidate,rng_owner):
         source=events.get(effect.source_action_id)
         actor=objects.get(effect.target_id)
         obj=objects.get(effect.object_id)
-        preparation=None if type(obj) is not WeaponInstance else native_ready_preparation(obj)
+        preparation=(None if type(obj) not in (WeaponInstance, ObjectInstance, ArmorInstance)
+                     else native_ready_preparation(obj))
         source_object_id = (getattr(source, 'launcher_id', None)
             if source is not None and source.event_type == 'shoot'
             else None if source is None else source.instrument_id)
@@ -1164,7 +1223,8 @@ def _make_plan(encounter,candidate,rng_owner):
                 and load.get('ammunition_id') == source.instrument_id)
         if (source is None or source_object_id!=effect.object_id
                 or source.actor_id!=effect.target_id
-                or type(actor) is not BeingInstance or type(obj) is not WeaponInstance
+                or type(actor) is not BeingInstance
+                or type(obj) not in (WeaponInstance, ObjectInstance, ArmorInstance)
                 or preparation is None
                 or (preparation['owner_id']!=actor.id and not transferred_loaded_crossbow)
                 or preparation['ready_action_id']!=effect.ready_action_id):
@@ -2097,6 +2157,14 @@ def _committed_consistency(encounter,candidate,plan):
                 if (type(member) is not BeingInstance or member.spatial_state is None
                         or tuple(member.spatial_state.velocity_m_s) != tuple(velocity)):
                     raise PublicationRejected('coupled Pull velocity post-write consistency failed')
+        elif type(effect) is BullRushMotionEffect:
+            attacker = objects.get(effect.attacker_id)
+            defender = objects.get(effect.target_id)
+            if (type(attacker) is not BeingInstance or type(defender) is not BeingInstance
+                    or attacker.spatial_state is None or defender.spatial_state is None
+                    or tuple(attacker.spatial_state.velocity_m_s) != tuple(effect.attacker_velocity_m_s)
+                    or tuple(defender.spatial_state.velocity_m_s) != tuple(effect.defender_velocity_m_s)):
+                raise PublicationRejected('Bull Rush momentum post-write consistency failed')
         elif type(effect) is InSituPositionEffect:
             target=objects.get(effect.target_id)
             current=(None if type(target) is not BeingInstance else

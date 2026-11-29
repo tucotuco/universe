@@ -579,36 +579,48 @@ def validate_action_contract(encounter,action,*,_force=False):
     from activities import ReadyPreparationAction, DelayAction
     if type(action) is ReadyPreparationAction:
         span_weapon = encounter.universe.get_object_by_id(action.target_id)
-        span_base = ({'Hand crossbow':3,'Light crossbow':4,'Heavy crossbow':5,
-                      'Repeating crossbow':2}.get(
-            getattr(getattr(span_weapon, 'current', None), 'obj_type', None))
-            if action.ready_motion == 'span' else None)
-        from archery_catalog import profile_for
-        span_profile = profile_for(getattr(getattr(span_weapon, 'current', None), 'obj_type', None))
-        span_expected = (None if span_base is None else
+        from object import ObjectInstance, ready_preparation_requirement
+        if type(span_weapon) is ObjectInstance:
+            configured = ready_preparation_requirement(span_weapon, action.ready_motion)
+            if (type(action.ready_motion) is not str or not action.ready_motion
+                    or type(action.readying_seconds) is not int or action.readying_seconds < 1
+                    or configured != action.readying_seconds
+                    or action.end_time-action.start_time != action.readying_seconds
+                    or action.ready_motion in ('set pole','span','reload','nock','load')):
+                raise TransactionalProgressionError(
+                    'Object Ready must retain its loaded positive use-specific timing')
+        else:
+            profiles = getattr(getattr(span_weapon, 'current', None), 'ready_profiles', None)
+            span_base = (profiles.get('span')
+                if action.ready_motion == 'span' and type(profiles) is dict else None)
+            from archery_catalog import profile_for
+            span_profile = profile_for(getattr(getattr(span_weapon, 'current', None), 'obj_type', None))
+            span_expected = (None if span_base is None else
             span_base if span_profile is not None and span_profile.mechanism == 'six-bolt-magazine'
             else max(1, span_base-action.strategy.timing_adjustment()))
-        repeating = profile_for(getattr(getattr(span_weapon, 'current', None), 'obj_type', None))
-        reload_expected = (20 if repeating is not None
+            repeating = profile_for(getattr(getattr(span_weapon, 'current', None), 'obj_type', None))
+            reload_expected = (20 if repeating is not None
             and repeating.mechanism == 'six-bolt-magazine' else None)
-        nock_expected = (max(1, 2-action.strategy.timing_adjustment())
+            nock_expected = (max(1, 2-action.strategy.timing_adjustment())
             if repeating is not None and action.ready_motion == 'nock'
             and repeating.mechanism == 'hand-drawn' else None)
-        load_expected = (max(1, 2-action.strategy.timing_adjustment()) if repeating is not None
+            load_expected = (max(1, 2-action.strategy.timing_adjustment()) if repeating is not None
             and repeating.mechanism in ('manual-spanning', 'mechanical-spanning') else None)
-        if (type(action.start_time) not in (int, float)
+            if (type(action.start_time) not in (int, float)
                 or type(action.end_time) not in (int, float)
                 or not math.isfinite(action.start_time) or not math.isfinite(action.end_time)
                 or action.event_type != 'ready object'
                 or type(action.ready_motion) is not str or action.ready_motion not in ('swing', 'thrust', 'set pole', 'span', 'reload', 'nock', 'load')
                 or type(action.readying_seconds) is not int or action.readying_seconds < 1
                 or action.end_time - action.start_time != action.readying_seconds
-                or (action.ready_motion == 'set pole' and action.readying_seconds != max(1,4-action.strategy.timing_adjustment()))
+                or (action.ready_motion == 'set pole' and action.readying_seconds != max(1,
+                    (span_weapon.current.ready_profiles or {}).get('set pole', 0)
+                    -action.strategy.timing_adjustment()))
                 or (action.ready_motion == 'span' and action.readying_seconds != span_expected)
                 or (action.ready_motion == 'reload' and action.readying_seconds != reload_expected)
                 or (action.ready_motion == 'nock' and action.readying_seconds != nock_expected)
                 or (action.ready_motion == 'load' and action.readying_seconds != load_expected)):
-            raise TransactionalProgressionError('weapon Ready must retain its selected motion and one-third timing')
+                raise TransactionalProgressionError('weapon Ready must retain its selected motion and one-third timing')
     if type(action) is DelayAction:
         if (action.event_type != 'delay' or action.target_id is not None
                 or action.instrument_id is not None

@@ -1239,15 +1239,28 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
                     status, result = self.request('/api/generated/advance', {'seconds': 1})
                     self.assertEqual(status, 200, result)
                 self.assertEqual(result['discovery_actions'][sense]['outcome'], 'success')
-                self.assertIn(target.name, json.dumps(result['entities']))
-                learned = next(row for row in result['entities'] if row['name'] == target.name)
-                self.assertIsNone(learned['position_meters'])
-                self.assertTrue(learned['currently_observable'])
-                self.assertIn(target.id, candidate.encounter.aware_beings(actor.id))
-                self.assertNotIn(actor.id, candidate.encounter.aware_beings(target.id))
-                self.assertFalse(result['spot_available'])
-                self.assertFalse(result['search_available'])
-                self.assertFalse(result['listen_available'])
+                if sense == 'search':
+                    # Search is target-free: the native resolver may select
+                    # either eligible Being or the authored searchable area.
+                    selected=target.id in candidate.encounter.aware_beings(actor.id)
+                    self.assertEqual(target.name in json.dumps(result['entities']),selected)
+                    if selected:
+                        self.assertFalse(result['spot_available'])
+                        self.assertFalse(result['listen_available'])
+                    else:
+                        self.assertTrue(result['spot_available'])
+                        self.assertTrue(result['listen_available'])
+                    self.assertTrue(result['search_available'])
+                else:
+                    self.assertIn(target.name,json.dumps(result['entities']))
+                    learned=next(row for row in result['entities'] if row['name']==target.name)
+                    self.assertIsNone(learned['position_meters'])
+                    self.assertTrue(learned['currently_observable'])
+                    self.assertIn(target.id,candidate.encounter.aware_beings(actor.id))
+                    self.assertNotIn(actor.id,candidate.encounter.aware_beings(target.id))
+                    self.assertFalse(result['spot_available'])
+                    self.assertFalse(result['listen_available'])
+                    self.assertTrue(result['search_available'])
                 from examples.arena_web import _GENERATED_PAGE
                 self.assertIn("e.currently_observable?' · currently evidenced':' · last known'",
                               _GENERATED_PAGE)
@@ -1268,6 +1281,15 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
                 candidate = self.session.active_candidate
                 actor, target = (row.native.being for row in candidate.participants)
                 target.current.tags[premise] = False
+                if sense == 'search':
+                    # Isolate the Being premise check from the separate R77
+                    # searchable Brick area in this authored scenario.
+                    area = next(candidate.universe.get_object_by_id(identity)
+                        for identity in candidate.encounter.non_being_object_list
+                        if getattr(candidate.universe.get_object_by_id(identity).current,
+                            'obj_type',None)=='Brick')
+                    area.current.tags['arena_searchable_area'] = False
+                    area.current.tags['arena_search_accessible'] = False
                 self.request('/api/generated/run', {})
                 self.request('/api/generated/advance', {'seconds': 1})
                 before = (candidate.encounter.time, set(candidate.universe.event_history),
@@ -5562,6 +5584,44 @@ print(json.dumps({'encounter_id':e.id,
         self.assertIn("Nock timing points", page)
         self.assertNotIn("Timing points for this Nock", page)
         self.assertIn("/api/generated/delay", page)
+
+    def test_generated_configured_object_ready_uses_native_http_action(self):
+        from object import ObjectInstance
+        self.session=GeneratedArenaSession(root_seed_factory=lambda:20261129)
+        status,state=self.request('/api/generated/generate',{
+            'starting_experience':'10000','width_cells':'10','height_cells':'5',
+            'equipment_mode':'unequipped','opponent_strategy':'none'})
+        self.assertEqual(status,200)
+        candidate=self.session.active_candidate
+        player=candidate.participants[0].native.being
+        definition=candidate.universe.library.object_dictionary.objects['Rock']
+        definition.ready_profiles={'use':1}
+        object_id=candidate.universe.make_object('Rock','Configured Ready Rock')
+        obj=candidate.universe.get_object_by_id(object_id)
+        self.assertIs(type(obj),ObjectInstance)
+        candidate.encounter.add_object(object_id)
+        player.possessions.append(object_id)
+        obj.parent_container_id=player.id
+        player.current.body_parts['right hand']=object_id
+        self.request('/api/generated/run',{})
+        status,state=self.request('/api/generated/advance',{'seconds':1})
+        self.assertEqual(status,200)
+        handle=next(row['handle'] for row in state['entities']
+            if row['name']=='Configured Ready Rock')
+        status,inspected=self.request('/api/generated/inspect',{'handle':handle})
+        self.assertEqual(status,200)
+        ready=next(row for row in inspected['action_catalog']['entries']
+            if row['name']=='ready object')
+        self.assertEqual(ready['motions'],[{'motion':'use','duration_seconds':1}])
+        status,accepted=self.request('/api/generated/ready-preparation',
+            {'handle':handle,'motion':'use'})
+        self.assertEqual((status,accepted['ready_preparation_action']['duration_seconds']),
+            (200,1))
+        status,completed=self.request('/api/generated/advance',{'seconds':1})
+        self.assertEqual((status,completed['ready_preparation_action']['outcome']),
+            (200,'success'))
+        from weapon import native_ready_preparation
+        self.assertEqual(native_ready_preparation(obj)['motion'],'use')
 
     def test_pause_resume_http_controls_keep_action_identity_and_remaining_time(self):
         from activities import SpotAction

@@ -38,7 +38,8 @@ class ObjectObservation:
                 and (type(self.projectile_status) is not str
                      or self.projectile_status not in ('in_flight', 'landed', 'miss_unresolved'))):
             raise ValueError('unsupported native projectile status observation')
-        if type(self.basis) is not str or self.basis != 'successful_deliberate_spot':
+        if type(self.basis) is not str or self.basis not in (
+                'successful_deliberate_spot', 'successful_deliberate_search'):
             raise ValueError('unsupported Object observation basis')
 
 

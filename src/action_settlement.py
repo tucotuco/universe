@@ -13,7 +13,7 @@ from spatial.state import CartesianPosition
 from action_evaluation import (EvaluationSnapshot, EvaluationResult, ActionView,
     EntityView, ActionProposal, DamageEffect, FatalEffect, ProtectionEffect, DropObjectEffect, DisarmTakeEffect, DisarmLandingPendingEffect, GrappleStateEffect, PositionEffect, InSituPositionEffect,
     PracticeEffect, AwarenessEffect, DefenseEffect, DelayDefenseEffect, EffectIdentity, IdentifiedEffect,
-    RandomDraw, ProjectileReleaseEffect, PickupEffect, ReadyWeaponEffect, ShieldEquipmentEffect, ReadyPreparationEffect, ReadyConsumptionEffect, ObjectGripEffect, StunEffect, SubdualEffect, PullMotionEffect, UnsupportedEvaluation,
+    RandomDraw, ProjectileReleaseEffect, PickupEffect, ReadyWeaponEffect, ShieldEquipmentEffect, ReadyPreparationEffect, ReadyConsumptionEffect, ObjectGripEffect, StunEffect, SubdualEffect, PullMotionEffect, BullRushMotionEffect, BullRushTerminationEffect, UnsupportedEvaluation,
     EvaluationIntegrityError, freeze, position, pickup_eligibility)
 
 
@@ -80,7 +80,7 @@ class BoundaryCandidate:
         return tuple(row for row in self.effects.values() if row.identity.source_action_id == action_id)
 
 
-_EFFECTS = (DamageEffect, FatalEffect, ProtectionEffect, PracticeEffect, AwarenessEffect, DefenseEffect, DelayDefenseEffect, ProjectileReleaseEffect, PickupEffect, ReadyWeaponEffect, ShieldEquipmentEffect, ReadyPreparationEffect, ReadyConsumptionEffect, DropObjectEffect, DisarmTakeEffect, DisarmLandingPendingEffect, GrappleStateEffect, PositionEffect, InSituPositionEffect, ObjectGripEffect, StunEffect, SubdualEffect, PullMotionEffect)
+_EFFECTS = (DamageEffect, FatalEffect, ProtectionEffect, PracticeEffect, AwarenessEffect, DefenseEffect, DelayDefenseEffect, ProjectileReleaseEffect, PickupEffect, ReadyWeaponEffect, ShieldEquipmentEffect, ReadyPreparationEffect, ReadyConsumptionEffect, DropObjectEffect, DisarmTakeEffect, DisarmLandingPendingEffect, GrappleStateEffect, PositionEffect, InSituPositionEffect, ObjectGripEffect, StunEffect, SubdualEffect, PullMotionEffect, BullRushMotionEffect, BullRushTerminationEffect)
 _FAMILIES = frozenset(('combat', 'melee', 'object_strike', 'disarm', 'drop', 'grappling', 'pull', 'end_run', 'defense', 'run', 'spot', 'throw', 'experimental_archery', 'shoot', 'pickup', 'ready_weapon', 'shield_equipment', 'ready_preparation', 'delay', 'in_situ', 'observe_group', 'history_request'))
 _ATTACK_OUTCOMES = frozenset(('normal', 'critical', 'stunned', 'stunned_critical', 'stun_failed', 'fatal', 'hit self', 'miss', 'spectacular miss', 'drop weapon'))
 _OUTCOMES = {
@@ -115,12 +115,13 @@ _OUTCOMES = {
         'facing_unavailable', 'position_unknown', 'tower_shield_cannot_be_borne',
         'hand_unavailable', 'already_equipped', 'contested', 'success')),
     'ready_preparation': frozenset(('unavailable', 'unable_to_act', 'unsupported_motion', 'unsupported_pole_set', 'reload_unavailable',
-                                    'unsupported_timing', 'already_ready', 'hand_unavailable', 'contested', 'success')),
+                                    'unsupported_timing', 'unknown_timing', 'no_preparation_required',
+                                    'not_applicable', 'preparation_included', 'already_ready', 'hand_unavailable', 'contested', 'success')),
     'delay': frozenset(('success',)),
     'in_situ': frozenset(('success','unable_to_act','unchanged','posture_unknown','must_kneel_first')),
     'pull': frozenset(('unavailable','success','failed','unsupported_object')),
     'end_run': frozenset(('success','failed','unplaced','dexterity_unknown','facing_unknown','size_unknown','target_moved','mover_displaced','unknown_path','occupied_exit','insufficient_movement','movement_unavailable','contested')),
-    'grappling': frozenset(('touched_required','touch_required','size_category_unknown','size_limit','wrong_position','out_of_reach','not_facing','blocked','uncertain_path',
+    'grappling': frozenset(('touched_required','touch_required','size_category_unknown','size_limit','wrong_position','out_of_reach','not_facing','blocked','uncertain_path','mass_unknown',
         'unavailable','failed','success','success_pending_displacement','yielded','tower_shield_restricted','shield_unavailable','grip_lost','no_control','not_held','holder_unavailable','hand_unavailable','contested','custody_conflict','capacity_exceeded')),
 }
 _METADATA = {'combat': ('distance',), 'melee': ('distance','relative_charge_speed_yd_s'), 'object_strike': ('distance',), 'disarm': ('distance','margin','maximum_landing_hexes'), 'defense': (), 'run': ('displacement',),
@@ -195,7 +196,7 @@ def _effect(effect):
     if type(effect) in (ReadyPreparationEffect, ReadyConsumptionEffect):
         _identity(values['object_id'])
     if type(effect) is ReadyPreparationEffect:
-        _require(values['motion'] in ('swing', 'thrust', 'span', 'reload', 'nock', 'load') and type(values['pole_set']) is bool
+        _require(type(values['motion']) is str and bool(values['motion']) and type(values['pole_set']) is bool
                  and type(values['readying_seconds']) is int and values['readying_seconds'] >= 1
                  and (values.get('nocked_ammunition_id') is None
                       or type(values.get('nocked_ammunition_id')) is str),
@@ -244,6 +245,23 @@ def _effect(effect):
         _require(type(values['clipped_action_ids']) is tuple
                  and all(type(value) is str for value in values['clipped_action_ids']),
                  'invalid Pull force clipping receipt')
+    if type(effect) is BullRushMotionEffect:
+        _identity(values['attacker_id']); _identity(values['target_id'])
+        _require(type(values['axis']) is tuple and len(values['axis']) == 3
+                 and type(values['attacker_velocity_m_s']) is tuple
+                 and len(values['attacker_velocity_m_s']) == 3
+                 and type(values['defender_velocity_m_s']) is tuple
+                 and len(values['defender_velocity_m_s']) == 3,
+                 'invalid Bull Rush momentum vectors')
+        for value in values['axis'] + values['attacker_velocity_m_s'] + values['defender_velocity_m_s']:
+            _number(value)
+        _number(values['attacker_mass_kg'], nonnegative=True)
+        _number(values['defender_mass_kg'], nonnegative=True)
+        _require(values['attacker_mass_kg'] > 0 and values['defender_mass_kg'] > 0,
+                 'Bull Rush masses must be positive')
+        _number(values['common_axial_velocity_m_s'])
+    if type(effect) is BullRushTerminationEffect:
+        _identity(values['attacker_id']); _identity(values['target_id'])
     if type(effect) is InSituPositionEffect:
         _identity(values['target_id'])
         _require(values['kind'] in ('facing','posture'), 'invalid in-situ position effect kind')
@@ -469,7 +487,7 @@ def _copy_proposal(proposal, actions, entities):
         _require(len(drops)==int(proposal.outcome=='success'),
                  'voluntary Drop custody effect does not match its outcome')
     if action.family == 'grappling':
-        state_effects = [e for e in proposal.effects if type(e) in (GrappleStateEffect,PositionEffect,ObjectGripEffect)]
+        state_effects = [e for e in proposal.effects if type(e) in (GrappleStateEffect,PositionEffect,ObjectGripEffect,BullRushMotionEffect,BullRushTerminationEffect)]
         event = action.data.get('event_type')
         if event == 'trip' and action.lifecycle == 'pending':
             values = dict(metadata)
@@ -481,6 +499,11 @@ def _copy_proposal(proposal, actions, entities):
                 _require('contact_kind' not in values,
                          'Trip receipt claims unsupported contact provenance')
         expected_effects = (2 if event == 'grapple' and proposal.outcome == 'success'
+            else 1 if event == 'bull rush' and (
+                proposal.outcome == 'success_pending_displacement'
+                and action.data.get('bull_rush_continuation') is not True
+                or proposal.outcome in ('failed','yielded')
+                and action.data.get('bull_rush_continuation') is True)
             else 2 if event == 'overrun' and action.data.get('charge_continuation') is True
                       and proposal.outcome == 'success'
             else 1 if ((event in ('hold','grapple escape') and proposal.outcome in ('success','failed'))
@@ -555,6 +578,36 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
                      'Pull clipping receipt names an unrelated participant')
         return effect.target_id, ('pull_velocity', action.id, effect.target_id,
                                   effect.velocity_m_s)
+    if type(effect) is BullRushMotionEffect:
+        _require(action.family == 'grappling' and action.data.get('event_type') == 'bull rush'
+                 and action.data.get('bull_rush_continuation') is not True
+                 and proposal.outcome == 'success_pending_displacement'
+                 and effect.source_action_id == action.id
+                 and effect.attacker_id == action.actor_id
+                 and effect.target_id == action.target_id
+                 and entities[effect.target_id].category == 'being'
+                 and entities[effect.attacker_id].category == 'being',
+                 'Bull Rush momentum effect differs from its initial successful contact')
+        from action_evaluation import _bull_rush_momentum_effect
+        expected = _bull_rush_momentum_effect(snapshot, action)
+        _require(expected is not None and _signature(expected) == _signature(effect),
+                 'Bull Rush momentum does not conserve adopted axial momentum')
+        return effect.target_id, ('bull_rush_momentum', action.id,
+                                  effect.attacker_id, effect.target_id,
+                                  effect.attacker_velocity_m_s,
+                                  effect.defender_velocity_m_s)
+    if type(effect) is BullRushTerminationEffect:
+        _require(action.family == 'grappling' and action.data.get('event_type') == 'bull rush'
+                 and action.data.get('bull_rush_continuation') is True
+                 and proposal.outcome in ('failed','yielded')
+                 and effect.source_action_id == action.id
+                 and effect.attacker_id == action.actor_id
+                 and effect.target_id == action.target_id
+                 and entities[effect.attacker_id].category == 'being'
+                 and entities[effect.target_id].category == 'being',
+                 'Bull Rush termination must follow a failed, tied, or yielded continuation')
+        return effect.target_id, ('bull_rush_termination', action.id,
+                                  effect.attacker_id, effect.target_id)
     if type(effect) is DefenseEffect:
         _identity(effect.strike_id)
         _require(action.family == 'defense' and effect.strike_id == action.data['target_action_id'], 'invalid designated defense source')
@@ -894,8 +947,11 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
                  and effect.pole_set == (action.data.get('ready_motion') == 'set pole')
                  and effect.nocked_ammunition_id == action.data.get('nocked_ammunition_id')
                  and recipient.category == 'being'
-                 and entities[effect.object_id].category == 'weapon',
-                 'Ready preparation effect does not match its declared actor, Weapon, and motion')
+                 and entities[effect.object_id].category in ('weapon', 'object', 'armor'),
+                 'Ready preparation effect does not match its declared actor, Object, and use')
+        if entities[effect.object_id].category != 'weapon':
+            _require(not effect.pole_set and effect.motion not in ('reload','load','nock','span'),
+                     'generic Object Ready cannot invoke weapon-specific preparation')
         if effect.motion == 'span':
             from archery_catalog import profile_for
             profile = profile_for(entities[effect.object_id].obj_type)
@@ -919,7 +975,7 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
             and load.get('ammunition_id') == action.instrument_id)
         _require(action.lifecycle == 'pending' and ready_object_id == effect.object_id
                  and effect.target_id == action.actor_id and recipient.category == 'being'
-                 and preparation is not None and preparation.category == 'weapon'
+                 and preparation is not None and preparation.category in ('weapon', 'object', 'armor')
                  and ready is not None
                  and (ready.get('owner_id') == action.actor_id or transferred_loaded_crossbow)
                  and ready.get('ready_action_id') == effect.ready_action_id,
@@ -1547,7 +1603,8 @@ def _validate_complete_outcome(proposal, action, entities, snapshot):
     if expected_practice is not None:
         _require((practice[0].skill, practice[0].experience) == expected_practice, 'practice differs from declared native award')
     awareness = [e for e in effects if type(e) is AwarenessEffect]
-    _require(len(awareness) == int((action.family == 'spot' and action.data.get('event_type') in ('spot','search','listen') and proposal.outcome == 'success')
+    _require(len(awareness) == int((action.family == 'spot' and action.data.get('event_type') in ('spot','search','listen') and proposal.outcome == 'success'
+                                   and entities[action.target_id].category == 'being')
         or (action.family == 'observe_group' and proposal.outcome == 'success')
         or (action.family == 'history_request' and proposal.outcome == 'heard')), 'missing/extra Spot awareness')
     damage = [e for e in effects if type(e) is DamageEffect]

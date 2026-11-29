@@ -383,6 +383,7 @@ class BeingInstance(ObjectInstance):
         self.skill_experience = {}
         self.skill_use_history = []
         self._skill_practice_baselines = {}
+        self._arena_search_object_ledger = None
         # Optional objective historical realization; never a perception or belief.
         self.personal_history = None
 

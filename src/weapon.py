@@ -207,9 +207,11 @@ def author_worn_sheath_draw_location(weapon, owner_id):
 
 
 def native_ready_preparation(weapon):
-    """Return exact Object preparation evidence, if this Weapon has any."""
-    if type(weapon) is not WeaponInstance:
-        raise TypeError("ready preparation evidence requires an exact WeaponInstance")
+    """Return exact Object preparation evidence for a native Object instance."""
+    from object import ObjectInstance
+    from armor import ArmorInstance
+    if type(weapon) not in (WeaponInstance, ObjectInstance, ArmorInstance):
+        raise TypeError("ready preparation evidence requires a native Object instance")
     tags = weapon.current.tags
     if type(tags) is not dict:
         raise ValueError("native weapon tags are malformed")
@@ -221,11 +223,13 @@ def native_ready_preparation(weapon):
                                    {"owner_id", "motion", "ready_action_id", "completed_at", "readying_seconds", "pole_set"},
                                    {"owner_id", "motion", "ready_action_id", "completed_at", "readying_seconds", "nocked_ammunition_id"})
             or type(record.get("owner_id")) is not str or not record["owner_id"]
-            or record.get("motion") not in ("swing", "thrust", "span", "nock")
+            or type(record.get("motion")) is not str or not record["motion"]
             or type(record.get("ready_action_id")) is not str or not record["ready_action_id"]
             or type(record.get("completed_at")) is not int or record["completed_at"] < 0
             or type(record.get("readying_seconds")) is not int or record["readying_seconds"] < 1
             or ("pole_set" in record and type(record["pole_set"]) is not bool)
+            or (type(weapon) is WeaponInstance and record.get("motion") not in ("swing", "thrust", "span", "nock"))
+            or (type(weapon) is not WeaponInstance and record.get("motion") in ("swing", "thrust", "span", "nock", "reload", "load"))
             or ("nocked_ammunition_id" in record and
                 (record.get("motion") != "nock" or type(record["nocked_ammunition_id"]) is not str
                  or not record["nocked_ammunition_id"]))):
@@ -301,9 +305,11 @@ class WeaponDefinition(ObjectDefinition):
     '''
     def __init__(self, obj_type, length, weight, cost, hardness, hit_points, Rt, Rd, Rp, 
                  St, Sd, Sp, Tt, Td, Tp, weapon_size, width=0, height=0, is_magical=False, 
-                 tags=None, weapon_categories=None, magic_bonus=None):
+                 tags=None, weapon_categories=None, magic_bonus=None,
+                 ready_profiles=None):
         super().__init__(obj_type, length, width, height, weight, cost, hardness, 
-                         hit_points, is_magical, tags, weapon_categories)
+                         hit_points, is_magical, tags, weapon_categories,
+                         ready_profiles=ready_profiles)
         self.magic_bonus = normalize_magic_bonus(is_magical, magic_bonus)
         self.attacks = {
             'R': {'t': convert_to_numeric(Rt), 'd': convert_to_numeric(Rd), 'p': Rp},
@@ -338,7 +344,8 @@ class WeaponDefinition(ObjectDefinition):
             self.is_magical,
             self.tags.copy(),
             self.weapon_categories.copy(),
-            self.magic_bonus)
+            self.magic_bonus,
+            self.ready_profiles)
         return new_weapon_definition
 
     def to_json(self):
@@ -480,17 +487,14 @@ class WeaponDictionary(ObjectDictionary):
         # The weapon reference table defines physical L values in feet. Native
         # WeaponDefinition.length is inches; convert at this input boundary.
         FEET_TO_INCHES = 12.0
-        p = True
-        with open(filename, 'r') as f:
-            lines = f.readlines()
-            headers = lines[0].strip().split('\t')
-            if p==True:
-                p = False
-            for line in lines[1:]:
-                fields = line.strip().split('\t')
-                weapon_dict = {}
-                for i in range(len(headers)):
-                    weapon_dict[headers[i]] = fields[i]
+        import csv, json
+        with open(filename, 'r', newline='', encoding='utf-8') as f:
+            for weapon_dict in csv.DictReader(f, delimiter='\t'):
+                weapon_dict = {key: value for key, value in weapon_dict.items()
+                    if key is not None and key != ''}
+                raw_profiles = weapon_dict.get('ready_profiles')
+                weapon_dict['ready_profiles'] = (None if raw_profiles in (None, '')
+                    else json.loads(raw_profiles))
                 if "length" in weapon_dict and weapon_dict["length"] not in (None, ""):
                     weapon_dict["length"] = float(weapon_dict["length"]) * FEET_TO_INCHES
                 weapon = WeaponDefinition(**weapon_dict)

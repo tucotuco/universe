@@ -1182,6 +1182,31 @@ class GeneratedArenaSession:
                 "boundary": evidence.boundary,
                 "time_seconds": evidence.time,
             })
+        search_ledger = player.native.being.__dict__.get('_arena_search_object_ledger')
+        if search_ledger is not None:
+            for observation in search_ledger.observations:
+                object_id = observation.object_id
+                obj = candidate.universe.get_object_by_id(object_id)
+                if obj is None:
+                    continue
+                handle = self._view_handles.setdefault(object_id, secrets.token_urlsafe(18))
+                if any(row.get('handle') == handle for row in perceived):
+                    continue
+                type_key = getattr(obj.current, 'obj_type', type(obj).__name__)
+                p = observation.position
+                address = candidate.arena_map.layout.cell_at_position(p)
+                perceived.append({
+                    'handle': handle, 'category': 'object',
+                    'name': obj.name or type_key, 'type': type_key,
+                    'present_state': 'observed_by_search',
+                    'position_meters': {'x': p.x, 'y': p.y, 'z': p.z},
+                    'observed_motion_interval': None, 'currently_observable': False,
+                    'visibility_boundary': observation.boundary,
+                    'boundary': observation.boundary, 'time_seconds': observation.time,
+                    'cell': (None if address is None else
+                        {'column': address.column, 'row': address.row}),
+                    'pickup_available': False,
+                    'pickup_unavailable_reason': 'Reobserve or reach this Object before acting on it.'})
         # The player may address directly held inventory through the same
         # opaque session handle contract as perceived entities. This is
         # player-owned inventory evidence, never a handle to another Being's
@@ -1256,8 +1281,10 @@ class GeneratedArenaSession:
             candidate, player, position, cell, movement_plan)
         from attention_intent import eligible_discovery_targets
         discovery_candidate_available = {
-            sense: len(eligible_discovery_targets(candidate.encounter,
-                player.native.being.id, sense)) == 1
+            sense: (bool(eligible_discovery_targets(candidate.encounter,
+                player.native.being.id, sense)) if sense == 'search' else
+                len(eligible_discovery_targets(candidate.encounter,
+                player.native.being.id, sense)) == 1)
             for sense in ('search', 'spot', 'listen')}
         action_catalog = self._action_catalog_unlocked(
             candidate, player.native.being, selected, supported_actions,
@@ -1558,6 +1585,7 @@ class GeneratedArenaSession:
     def _ready_preparation_options_unlocked(self, candidate, player, entity_id, evidence):
         from weapon import (WeaponInstance, native_ready_preparation,
                             weapon_readying_time)
+        from object import ObjectInstance, ready_preparation_requirement
         held_object = (entity_id is not None
             and entity_id in player.possessions
             and (entity_id in tuple(player.current.body_parts.values())
@@ -1566,6 +1594,27 @@ class GeneratedArenaSession:
                 or (evidence is not None and evidence.category != "object")):
             return (), "Select a currently perceived Weapon first."
         weapon = candidate.universe.get_object_by_id(entity_id)
+        if type(weapon) is ObjectInstance:
+            if (entity_id not in player.possessions
+                    or entity_id not in player.current.body_parts.values()
+                    or weapon.parent_container_id != player.id):
+                return (), "Hold the carried Object in a represented hand before Ready."
+            if player.current.hit_points <= 0 or player.is_helpless():
+                return (), "The player Being cannot perform a voluntary Action in its current native condition."
+            try:
+                preparation = native_ready_preparation(weapon)
+            except (TypeError, ValueError):
+                return (), "The native Object Ready-preparation record is malformed."
+            if preparation is not None:
+                return (), "This Object already has completed preparation; use it or wait without re-readying."
+            profiles = weapon.current.ready_profiles
+            if profiles is None:
+                return (), "Ready timing is unknown in this Object's configuration."
+            options = []
+            for motion, seconds in profiles.items():
+                if type(seconds) is int and seconds > 0:
+                    options.append({"motion": motion, "duration_seconds": seconds})
+            return tuple(options), ("Ready uses the selected Object's configured use-specific timing.")
         if type(weapon) is not WeaponInstance:
             return (), "Ready requires a native Weapon Object."
         if (entity_id not in player.weapons
@@ -1619,7 +1668,9 @@ class GeneratedArenaSession:
         categories = candidate.universe.library.weapon_dictionary.object_categories
         pole_names = set(categories.get('Spears', ())) | set(categories.get('Lances', ()))
         if weapon.current.obj_type in pole_names and 'thrust' in weapon.get_melee_types():
-            options.append({"motion": "set pole", "duration_seconds": 4})
+            set_pole_seconds = (weapon.current.ready_profiles or {}).get('set pole')
+            if type(set_pole_seconds) is int and set_pole_seconds > 0:
+                options.append({"motion": "set pole", "duration_seconds": set_pole_seconds})
         from archery_catalog import profile_for
         archery = profile_for(weapon.current.obj_type)
         if archery is not None and archery.mechanism == 'hand-drawn':
@@ -1657,8 +1708,7 @@ class GeneratedArenaSession:
                 repeating_can_span = (magazine is not None
                     and bool(magazine['ammunition_ids']))
             if len(hands) >= 2 and repeating_can_span:
-                span_seconds = {'Hand crossbow': 3, 'Light crossbow': 4,
-                    'Heavy crossbow': 5, 'Repeating crossbow': 2}.get(weapon.current.obj_type)
+                span_seconds = (weapon.current.ready_profiles or {}).get('span')
                 if span_seconds is not None:
                     options.append({"motion": "span", "duration_seconds": span_seconds,
                         "timing_fixed": archery.mechanism == 'six-bolt-magazine'})
@@ -2982,7 +3032,7 @@ class GeneratedArenaSession:
                     hand = component.get("hand")
                     action = ReadyWeaponAction(encounter, player.id, entity_id,
                         hand, encounter.time)
-                elif kind == "ready-preparation" and motion in ("swing", "thrust", "set pole", "span", "reload", "nock", "load"):
+                elif kind == "ready-preparation" and type(motion) is str and motion:
                     from activities import ReadyPreparationAction
                     options, reason = self._ready_preparation_options_unlocked(
                         candidate, player, entity_id, evidence)
@@ -5569,8 +5619,10 @@ class GeneratedArenaSession:
                     if enabled else "Requires an active Encounter, positioned able Being, no existing player plan, and a represented eligible change."),
                 "choices": choices if enabled else []})
         for sense in ('search', 'listen'):
-            sense_eligible = len(eligible_discovery_targets(
-                candidate.encounter, player.id, sense)) == 1
+            sense_candidates = eligible_discovery_targets(
+                candidate.encounter, player.id, sense)
+            sense_eligible = (bool(sense_candidates) if sense == 'search'
+                              else len(sense_candidates) == 1)
             enabled = (self._authored_scenario_id == "arena-spot-demo"
                        and candidate.encounter.initiated
                        and self._encounter_mode == "player_vs_arena"
@@ -5578,7 +5630,7 @@ class GeneratedArenaSession:
             arena_rows.append({"name": sense.title(), "group": "Discovery Actions",
                 "status": "available" if enabled else "unavailable",
                 "reason": ("Native six-second target-free Action; eligibility uses the authored "
-                    + ("search-access" if sense == 'search' else "audibility")
+                    + ("reachable/examinable Object or searchable-area" if sense == 'search' else "audibility")
                     + " source fact and does not disclose a target identity." if enabled else
                     "No unfamiliar participant has a supported source fact for this discovery Action.")})
         if evidence is not None and evidence.category == "being":

@@ -663,6 +663,35 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
                 fatigue_level=freeze(od['fatigue_level']),
                 exertion=freeze_named_data(native_data(od['exertion'], (Exertion,))),
                 fatigue_adjustments=freeze(od['exertion'].fatigue_levels))
+            body_mass_lb = cd.get('weight')
+            carried_ids = set(od.get('possessions', ())) | set(od.get('weapons', ()))
+            if cd.get('armor_id') is not None:
+                carried_ids.add(cd['armor_id'])
+            pending = list(carried_ids)
+            while pending:
+                carried = objects.get(pending.pop())
+                if carried is None or type(carried) not in object_classes[1:4]:
+                    continue
+                for identity, possible in objects.items():
+                    if possible.parent_container_id == carried.id and identity not in carried_ids:
+                        carried_ids.add(identity)
+                        pending.append(identity)
+            equipment_mass_lb = 0.0
+            mass_known = (type(body_mass_lb) in (int, float)
+                          and math.isfinite(body_mass_lb) and body_mass_lb > 0)
+            if mass_known:
+                for identity in carried_ids:
+                    carried = objects.get(identity)
+                    if carried is None or type(carried) not in object_classes[1:4]:
+                        continue
+                    carried_data = native_data(carried.current, (ObjectDefinition, WeaponDefinition, ArmorDefinition))
+                    weight = carried_data.get('weight')
+                    if type(weight) not in (int, float) or not math.isfinite(weight) or weight < 0:
+                        mass_known = False
+                        break
+                    equipment_mass_lb += weight
+            data['moving_mass_kg'] = freeze(
+                None if not mass_known else (body_mass_lb + equipment_mass_lb) * 0.45359237)
             # Deflect needs observer-owned, boundary-complete evidence rather
             # than only the mutable current Encounter awareness set. Target
             # records are already committed and checkpointed by the native
@@ -804,6 +833,7 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
                         magic_bonus=freeze(cd.get('magic_bonus')),
                         two_handed_design=freeze(tags.get('universe.native_two_handed_design') is True),
                         draw_location=freeze(location),
+                        ready_profiles=freeze(cd.get('ready_profiles')),
                         ready_preparation=freeze(native_ready_preparation(obj)),
                         bow_handedness=freeze(native_bow_handedness(obj)),
                         repeating_magazine=freeze(native_repeating_crossbow_magazine(obj)),
@@ -842,6 +872,9 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
             armor_data = native_data(od['original'], (ArmorDefinition,))
             data['defenses'] = freeze(cd['defenses'])
             data['original_type'] = freeze(armor_data['obj_type'])
+            from weapon import native_ready_preparation
+            data['ready_profiles'] = freeze(cd.get('ready_profiles'))
+            data['ready_preparation'] = freeze(native_ready_preparation(obj))
         elif type(obj) is ObjectInstance:
             # The native Object Spot adapter may report only whether this
             # Object's already modeled point-mass flight is active at the
@@ -867,6 +900,9 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
                     raise EvaluationIntegrityError(
                         'Object has an unknown explicit physical collision profile')
             data['weight'] = freeze(cd.get('weight'))
+            from weapon import native_ready_preparation
+            data['ready_profiles'] = freeze(cd.get('ready_profiles'))
+            data['ready_preparation'] = freeze(native_ready_preparation(obj))
             data['collision_profile_id'] = freeze(collision_profile_id)
             flight = object.__getattribute__(obj, '__dict__').get('_projectile_flight')
             if flight is not None:
@@ -1270,6 +1306,28 @@ class PullMotionEffect:
     velocity_m_s: tuple
     clipped_action_ids: tuple
     coupled_velocities: tuple = ()
+
+
+@dataclass(frozen=True)
+class BullRushMotionEffect:
+    """Momentum-conserving axial coupling after successful first contact."""
+    source_action_id: str
+    attacker_id: str
+    target_id: str
+    axis: tuple
+    attacker_mass_kg: float
+    defender_mass_kg: float
+    common_axial_velocity_m_s: float
+    attacker_velocity_m_s: tuple
+    defender_velocity_m_s: tuple
+
+
+@dataclass(frozen=True)
+class BullRushTerminationEffect:
+    """End the receipt-backed coupled phase without erasing either velocity."""
+    source_action_id: str
+    attacker_id: str
+    target_id: str
 
 
 def _in_situ_position(snapshot, action):
@@ -2897,6 +2955,36 @@ def _represented_extra_legs(being):
     return 2 if count > 2 else 0
 
 
+def _bull_rush_momentum_effect(snapshot, action):
+    """Build the owner's perfectly inelastic axial contact result."""
+    actor, target = snapshot.entity(action.actor_id), snapshot.entity(action.target_id)
+    if actor.position is None or target.position is None:
+        return None
+    delta = (target.position.x-actor.position.x,
+             target.position.y-actor.position.y,
+             target.position.z-actor.position.z)
+    distance = math.sqrt(sum(value*value for value in delta))
+    if distance <= 0:
+        return None
+    axis = tuple(value/distance for value in delta)
+    masses = actor.data.get('moving_mass_kg'), target.data.get('moving_mass_kg')
+    if any(type(value) not in (int, float) or not math.isfinite(value) or value <= 0
+           for value in masses):
+        return None
+    va = snapshot.motion_velocities_m_s.get(actor.id, (0.0, 0.0, 0.0))
+    vb = snapshot.motion_velocities_m_s.get(target.id, (0.0, 0.0, 0.0))
+    if any(type(value) not in (int, float) or not math.isfinite(value)
+           for value in tuple(va)+tuple(vb)):
+        return None
+    ua = sum(a*b for a,b in zip(va, axis))
+    ub = sum(a*b for a,b in zip(vb, axis))
+    common = (masses[0]*ua + masses[1]*ub)/(masses[0]+masses[1])
+    new_a = tuple(v + direction*(common-ua) for v,direction in zip(va,axis))
+    new_b = tuple(v + direction*(common-ub) for v,direction in zip(vb,axis))
+    return BullRushMotionEffect(action.id, actor.id, target.id, axis,
+        float(masses[0]), float(masses[1]), common, new_a, new_b)
+
+
 def _charge_overrun_destination(snapshot, action):
     """Resolve only an unambiguous, open one-hex adopted Charge-Overrun landing."""
     from arena_hex_map import HexAddress, layout_from_encounter_map
@@ -3185,7 +3273,9 @@ def _grappling(snapshot, action, rng, dependencies=()):
     if event_type == 'bull rush':
         if any(row.kind == 'yield' and row.eligible and row.success
                and row.strike_id == action.id for row in dependencies):
-            return ActionProposal(action.id, actor.id, (target.id,), 'yielded')
+            termination = (BullRushTerminationEffect(action.id, actor.id, target.id),)
+            return ActionProposal(action.id, actor.id, (target.id,), 'yielded',
+                termination if action.data.get('bull_rush_continuation') is True else ())
         from arena_hex_map import layout_from_encounter_map
         layout = layout_from_encounter_map(snapshot.encounter_map)
         if layout is not None and (layout.cell_at_position(actor.position) is None
@@ -3209,8 +3299,13 @@ def _grappling(snapshot, action, rng, dependencies=()):
                for shield_id in actor.data.get('shields', ())):
             return ActionProposal(action.id,actor.id,(target.id,),'tower_shield_restricted')
         if action.data.get('bull_rush_target_willing') is True:
-            return ActionProposal(action.id,actor.id,(target.id,),
-                                  'success_pending_displacement')
+            if action.data.get('bull_rush_continuation') is True:
+                return ActionProposal(action.id,actor.id,(target.id,),
+                                      'success_pending_displacement')
+            momentum = _bull_rush_momentum_effect(snapshot, action)
+            return (ActionProposal(action.id, actor.id, (target.id,), 'mass_unknown')
+                    if momentum is None else ActionProposal(action.id,actor.id,
+                        (target.id,), 'success_pending_displacement', (momentum,)))
         shield_bonus=0
         if action.instrument_id is not None:
             if action.instrument_id not in actor.data.get('shields', ()):
@@ -3230,8 +3325,17 @@ def _grappling(snapshot, action, rng, dependencies=()):
         target_total=(sum(rng.roll('1d6') for _ in range(3))
                       +(target.data['abilities'].get('STR',10)-10)//2
                       +4*max(0,-difference)+_represented_extra_legs(target))
-        outcome='success_pending_displacement' if actor_total>target_total else 'failed'
-        return ActionProposal(action.id,actor.id,(target.id,),outcome)
+        if actor_total <= target_total:
+            termination = (BullRushTerminationEffect(action.id, actor.id, target.id),)
+            return ActionProposal(action.id,actor.id,(target.id,),'failed',
+                termination if action.data.get('bull_rush_continuation') is True else ())
+        if action.data.get('bull_rush_continuation') is True:
+            return ActionProposal(action.id,actor.id,(target.id,),
+                                  'success_pending_displacement')
+        momentum = _bull_rush_momentum_effect(snapshot, action)
+        return (ActionProposal(action.id, actor.id, (target.id,), 'mass_unknown')
+                if momentum is None else ActionProposal(action.id,actor.id,
+                    (target.id,), 'success_pending_displacement', (momentum,)))
     if event_type == 'grab':
         source = action.data['touch_action_id']
         if not any(row.id == source and row.actor_id == actor.id and row.target_id == target.id
@@ -3909,10 +4013,34 @@ def shield_equipment_eligibility(snapshot, action):
 def ready_preparation_eligibility(snapshot, action):
     """Validate a motion-specific Ready Action against the common snapshot."""
     actor, weapon = snapshot.entity(action.actor_id), snapshot.entity(action.target_id)
-    if actor.category != 'being' or weapon.category != 'weapon':
+    if actor.category != 'being':
         return 'unavailable'
     if _helpless(actor):
         return 'unable_to_act'
+    if weapon.category in ('object', 'armor'):
+        profiles = weapon.data.get('ready_profiles')
+        requirement = (None if profiles is None else
+            profiles.get(action.data.get('ready_motion'), profiles.get('*')))
+        if requirement in (None, 'unknown'):
+            return 'unknown_timing'
+        if requirement == 'not_applicable':
+            return 'not_applicable'
+        if requirement == 'included':
+            return 'preparation_included'
+        if type(requirement) is not int or requirement < 0:
+            return 'unsupported_timing'
+        if requirement == 0:
+            return 'no_preparation_required'
+        if (type(action.data.get('readying_seconds')) is not int
+                or action.data['readying_seconds'] != requirement):
+            return 'unsupported_timing'
+        if (action.target_id not in actor.data.get('possessions', ())
+                or weapon.data.get('parent_container_id') != actor.id
+                or action.target_id not in dict(actor.data.get('body_parts', {})).values()):
+            return 'unavailable'
+        return 'already_ready' if weapon.data.get('ready_preparation') is not None else None
+    if weapon.category != 'weapon':
+        return 'unavailable'
     if action.data.get('ready_motion') == 'load':
         from archery_catalog import profile_for, validate_pairing
         from hand_resources import functional_hands
@@ -3993,8 +4121,8 @@ def ready_preparation_eligibility(snapshot, action):
             return 'hand_unavailable'
         from archery_catalog import profile_for
         profile = profile_for(weapon.obj_type)
-        span_seconds = {'Hand crossbow': 3, 'Light crossbow': 4,
-                        'Heavy crossbow': 5, 'Repeating crossbow': 2}.get(weapon.obj_type)
+        profiles = weapon.data.get('ready_profiles')
+        span_seconds = profiles.get('span') if type(profiles) in (dict, MappingProxyType) else None
         if (profile is None or profile.mechanism not in
                 ('manual-spanning', 'mechanical-spanning', 'six-bolt-magazine') or span_seconds is None):
             return 'unsupported_motion'
@@ -4016,7 +4144,12 @@ def ready_preparation_eligibility(snapshot, action):
     if (action.target_id not in actor.data.get('weapons', ())
             or action.target_id not in actor.data.get('held', ())):
         return 'unavailable'
-    expected_seconds = max(1, 4 - _timing_adjustment(action.data.get('strategy', {})))
+    profiles = weapon.data.get('ready_profiles')
+    configured = (profiles.get('set pole') if type(profiles) in (dict, MappingProxyType)
+                  else None) if pole_set else 4
+    if type(configured) is not int or configured < 1:
+        return 'unsupported_timing'
+    expected_seconds = max(1, configured - _timing_adjustment(action.data.get('strategy', {})))
     if pole_set and (weapon.data.get('original_type') not in snapshot.pole_weapon_names
                      or key != 'T' or action.data.get('readying_seconds') != expected_seconds):
         return 'unsupported_pole_set'
@@ -4584,7 +4717,11 @@ def _activity(snapshot, action, rng):
             premise = 'arena_search_accessible' if sense == 'search' else 'arena_audible'
             if sense == 'search' and action.data['spotting_conditions'] != ():
                 raise UnsupportedEvaluation('Search has no additional authored modifier table')
-            if target.data.get('tags', {}).get(premise) is not True:
+            search_tags = target.data.get('tags', {})
+            searchable = (search_tags.get(premise) is True
+                or target.category == 'object'
+                   and search_tags.get('arena_searchable_area') is True)
+            if not searchable:
                 outcome = 'no_search_access' if sense == 'search' else 'no_audible_evidence'
             else:
                 conditions = (HearingConditions(action.data['spotting_conditions'])
@@ -4604,7 +4741,7 @@ def _activity(snapshot, action, rng):
                         (f'{sense}_dc_adjustment', adjustment),
                         ('racial_action_bonus', racial), ('effective_dc', dc)))
                     outcome = 'success' if roll + racial >= dc else 'failure'
-                    if outcome == 'success':
+                    if outcome == 'success' and target.category == 'being':
                         basis = ('search_authored_access_evidence' if sense == 'search'
                                  else 'listen_authored_audibility_evidence')
                         effects.append(AwarenessEffect(action.id, actor.id, target.id,
@@ -4950,7 +5087,8 @@ def evaluate_snapshot(snapshot, action_ids=None):
                 and action.family not in ('ready_preparation', 'ready_weapon', 'delay')):
             instrument = snapshot.entity(action.instrument_id)
             preparation = instrument.data.get('ready_preparation')
-            if (instrument.category == 'weapon' and preparation is not None
+            if (instrument.category in ('weapon', 'object', 'armor')
+                    and action.family != 'throw' and preparation is not None
                     and preparation.get('owner_id') == action.actor_id):
                 consume = ReadyConsumptionEffect(action.id, action.actor_id,
                     action.instrument_id, preparation['ready_action_id'])

@@ -26,6 +26,9 @@ def author_scenario(candidate):
                                     for a, b in zip(start.as_tuple(), end.as_tuple()))))
     wall.set_geometry(Sphere(max(0.05, distance / 10)))
     wall.set_visual_occlusion(VisualOcclusion(1.0))
+    wall.current.discovery_dc = 1
+    wall.current.tags['arena_searchable_area'] = True
+    wall.current.tags['arena_search_examinable'] = True
     candidate.encounter.add_object(wall_id)
 
     # The named, prepublication test scenario authors this point-target shape;

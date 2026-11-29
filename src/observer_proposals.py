@@ -543,9 +543,9 @@ def _validate_effect_rows(rows, snapshot, due, recipients, *, inputs, proposals,
         PostCommitNotificationIntent, AwarenessEffect, PracticeEffect)
     # Core combat effects have already been validated by native reconciliation.
     from action_evaluation import (DamageEffect, FatalEffect, ProtectionEffect,
-        DefenseEffect, DelayDefenseEffect, ProjectileReleaseEffect, PickupEffect, ReadyWeaponEffect, ShieldEquipmentEffect, ReadyPreparationEffect, ReadyConsumptionEffect, DropObjectEffect, DisarmTakeEffect, DisarmLandingPendingEffect, GrappleStateEffect, PositionEffect, InSituPositionEffect, ObjectGripEffect, StunEffect, SubdualEffect, PullMotionEffect)
+        DefenseEffect, DelayDefenseEffect, ProjectileReleaseEffect, PickupEffect, ReadyWeaponEffect, ShieldEquipmentEffect, ReadyPreparationEffect, ReadyConsumptionEffect, DropObjectEffect, DisarmTakeEffect, DisarmLandingPendingEffect, GrappleStateEffect, PositionEffect, InSituPositionEffect, ObjectGripEffect, StunEffect, SubdualEffect, PullMotionEffect, BullRushMotionEffect, BullRushTerminationEffect)
     accepted += (DamageEffect, FatalEffect, ProtectionEffect, DefenseEffect,
-                 ProjectileReleaseEffect, PickupEffect, ReadyWeaponEffect, ShieldEquipmentEffect, ReadyPreparationEffect, ReadyConsumptionEffect, DelayDefenseEffect, DropObjectEffect, DisarmTakeEffect, DisarmLandingPendingEffect, GrappleStateEffect, PositionEffect, InSituPositionEffect, ObjectGripEffect, StunEffect, SubdualEffect, PullMotionEffect)
+                 ProjectileReleaseEffect, PickupEffect, ReadyWeaponEffect, ShieldEquipmentEffect, ReadyPreparationEffect, ReadyConsumptionEffect, DelayDefenseEffect, DropObjectEffect, DisarmTakeEffect, DisarmLandingPendingEffect, GrappleStateEffect, PositionEffect, InSituPositionEffect, ObjectGripEffect, StunEffect, SubdualEffect, PullMotionEffect, BullRushMotionEffect, BullRushTerminationEffect)
     for row in rows:
         _check(type(row) is IdentifiedEffect and type(row.identity) is EffectIdentity, 'invalid staged effect')
         key = row.identity
@@ -598,7 +598,8 @@ def _validate_effect_rows(rows, snapshot, due, recipients, *, inputs, proposals,
                    and evidence.time == action.nominal_end
                    and evidence.position == entity.position
                    and evidence.projectile_status == entity.data.get('projectile_status')
-                   and evidence.basis == 'successful_deliberate_spot',
+                   and evidence.basis in ('successful_deliberate_spot',
+                                          'successful_deliberate_search'),
                    'Object evidence does not match the common Spot snapshot')
         if type(row.effect) is PostCommitNotificationIntent:
             _check(row.effect.after_commit is True, 'notification must wait for successful commitment')
@@ -731,11 +732,15 @@ def build_supported_candidate(context, *, notify=False):
                     location_snapshot = snapshot.entity(target)
                     if location_snapshot.category != 'object' or location_snapshot.position is None:
                         raise UnsupportedEvaluation('successful Object Spot evidence requires a modeled Object position')
+                    action_view = snapshot.actions[aid]
+                    basis = ('successful_deliberate_search'
+                             if action_view.data.get('event_type') == 'search'
+                             else 'successful_deliberate_spot')
                     observation = ObjectObservation(
                         aid, actor, target, aid, snapshot.encounter_id,
                         snapshot.boundary, action.nominal_end,
                         location_snapshot.position,
-                        location_snapshot.data.get('projectile_status'))
+                        location_snapshot.data.get('projectile_status'), basis)
                     frozen_observation = frozen_value(observation)
                     frozen_recipient = recipient_states[item.object_recipient]
                     observations = dict(frozen_recipient.observations)
