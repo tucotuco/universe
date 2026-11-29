@@ -109,6 +109,12 @@ In a generated Encounter, use the Action catalog's availability and reason text 
 
 These Action scopes are engineering-verified in native, shipped-session/HTTP, and fresh-process checks listed in the current [R76 closure report](../../docs/reports/U-ACT-FULL-003-action-reconciliation-report.md). This guide does not claim a manual owner walkthrough; that remains **OWNER VERIFY**.
 
+### Additional bounded Actions for the later owner pass
+
+Phase 1 now has engineering coverage for Grapple, Grapple Escape, Pin from Above/Below, Reverse, Takedown, Trip, Overrun, Shield bash, Tower Shield Plant/Orient, ordinary Swing/Thrust at Objects, Shoot at Objects, Bow Coup de grace, and the supported Deflect/Throw routes. When the owner-led pass begins, use a currently available Action row and its native reason text; complete any required Touch/Grab prerequisites before Grapple, and select only a stationary, unattended Object with represented hardness for Object strikes. For Shoot Coup de grace, the target must be an aware helpless Being; allow physical flight to reach the target before inspecting the automatic critical and Fortitude consequence. Plant/Orient uses the same Tower Shield Object identity, and the panel facing controls the adopted cover. These are later walkthrough prompts, not claims of manual playtest. The ordinary generator does not guarantee legal close-contact Grapple geometry or an authored nonweapon readiness profile.
+
+The owner-led Phase 3 walkthrough has not started. Three Action rows remain PARTIAL and Bull Rush still needs an owner rule decision; this guide does not advance the work into Phase 2 or Phase 3.
+
 ## Files
 
 ```text

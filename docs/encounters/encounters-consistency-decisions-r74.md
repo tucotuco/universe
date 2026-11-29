@@ -73,3 +73,7 @@ Implement the existing one-second in-situ facing and posture rules. Ordinary fac
 ## 7. Authority and preserved scope
 
 This supplement supersedes conflicting R61–R73 text only for the explicitly described mechanics, timings and calibrations. Preserve accepted bounded Action scopes as DONE unless an evidenced regression, adopted change, concrete incompatibility, erroneous acceptance evidence, or explicit owner expansion warrants reopening. Catalog additions and deferred future subsystems do not erase another variant's closure. The Action Completeness Gate and `TASKS.md` remain authoritative for separate bounded closure and overall U-ACT-FULL-003 status.
+
+## 8. Owner clarification — siege launch-energy distribution
+
+**Owner decision date: 2026-11-29.** For the R74 catapult and trebuchet launch-energy relative dispersion `sigma=2%`, sample a mean-corrected lognormal distribution. Given arithmetic mean reference energy `E_mean` and relative standard deviation `r=0.02`, set `sigma_log² = ln(1+r²)` and `mu_log = ln(E_mean) - sigma_log²/2`; sample `E = exp(mu_log + sigma_log·Z)` for standard normal `Z`. This preserves `E_mean`, has relative standard deviation `r`, and produces strictly positive energy. Use deterministic Encounter RNG and retain the sampled energy and its quantile in the shot receipt. The owner explicitly accepts this distribution; the distribution choice is no longer open.

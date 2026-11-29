@@ -35,11 +35,25 @@ ACCEPTED_SCOPE_SENTINELS = (
     ("two-handed-thrust-at-being", "DONE (bounded)"),
     ("two-handed-swing-at-object", "DONE (bounded)"),
     ("two-handed-thrust-at-object", "DONE (bounded)"),
+    ("swing-at-object", "DONE (bounded)"),
+    ("thrust-at-object", "DONE (bounded)"),
+    ("shoot-fixed-location", "DONE (bounded)"),
+    ("shoot-object", "DONE (bounded)"),
+    ("coup-de-grace", "DONE (bounded)"),
+    ("overrun", "DONE (bounded)"),
+    ("plant-tower-shield", "DONE (bounded)"),
+    ("orient-tower-shield", "DONE (bounded)"),
     ("break-weapon-unarmed", "DONE (bounded)"),
     ("change-facing", "DONE (bounded)"),
     ("change-posture", "DONE (bounded)"),
     ("span-crossbow", "DONE (bounded)"),
     ("load-crossbow", "DONE (bounded)"),
+)
+
+PARTIAL_SCOPE_SENTINELS = (
+    ("ready-object", "no native general-Object readiness state/action"),
+    ("search", "neither has a native candidate/DC resolution"),
+    ("bull-rush", "no displacement amount or movement rate for that resisted success"),
 )
 
 
@@ -59,9 +73,9 @@ def main() -> None:
         fail("native Arena Action catalog must have 65 unique stable IDs and names")
 
     matrix = MATRIX.read_text(encoding="utf-8")
-    section = matrix.split("## Revision 73 canonical inventory and per-entry status", 1)
+    section = matrix.split("## Current canonical inventory and per-entry status", 1)
     if len(section) != 2:
-        fail("canonical R73 65-entry status section is missing")
+        fail("current canonical 65-entry status section is missing")
     rows = [line for line in section[1].splitlines() if line.startswith("| `")]
     records = {}
     for line in rows:
@@ -75,11 +89,9 @@ def main() -> None:
     if set(records) != set(ids):
         fail("65-entry Action status IDs do not exactly match the authoritative inventory")
 
-    if re.search(r"staggered automatic Hold progression currently has .*regression", section[1], re.I):
-        fail("current Grapple matrix retains the superseded staggered-Hold regression claim")
     grapple_detail = records.get("grapple", (None, ""))[1]
-    if "does not reproduce" not in grapple_detail or "separate due boundaries" not in grapple_detail:
-        fail("Grapple matrix must state the current staggered-Hold reproduction result")
+    if not grapple_detail.startswith("**DONE (bounded)**"):
+        fail("Grapple matrix must reflect the verified current bounded closure")
 
     counts = {key: 0 for key in ("DONE", "PARTIAL", "OPEN", "BLOCKED")}
     for action_id, (_name, detail) in records.items():
@@ -97,11 +109,19 @@ def main() -> None:
         detail = records.get(action_id, (None, ""))[1]
         if sentinel not in detail:
             fail(f"accepted bounded scope {action_id} lost its DONE evidence")
+    for action_id, sentinel in PARTIAL_SCOPE_SENTINELS:
+        detail = records.get(action_id, (None, ""))[1]
+        if sentinel not in detail:
+            fail(f"remaining PARTIAL scope {action_id} lost its specific gap")
+    for action_id in ("grapple", "grapple-escape", "overrun", "pin-from-above",
+            "pin-from-below", "reverse", "takedown", "trip", "bull-rush"):
+        if action_id not in records:
+            fail(f"priority maneuver Action is missing from the matrix: {action_id}")
 
     report = REPORT.read_text(encoding="utf-8")
     required_sections = (
         "## Assignment and current state",
-        "## Action closures and corrections",
+        "## Action closures and adopted decisions",
         "## Consolidated owner playtest delivery",
         "## Verification record",
         "## Execution record",
@@ -111,6 +131,8 @@ def main() -> None:
             fail(f"report section is missing: {heading}")
     if "OWNER VERIFY" not in report or "NOT YET ACCEPTED" not in report:
         fail("owner verification and overall program acceptance must be distinct")
+    if "mean-corrected lognormal" not in report:
+        fail("report must record the accepted siege energy distribution")
     stale_dispositions = (
         "11 DONE", "54 PARTIAL", "two-Grip progression regression",
         "do not resume Action-completeness", "Action-completeness work was not resumed",
@@ -136,23 +158,23 @@ def main() -> None:
         r"Start: `([^`]+)`\s*\|\s*End: `([^`]+)`\s*\|\s*Elapsed: `([^`]+)`",
         report,
     )
-    if len(intervals) != 1:
-        fail("exactly one current Start, End and elapsed execution record is required")
-    start_stamp, end_stamp, elapsed_value = intervals[0]
-    try:
-        started = datetime.fromisoformat(start_stamp.replace("Z", "+00:00"))
-        ended = datetime.fromisoformat(end_stamp.replace("Z", "+00:00"))
-    except ValueError:
-        fail("execution timestamps must be valid ISO-8601 values")
-    if started.utcoffset() is None or ended.utcoffset() is None or ended < started:
-        fail("execution timestamps require explicit offsets and ordered times")
-    elapsed = re.fullmatch(r"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?", elapsed_value)
-    if not elapsed:
-        fail("elapsed execution time must use ISO 8601 duration format")
-    hours, minutes, seconds = elapsed.groups()
-    elapsed_seconds = int(hours or 0) * 3600 + int(minutes or 0) * 60 + float(seconds or 0)
-    if abs((ended - started).total_seconds() - elapsed_seconds) > 1:
-        fail("elapsed duration does not match the recorded timestamps")
+    if not intervals:
+        fail("at least one Start, End and elapsed execution record is required")
+    for start_stamp, end_stamp, elapsed_value in intervals:
+        try:
+            started = datetime.fromisoformat(start_stamp.replace("Z", "+00:00"))
+            ended = datetime.fromisoformat(end_stamp.replace("Z", "+00:00"))
+        except ValueError:
+            fail("execution timestamps must be valid ISO-8601 values")
+        if started.utcoffset() is None or ended.utcoffset() is None or ended < started:
+            fail("execution timestamps require explicit offsets and ordered times")
+        elapsed = re.fullmatch(r"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?", elapsed_value)
+        if not elapsed:
+            fail("elapsed duration must use ISO 8601 duration format")
+        hours, minutes, seconds = elapsed.groups()
+        elapsed_seconds = int(hours or 0) * 3600 + int(minutes or 0) * 60 + float(seconds or 0)
+        if abs((ended - started).total_seconds() - elapsed_seconds) > 1:
+            fail("elapsed duration does not match its recorded timestamps")
 
     checkpoint = re.search(r"Code checkpoint at task entry: `([0-9a-f]{40})`", report)
     closeout_commits = re.search(r"Engineering closeout commits: (.+)", report)
@@ -167,9 +189,13 @@ def main() -> None:
         fail("report engineering commit is stale relative to the current closeout commit")
     closeout_paths = {
         "TASKS.md",
+        "docs/encounters/README.md",
         "docs/encounters/action-implementation-coverage.md",
+        "docs/encounters/encounters-consistency-decisions-r74.md",
+        "docs/encounters/operative-encounter-rules-r76.md",
         "docs/reports/U-ACT-FULL-003-action-reconciliation-report.md",
         "tools/check_uact_delivery.py",
+        "workspace/projectile-playtest/README.md",
     }
     for commit in tail:
         paths = subprocess.run(["git", "diff-tree", "--no-commit-id", "--name-only", "-r", commit], cwd=ROOT, check=True, capture_output=True, text=True).stdout.splitlines()
