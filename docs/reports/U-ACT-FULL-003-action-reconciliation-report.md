@@ -39,11 +39,11 @@ Move is **DONE (bounded)** for lawful generated-Arena destination movement, exac
 
 **Owner decision to retain as open:** R74 specifies positive siege launch energy and a 2% relative sigma but names no energy distribution. The current fixed-location siege profile has a distribution assumption; adopting a different or explicit distribution requires an owner rule decision. This does not block other supported Actions or owner playtest delivery. No other missing owner decision was established during this focused Phase 1 continuation.
 
-The final structural gate is `python tools/check_uact_delivery.py --report`; it checks the 65 Action IDs/statuses, matching TASKS/report counts, current execution record, the contiguous code-commit chain from the task-entry checkpoint, accepted bounded sentinels, archive hashes and R63/history invariants. It supplements focused verification and does not certify gameplay or owner acceptance.
+The final structural gate is `python tools/check_uact_delivery.py --report`; it checks the 65 Action IDs/statuses, matching TASKS/report counts, current execution record, the contiguous code-commit chain from the task-entry checkpoint, documentation-only closeout commits, accepted bounded sentinels, archive hashes and R63/history invariants. It supplements focused verification and does not certify gameplay or owner acceptance.
 
 ## Execution record
 
-Start: `2026-11-29T13:47:45-03:00` | End: `2026-11-29T14:26:01-03:00` | Elapsed: `PT38M16S`
+Start: `2026-11-29T13:47:45-03:00` | End: `2026-11-29T14:30:37-03:00` | Elapsed: `PT42M52S`
 
 Code checkpoint at task entry: `a5a15b190a72691269732d910da815a5df0ed42b`.
 

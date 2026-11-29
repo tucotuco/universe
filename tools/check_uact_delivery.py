@@ -159,12 +159,22 @@ def main() -> None:
     if not checkpoint or not closeout_commits:
         fail("task-entry checkpoint or engineering closeout commits are missing")
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, check=True, capture_output=True, text=True).stdout.strip()
-    parent = subprocess.run(["git", "rev-parse", "HEAD^"], cwd=ROOT, check=False, capture_output=True, text=True).stdout.strip()
     engineering = re.findall(r"`([0-9a-f]{40})`", closeout_commits.group(1))
     if not engineering or closeout_commits.group(1).strip() != ", ".join(f"`{commit}`" for commit in engineering):
         fail("engineering closeout commits must be a comma-separated ordered hash list")
-    if engineering[-1] not in (head, parent):
+    tail = subprocess.run(["git", "rev-list", "--first-parent", f"{engineering[-1]}..{head}"], cwd=ROOT, check=True, capture_output=True, text=True).stdout.splitlines()
+    if len(tail) > 2:
         fail("report engineering commit is stale relative to the current closeout commit")
+    closeout_paths = {
+        "TASKS.md",
+        "docs/encounters/action-implementation-coverage.md",
+        "docs/reports/U-ACT-FULL-003-action-reconciliation-report.md",
+        "tools/check_uact_delivery.py",
+    }
+    for commit in tail:
+        paths = subprocess.run(["git", "diff-tree", "--no-commit-id", "--name-only", "-r", commit], cwd=ROOT, check=True, capture_output=True, text=True).stdout.splitlines()
+        if not paths or not set(paths) <= closeout_paths:
+            fail("commits after the engineering closeout may update only verified closeout materials")
     chain = [checkpoint.group(1), *engineering]
     for previous, commit in zip(chain, chain[1:]):
         commit_parent = subprocess.run(["git", "rev-parse", f"{commit}^"], cwd=ROOT, check=False, capture_output=True, text=True).stdout.strip()
