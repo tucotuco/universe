@@ -1,48 +1,48 @@
 # Object readiness inventory — R77 Phase 1
 
-Generated from the three current Object definition tables: `objects.tsv` (37 rows), `weapons.tsv` (141 rows), and `armors.tsv` (20 rows), for 198 catalog entries. Rows are table definitions; repeated names across tables are retained because they are distinct definitions. Timing shown for weapons applies the existing one-third, floor-to-seconds weapon Ready rule. Crossbow operations, Throw timing, armor operations and ammunition handling stay with their distinct adopted Actions.
+Generated from the on-demand configuration tables: 37 Object definitions, 141 Weapon definitions, and 20 Armor definitions (198 rows). This records existing positive durations, zero preparation, not-applicable uses, and preparation owned by a distinct Action. Weapon one-third/floor timing formulas and the separate Span, Set Pole, Nock, Load, Shoot, and Throw mechanisms remain intact.
 
-**Adoption boundary:** R77 does not silently make the proposed missing values operative. The classification identifies existing adopted timing/Action ownership where present and marks the remaining preparation-property gaps for owner approval. “0s by formula” means no separate Ready Action is scheduled; it is not a zero-duration Action. Unknown remains unknown.
+**Adopted values:** the owner accepted all listed ordinary Object values on 29 November 2026. On-demand configuration stores each intrinsic readiness requirement; `0`, `not_applicable`, `included`, weapon `formula`, and absent/explicit `unknown` remain distinct. A zero value never schedules a zero-duration Action.
 
 | Definition table | Object type | Current classification | Current timing / proposal status |
 |---|---|---|---|
-| Object | Boar | Ready not applicable | Creature/Being-like Object definition |
-| Object | Bull | Ready not applicable | Creature/Being-like Object definition |
-| Object | Linen pillow | Missing preparation property | Object-specific preparation operation/duration not authored; proposal requires owner approval |
-| Object | Silk pillow | Missing preparation property | Object-specific preparation operation/duration not authored; proposal requires owner approval |
-| Object | Breeches | Missing preparation property | Object-specific preparation operation/duration not authored; proposal requires owner approval |
-| Object | Cap | Missing preparation property | Object-specific preparation operation/duration not authored; proposal requires owner approval |
-| Object | Ale (pint) | Missing preparation property | Use-specific preparation (e.g. consume/apply/process) is not defined; proposal requires owner approval |
-| Object | Beer (pint) | Missing preparation property | Use-specific preparation (e.g. consume/apply/process) is not defined; proposal requires owner approval |
-| Object | Awl (leather) | Missing preparation property | Object-specific preparation operation/duration not authored; proposal requires owner approval |
-| Object | Backpack (80 lb. capacity) | Missing preparation property | Object-specific preparation operation/duration not authored; proposal requires owner approval |
-| Object | Adder's-tongue ointment (oz.) | Missing preparation property | Use-specific preparation (e.g. consume/apply/process) is not defined; proposal requires owner approval |
-| Object | Birthwort (oz.) | Missing preparation property | Use-specific preparation (e.g. consume/apply/process) is not defined; proposal requires owner approval |
-| Object | Amaryllis stalk (ea.) | Missing preparation property | Object-specific preparation operation/duration not authored; proposal requires owner approval |
-| Object | Belladonna (oz.) | Missing preparation property | Use-specific preparation (e.g. consume/apply/process) is not defined; proposal requires owner approval |
-| Object | Brick | Missing preparation property | Object-specific preparation operation/duration not authored; proposal requires owner approval |
-| Object | Brocade (yd.) | Missing preparation property | Object-specific preparation operation/duration not authored; proposal requires owner approval |
-| Object | Arrow (ea.) | Preparation included in another Action | Nock/Span/Load/Shoot or Throw timing governs this ammunition/payload use |
-| Object | Bolt, hand crossbow | Preparation included in another Action | Nock/Span/Load/Shoot or Throw timing governs this ammunition/payload use |
-| Object | Bolt, hand crossbow (light) | Preparation included in another Action | Nock/Span/Load/Shoot or Throw timing governs this ammunition/payload use |
-| Object | Arrow (light) | Preparation included in another Action | Nock/Span/Load/Shoot or Throw timing governs this ammunition/payload use |
-| Object | Arrow (war) | Preparation included in another Action | Nock/Span/Load/Shoot or Throw timing governs this ammunition/payload use |
-| Object | Pellet (stone) | Preparation included in another Action | Nock/Span/Load/Shoot or Throw timing governs this ammunition/payload use |
-| Object | Pellet (lead) | Preparation included in another Action | Nock/Span/Load/Shoot or Throw timing governs this ammunition/payload use |
-| Object | Bolt, light crossbow | Preparation included in another Action | Nock/Span/Load/Shoot or Throw timing governs this ammunition/payload use |
-| Object | Bolt, heavy crossbow | Preparation included in another Action | Nock/Span/Load/Shoot or Throw timing governs this ammunition/payload use |
-| Object | Bolt, repeating crossbow | Preparation included in another Action | Nock/Span/Load/Shoot or Throw timing governs this ammunition/payload use |
-| Object | Bolt, ballista | Preparation included in another Action | Nock/Span/Load/Shoot or Throw timing governs this ammunition/payload use |
-| Object | Dart, ballista | Preparation included in another Action | Nock/Span/Load/Shoot or Throw timing governs this ammunition/payload use |
-| Object | Barley, rye, corn  (lb.) | Missing preparation property | Use-specific preparation (e.g. consume/apply/process) is not defined; proposal requires owner approval |
-| Object | Beef (lb.) | Missing preparation property | Use-specific preparation (e.g. consume/apply/process) is not defined; proposal requires owner approval |
-| Object | Acid (strong, oz.) | Missing preparation property | Object-specific preparation operation/duration not authored; proposal requires owner approval |
-| Object | Acorns (lb.) | Missing preparation property | Use-specific preparation (e.g. consume/apply/process) is not defined; proposal requires owner approval |
-| Object | Bit and Bridle | Missing preparation property | Object-specific preparation operation/duration not authored; proposal requires owner approval |
-| Object | Halter | Missing preparation property | Object-specific preparation operation/duration not authored; proposal requires owner approval |
-| Object | Barge | Missing preparation property | Object-specific preparation operation/duration not authored; proposal requires owner approval |
-| Object | Canoe (small) | Missing preparation property | Object-specific preparation operation/duration not authored; proposal requires owner approval |
-| Object | Rock | Missing preparation property | Object-specific preparation operation/duration not authored; proposal requires owner approval |
+| Object | Boar | Ready not applicable | Owner accepted; this definition has no separate Ready operation. |
+| Object | Bull | Ready not applicable | Owner accepted; this definition has no separate Ready operation. |
+| Object | Linen pillow | No preparation required (0 seconds) | Owner accepted; no separate Ready Action or zero-duration Action is created. |
+| Object | Silk pillow | No preparation required (0 seconds) | Owner accepted; no separate Ready Action or zero-duration Action is created. |
+| Object | Breeches | Ready not applicable | Owner accepted; this definition has no separate Ready operation. |
+| Object | Cap | Ready not applicable | Owner accepted; this definition has no separate Ready operation. |
+| Object | Ale (pint) | No preparation required (0 seconds) | Owner accepted; no separate Ready Action or zero-duration Action is created. |
+| Object | Beer (pint) | No preparation required (0 seconds) | Owner accepted; no separate Ready Action or zero-duration Action is created. |
+| Object | Awl (leather) | No preparation required (0 seconds) | Owner accepted; no separate Ready Action or zero-duration Action is created. |
+| Object | Backpack (80 lb. capacity) | No preparation required (0 seconds) | Owner accepted; no separate Ready Action or zero-duration Action is created. |
+| Object | Adder's-tongue ointment (oz.) | No preparation required (0 seconds) | Owner accepted; no separate Ready Action or zero-duration Action is created. |
+| Object | Birthwort (oz.) | No preparation required (0 seconds) | Owner accepted; no separate Ready Action or zero-duration Action is created. |
+| Object | Amaryllis stalk (ea.) | No preparation required (0 seconds) | Owner accepted; no separate Ready Action or zero-duration Action is created. |
+| Object | Belladonna (oz.) | No preparation required (0 seconds) | Owner accepted; no separate Ready Action or zero-duration Action is created. |
+| Object | Brick | No preparation required (0 seconds) | Owner accepted; no separate Ready Action or zero-duration Action is created. |
+| Object | Brocade (yd.) | No preparation required (0 seconds) | Owner accepted; no separate Ready Action or zero-duration Action is created. |
+| Object | Arrow (ea.) | Preparation included in another Action | Ammunition preparation remains with its distinct Nock, Span, Load, Shoot, or Throw path. |
+| Object | Bolt, hand crossbow | Preparation included in another Action | Ammunition preparation remains with its distinct Nock, Span, Load, Shoot, or Throw path. |
+| Object | Bolt, hand crossbow (light) | Preparation included in another Action | Ammunition preparation remains with its distinct Nock, Span, Load, Shoot, or Throw path. |
+| Object | Arrow (light) | Preparation included in another Action | Ammunition preparation remains with its distinct Nock, Span, Load, Shoot, or Throw path. |
+| Object | Arrow (war) | Preparation included in another Action | Ammunition preparation remains with its distinct Nock, Span, Load, Shoot, or Throw path. |
+| Object | Pellet (stone) | Preparation included in another Action | Ammunition preparation remains with its distinct Nock, Span, Load, Shoot, or Throw path. |
+| Object | Pellet (lead) | Preparation included in another Action | Ammunition preparation remains with its distinct Nock, Span, Load, Shoot, or Throw path. |
+| Object | Bolt, light crossbow | Preparation included in another Action | Ammunition preparation remains with its distinct Nock, Span, Load, Shoot, or Throw path. |
+| Object | Bolt, heavy crossbow | Preparation included in another Action | Ammunition preparation remains with its distinct Nock, Span, Load, Shoot, or Throw path. |
+| Object | Bolt, repeating crossbow | Preparation included in another Action | Ammunition preparation remains with its distinct Nock, Span, Load, Shoot, or Throw path. |
+| Object | Bolt, ballista | Preparation included in another Action | Ammunition preparation remains with its distinct Nock, Span, Load, Shoot, or Throw path. |
+| Object | Dart, ballista | Preparation included in another Action | Ammunition preparation remains with its distinct Nock, Span, Load, Shoot, or Throw path. |
+| Object | Barley, rye, corn  (lb.) | No preparation required (0 seconds) | Owner accepted; no separate Ready Action or zero-duration Action is created. |
+| Object | Beef (lb.) | No preparation required (0 seconds) | Owner accepted; no separate Ready Action or zero-duration Action is created. |
+| Object | Acid (strong, oz.) | No preparation required (0 seconds) | Owner accepted; no separate Ready Action or zero-duration Action is created. |
+| Object | Acorns (lb.) | No preparation required (0 seconds) | Owner accepted; no separate Ready Action or zero-duration Action is created. |
+| Object | Bit and Bridle | Ready not applicable | Owner accepted; this definition has no separate Ready operation. |
+| Object | Halter | Ready not applicable | Owner accepted; this definition has no separate Ready operation. |
+| Object | Barge | Ready not applicable | Owner accepted; this definition has no separate Ready operation. |
+| Object | Canoe (small) | Ready not applicable | Owner accepted; this definition has no separate Ready operation. |
+| Object | Rock | No preparation required (0 seconds) | Owner accepted; no separate Ready Action or zero-duration Action is created. |
 | Weapon | Aklys | Existing positive Ready duration / zero-by-formula motion | swing 2s (source timing 6); thrust 1s (source timing 4) |
 | Weapon | Arm | Existing positive Ready duration / zero-by-formula motion | swing 1s (source timing 4); thrust 1s (source timing 3) |
 | Weapon | Armor spike | Existing positive Ready duration / zero-by-formula motion | thrust 2s (source timing 6) |
@@ -184,38 +184,33 @@ Generated from the three current Object definition tables: `objects.tsv` (37 row
 | Weapon | Spiked large wooden shield | Existing positive Ready duration / zero-by-formula motion | swing 2s (source timing 6); thrust 2s (source timing 6) |
 | Weapon | Spiked large shield | Existing positive Ready duration / zero-by-formula motion | swing 2s (source timing 6); thrust 2s (source timing 6) |
 | Weapon | Spiked tower shield | Existing positive Ready duration / zero-by-formula motion | swing 2s (source timing 7); thrust 2s (source timing 7) |
-| Armor | No armor | Ready not applicable | No armor Object preparation |
-| Armor | Gauntlet | Preparation included in another Action | Attack preparation follows the corresponding weapon motion; worn/hand state remains separate |
-| Armor | Locked gauntlet | Preparation included in another Action | Attack preparation follows the corresponding weapon motion; worn/hand state remains separate |
-| Armor | Spiked gauntlet | Preparation included in another Action | Attack preparation follows the corresponding weapon motion; worn/hand state remains separate |
-| Armor | Normal clothing | Preparation included in another Action | Wear/remove is an armor operation, not native Ready preparation |
-| Armor | Cold clothing | Preparation included in another Action | Wear/remove is an armor operation, not native Ready preparation |
-| Armor | Very cold clothing | Preparation included in another Action | Wear/remove is an armor operation, not native Ready preparation |
-| Armor | Padded armor | Preparation included in another Action | Wear/remove is an armor operation, not native Ready preparation |
-| Armor | Leather armor | Preparation included in another Action | Wear/remove is an armor operation, not native Ready preparation |
-| Armor | Studded leather armor | Preparation included in another Action | Wear/remove is an armor operation, not native Ready preparation |
-| Armor | Ring mail | Preparation included in another Action | Wear/remove is an armor operation, not native Ready preparation |
-| Armor | Chain shirt | Preparation included in another Action | Wear/remove is an armor operation, not native Ready preparation |
-| Armor | Hide | Preparation included in another Action | Wear/remove is an armor operation, not native Ready preparation |
-| Armor | Scale mail | Preparation included in another Action | Wear/remove is an armor operation, not native Ready preparation |
-| Armor | Brigandine armor | Preparation included in another Action | Wear/remove is an armor operation, not native Ready preparation |
-| Armor | Chain mail | Preparation included in another Action | Wear/remove is an armor operation, not native Ready preparation |
-| Armor | Breastplate | Preparation included in another Action | Wear/remove is an armor operation, not native Ready preparation |
-| Armor | Banded armor | Preparation included in another Action | Wear/remove is an armor operation, not native Ready preparation |
-| Armor | Half-plate armor | Preparation included in another Action | Wear/remove is an armor operation, not native Ready preparation |
-| Armor | Full plate armor | Preparation included in another Action | Wear/remove is an armor operation, not native Ready preparation |
+| Armor | No armor | Ready not applicable | No armor has no separate Ready operation. |
+| Armor | Gauntlet | Preparation included in another Action | Armor donning/removal timing and partial-don rules remain under the adopted Armor/Shield Timing Table. |
+| Armor | Locked gauntlet | Preparation included in another Action | Armor donning/removal timing and partial-don rules remain under the adopted Armor/Shield Timing Table. |
+| Armor | Spiked gauntlet | Preparation included in another Action | Armor donning/removal timing and partial-don rules remain under the adopted Armor/Shield Timing Table. |
+| Armor | Normal clothing | Preparation included in another Action | Armor donning/removal timing and partial-don rules remain under the adopted Armor/Shield Timing Table. |
+| Armor | Cold clothing | Preparation included in another Action | Armor donning/removal timing and partial-don rules remain under the adopted Armor/Shield Timing Table. |
+| Armor | Very cold clothing | Preparation included in another Action | Armor donning/removal timing and partial-don rules remain under the adopted Armor/Shield Timing Table. |
+| Armor | Padded armor | Preparation included in another Action | Armor donning/removal timing and partial-don rules remain under the adopted Armor/Shield Timing Table. |
+| Armor | Leather armor | Preparation included in another Action | Armor donning/removal timing and partial-don rules remain under the adopted Armor/Shield Timing Table. |
+| Armor | Studded leather armor | Preparation included in another Action | Armor donning/removal timing and partial-don rules remain under the adopted Armor/Shield Timing Table. |
+| Armor | Ring mail | Preparation included in another Action | Armor donning/removal timing and partial-don rules remain under the adopted Armor/Shield Timing Table. |
+| Armor | Chain shirt | Preparation included in another Action | Armor donning/removal timing and partial-don rules remain under the adopted Armor/Shield Timing Table. |
+| Armor | Hide | Preparation included in another Action | Armor donning/removal timing and partial-don rules remain under the adopted Armor/Shield Timing Table. |
+| Armor | Scale mail | Preparation included in another Action | Armor donning/removal timing and partial-don rules remain under the adopted Armor/Shield Timing Table. |
+| Armor | Brigandine armor | Preparation included in another Action | Armor donning/removal timing and partial-don rules remain under the adopted Armor/Shield Timing Table. |
+| Armor | Chain mail | Preparation included in another Action | Armor donning/removal timing and partial-don rules remain under the adopted Armor/Shield Timing Table. |
+| Armor | Breastplate | Preparation included in another Action | Armor donning/removal timing and partial-don rules remain under the adopted Armor/Shield Timing Table. |
+| Armor | Banded armor | Preparation included in another Action | Armor donning/removal timing and partial-don rules remain under the adopted Armor/Shield Timing Table. |
+| Armor | Half-plate armor | Preparation included in another Action | Armor donning/removal timing and partial-don rules remain under the adopted Armor/Shield Timing Table. |
+| Armor | Full plate armor | Preparation included in another Action | Armor donning/removal timing and partial-don rules remain under the adopted Armor/Shield Timing Table. |
 
-## Proposed missing properties and rationale
+## Owner-approved Object values
 
-- **Ordinary held, manually prepared tool or item:** proposed 1 second for a single simple preparation once the Object is already in the user’s hand and the use is specified. This leaves Draw, Pick up, retrieval, and the consuming/use Action distinct. Rationale: provides a positive native Action duration and avoids conflating custody with preparation. Approval is needed before applying it to any listed type.
-- **Food, drink, medicine, ingredients, clothing, and bulk material:** no universal duration proposed. Their use can involve consumption, application, donning, processing, or another Action; the Object type alone does not identify the intended use. Define a per-use property and duration before enabling Ready.
-- **Creature definitions, `Arm`, `Leg`, and `No armor`:** proposed Ready applicability `false`; these are not independently prepared Objects. Approval is needed for catalog schema treatment if the owner intends any of them to be readyable.
-- **Ammunition, bows, crossbows, and siege payloads:** preserve the existing operation-specific Actions and Throw/Shoot timing. No generic Ready is proposed where that would duplicate Nock, Span, Load, or release preparation.
+**No separate preparation (0 seconds):** Linen pillow, Silk pillow, Ale (pint), Beer (pint), Awl (leather), Backpack (80 lb. capacity), Adder's-tongue ointment, Birthwort, Amaryllis stalk, Belladonna, Brick, Brocade, Barley/rye/corn, Beef, Acid, Acorns, and Rock.
 
-## Owner decisions still required
+**Ready not applicable:** Breeches, Cap, Bit and Bridle, Halter, Barge, Canoe (small), and the Boar/Bull creature definitions.
 
-1. Approve, reject, or revise the proposed 1-second preparation for each eligible ordinary held tool/item type; the inventory labels every presently unauthored type individually.
-2. Define use-specific preparation properties and timing for food/drink, medicine, ingredients, clothing, and material Objects where Ready is desired.
-3. Confirm the `Ready not applicable` treatment for creature/anatomical definitions and `No armor` if those definitions must remain in the generic Object catalog.
+**Preparation included in another Action:** all twelve ammunition Object definitions remain prepared by the distinct Nock, Span, Load, Shoot, or Throw Action path. For Armor, No armor has no separate Ready operation; other armor preparation remains under the adopted Armor/Shield Timing Table.
 
-These are actual missing Object preparation properties required by the owner’s R77 intrinsic-property requirement. They do not block independent implementation of the unified Ready mechanism, its existing weapon/crossbow profiles, or the Search/Bull Rush work.
+**Existing weapon readiness:** the loaded weapon profile marks ordinary motion timing as `formula`; code derives the duration from that weapon's attack timing using the adopted one-third/floor rule, retaining positive Arm and Leg preparation times. Crossbow Span and Set Pole timings are in the loaded weapon configuration; Load, Nock, Draw, Pick up, and Throw remain separate mechanisms. No further owner readiness decisions remain for this current catalog.

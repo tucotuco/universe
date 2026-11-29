@@ -20,7 +20,13 @@ Preserve separate Draw, Pick up, Nock, Span crossbow and Load crossbow Actions a
 
 Throw follows the controlling R76 rule: preparation and release are included in the Throw Action's duration. A separate Ready Action is not required before Throw, and Throw preparation is not counted a second time. Weapon Throw uses the adopted ranged-attack timing where applicable; generic Object Throw retains its adopted weight-based timing and minimum one-second release.
 
-For Object types without an adopted preparation property, the implementation records proposed values separately from adopted rules. Such proposals are not operative until explicitly approved. Until then, unknown preparation remains distinct from no preparation and the native Action fails closed.
+### Ordinary Object readiness values adopted on 29 November 2026
+
+The owner accepted the proposed ordinary Object values: **zero seconds** for Linen pillow, Silk pillow, Ale (pint), Beer (pint), Awl (leather), Backpack (80 lb. capacity), Adder's-tongue ointment, Birthwort, Amaryllis stalk, Belladonna, Brick, Brocade, Barley/rye/corn, Beef, Acid, Acorns, and Rock. Zero means no separate Ready Action is scheduled; an Action never has zero duration.
+
+Ready is **not applicable** to Breeches, Cap, Bit and Bridle, Halter, Barge, and Canoe. Creature definitions and No armor have no separate Ready operation. Ammunition preparation remains with its distinct Nock, Span, Load, Shoot, or Throw path. Retain the existing nonzero Arm and Leg preparation times, weapon formulas, and distinct Action-specific preparation mechanisms. Object-specific properties are stored in on-demand Object configuration, not executable lookup tables. Unknown preparation remains distinct from zero and not applicable and fails closed.
+
+The controlling R76 Throw rule was verified before recording these values: Throw preparation and release remain part of the Throw Action duration, with no mandatory Ready beforehand and no duplicate preparation time.
 
 ## Search of Objects and areas
 
@@ -30,4 +36,4 @@ Reality remains independent of each observer's Awareness and Observation. Succes
 
 ## Authority
 
-This supplement changes only the stated ordinary Action behavior. It does not adopt speculative Object preparation times, general perception, environmental propagation, mounted or concerted Bull Rush, or deferred material/terrain mechanics. R63 continues to govern authoritative spatial precision.
+This supplement changes only the stated ordinary Action behavior. It does not adopt general perception, environmental propagation, mounted or concerted Bull Rush, or deferred material/terrain mechanics. R63 continues to govern authoritative spatial precision. No owner readiness value remains unresolved for the bounded current catalog.

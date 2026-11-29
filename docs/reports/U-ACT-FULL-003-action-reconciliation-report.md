@@ -1,36 +1,37 @@
 # U-ACT-FULL-003 — R77 Action closure engineering report
 
-**Program status: ACTIVE / NOT YET ACCEPTED.** Phase 1 remains underway. The owner-directed Phase 2 comprehensive reassessment and Phase 3 owner-led Arena playtesting have not started.
+**Engineering status: COMPLETE for Phase 1 implementation, pending coordinator review.** The assignment's 65 bounded Actions are DONE. U-ACT-FULL-003 remains the sole ACTIVE program and is NOT YET ACCEPTED. Phase 2 comprehensive reassessment and Phase 3 owner-led Arena playtesting have not started. Human-facing exploratory browser review remains OWNER VERIFY.
 
-## R77 continuation update — 29 November 2026
+## R77 closeout update — 29 November 2026
 
-This update supersedes the three R76 gap descriptions below where they conflict. The owner adopted R77 decisions for Bull Rush axial inelastic momentum transfer, unified native Ready, and six-second Search of explicitly authored reachable/examinable Objects and areas. The exact adopted rules are in [R77](../encounters/encounters-consistency-decisions-r77.md), and the operative rules were regenerated at [R77 consolidated rules](../encounters/operative-encounter-rules-r77.md). R76 Throw timing was checked directly: preparation and release remain inside the Throw Action duration; no separate Ready is required and no preparation is counted twice.
+**Current execution disposition: COMPLETE.** Phase 1 engineering implementation and its focused evidence are complete; coordinator review remains pending. This does not imply owner acceptance. Phase 2 comprehensive reassessment and Phase 3 owner-led playtesting have not started.
 
-The [canonical 65-Action matrix](../encounters/action-implementation-coverage.md#current-canonical-inventory-and-per-entry-status) remains **62 DONE (bounded), 3 PARTIAL, 0 OPEN, 0 BLOCKED**. No accepted DONE scope was reopened. Current implementation gaps are:
+This update supersedes the previous R77 checkpoint conclusions. Bull Rush now transfers axial momentum by the adopted perfectly inelastic formula using actual moving masses, couples both Beings' motion without repeating collision on successful continuations, preserves velocity at failed/tied termination, and clamps blocked Arena translation without erasing momentum. Unified Ready reads use-specific properties from loaded configuration, preserves existing weapon and Action-specific paths, and distinguishes positive, zero, included, not-applicable, and unknown preparation. Search handles authored reachable/examinable Objects and searchable-area Objects through target-free candidate resolution, observer-owned evidence, Arena controls, and deterministic persistence. The owner-accepted Object values and classification are durable in R77 rules and the 198-row [readiness inventory](../encounters/object-readiness-inventory-r77.md).
 
-1. **Bull Rush:** evaluation still publishes only the Strength contest. Momentum transfer, coupled velocity/displacement, continuation without a second collision, failure/tie termination that preserves velocity, lawful obstruction handling and deterministic persistence are not implemented.
-2. **Ready Object:** the native mechanism still accepts weapon motions and adopted crossbow operations only. Generic Object-intrinsic preparation properties and unified scheduling/resource/completion/consumption/invalidation/Delay/persistence/Arena behavior are not implemented. The complete [198-entry readiness inventory](../encounters/object-readiness-inventory-r77.md) records existing profiles and unresolved proposals.
-3. **Search:** target-free discovery still only admits Being candidates. Object/area candidates, authored premises/DC resolution, observer-private evidence, Arena projection and deterministic persistence are not implemented.
+The [canonical 65-Action matrix](../encounters/action-implementation-coverage.md#current-canonical-inventory-and-per-entry-status) now records **65 DONE (bounded), 0 PARTIAL, 0 OPEN, 0 BLOCKED**. No previously accepted bounded scope was reopened. Deferred mounted/concerted behavior, generalized perception, environmental/statistical generation, and unregistered physical profiles remain outside the adopted ordinary scope. No readiness owner decision remains. Phase 2/3 remain unstarted pending coordinator review.
 
-The inventory proposes one second for a simple preparation of an already-held ordinary tool/item, with Draw, Pick up, retrieval and the use Action remaining distinct. This is not adopted. Owner decisions remain: approve/revise that proposed value per eligible type; define use-specific preparation properties/timing for food, drink, medicine, ingredients, clothing and materials where Ready is desired; and confirm the not-applicable treatment for creature/anatomical definitions and No armor. Until those properties are approved, unknown preparation stays distinct from no preparation and fail-closed. No further owner decision is needed for the adopted Bull Rush or Search mechanics.
+The controlling R76 Throw rule was verified before recording the owner-approved Ready values: preparation and release remain inside Throw duration; no separate Ready is required and preparation is not duplicated. The [R77 decision supplement](../encounters/encounters-consistency-decisions-r77.md) and [operative rules](../encounters/operative-encounter-rules-r77.md) record the accepted values and three Action decisions.
 
-The delivery checker’s PARTIAL sentinels were updated to require the new implementation gaps rather than the resolved R76 Bull Rush decision gap. `python tools/check_uact_delivery.py --report` passes with 65 IDs, 62 DONE, 3 PARTIAL, sole active program, accepted-scope sentinels, R63/history invariants and seven original archive hashes. This is a structural check only. No focused Bull Rush, generic Ready, or Object/area Search implementation verification has yet been performed because those code paths remain to be implemented. Phase 2 and Phase 3 remain unstarted, pending coordinator review of Phase 1 closeout.
+## Previous execution diagnostics
 
-### R77 execution interval
+**Prior execution status: INCOMPLETE.** The prior Codex thread's local diagnostics show ordinary `completed` status, no reported error, and a final message acknowledging that assigned work remained. The app reported 17m50.276s (`started=1795982582`, `completed=1795983652`), while the prior report recorded 16m49s; this discrepancy is evidenced, but its cause cannot be established. No quota telemetry was available, and the owner confirms quotas were not exhausted. No Codex configuration was changed. There is no evidence of a forced tool/context interruption; why it finalized before implementation cannot be established beyond the observed normal completion while work remained. That was not an authorized voluntary stopping condition under the operating contract.
 
-Start: `2026-11-29T17:03:26-03:00` | End: `2026-11-29T17:20:15-03:00` | Elapsed: `PT16M49S`.
+## Execution intervals
 
-This is an engineering continuation checkpoint, not Phase 1 disposition or acceptance. Termination cause: unknown; no external blocker was verified. Last known-good commit: `5fa4b1071e61e1eb30bbeb832b5c6e4fe611fc7f`. The pre-existing staged deletions/rename and unrelated unstaged/untracked files remain preserved. Next executable work: implement and focus-verify Bull Rush momentum/coupled movement first, then generic Ready and Search, updating this report and matrix at verified boundaries. No push occurred.
+1. Start: `2026-11-29T13:47:45-03:00` | End: `2026-11-29T14:30:37-03:00` | Elapsed: `PT42M52S`
+2. Start: `2026-11-29T14:53:44-03:00` | End: `2026-11-29T15:43:12-03:00` | Elapsed: `PT49M28S`
+3. Start: `2026-11-29T17:03:26-03:00` | End: `2026-11-29T17:20:15-03:00` | Elapsed: `PT16M49S` (prior report interval; local diagnostics duration differs as described above)
+4. Start: `2026-11-29T18:32:13-03:00` | End and elapsed are recorded in the execution record below after closeout verification.
 
 ## Assignment and current state
 
-This continuation follows the [R76 Action-closure assignment](../assignments/U-ACT-FULL-003-R76-action-closure.md), repository [AGENTS.md](../../AGENTS.md), and [permanent development process](../process/DEVELOPMENT-PROCESS.md). `TASKS.md` remains the only live register and U-ACT-FULL-003 remains the sole ACTIVE program. The [current canonical matrix](../encounters/action-implementation-coverage.md#current-canonical-inventory-and-per-entry-status) accounts for all 65 stable Action IDs: **62 DONE (bounded), 3 PARTIAL, 0 OPEN, 0 BLOCKED**. PARTIAL identifies a concrete adopted behavior deficiency. Deferred extensions and OWNER VERIFY are not closure requirements.
+This continuation follows the [R76 Action-closure assignment](../assignments/U-ACT-FULL-003-R76-action-closure.md), repository [AGENTS.md](../../AGENTS.md), and [permanent development process](../process/DEVELOPMENT-PROCESS.md). `TASKS.md` remains the only live register and U-ACT-FULL-003 remains the sole ACTIVE program. The [current canonical matrix](../encounters/action-implementation-coverage.md#current-canonical-inventory-and-per-entry-status) accounts for all 65 stable Action IDs: **65 DONE (bounded), 0 PARTIAL, 0 OPEN, 0 BLOCKED**. PARTIAL identifies a concrete adopted behavior deficiency. Deferred extensions and OWNER VERIFY are not closure requirements.
 
-At the previous checkpoint, 44 DONE and 21 PARTIAL Actions were accepted as the working baseline. This continuation closes 18 more bounded scopes. Checkout entry was branch `main`, HEAD `d1092fad79a1023c5a351a1f3af8eeb42d8566b2`, tracking `origin/main` and 291 commits ahead. The original shared stage (CAP assignment/report removals and the U-THROW archive rename), unrelated unstaged root/process edits, and unrelated untracked repository/local Arena files were preserved. The seven original projectile-playtest archives were not changed. No push, reset, clean, stash, or history rewrite occurred. Current implementation commit: `b33113a23f6471547a0238c744d04e44376514e8`.
+At the accepted checkpoint, 62 DONE bounded Actions and three PARTIAL Actions remained. This continuation closes those final three bounded scopes. The current execution began on branch `main`, HEAD `30350363e0839637486fdb6afd544eddd45426f4`, tracking `origin/main`. The original shared stage (CAP assignment/report removals and the U-THROW archive rename), unrelated unstaged root/process edits, and unrelated untracked repository/local Arena files were preserved. The seven original projectile-playtest archives were not changed. No push, reset, clean, stash, or history rewrite occurred.
 
 ## Action closures and adopted decisions
 
-The 18 newly DONE bounded entries are **Deflect; Shoot at Location; Shoot at Object; Coup de grace; Shield Bash; Throw; Plant Tower Shield; Orient Tower Shield; ordinary Swing at Object; ordinary Thrust at Object; Grapple; Grapple Escape; Overrun; Pin from Above; Pin from Below; Reverse; Takedown; and Trip.** The previously accepted 44 DONE scopes remain intact.
+This continuation closes the final three rows without reopening the 62 accepted DONE scopes: Bull Rush uses the owner-adopted perfectly inelastic axial momentum transfer and receipt-backed coupled movement; Ready Object reads readiness from on-demand Object configuration while preserving weapon formulas and independent preparation Actions; Search discovers authored Objects and areas without identity selection and commits observer-private evidence. The all-65 disposition is bounded current adopted scope, not an Action-level FULL certification or Phase 2 audit.
 
 - Grapple and its position Actions now have focused evidence for receipt-backed control, independent physical Holds, same-second conflicts, Escape, Pin direction, Reverse, Takedown and Trip. Trip success/tie, contact prerequisites, same-second attacks, later-second interruption and fresh-process state are covered. Overrun separately implements the adopted four-second stationary same-hex contest, tie, represented stability/shield modifiers, Tower-shield refusal, prone result, and Charge/Bull-Rush continuation. It introduces no ordinary Overrun force-to-motion rule.
 - Ordinary one-handed Swing/Thrust at Objects use the same bounded stationary, unattended, known-hardness damage route as the already accepted two-handed variants. This reconciles the status inconsistency: shared unsupported attached, attended, animated, magical/unknown-material and path cases apply to both grip variants and do not reopen the accepted two-handed rows.
@@ -39,13 +40,9 @@ The 18 newly DONE bounded entries are **Deflect; Shoot at Location; Shoot at Obj
 - The owner-approved mean-corrected lognormal siege-energy distribution is now durable in [R74 decisions](../encounters/encounters-consistency-decisions-r74.md): with relative standard deviation `r = 0.02`, `sigma_log² = ln(1+r²)`, `mu_log = ln(E_mean) - sigma_log²/2`, and `E = exp(mu_log + sigma_log·Z)`. This preserves the arithmetic mean and positive launch energy. The operative rules were rebuilt, the R74 summary updated, and a regression assertion checks the sampled formula. The earlier supposed distribution decision blocker is removed.
 - Movement fixture paths that crossed an occupied Being were corrected to lawful routes. The R63 regression checks now compare exact native projectile collision positions rather than truncating them to two decimals. Native movement reconstruction retains Being `size_category` and exact Arena hex-center coordinates without relaxing occupancy rules.
 
-Three rows remain PARTIAL for distinct reasons:
+Historical R77 entry gaps — superseded by the closeout update:
 
-1. **Bull Rush — one genuine owner rule decision.** R61 says a resisted success forces the target forward and repeats the contest each second, but states no displacement amount or rate for that resisted success. The exact decision needed is: *What legal forward displacement amount/rate applies after each successful resisted Bull Rush contest and continuation, and is that displacement constrained by ordinary movement rate?* The implemented contest, Yield behavior, represented size/stability/shield modifiers and Charge continuation remain available. No Pull force model was borrowed or extended.
-2. **Ready Object — general native feature gap.** Native `ReadyPreparationAction` supports weapon motions and adopted crossbow operations. R69 says another Object's preparation and timing come from applicable rules or referee adjudication; the native action does not yet accept and persist such an explicit adjudicated general-Object preparation with its use/Delay lifecycle. No generic preparation duration was invented.
-3. **Search — Object/area capability gap.** The six-second target-free route currently resolves one authored accessible Being. R61 also permits searching reachable/examinable Objects or areas during the same attempt; no native Object/area candidate, discovery-DC resolution, and observer-owned evidence route exists. This is implementation work, not an owner decision.
-
-No owner decision was identified for Shoot, Throw, Deflect or Coup de grace within the represented ordinary profiles. Future mounts, magical and custom material profiles, and other deferred extensions were not made mandatory.
+At the preceding checkpoint, the three remaining rows were still unimplemented. Their completion evidence and final classifications are recorded in the closeout update above and the canonical matrix. The former owner-decision proposals for Ready are superseded by the accepted 29 November values; no such approval remains outstanding.
 
 ## Consolidated owner playtest delivery
 
@@ -56,6 +53,14 @@ The [playtest README](../../workspace/projectile-playtest/README.md) contains th
 ## Verification record
 
 Focused verification recorded during this continuation:
+
+### R77 closeout verification
+
+- The final focused R77 run passed 12 tests in 18.840 seconds across `tests.test_action_evaluation`, `tests.test_native_persistence`, and `tests.test_generated_arena_browser`: Bull Rush reference momentum, coupled displacement, obstruction, failed and tied continuation with velocity retention; temporary on-demand Ready configuration and zero/unknown/included distinctions; fresh-process Ready and Bull Rush continuation; Search Object/area discovery, privacy and persistence; and production HTTP privacy and configured Ready scheduling.
+- Two additional native tests passed for successful next-second Bull Rush continuation and the adopted Charge continuation contest bonus (2 tests, 1.558 seconds).
+- The existing weapon Ready/Delay HTTP and crossbow Span route passed in a separate focused run (2 tests, 37.193 seconds). Earlier continuation evidence retained below covers the accepted Search, grapple, projectile, siege, and JavaScript scopes.
+- `python -m py_compile` passed for all touched runtime, test and structural-checker modules. `git diff --check` and isolated cached whitespace checks passed. The implementation commit's isolated staged publication audit found 0 findings across 27 reviewed paths.
+- `python tools/check_uact_delivery.py --report` is the final required structural gate; its exact result is recorded after the report and matrix update below.
 
 - A 25-test native/Arena batch passed for Grapple/Trip, Overrun, Tower Shield, Shield Bash, Object strikes, Bow Coup, fresh-process Shoot and Tower missile collision (68.676 s).
 - Two R74 siege tests passed for the mean-corrected energy sample and same-direction range adjustment/minimum-crew cycle (73.674 s).
@@ -68,19 +73,21 @@ The required final structural gate is `python tools/check_uact_delivery.py --rep
 ## `TASKS.md` transitions
 
 - U-ACT-FULL-003 remains the sole ACTIVE program, Phase 1, NOT YET ACCEPTED.
-- U-ACT-039 retains its DONE (bounded) catalog scope; its summary now records the 62/3 matrix and this continuation's Action closures.
-- The matrix and root summary both record **62 DONE (bounded), 3 PARTIAL, 0 OPEN, 0 BLOCKED**. No other stable Action status was reopened or changed.
+- U-ACT-039 retains its DONE (bounded) catalog scope; its summary and the canonical matrix now record 65/0.
+- The matrix and root summary both record **65 DONE (bounded), 0 PARTIAL, 0 OPEN, 0 BLOCKED**. No other stable Action status was reopened or changed.
 
 ## Publication audit and Git safety
 
-The implementation commit used a separate `GIT_INDEX_FILE`, contained only the nine reviewed source/test paths, and passed `python tools/check_publication_safety.py --staged` with 9 files and 0 findings, plus cached whitespace checks. The normal shared index retained its pre-existing staged paths. No push occurred.
+The implementation commit `92ca99d4b55fcfdf5c77248057b2718005368ce4` used a separate `GIT_INDEX_FILE`, contained only 27 reviewed source/config/test/checker paths, and passed `python tools/check_publication_safety.py --staged` with 0 findings plus cached whitespace checks. The normal shared index retained its pre-existing staged paths. No push occurred.
 
 ## Execution record
 
-Code checkpoint at task entry: `d1092fad79a1023c5a351a1f3af8eeb42d8566b2`.
-Engineering closeout commits: `b33113a23f6471547a0238c744d04e44376514e8`, `2f93dbe8e6b0e1cdb1a31629a0d9cdafff7d4232`, `16d93fb66a7819e24c2382145c00f4c1cc3b3402`, `5fa4b1071e61e1eb30bbeb832b5c6e4fe611fc7f`, `c973f6691a17a0afae067371a4609a62d045ad1f`
+Code checkpoint at task entry: `30350363e0839637486fdb6afd544eddd45426f4`.
+Engineering closeout commits: `92ca99d4b55fcfdf5c77248057b2718005368ce4`
 
 1. Start: `2026-11-29T13:47:45-03:00` | End: `2026-11-29T14:30:37-03:00` | Elapsed: `PT42M52S`
 2. Start: `2026-11-29T14:53:44-03:00` | End: `2026-11-29T15:43:12-03:00` | Elapsed: `PT49M28S`
+3. Start: `2026-11-29T17:03:26-03:00` | End: `2026-11-29T17:20:15-03:00` | Elapsed: `PT16M49S` (reported interval; app diagnostics showed 17m50.276s as described above)
+4. Start: `2026-11-29T18:32:13-03:00` | End: `2026-11-29T19:09:52-03:00` | Elapsed: `PT37M39S`
 
-Summed active execution time: `PT1H32M20S`. Calendar span from the first Start to the last End: `PT1H55M27S`. The prior R74/R75 execution history is preserved in the [archived reconciliation history](archive/U-ACT-FULL-003-action-reconciliation-history-through-2026-11-29.md). This current report is an engineering checkpoint, not owner acceptance or authorization to begin Phase 2 or Phase 3.
+Summed active execution time: `PT2H26M48S`. Calendar span from first Start to the last End: `PT5H22M07S`. The prior R74/R75 execution history is preserved in the [archived reconciliation history](archive/U-ACT-FULL-003-action-reconciliation-history-through-2026-11-29.md). This report records engineering completion pending coordinator review, not owner acceptance or authorization to begin Phase 2 or Phase 3.
