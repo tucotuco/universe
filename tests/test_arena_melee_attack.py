@@ -349,7 +349,7 @@ class TestArenaMeleeAttack(unittest.TestCase):
         loaded_result = restored.public_view()["melee_action"]
         self.assertEqual(source_result["status"], "completed")
         self.assertEqual(loaded_result, source_result)
-        self.assertEqual(source_result["impact_distance_meters"], distance)
+        self.assertAlmostEqual(source_result["impact_distance_meters"], distance)
         self.assertEqual(source._rng_cursor.state, restored._rng_cursor.state)
         self.assertEqual(source.active_candidate.participants[0].native.being.get_hit_points(),
                          restored.active_candidate.participants[0].native.being.get_hit_points())

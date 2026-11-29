@@ -620,10 +620,15 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
     if type(effect) is ObjectGripEffect:
         _identity(effect.actor_id); _identity(effect.holder_id); _identity(effect.state_id)
         event = action.data.get('event_type')
+        expected_holder_id = (
+            action.actor_id
+            if event in ('regrip object', 'release grip')
+            or event == 'grab object' and action.data.get('pull_object_anchor') is True
+            else action.data.get('holder_id'))
         _require(action.family == 'grappling' and event in ('regrip object','grab object','wrest','release grip')
                  and recipient.category in ('object','weapon','armor') and effect.target_id == action.target_id
                  and effect.actor_id == action.actor_id
-                 and effect.holder_id == (action.actor_id if event in ('regrip object','grab object','release grip') else action.data.get('holder_id'))
+                 and effect.holder_id == expected_holder_id
                  and effect.actor_hand in ('left hand','right hand')
                  and effect.holder_hand in ('left hand','right hand'),
                  'Object Grip effect differs from its native Object Action')

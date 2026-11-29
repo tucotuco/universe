@@ -182,7 +182,8 @@ class TestNativeObjectWrest(unittest.TestCase):
             'handle':handle,'action':'grab object','hand':'left hand'})[0],409)
         self.assertEqual(session._rng_cursor.state,duplicate_rng)
         self.assertNotIn(object_id,json.dumps(accepted))
-        grabbed=request(session,'/api/generated/advance',{'seconds':1})[1]
+        status,grabbed=request(session,'/api/generated/advance',{'seconds':1})
+        self.assertEqual(status,200,grabbed)
         self.assertEqual(grabbed['grappling_action']['outcome'],'success')
         self.assertTrue(any('You grip' in row and 'holds it in right hand' in row
             for row in grabbed['contact_status']))
