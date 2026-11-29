@@ -655,7 +655,8 @@ class TestArenaMeleeAttack(unittest.TestCase):
             )
             resolved = subprocess.run([sys.executable, "-B", "-c", code,
                 str(pending_path), str(committed_path)], cwd=ROOT, env=env,
-                check=True, capture_output=True, text=True)
+                check=False, capture_output=True, text=True)
+            self.assertEqual(resolved.returncode, 0, resolved.stderr)
             result = json.loads(resolved.stdout)
             self.assertEqual(result["status"], "completed")
             self.assertEqual(result["outcome"], "success")

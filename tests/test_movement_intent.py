@@ -395,7 +395,7 @@ class TestNativeMovementIntent(unittest.TestCase):
         self.encounter.step(1)
         self.assertEqual(self.encounter.time,3)
         self.assertEqual(self.player.get_position(),
-                         truncate_position(self.layout.center_position(HexAddress(3,2))))
+                         self.layout.center_position(HexAddress(3,2)))
         receipt=self.encounter.inspect_committed(3).action(action.id)
         self.assertEqual(receipt.facts.outcome,'success')
         self.assertEqual(self.rng.state,initial_rng)
