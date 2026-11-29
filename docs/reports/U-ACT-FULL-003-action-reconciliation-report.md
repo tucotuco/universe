@@ -184,4 +184,4 @@ PYTHONPATH=src:tests .venv/bin/python -B -m unittest \
 
 U-ACT-FULL-003 remains ACTIVE / NOT YET ACCEPTED. The exact one-Deflect/two-Throw case is now integrated and fresh-process verified; broader supported material × shield × Block × armor combinations and phase-specific failure/replay cases remain in the existing assignment. Armored-Being contact without an adopted profile remains unsupported. The complete manual served Shoot/Throw/Block/Save/Open walkthrough remains OWNER VERIFY. Continue the same assignment from those matrix gaps; do not reopen the adopted tie rule or infer new material data.
 
-Execution interval — Start: `2026-11-29T15:08:22Z`; End: `2026-11-29T15:28:35Z`; Elapsed: `PT20M13S`.
+Execution interval — Start: `2026-11-29T15:08:22Z`; End: `2026-11-29T15:29:31Z`; Elapsed: `PT21M09S`.
