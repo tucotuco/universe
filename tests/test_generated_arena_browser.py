@@ -2598,7 +2598,7 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
     def test_grab_selector_http_receipt_and_fresh_process_hold_continuation(self):
         status, page = self.request("/")
         self.assertEqual(status, 200)
-        self.assertIn("function submitGrappling(action,handle,hand=null,position=null,exitCell=null)", page)
+        self.assertIn("function submitGrappling(action,handle,hand=null", page)
         self.assertIn("/api/generated/grappling", page)
         self.session = GeneratedArenaSession(root_seed_factory=lambda: 7)
         status, generated = self.request("/api/generated/generate", {
@@ -2765,7 +2765,7 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
             "e=Action(s.active_candidate.universe,15,21,'grapple escape',o.id,p.id,None);e.grapple_id=c[0];e.end_time=21; "
             "s.active_candidate.encounter.schedule_action(e); "
             "v=None; [(v:=s.advance_one_second()) for _ in range(5)]; "
-            "assert next(x for x in s._view_unlocked()['action_catalog']['entries'] if x['name']=='hold being')['status']=='unavailable'; "
+            "assert not any(x['name']=='hold being' for x in s._view_unlocked()['action_catalog']['entries']); "
             "print(base64.b64encode(s.save_encounter_bytes()).decode())")
         escape_pending = subprocess.run([sys.executable,"-c",continue_to_escape,str(grapple_path)],
             cwd=ROOT,check=False,capture_output=True,text=True)

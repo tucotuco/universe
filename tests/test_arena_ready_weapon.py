@@ -242,7 +242,7 @@ print('fresh-process-native-regrip')"""
         target = next(row for row in state["entities"] if row["category"] == "being"
             and row["name"] != state["player"]["name"])
         shoot = next(row for row in session.inspect_entity({"handle": target["handle"]})
-            ["action_catalog"]["entries"] if row["name"] == "shoot being")
+            ["action_catalog"]["entries"] if row["name"] == "Shoot at Object")
         self.assertEqual(shoot["status"], "available", shoot["reason"])
         launcher_handle = session._view_handles[launcher_id]
         bolt_handle = session._view_handles[bolt.id]
@@ -314,7 +314,7 @@ view=s.public_view();player_name=p.name
 target=next(row for row in view['entities'] if row['category']=='being'
     and row['name']!=player_name)
 shoot=next(row for row in s.inspect_entity({'handle':target['handle']})['action_catalog']['entries']
-    if row['name']=='shoot being')
+    if row['name']=='Shoot at Object')
 assert shoot['status']=='available', shoot['reason']
 launcher_handle=s._view_handles[launcher.id];bolt_handle=s._view_handles[bolt.id]
 option=next(row for row in shoot['shoot_options'] if row['ammunition_handle']==bolt_handle)
@@ -334,7 +334,7 @@ print('restored-loaded-bolt-fired')"""
         target = next(row for row in session.public_view()["entities"]
             if row["category"] == "being" and row["name"] != player.name)
         shooting = session.inspect_entity({"handle": target["handle"]})["action_catalog"]
-        shoot = next(row for row in shooting["entries"] if row["name"] == "shoot being")
+        shoot = next(row for row in shooting["entries"] if row["name"] == "Shoot at Object")
         self.assertEqual(shoot["status"], "available", shoot["reason"])
         option = next(row for row in shoot["shoot_options"]
             if row["ammunition_handle"] == bolt_handle)
@@ -390,8 +390,8 @@ print('restored-loaded-bolt-fired')"""
         self.assertEqual(arrow.parent_container_id,player.id)
         self.assertIn(arrow.id,player.current.body_parts.values())
         ready = session.inspect_entity({"handle":bow_handle})["action_catalog"]
-        nock = next(row for row in next(row for row in ready["entries"]
-            if row["name"]=="ready object")["motions"] if row["motion"]=="nock")
+        nock = next(row for row in ready["entries"] if row["name"]=="Nock")
+        self.assertEqual(nock["status"], "available", nock.get("reason"))
         session.choose_ready_preparation({"handle":bow_handle,"motion":"nock",
             "ammunition_handle":arrow_handle})
         session.advance_one_second()
@@ -401,7 +401,7 @@ print('restored-loaded-bolt-fired')"""
         target = next(row for row in session.public_view()["entities"]
             if row["category"]=="being" and row["name"]!=player.name)
         shoot = next(row for row in session.inspect_entity({"handle":target["handle"]})
-            ["action_catalog"]["entries"] if row["name"]=="shoot being")
+            ["action_catalog"]["entries"] if row["name"]=="Shoot at Object")
         self.assertEqual(shoot["status"],"available",shoot["reason"])
         option = next(row for row in shoot["shoot_options"]
             if row["launcher_handle"]==bow_handle and row["ammunition_handle"]==arrow_handle)
@@ -440,9 +440,8 @@ print('restored-loaded-bolt-fired')"""
         arrow_handle = next(row["handle"] for row in session.public_view()["entities"]
             if row["handle"] == session._view_handles[arrow.id])
         ready = session.inspect_entity({"handle": bow_handle})["action_catalog"]
-        motion_row = next(row for row in ready["entries"] if row["name"].casefold() == "ready object")
-        nock = next(row for row in motion_row["motions"] if row["motion"] == "nock")
-        self.assertIn(arrow_handle, [row["handle"] for row in nock["ammunition"]])
+        nock = next(row for row in ready["entries"] if row["name"] == "Nock")
+        self.assertIn(arrow_handle, [row["ammunition_handle"] for row in nock["nock_options"]])
         session.choose_ready_preparation({"handle": bow_handle, "motion": "nock",
             "ammunition_handle": arrow_handle})
         action = next(member.action for choice in candidate.encounter._choice_book._choices.values()
@@ -478,7 +477,7 @@ print('resumed-nock-same-arrow')"""
         target_row = next(row for row in session.public_view()["entities"]
             if row["category"] == "being" and row["name"] != player.name)
         shooting = session.inspect_entity({"handle": target_row["handle"]})["action_catalog"]
-        shoot = next(row for row in shooting["entries"] if row["name"] == "shoot being")
+        shoot = next(row for row in shooting["entries"] if row["name"] == "Shoot at Object")
         self.assertEqual(shoot["status"], "available", shoot["reason"])
         option = next(row for row in shoot["shoot_options"]
             if row["ammunition_handle"] == arrow_handle)

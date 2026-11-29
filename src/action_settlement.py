@@ -1501,7 +1501,15 @@ def _validate_complete_outcome(proposal, action, entities, snapshot):
     _require(len(pending)==int(action.family=='disarm' and proposal.outcome=='landing_choice_pending'),
              'missing/extra native Disarm landing request')
     object_grips=[e for e in effects if type(e) is ObjectGripEffect]
-    _require(len(object_grips)==int(action.family=='grappling' and action.data.get('event_type') in ('regrip object','grab object','wrest','release grip') and proposal.outcome=='success'),
+    grip_event=action.data.get('event_type')
+    grip_target=entities.get(action.target_id)
+    expects_object_grip=(action.family=='grappling'
+        and grip_event in ('regrip object','grab object','wrest','release grip')
+        and proposal.outcome=='success'
+        and (grip_event!='release grip'
+             or (grip_target is not None
+                 and grip_target.category in ('object','weapon','armor'))))
+    _require(len(object_grips)==int(expects_object_grip),
              'missing/extra native Object Grip receipt')
     positions=[e for e in effects if type(e) is PositionEffect]
     _require(len(positions)==int(action.family=='grappling'

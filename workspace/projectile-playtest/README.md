@@ -81,6 +81,34 @@ For every entry below, set all Generate fields as listed. Both size categories a
 - **Action:** Start the Encounter. When the incoming Dagger is evidenced, choose the Player's native Dodge Action and move to a legal destination out of its path; advance through the Dodge and projectile contact.
 - **Expected:** Dodge resolves as ordinary physical movement. Compare the projectile's observed path/contact with the Player's resulting position; it can miss after successful evasion or contact if the resolved movement/path does not clear it. No automatic projectile-Parry behavior is expected.
 
+## R76 ordinary Action playtest
+
+Launch with the command above and use **Generate Encounter**. The following authored loadouts are available in the current production Generate form; neither changes the rules or uses a test-only control.
+
+### Equipment, Draw, Drop and Regrip — `ordinary-dagger-draw`
+
+- **Starting XP:** 10000; **map:** 10 columns × 5 rows; **root seed:** 20261130.
+- **Ground-loadout profile:** No ground Objects · 0; **upload:** none.
+- **Playable scenario:** Ordinary Dagger Draw · authored carried Dagger.
+- **Starting Being equipment:** Unequipped protagonists; **mode:** Player vs Arena; **Arena opponent strategy:** No autonomous opponent strategy.
+- **Steps:** Generate and start. Choose the Player's authored Dagger and **Draw**. Advance two seconds. Regrip that same Dagger to the other functional hand, then choose **Drop** and advance one second.
+- **Expected:** Draw commits only at its two-second boundary; it does not grant a Ready preparation or timing discount. Regrip preserves the same Object identity and custody. Drop releases that same Object at the committed position. Receipts show each committed outcome.
+- **Limit:** This authored sheath scenario is a bounded ordinary Draw source; it does not generalize container retrieval or Quick-draw timing.
+
+### Bow Nock and physical Shoot — `physical-archery-shortbow`
+
+Use the exact values and fixed/tracked Shoot steps in scenario 01 or 02 above. Nock the compatible carried war Arrow first. The same Arrow remains in Being custody and becomes the Bow's nocked ammunition; Shoot later releases that same Object into physical flight. The seeded fixed-aim and tracked-aim outcomes are listed with their expected times above.
+
+### Pick up and shield equipment — `06-shield-block.uarena`
+
+Use scenario 06's exact profile upload and seed. Move to the represented Buckler, choose **Pick up**, then **Don shield** on the left hand while retaining the Dagger in the right. Exercise **Block** against the opponent's Dagger; use **Remove shield** afterward if desired. Pick up, Don/Remove, and Block commit through their native Actions. The attack roll determines damage and shield wear, so compare the committed receipt and resulting state rather than expecting a fixed combat result.
+
+### Disarm, Feint, Grab, Delay and Release grip
+
+In a generated Encounter, use the Action catalog's availability and reason text to select a lawful target and timing. Armed and unarmed Disarm require an eligible held weapon; after a win, choose a legal landing cell. Feint's bonus applies only to the designated same-target follow-up. Delay waits one native second with the selected defense. Grab Being follows successful Touch at represented contact; **Release grip** names the connection to terminate. The ordinary Arena generator does not guarantee close-contact Grapple geometry, and no result is promised when the target, observation, hand, timing or path prerequisite is absent. For a deterministic two-participant Object Pull/Rope exercise, use the `physical-rope-tug-demo` recipe below.
+
+These Action scopes are engineering-verified in native, shipped-session/HTTP, and fresh-process checks listed in the current [R76 closure report](../../docs/reports/U-ACT-FULL-003-action-reconciliation-report.md). This guide does not claim a manual owner walkthrough; that remains **OWNER VERIFY**.
+
 ## Files
 
 ```text

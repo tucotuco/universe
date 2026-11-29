@@ -3356,16 +3356,18 @@ class TestActionEvaluation(unittest.TestCase):
         self.enc.schedule_action(grab)
         with patch.object(_ProvisionalRandom, 'roll', side_effect=[6, 6, 6, 1, 1, 1]):
             self.enc.step(1)
-        before = self.b.get_position().x
+        before = self.b.get_position()
         pull = Action(self.world, 2, 3, 'pull', self.a.id, self.b.id, None)
-        pull.pull_direction = (-1.0, 0.0, 0.0)
+        # A lateral Pull moves the target without asking it to occupy the
+        # puller's already occupied contact position.
+        pull.pull_direction = (0.0, 1.0, 0.0)
         pull.pull_target_willing = False
         self.enc.schedule_action(pull)
         with patch.object(_ProvisionalRandom, 'roll', side_effect=[6, 6, 6, 1, 1, 1]):
             self.enc.step(1)
         self.assertNotEqual(self.b.spatial_state.velocity_m_s, (0.0, 0.0, 0.0))
         self.enc.step(1)
-        self.assertNotEqual(self.b.get_position().x, before)
+        self.assertNotEqual(self.b.get_position(), before)
         self.assertEqual(pull.resolution.outcome, 'success')
         from native_persistence import export_save, load_save
         cut = export_save(self.enc)

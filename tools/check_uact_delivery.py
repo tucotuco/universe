@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""Fast structural checks for U-ACT-FULL-003 durable closeout materials."""
+
+from __future__ import annotations
+
+import csv
+from datetime import datetime
+import hashlib
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+REPORT = ROOT / "docs/reports/U-ACT-FULL-003-action-reconciliation-report.md"
+MATRIX = ROOT / "docs/encounters/action-implementation-coverage.md"
+TASKS = ROOT / "TASKS.md"
+INVENTORY = ROOT / "src/config/arena_action_inventory.tsv"
+
+ARCHIVE_HASHES = {
+    "01-shortbow-fixed-shoot.uarena": "d865029a9edd3a0d6cce0964896cffe767d50506c43f2a92c9b4373d4c75bcf9",
+    "02-shortbow-tracked-shoot.uarena": "097ff17fb6403384859553229b8c7a2a6c57f9a77322dd12757975a5b0e57b95",
+    "03-dagger-throw.uarena": "240f0d2877b4a684be59da7c6fbf0f0ca713b7f67afc786965b239709a2333dd",
+    "04-deflect-success.uarena": "f335a2450ed92ebf65a40fbfe6e1e247497be0cabc0b4de0afb1c539b3b97e19",
+    "05-deflect-failure.uarena": "33365e079ee3ab359f70836a25fcb025d3970cf6ad3d39a93460e4027870b1fd",
+    "06-shield-block.uarena": "cd2652c3e4c38cca71ffb121d7d286619b8b04cd2295e90bdc3a805f182c0038",
+    "07-projectile-avoidance.uarena": "f335a2450ed92ebf65a40fbfe6e1e247497be0cabc0b4de0afb1c539b3b97e19",
+}
+
+ACCEPTED_SCOPE_SENTINELS = (
+    ("parry-unarmed", "DONE (bounded)"),
+    ("touch", "DONE (bounded)"),
+    ("two-handed-swing-at-being", "DONE (bounded)"),
+    ("two-handed-thrust-at-being", "DONE (bounded)"),
+    ("two-handed-swing-at-object", "DONE (bounded)"),
+    ("two-handed-thrust-at-object", "DONE (bounded)"),
+    ("break-weapon-unarmed", "DONE (bounded)"),
+    ("change-facing", "DONE (bounded)"),
+    ("change-posture", "DONE (bounded)"),
+    ("span-crossbow", "DONE (bounded)"),
+    ("load-crossbow", "DONE (bounded)"),
+)
+
+
+def fail(message: str) -> None:
+    raise SystemExit(f"FAIL: {message}")
+
+
+def main() -> None:
+    if len(sys.argv) > 1 and sys.argv[1] not in ("--report",):
+        fail("usage: python tools/check_uact_delivery.py [--report]")
+
+    with INVENTORY.open(encoding="utf-8", newline="") as stream:
+        inventory = list(csv.DictReader(stream, delimiter="\t"))
+    ids = [row["action_id"] for row in inventory]
+    names = [row["name"] for row in inventory]
+    if len(ids) != 65 or len(set(ids)) != 65 or len({name.casefold() for name in names}) != 65:
+        fail("native Arena Action catalog must have 65 unique stable IDs and names")
+
+    matrix = MATRIX.read_text(encoding="utf-8")
+    section = matrix.split("## Revision 73 canonical inventory and per-entry status", 1)
+    if len(section) != 2:
+        fail("canonical R73 65-entry status section is missing")
+    rows = [line for line in section[1].splitlines() if line.startswith("| `")]
+    records = {}
+    for line in rows:
+        fields = [value.strip() for value in line.strip().strip("|").split("|")]
+        if len(fields) != 5:
+            fail(f"malformed 65-entry status row: {line[:100]}")
+        action_id = fields[0].strip("`")
+        if action_id in records:
+            fail(f"duplicate Action status row: {action_id}")
+        records[action_id] = (fields[1], fields[-1])
+    if set(records) != set(ids):
+        fail("65-entry Action status IDs do not exactly match the authoritative inventory")
+
+    if re.search(r"staggered automatic Hold progression currently has .*regression", section[1], re.I):
+        fail("current Grapple matrix retains the superseded staggered-Hold regression claim")
+    grapple_detail = records.get("grapple", (None, ""))[1]
+    if "does not reproduce" not in grapple_detail or "separate due boundaries" not in grapple_detail:
+        fail("Grapple matrix must state the current staggered-Hold reproduction result")
+
+    counts = {key: 0 for key in ("DONE", "PARTIAL", "OPEN", "BLOCKED")}
+    for action_id, (_name, detail) in records.items():
+        upper = detail.upper()
+        disposition = re.match(r"\*{0,2}(DONE|PARTIAL|OPEN|BLOCKED)\b", upper)
+        if disposition is None:
+            fail(f"Action status is not explicit for {action_id}")
+        status = disposition.group(1)
+        if status == "DONE" and not re.match(r"\*{0,2}DONE\s*\(BOUNDED\)", upper):
+            fail(f"DONE Action lacks a bounded disposition: {action_id}")
+        counts[status] += 1
+    if sum(counts.values()) != 65:
+        fail("Action status accounting does not total 65")
+    for action_id, sentinel in ACCEPTED_SCOPE_SENTINELS:
+        detail = records.get(action_id, (None, ""))[1]
+        if sentinel not in detail:
+            fail(f"accepted bounded scope {action_id} lost its DONE evidence")
+
+    report = REPORT.read_text(encoding="utf-8")
+    required_sections = (
+        "## Assignment and current state",
+        "## Action closures and corrections",
+        "## Consolidated owner playtest delivery",
+        "## Verification record",
+        "## Execution record",
+    )
+    for heading in required_sections:
+        if heading not in report:
+            fail(f"report section is missing: {heading}")
+    if "OWNER VERIFY" not in report or "NOT YET ACCEPTED" not in report:
+        fail("owner verification and overall program acceptance must be distinct")
+    stale_dispositions = (
+        "11 DONE", "54 PARTIAL", "two-Grip progression regression",
+        "do not resume Action-completeness", "Action-completeness work was not resumed",
+        "owner review blocks engineering", "Git write authorization blocks work",
+    )
+    if any(value.casefold() in report.casefold() for value in stale_dispositions):
+        fail("current report contains a superseded status or disposition")
+
+    report_counts = re.search(
+        r"\*\*(\d+) DONE \(bounded\), (\d+) PARTIAL, (\d+) OPEN, (\d+) BLOCKED\*\*",
+        report,
+    )
+    if not report_counts or tuple(map(int, report_counts.groups())) != tuple(counts[k] for k in ("DONE", "PARTIAL", "OPEN", "BLOCKED")):
+        fail("report status counts do not match the canonical 65-entry matrix")
+    tasks_text = TASKS.read_text(encoding="utf-8")
+    tasks_counts = re.search(
+        r"matrix currently records\s+\*{0,2}(\d+) DONE \(bounded\), (\d+) PARTIAL, (\d+) OPEN, (\d+) BLOCKED\*{0,2}",
+        tasks_text,
+    )
+    if not tasks_counts or tuple(map(int, tasks_counts.groups())) != tuple(counts[k] for k in ("DONE", "PARTIAL", "OPEN", "BLOCKED")):
+        fail("TASKS.md status counts do not match the canonical 65-entry matrix")
+    intervals = re.findall(
+        r"Start: `([^`]+)`\s*\|\s*End: `([^`]+)`\s*\|\s*Elapsed: `([^`]+)`",
+        report,
+    )
+    if len(intervals) != 1:
+        fail("exactly one current Start, End and elapsed execution record is required")
+    start_stamp, end_stamp, elapsed_value = intervals[0]
+    try:
+        started = datetime.fromisoformat(start_stamp.replace("Z", "+00:00"))
+        ended = datetime.fromisoformat(end_stamp.replace("Z", "+00:00"))
+    except ValueError:
+        fail("execution timestamps must be valid ISO-8601 values")
+    if started.utcoffset() is None or ended.utcoffset() is None or ended < started:
+        fail("execution timestamps require explicit offsets and ordered times")
+    elapsed = re.fullmatch(r"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?", elapsed_value)
+    if not elapsed:
+        fail("elapsed execution time must use ISO 8601 duration format")
+    hours, minutes, seconds = elapsed.groups()
+    elapsed_seconds = int(hours or 0) * 3600 + int(minutes or 0) * 60 + float(seconds or 0)
+    if abs((ended - started).total_seconds() - elapsed_seconds) > 1:
+        fail("elapsed duration does not match the recorded timestamps")
+
+    checkpoint = re.search(r"Code checkpoint before the consolidated closeout commit: `([0-9a-f]{40})`", report)
+    if not checkpoint:
+        fail("current code checkpoint is missing")
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, check=True, capture_output=True, text=True).stdout.strip()
+    parent = subprocess.run(["git", "rev-parse", "HEAD^"], cwd=ROOT, check=False, capture_output=True, text=True).stdout.strip()
+    if checkpoint.group(1) not in (head, parent):
+        fail("report code checkpoint is stale relative to the current closeout commit")
+    hashes = re.findall(r"(?<![0-9a-f])[0-9a-f]{40}(?![0-9a-f])", report)
+    if set(hashes) != {checkpoint.group(1)}:
+        fail("report contains an unverified or stale commit hash")
+
+    tasks = tasks_text
+    active = re.findall(r"^[-*] \[ \] \*\*([^*]+) — ACTIVE", tasks, re.M)
+    if len(active) != 1 or "U-ACT-FULL-003" not in active[0]:
+        fail("U-ACT-FULL-003 must remain the sole ACTIVE program")
+    if not re.search(r"\*\*U-PER-SCALE-001 — DONE \(accepted\)", tasks):
+        fail("accepted persistence scale scope must remain recorded")
+
+    for name, expected in ARCHIVE_HASHES.items():
+        path = ROOT / "workspace/projectile-playtest" / name
+        if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+            fail(f"preserved playtest archive differs or is absent: {name}")
+    source = (ROOT / "src/encounter_inspection.py").read_text(encoding="utf-8")
+    recorder = source.split("def prepare_record", 1)[1].split("def ", 1)[0]
+    if "pre_action.pop('target_awareness_history', None)" not in recorder:
+        fail("derived trajectory awareness must remain excluded from stored EntityInspection snapshots")
+    replay = (ROOT / "src/native_history.py").read_text(encoding="utf-8")
+    if "json.loads(_canonical(value).decode(\"ascii\"))" not in replay:
+        fail("native history replay must detach nested installed values before mutation")
+    spatial = (ROOT / "src/spatial/state.py").read_text(encoding="utf-8")
+    if "truncate_position" in spatial or "truncate_measurement" in spatial:
+        fail("R63 full spatial precision must remain authoritative")
+    persistence = (ROOT / "src/arena_persistence.py").read_text(encoding="utf-8")
+    if "MAX_NATIVE_STATE_BYTES = 64 * 1024 * 1024" not in persistence:
+        fail("nested Arena native state must retain the strict 64 MiB bound")
+
+    print("PASS: 65 Action IDs match; " + ", ".join(
+        f"{number} {name}" for name, number in counts.items()))
+    print("PASS: accepted DONE sentinels, report structure/execution timing, sole active program, R63/history invariants, and seven archive hashes")
+
+
+if __name__ == "__main__":
+    main()
