@@ -36,6 +36,8 @@ The final structural gate is `python tools/check_uact_delivery.py --report`; it 
 
 ## Execution record
 
-Start: `2026-11-29T13:02:04-03:00` | End: `2026-11-29T13:37:41-03:00` | Elapsed: `PT35M37S`
+Start: `2026-11-29T13:02:04-03:00` | End: `2026-11-29T13:38:54-03:00` | Elapsed: `PT36M50S`
 
-Code checkpoint before the consolidated closeout commit: `3537b3900eefede1c1bb7bdb906b12bdf87bf96e`. No remote publication occurred.
+Code checkpoint at task entry: `3537b3900eefede1c1bb7bdb906b12bdf87bf96e`.
+
+Engineering closeout commit: `5352a237fd2a607b946219b26e12e3406b39b468`. This contains the reviewed code, matrix, task register, playtest guide, checker and execution report. The End timestamp was sampled after this engineering commit; this final report-only commit records that closeout metadata. No remote publication occurred.

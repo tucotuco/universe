@@ -154,15 +154,20 @@ def main() -> None:
     if abs((ended - started).total_seconds() - elapsed_seconds) > 1:
         fail("elapsed duration does not match the recorded timestamps")
 
-    checkpoint = re.search(r"Code checkpoint before the consolidated closeout commit: `([0-9a-f]{40})`", report)
-    if not checkpoint:
-        fail("current code checkpoint is missing")
+    checkpoint = re.search(r"Code checkpoint at task entry: `([0-9a-f]{40})`", report)
+    closeout_commit = re.search(r"Engineering closeout commit: `([0-9a-f]{40})`", report)
+    if not checkpoint or not closeout_commit:
+        fail("task-entry checkpoint or engineering closeout commit is missing")
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, check=True, capture_output=True, text=True).stdout.strip()
     parent = subprocess.run(["git", "rev-parse", "HEAD^"], cwd=ROOT, check=False, capture_output=True, text=True).stdout.strip()
-    if checkpoint.group(1) not in (head, parent):
-        fail("report code checkpoint is stale relative to the current closeout commit")
+    engineering = closeout_commit.group(1)
+    engineering_parent = subprocess.run(["git", "rev-parse", f"{engineering}^"], cwd=ROOT, check=False, capture_output=True, text=True).stdout.strip()
+    if engineering not in (head, parent):
+        fail("report engineering commit is stale relative to the current closeout commit")
+    if checkpoint.group(1) != engineering_parent:
+        fail("report task-entry code checkpoint is not the parent of its engineering commit")
     hashes = re.findall(r"(?<![0-9a-f])[0-9a-f]{40}(?![0-9a-f])", report)
-    if set(hashes) != {checkpoint.group(1)}:
+    if set(hashes) != {checkpoint.group(1), engineering}:
         fail("report contains an unverified or stale commit hash")
 
     tasks = tasks_text
