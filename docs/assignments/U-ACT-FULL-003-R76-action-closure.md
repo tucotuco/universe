@@ -1,0 +1,36 @@
+# U-ACT-FULL-003 — R76 Action closure and owner playtest delivery
+
+## Objective
+Resume the sole ACTIVE program after operational acceptance. Close as many current adopted Encounter Actions as justified by implementation and evidence, correct concrete ordinary-scope deficiencies, and deliver a consolidated Arena for owner playtesting. This supplement supersedes conflicting global completeness requirements, not adopted gameplay rules.
+
+## 1. Accepted baseline
+- Owner confirms corrected Generate Encounter and Load Encounter work in the actual browser. Accept these controls and the implemented 10000 XP / 12 × 10 defaults. Preserve the full-page initialization regression test.
+- Owner confirms elevated Git operations required no manual intervention. Accept the demonstrated approved local Git path operationally; ordinary sandbox denial alone is not a blocker. Keep current permissions; do not change authorization settings. Preserve the read-only sibling npc-generator repository.
+- Retain accepted persistence correction, R63 precision, R75 generalized Grips/Object Pull, R76 ordinary one-axis Rope tug, supported ordinary siege operations and registered projectile profiles. Preserve the seven original archives and accepted bounded scopes. No routine reopening or repeated exhaustive verification.
+
+## 2. Permanent initialization and reporting
+Make repository-root AGENTS.md sufficient to bootstrap a fresh conversation. At task entry capture actual offset-aware Start before substantive work; read AGENTS.md, detailed process, TASKS.md, sole ACTIVE assignment and latest current checkpoint; inspect Git state and relevant authorization. Ensure TASKS.md identifies the current assignment/supplement and checkpoint unambiguously. The coordinator supplies this initialization instruction in handoffs; owner need not assemble it. Consolidate rather than duplicate conflicting process rules.
+Use the existing delivery checker, extending it narrowly to reject contradictory current dispositions, stale HEAD/commit claims, missing required execution records and inconsistent status counts. Preserve honest unknown timestamps if missed; do not fabricate. Record End after final commit and actual elapsed time. Do not confuse interruption with a blocker. Current report should be consolidated, historical evidence archived, not appended indefinitely. Run checker on final report. Use the established four-line final response format.
+
+## 3. Action acceptance and matrix reconciliation
+Replace the global FULL gate's application with current adopted functional scope: DONE = implemented and adequately verified; PARTIAL = specific adopted functional deficiency or material evidence gap; OPEN = no working required implementation; BLOCKED = specific dependency or owner decision prevents implementation. OWNER VERIFY is a separate annotation. Future extensions are tracked separately and do not block closure of an otherwise complete ordinary scope. No new gameplay rules are adopted by this assignment.
+Reconcile all 65 invariant catalog entries and the older per-task audit in docs/encounters/action-implementation-coverage.md. Remove stale claims (unarmed Parry unresolved, obsolete repeating crossbow timings, Pull calibration absent, ordinary Shoot OPEN, old deferred-subsystem priorities). Respect the owner-adopted R73–R76 decisions and prior accepted evidence. A bounded DONE scope remains accepted; evaluate the current adopted ordinary Action scope separately, not against hypothetical future universality.
+For each remaining PARTIAL row identify the exact adopted rule, concrete missing behavior or material verification gap, relevant evidence and smallest meaningful closure step. Do not use generic cross-mode, all permutations, all persistence phases or all equipment combinations as blockers without identifying why a specific supported case matters. Do not mark an actual missing ordinary capability DONE. Preserve deferred mounts, armor don/removal, arbitrary container retrieval, unadopted profiles/magic, rope joining/flexible dynamics separately. Unknown facts remain fail-closed.
+Prioritize Draw, Drop, Nock, Move, Delay, Regrip, Pick up, Grab Being/Object, Pull, Release grip, Feint armed/unarmed, Disarm armed/unarmed, ordinary shield Don/Remove and other straightforward Actions. Audit existing implementation/evidence before coding; close justified scopes immediately. Address concrete ordinary-scope defects, including the reported staggered Hold/grappling regression if reproduced. Do not invent rules or pursue unrelated broad projectile permutations. If a genuine rule question arises, isolate it and continue independent work.
+
+## 4. Verification and delivery
+Use proportionate focused native tests, actual shipped JS initialization/handlers where affected, production HTTP and relevant deterministic persistence tests. Retain accepted benchmark and architecture safeguards; no repeated full suite unless risk warrants it. Preserve original archive bytes and compatibility, 65 invariant Action IDs, observer ownership and transaction rules. No interactive browser authorization requests; owner performs exploratory walkthrough.
+Supply a current consolidated report, actual coverage matrix and playtest README as accessible artifacts/explicit paths. Include exact restart command, scenario parameters and steps, expected results, limitations and which ordinary Actions are now DONE. Prioritize a coherent owner-playtest delivery covering equipment, melee/defenses, projectile Shoot/Throw/Deflect/shields, Object Pull and two-participant tug. Reuse existing lawful scenarios where adequate; do not overwrite originals or fabricate coverage. Clearly distinguish tested outcomes from OWNER VERIFY.
+
+## 5. Repository safety and closeout
+Secure scoped changes in small audited local commits via the demonstrated approved path. Preserve unrelated staged/unstaged/untracked changes. No push, reset, clean, stash or history rewrite; no sandbox bypass. Clean up task-owned temporary servers. TASKS.md remains sole status register, U-ACT-FULL-003 sole ACTIVE until coordinator acceptance. Archive accepted superseded assignment/report evidence according to standing process. Report starting/ending counts and exact closure reasons; do not claim overall acceptance prematurely. Continue independently executable work; if interrupted provide exact continuation checkpoint.
+
+### R77 owner-adopted Phase 1 continuation
+
+The owner separately adopted Revision 77 for Bull Rush, unified Ready, and Object/area Search; these rules and accepted ordinary Object readiness values are recorded in [R77 decisions](../encounters/encounters-consistency-decisions-r77.md) and [operative rules](../encounters/operative-encounter-rules-r77.md). This continuation's completion criteria are substantive native implementation, proportionate verification, current 65-entry matrix and 198-entry readiness inventory, and a consolidated report. Phase 1 closes with all 65 bounded entries DONE for coordinator review. Do not initiate Phase 2 or Phase 3 before that review. No owner readiness values remain pending.
+
+Final response:
+Verdict: <verdict> | Report: <path> | Tests: <summary> | Commits: <hashes>
+Start: <ISO-8601 timestamp with offset>
+End: <ISO-8601 timestamp with offset>
+Elapsed: <ISO-8601 duration>
