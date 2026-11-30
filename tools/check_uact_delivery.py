@@ -14,6 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 REPORT_CANDIDATES = (
+    ROOT / "docs/reports/U-ACT-FULL-003-phase2-reassessment-report.md",
     ROOT / "docs/reports/U-ACT-FULL-003-action-reconciliation-report.md",
     ROOT / "docs/reports/archive/U-ACT-FULL-003-action-reconciliation-r77-report.md",
 )
@@ -194,6 +195,28 @@ def main() -> None:
         fail("engineering closeout commits must be a comma-separated ordered hash list")
     tail = subprocess.run(["git", "rev-list", "--first-parent", f"{engineering[-1]}..{head}"], cwd=ROOT, check=True, capture_output=True, text=True).stdout.splitlines()
     closeout_paths = {
+        "AGENTS.md",
+        "TASKS.md",
+        "docs/assignments/U-ACT-FULL-003-phase2-comprehensive-reassessment.md",
+        "docs/design/persistence-capability-matrix.md",
+        "docs/encounters/README.md",
+        "docs/encounters/action-implementation-coverage.md",
+        "docs/encounters/action-reassessment-r77.md",
+        "docs/encounters/encounters-consistency-decisions-r78.md",
+        "docs/encounters/operative-encounter-rules-r78.md",
+        "docs/process/DEVELOPMENT-PROCESS.md",
+        "docs/reports/U-ACT-FULL-003-phase2-reassessment-report.md",
+        "src/action_evaluation.py",
+        "src/action_settlement.py",
+        "src/arena_persistence.py",
+        "src/atomic_publication.py",
+        "src/interval_staging.py",
+        "src/native_persistence.py",
+        "tests/test_action_evaluation.py",
+        "tests/test_action_settlement.py",
+        "tests/test_arena_persistence.py",
+        "tests/test_native_persistence.py",
+        "tools/check_uact_delivery.py",
         "TASKS.md",
         "docs/encounters/README.md",
         "docs/encounters/action-implementation-coverage.md",

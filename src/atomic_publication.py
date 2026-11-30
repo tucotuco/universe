@@ -599,6 +599,16 @@ def _make_plan(encounter,candidate,rng_owner):
                        or not math.isfinite(value) for value in velocity)):
             raise PublicationRejected('Rope capture velocity target or value is invalid')
         plan.attr('movement',target.spatial_state,'velocity_m_s',velocity)
+    coupling_key='universe.native_bull_rush_coupling'
+    for identity in changes['bull_rush_terminations']:
+        being=objects.get(identity)
+        if type(being) is not BeingInstance or being.spatial_state is None:
+            raise PublicationRejected('immovable Bull Rush obstruction participant changed')
+        tags=dict(being.current.tags)
+        if type(tags.get(coupling_key)) is not dict:
+            raise PublicationRejected('immovable Bull Rush obstruction lost its coupling state')
+        tags.pop(coupling_key,None)
+        plan.contents('movement',being.current.tags,tags)
     for row in supported.boundary.effects.values():
         effect=row.effect
         if type(effect) is PositionEffect:
@@ -642,14 +652,32 @@ def _make_plan(encounter,candidate,rng_owner):
                     or type(attacker) is not BeingInstance or type(defender) is not BeingInstance
                     or attacker.spatial_state is None or defender.spatial_state is None):
                 raise PublicationRejected('Bull Rush momentum participants or successful initial contact changed')
-            plan.attr('movement', attacker.spatial_state, 'velocity_m_s',
-                tuple(effect.attacker_velocity_m_s), chain=True)
-            plan.attr('movement', defender.spatial_state, 'velocity_m_s',
-                tuple(effect.defender_velocity_m_s), chain=True)
-            for being, counterpart in ((attacker, defender), (defender, attacker)):
+            tag='universe.native_bull_rush_coupling'
+            prior=attacker.current.tags.get(tag,{})
+            members=prior.get('participant_ids',())
+            if (type(members) is not tuple or attacker.id not in members
+                    or defender.id in members):
+                members=(attacker.id,)
+            members=tuple(sorted((*members,defender.id)))
+            axis=effect.axis
+            for identity in members:
+                being=objects.get(identity)
+                if type(being) is not BeingInstance or being.spatial_state is None:
+                    raise PublicationRejected('Bull Rush coupled participant changed before publication')
+                before=tuple(being.spatial_state.velocity_m_s)
+                axial=sum(value*direction for value,direction in zip(before,axis))
+                velocity=tuple(value+direction*(effect.common_axial_velocity_m_s-axial)
+                    for value,direction in zip(before,axis))
+                if identity==attacker.id:velocity=tuple(effect.attacker_velocity_m_s)
+                elif identity==defender.id:velocity=tuple(effect.defender_velocity_m_s)
+                plan.attr('movement',being.spatial_state,'velocity_m_s',velocity,chain=True)
+            for identity in members:
+                being=objects[identity]
                 tags=dict(being.current.tags)
-                tags['universe.native_bull_rush_coupling']={
-                    'counterpart_id': counterpart.id,
+                tags[tag]={
+                    'counterpart_id': (defender.id if identity==attacker.id else
+                        attacker.id if identity==defender.id and len(members)==2 else None),
+                    'participant_ids': members,
                     'source_action_id': effect.source_action_id}
                 plan.contents('targets',being.current.tags,tags)
             continue
@@ -658,13 +686,18 @@ def _make_plan(encounter,candidate,rng_owner):
             attacker=objects.get(effect.attacker_id)
             defender=objects.get(effect.target_id)
             tag='universe.native_bull_rush_coupling'
+            tag_data=attacker.current.tags.get(tag,{}) if type(attacker) is BeingInstance else {}
+            members=tag_data.get('participant_ids',(effect.attacker_id,effect.target_id))
             if (source is None or source.event_type!='bull rush'
                     or source.actor_id!=effect.attacker_id or source.target_id!=effect.target_id
                     or type(attacker) is not BeingInstance or type(defender) is not BeingInstance
-                    or attacker.current.tags.get(tag,{}).get('counterpart_id')!=defender.id
-                    or defender.current.tags.get(tag,{}).get('counterpart_id')!=attacker.id):
-                raise PublicationRejected('Bull Rush coupling termination no longer matches its paired Beings')
-            for being in (attacker,defender):
+                    or type(members) is not tuple or attacker.id not in members
+                    or any(identity not in objects or type(objects[identity]) is not BeingInstance
+                           or objects[identity].current.tags.get(tag,{}).get('participant_ids')!=members
+                           for identity in members)):
+                raise PublicationRejected('Bull Rush coupling termination no longer matches its participant group')
+            for identity in members:
+                being=objects[identity]
                 tags=dict(being.current.tags);tags.pop(tag,None)
                 plan.contents('targets',being.current.tags,tags)
             continue

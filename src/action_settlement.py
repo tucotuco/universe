@@ -498,10 +498,13 @@ def _copy_proposal(proposal, actions, entities):
             else:
                 _require('contact_kind' not in values,
                          'Trip receipt claims unsupported contact provenance')
+        rush_members=entities[action.actor_id].data.get('tags',{}).get(
+            'universe.native_bull_rush_coupling',{}).get('participant_ids',())
+        rush_impulse=(action.data.get('bull_rush_continuation') is not True
+            or action.target_id not in rush_members)
         expected_effects = (2 if event == 'grapple' and proposal.outcome == 'success'
             else 1 if event == 'bull rush' and (
-                proposal.outcome == 'success_pending_displacement'
-                and action.data.get('bull_rush_continuation') is not True
+                proposal.outcome == 'success_pending_displacement' and rush_impulse
                 or proposal.outcome in ('failed','yielded')
                 and action.data.get('bull_rush_continuation') is True)
             else 2 if event == 'overrun' and action.data.get('charge_continuation') is True
@@ -579,8 +582,15 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
         return effect.target_id, ('pull_velocity', action.id, effect.target_id,
                                   effect.velocity_m_s)
     if type(effect) is BullRushMotionEffect:
+        coupling=entities[action.actor_id].data.get('tags',{}).get(
+            'universe.native_bull_rush_coupling',{})
+        members=(coupling.get('participant_ids',())
+            if type(coupling) in (dict,MappingProxyType) else ())
+        initial_contact=action.data.get('bull_rush_continuation') is not True
+        new_member_contact=(action.data.get('bull_rush_continuation') is True
+            and effect.target_id not in members)
         _require(action.family == 'grappling' and action.data.get('event_type') == 'bull rush'
-                 and action.data.get('bull_rush_continuation') is not True
+                 and (initial_contact or new_member_contact)
                  and proposal.outcome == 'success_pending_displacement'
                  and effect.source_action_id == action.id
                  and effect.attacker_id == action.actor_id
@@ -1453,12 +1463,18 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
                 held_break_target = (ordinary_object_strike
                     and action.data.get('event_type') == 'break weapon'
                     and recipient.data.get('parent_container_id') in (actor.id, body.id))
+                held_object_strike = (ordinary_object_strike
+                    and action.data.get('event_type') == 'strike object'
+                    and recipient.data.get('parent_container_id') in participants
+                    and entities[recipient.data['parent_container_id']].category == 'being'
+                    and entities[recipient.data['parent_container_id']].id != action.actor_id
+                    and recipient.data.get('is_magical') is not True)
                 _require((ordinary_object_strike or missile_contact)
                          and recipient.category in ('object','weapon','armor')
                          and type(recipient.data.get('hardness')) in (int,float)
                          and recipient.data['hardness'] >= 0
                          and (recipient.data.get('parent_container_id') is None
-                              or held_break_target)
+                              or held_break_target or held_object_strike)
                          and recipient.data.get('is_magical') is not True,
                          'Object damage lacks supported target hardness and strike provenance')
                 return effect.target_id, ('object_damage', action.id, effect.target_id)
@@ -1587,7 +1603,9 @@ def _validate_complete_outcome(proposal, action, entities, snapshot):
     practice = [e for e in effects if type(e) is PracticeEffect]
     expected_practice = None
     if action.lifecycle == 'pending':
-        if (action.family == 'melee' and action.data.get('event_type') != 'stun'
+        if ((action.family == 'melee' and action.data.get('event_type') != 'stun'
+                or action.family == 'object_strike'
+                    and entities[action.target_id].category == 'being')
                 and proposal.outcome in _ATTACK_OUTCOMES | {'parried', 'dodged'}):
             expected_practice = (entities[action.instrument_id].data['original_type'], 10)
         elif (action.family == 'defense' and action.data.get('target_action_id') is not None
@@ -1618,7 +1636,9 @@ def _validate_complete_outcome(proposal, action, entities, snapshot):
         'missing or extra native Subdual burden')
     fatals = [e for e in effects if type(e) is FatalEffect]
     _require(len(fatals) == int(proposal.outcome == 'fatal'), 'missing/extra fatal effect')
-    if action.family == 'object_strike':
+    animated_object_strike=(action.family=='object_strike'
+        and entities[action.target_id].category=='being')
+    if action.family == 'object_strike' and not animated_object_strike:
         object_impacts=[e for e in damage if e.component == 'object']
         unarmed_break = (action.data.get('event_type') == 'break weapon'
                          and action.data.get('break_unarmed') is True)
@@ -1632,7 +1652,7 @@ def _validate_complete_outcome(proposal, action, entities, snapshot):
         _require(dict(proposal.metadata).get('margin',0)>0
                  and pending[0].target_id==action.data.get('disarm_weapon_id'),
                  'Disarm landing request does not reference its specifically declared weapon')
-    if action.family in ('combat', 'melee') and proposal.outcome in ('normal', 'critical', 'stunned', 'stunned_critical', 'stun_failed', 'hit self'):
+    if (action.family in ('combat', 'melee') or animated_object_strike) and proposal.outcome in ('normal', 'critical', 'stunned', 'stunned_critical', 'stun_failed', 'hit self'):
         _require(sum(e.component == 'body' for e in damage) == 1, 'missing body contribution')
         _require(sum(e.component == 'critical_bypass' for e in damage) == int(proposal.outcome in ('critical','stunned_critical')), 'missing/extra critical bypass')
         body_id = action.actor_id if proposal.outcome == 'hit self' else action.target_id
@@ -1764,7 +1784,7 @@ def reconcile_boundary(snapshot, result):
                     and entities[action.target_id].category in ('object', 'weapon', 'armor')),
                 'non-Being combat adapter remains unsupported')
         if action.family == 'object_strike' and action.data.get('event_type') == 'strike object':
-            _require(action.target_id is not None and entities[action.target_id].category in ('object','weapon','armor'), 'Strike an object requires a native Object target')
+            _require(action.target_id is not None and entities[action.target_id].category in ('being','object','weapon','armor'), 'Strike an object requires a native Object or animated Being target')
         if action.family == 'object_strike' and action.data.get('event_type') == 'break weapon':
             _require(action.target_id is not None and entities[action.target_id].category == 'being', 'Break weapon requires a Being defender')
     due = {key for key, action in actions.items() if action.boundary == snapshot.boundary and action.lifecycle!='paused'}

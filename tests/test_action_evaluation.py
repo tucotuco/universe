@@ -1288,6 +1288,95 @@ class TestActionEvaluation(unittest.TestCase):
         self.assertAlmostEqual(90*3.0,
             90*example.common_axial_velocity_m_s+45*example.common_axial_velocity_m_s,places=12)
 
+    def test_r78_bull_rush_successive_collisions_couple_three_and_four_beings(self):
+        self.a.set_position(CartesianPosition(0,0,0))
+        self.b.set_position(CartesianPosition(.2,0,0))
+        self.a.set_hex_facing(0)
+        self.a.size_category=self.b.size_category='medium'
+        self.a.current.abilities.set_ability('STR',20)
+        self.b.current.abilities.set_ability('STR',8)
+        third_id=self.world.make_being('Human','R78 Bull Rush third')
+        fourth_id=self.world.make_being('Human','R78 Bull Rush fourth')
+        third=self.world.get_object_by_id(third_id)
+        fourth=self.world.get_object_by_id(fourth_id)
+        for obj,x in ((third,.4),(fourth,.6)):
+            obj.set_position(CartesianPosition(x,0,0))
+            obj.size_category='medium'
+            obj.current.abilities.set_ability('STR',8)
+            self.enc.add_being(obj.id)
+            self.enc.mark_aware(self.a.id,obj.id)
+        from atomic_publication import RNGCursor
+        self.enc.enable_transactional_progression(quiescent=True,
+            rng_owner=RNGCursor(random.Random(78004).getstate()))
+        first=Action(self.world,0,1,'bull rush',self.a.id,self.b.id,None)
+        first.bull_rush_target_willing=True
+        self.enc.schedule_action(first);self.enc.step(1)
+        self.a.spatial_state.set_velocity((.1,0,0))
+        self.b.spatial_state.set_velocity((.1,0,0))
+        def mass_kg(identity):
+            being=self.world.get_object_by_id(identity)
+            carried=set(being.possessions)|set(being.weapons)
+            if being.current.armor_id is not None:carried.add(being.current.armor_id)
+            equipment=sum(self.world.get_object_by_id(object_id).current.weight
+                for object_id in carried if self.world.get_object_by_id(object_id) is not None)
+            return (being.current.weight+equipment)*.45359237
+        prior_mass=sum(mass_kg(identity) for identity in (self.a.id,self.b.id))
+        before_momentum=prior_mass*.1
+        second=Action(self.world,1,2,'bull rush',self.a.id,third_id,None)
+        second.charge_continuation_source_id=first.id
+        self.enc.schedule_action(second)
+        with patch.object(_ProvisionalRandom,'roll',side_effect=(6,6,6,1,1,1)):
+            self.enc.step(1)
+        self.assertEqual(self.enc.inspect_committed(2).action(second.id).facts.outcome,
+                         'success_pending_displacement')
+        ids3=tuple(sorted((self.a.id,self.b.id,third_id)))
+        self.assertEqual(self.a.current.tags['universe.native_bull_rush_coupling']['participant_ids'],ids3)
+        masses3=[mass_kg(identity) for identity in ids3]
+        momentum3=sum(mass*self.world.get_object_by_id(identity).spatial_state.velocity_m_s[0]
+                      for identity,mass in zip(ids3,masses3))
+        self.assertAlmostEqual(momentum3,before_momentum,places=9)
+        from native_persistence import export_save,load_save
+        self.world,self.enc,_rng=load_save(export_save(self.enc))
+        self.a=self.world.get_object_by_id(self.a.id)
+        self.b=self.world.get_object_by_id(self.b.id)
+        third=self.world.get_object_by_id(third_id)
+        fourth=self.world.get_object_by_id(fourth_id)
+        fourth_action=Action(self.world,2,3,'bull rush',self.a.id,fourth_id,None)
+        fourth_action.charge_continuation_source_id=second.id
+        self.enc.schedule_action(fourth_action)
+        with patch.object(_ProvisionalRandom,'roll',side_effect=(6,6,6,1,1,1)):
+            self.enc.step(1)
+        self.assertEqual(self.enc.inspect_committed(3).action(fourth_action.id).facts.outcome,
+                         'success_pending_displacement')
+        ids4=tuple(sorted((*ids3,fourth_id)))
+        for identity in ids4:
+            self.assertEqual(self.world.get_object_by_id(identity).current.tags[
+                'universe.native_bull_rush_coupling']['participant_ids'],ids4)
+        masses4=[mass_kg(identity) for identity in ids4]
+        momentum4=sum(mass*self.world.get_object_by_id(identity).spatial_state.velocity_m_s[0]
+                      for identity,mass in zip(ids4,masses4))
+        self.assertAlmostEqual(momentum4,before_momentum,places=9)
+        fifth_id=self.world.make_being('Human','R78 Bull Rush failed obstruction')
+        fifth=self.world.get_object_by_id(fifth_id)
+        fifth.set_position(CartesianPosition(.8,0,0))
+        fifth.size_category='medium'
+        fifth.current.abilities.set_ability('STR',8)
+        self.enc.add_being(fifth_id)
+        self.enc.mark_aware(self.a.id,fifth_id)
+        retained={identity:self.world.get_object_by_id(identity).spatial_state.velocity_m_s
+            for identity in ids4}
+        failed=Action(self.world,3,4,'bull rush',self.a.id,fifth_id,None)
+        failed.charge_continuation_source_id=fourth_action.id
+        self.enc.schedule_action(failed)
+        with patch.object(_ProvisionalRandom,'roll',side_effect=(1,1,1,6,6,6)):
+            self.enc.step(1)
+        self.assertEqual(self.enc.inspect_committed(4).action(failed.id).facts.outcome,
+                         'failed')
+        for identity in ids4:
+            being=self.world.get_object_by_id(identity)
+            self.assertNotIn('universe.native_bull_rush_coupling',being.current.tags)
+            self.assertEqual(being.spatial_state.velocity_m_s,retained[identity])
+
     def test_r77_bull_rush_obstruction_clamps_pair_without_erasing_momentum(self):
         from arena_hex_map import ArenaHexLayout, HexAddress, encounter_map_descriptor
         layout=ArenaHexLayout.rectangle(6,3)
@@ -1303,10 +1392,13 @@ class TestActionEvaluation(unittest.TestCase):
         self.a.size_category=self.b.size_category='medium'
         self.a.spatial_state.set_velocity((3,0,0))
         self.b.spatial_state.set_velocity((3,0,0))
+        members=tuple(sorted((self.a.id,self.b.id)))
         self.a.current.tags['universe.native_bull_rush_coupling']={
-            'counterpart_id':self.b.id,'source_action_id':'r77-test-coupling'}
+            'counterpart_id':self.b.id,'participant_ids':members,
+            'source_action_id':'r78-test-coupling'}
         self.b.current.tags['universe.native_bull_rush_coupling']={
-            'counterpart_id':self.a.id,'source_action_id':'r77-test-coupling'}
+            'counterpart_id':self.a.id,'participant_ids':members,
+            'source_action_id':'r78-test-coupling'}
         self.enc.enable_transactional_progression(quiescent=True)
         before=(self.a.get_position(),self.b.get_position())
         self.enc.step(1)
@@ -1315,6 +1407,34 @@ class TestActionEvaluation(unittest.TestCase):
         self.assertEqual((self.a.get_position(),self.b.get_position()),before)
         self.assertEqual(self.a.spatial_state.velocity_m_s,coupled_velocity)
         self.assertEqual(self.b.spatial_state.velocity_m_s,coupled_velocity)
+        members=tuple(sorted((self.a.id,self.b.id)))
+        self.assertEqual(self.a.current.tags[
+            'universe.native_bull_rush_coupling']['participant_ids'],members)
+
+    def test_r78_bull_rush_immovable_map_edge_ends_coupling_without_erasing_velocity(self):
+        from arena_hex_map import ArenaHexLayout,HexAddress,encounter_map_descriptor
+        layout=ArenaHexLayout.rectangle(4,3)
+        self.enc.map=encounter_map_descriptor(layout)
+        origin=layout.center_position(HexAddress(3,1))
+        self.a.set_position(origin)
+        self.b.set_position(CartesianPosition(origin.x+.2,origin.y,origin.z))
+        self.a.set_hex_facing(0)
+        self.a.size_category=self.b.size_category='medium'
+        self.a.spatial_state.set_velocity((3,0,0))
+        self.b.spatial_state.set_velocity((3,0,0))
+        key='universe.native_bull_rush_coupling'
+        members=tuple(sorted((self.a.id,self.b.id)))
+        for being,other in ((self.a,self.b),(self.b,self.a)):
+            being.current.tags[key]={'counterpart_id':other.id,
+                'participant_ids':members,'source_action_id':'r78-edge-test'}
+        self.enc.enable_transactional_progression(quiescent=True)
+        before=(self.a.get_position(),self.b.get_position())
+        self.enc.step(1)
+        self.assertEqual((self.a.get_position(),self.b.get_position()),before)
+        self.assertEqual(self.a.spatial_state.velocity_m_s,(3.0,0.0,0.0))
+        self.assertEqual(self.b.spatial_state.velocity_m_s,(3.0,0.0,0.0))
+        self.assertNotIn(key,self.a.current.tags)
+        self.assertNotIn(key,self.b.current.tags)
 
     def test_r77_bull_rush_failed_continuation_ends_coupling_and_keeps_velocity(self):
         self.a.set_position(CartesianPosition(0,0,0));self.b.set_position(CartesianPosition(.2,0,0))
@@ -2051,6 +2171,67 @@ class TestActionEvaluation(unittest.TestCase):
             if type(effect) is DamageEffect and effect.component == 'object')
         self.assertGreater(object_damage, 0)
         self.assertEqual(target.hit_points(), 20 - object_damage)
+
+    def test_r61_held_nonmagical_object_strike_uses_holder_defense_and_size(self):
+        from object import ObjectDefinition, ObjectInstance
+        from atomic_publication import RNGCursor
+        target = ObjectInstance(ObjectDefinition('held test object', 12, 12, 12,
+            20, 1, 2, 20, tags={'size_category': 'tiny'}), name='Held test object')
+        target.set_position(CartesianPosition(.5, 0, 0))
+        target.parent_container_id = self.b.id
+        self.world.add_object(target)
+        self.enc.add_object(target.id)
+        self.enc.mark_aware(self.a.id, target.id)
+        self.enc.enable_transactional_progression(quiescent=True,
+            rng_owner=RNGCursor(random.Random(413).getstate()))
+        self.b.strategy.defense = 0
+        weapon = self.world.get_object_by_id(self.w1)
+        action = Action(self.world, 0, 1, 'strike object', self.a.id,
+            target.id, self.w1)
+        action.object_motion = 'swing'
+        from melee_combat import effective_melee_reach_meters
+        action.reach = effective_melee_reach_meters(self.a.current, weapon.current)
+        action.end_time = max(1, math.ceil(weapon.current.attacks['S']['t']))
+        self.enc.schedule_action(action)
+        values = iter((15, 3))
+        def roll(ctx, dice):
+            value = next(values)
+            ctx.trace.append(RandomDraw(ctx.action_id, dice,
+                int(dice[2:].split('+')[0]), value))
+            return value
+        with patch.object(_ProvisionalRandom, 'roll', roll):
+            self.enc.step(action.end_time)
+        receipt = self.enc.inspect_committed(action.end_time).action(action.id)
+        self.assertEqual(receipt.facts.outcome, 'normal')
+        self.assertIn(target.id, receipt.facts.target_ids)
+        self.assertEqual(target.hit_points(), 20 - next(
+            effect.amount for effect in receipt.facts.effects
+            if type(effect) is DamageEffect and effect.target_id == target.id))
+
+    def test_r61_animated_object_identity_uses_creature_strike_resolution(self):
+        self.b.set_position(CartesianPosition(.5,0,0))
+        self.enc.enable_transactional_progression(quiescent=True)
+        weapon=self.world.get_object_by_id(self.w1)
+        action=Action(self.world,0,1,'strike object',self.a.id,self.b.id,self.w1)
+        action.object_motion='swing'
+        from melee_combat import effective_melee_reach_meters
+        action.reach=effective_melee_reach_meters(self.a.current,weapon.current)
+        action.end_time=max(1,math.ceil(weapon.current.attacks['S']['t']))
+        self.enc.schedule_action(action)
+        values=iter((15,3))
+        def roll(ctx,dice):
+            value=next(values)
+            ctx.trace.append(RandomDraw(ctx.action_id,dice,
+                int(dice[2:].split('+')[0]),value))
+            return value
+        with patch.object(_ProvisionalRandom,'roll',roll):
+            self.enc.step(action.end_time)
+        receipt=self.enc.inspect_committed(action.end_time).action(action.id)
+        self.assertEqual(receipt.facts.outcome,'normal')
+        self.assertTrue(any(type(effect) is DamageEffect and effect.component=='body'
+                            for effect in receipt.facts.effects))
+        self.assertFalse(any(type(effect) is DamageEffect and effect.component=='object'
+                             for effect in receipt.facts.effects))
 
     def test_two_handed_object_strike_uses_native_grip_and_damage_multiplier(self):
         from object import ObjectDefinition, ObjectInstance

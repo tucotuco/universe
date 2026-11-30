@@ -8,6 +8,7 @@ This file is the concise repository entry point for engineering work. The detail
 - [`TASKS.md`](TASKS.md) is the sole live task, status and idea register. The current assignment defines its authorized outcome. Reports and archives are evidence, not competing authorities.
 - At task start, inspect actual branch, HEAD, upstream, staged/unstaged/untracked state, relevant task IDs, assignment, rules, source and tests. Do not assume a handoff or report matches the checkout. Read additional history only as needed.
 - Preserve on-demand resolution, Reality/Observation/Belief separation, persistent Object/Being identity, deterministic RNG, atomic rollback, observer privacy and adopted Encounter chronology. `npcgen` is independent; use its public interface and do not modify that repository without authorization.
+- Persistence acceptance covers current published formats only: validate strict schemas, preserve identity and deterministic continuation, and reject unsupported legacy Saves with a clear version error. Obsolete Save compatibility and migration are not required.
 
 ## Deliver working outcomes
 

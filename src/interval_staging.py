@@ -1441,7 +1441,7 @@ def _validate_closure(candidate):
     _require(set(supported.boundary.actions)==due and set(supported.lifecycle)==due, 'missing interval due Action')
     changes=candidate.proposed_authoritative_changes
     _require(set(changes)=={'clock','positions','velocities','facings','environment','fatigue_history','targets','objective','recipients',
-        'lifecycle','action_metadata','queues','rng'}, 'incomplete authoritative recipient inventory')
+        'lifecycle','action_metadata','queues','rng','bull_rush_terminations'}, 'incomplete authoritative recipient inventory')
     _require(changes['targets'] is supported.boundary.targets and changes['objective'] is supported.objective
         and changes['recipients'] is supported.recipients and changes['lifecycle'] is supported.lifecycle,
         'disconnected authoritative effect projection')
@@ -1667,32 +1667,37 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
             staged_velocities.update(velocities)
         interval_duration=next_boundary-ed['time']
         motion=dict(_motion(positions,staged_velocities,ed['local_frame'],velocity_frame,interval_duration))
-        # A Bull Rush pair shares one conserved velocity after contact. Arena
-        # hex occupancy remains a hard spatial constraint: if either member's
-        # destination is outside the authored layout or occupied by a third
-        # Being, clamp both translations for this interval while retaining
-        # their authoritative velocities for subsequent movement/stopping.
+        bull_rush_terminations=set()
+        # A coupled Bull Rush participant group moves as one axial system.
+        # Arena occupancy remains hard: a group obstruction clamps translation
+        # without erasing authoritative velocity or permitting passage.
         if ed['map'] is not None:
             from arena_hex_map import layout_from_encounter_map
             layout=layout_from_encounter_map(ed['map'])
             if layout is not None:
-                from movement_intent import _movement_hexes
+                from movement_intent import MovementIntentRefusal, _movement_hexes
                 coupling_key='universe.native_bull_rush_coupling'
-                pairs=[]
+                groups=[]
                 for being_id in ed['being_list']:
                     being=objects[being_id]
                     tag=being.current.tags.get(coupling_key)
                     if type(tag) is not dict:continue
-                    other_id=tag.get('counterpart_id')
-                    if (type(other_id) is str and being_id < other_id
-                            and other_id in ed['being_list']
-                            and objects[other_id].current.tags.get(coupling_key,{}).get('counterpart_id')==being_id):
-                        pairs.append((being_id,other_id))
-                for left_id,right_id in pairs:
+                    members=tag.get('participant_ids')
+                    if type(members) is not tuple:
+                        other_id=tag.get('counterpart_id')
+                        members=(being_id,other_id) if type(other_id) is str else ()
+                    if (len(members)>=2 and being_id==min(members)
+                            and all(identity in ed['being_list']
+                                and objects[identity].current.tags.get(coupling_key,{}).get(
+                                    'participant_ids',members)==members
+                                for identity in members)):
+                        groups.append(tuple(members))
+                for member_ids in groups:
                     blocked=False
+                    environment_blocked=False
                     destinations={}
                     routes={}
-                    for identity in (left_id,right_id):
+                    for identity in member_ids:
                         start=positions[identity]
                         vector=motion.get(identity,(0.0,0.0,0.0))
                         end=CartesianPosition(start.x+vector[0]*interval_duration,
@@ -1700,11 +1705,16 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
                         cell=layout.cell_at_position(end)
                         if cell is None:
                             blocked=True
+                            environment_blocked=True
                         destinations[identity]=(start,end,cell)
-                        routes[identity]=_movement_hexes(start,end,layout)
-                    pair_ids={left_id,right_id}
+                        try:routes[identity]=_movement_hexes(start,end,layout)
+                        except MovementIntentRefusal:
+                            routes[identity]=frozenset()
+                            blocked=True
+                            environment_blocked=True
+                    participant_ids=set(member_ids)
                     for occupant_id in ed['being_list']:
-                        if occupant_id in pair_ids:continue
+                        if occupant_id in participant_ids:continue
                         occupant_start=positions.get(occupant_id)
                         if occupant_start is None:continue
                         occupant_vector=motion.get(occupant_id,(0.0,0.0,0.0))
@@ -1712,7 +1722,10 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
                             occupant_start.y+occupant_vector[1]*interval_duration,
                             occupant_start.z+occupant_vector[2]*interval_duration)
                         occupied_cell=layout.cell_at_position(occupant_start)
-                        occupied_route=_movement_hexes(occupant_start,occupant_end,layout)
+                        try:occupied_route=_movement_hexes(occupant_start,occupant_end,layout)
+                        except MovementIntentRefusal:
+                            occupied_route=frozenset()
+                            blocked=True
                         if (occupied_cell is None
                                 or layout.cell_at_position(occupant_end) is None):
                             blocked=True
@@ -1727,6 +1740,7 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
                         if obstacle.parent_container_id is not None:continue
                         if type(obstacle) not in (ObjectInstance,WeaponInstance,ArmorInstance):
                             blocked=True
+                            environment_blocked=True
                             continue
                         obstacle_position=positions.get(object_id)
                         if obstacle_position is None:continue
@@ -1734,12 +1748,17 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
                         for identity,(start,end,_) in destinations.items():
                             route=routes[identity]-{layout.cell_at_position(start)}
                             if obstacle.geometry is None:
-                                if obstacle_cell in route:blocked=True
+                                if obstacle_cell in route:
+                                    blocked=True
+                                    environment_blocked=True
                             elif obstacle.segment_intersection(start,end) is not None:
                                 blocked=True
+                                environment_blocked=True
                     if blocked:
-                        motion[left_id]=(0.0,0.0,0.0)
-                        motion[right_id]=(0.0,0.0,0.0)
+                        for identity in member_ids:
+                            motion[identity]=(0.0,0.0,0.0)
+                        if environment_blocked:
+                            bull_rush_terminations.update(member_ids)
         taut_rope_groups = _taut_rope_motion_groups(
             encounter, objects, positions, motion)
         movement_stop_times = {} if movement_stop_times is None else dict(movement_stop_times)
@@ -2544,7 +2563,8 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
                 'fatigue':context.snapshot.fatigue,'physiology':context.snapshot.physiology}),
             'fatigue_history':history,'targets':supported.boundary.targets,'objective':supported.objective,
             'recipients':supported.recipients,'lifecycle':supported.lifecycle,
-            'action_metadata':metadata,'queues':queues,'rng':provisional})
+            'action_metadata':metadata,'queues':queues,'rng':provisional,
+            'bull_rush_terminations':tuple(sorted(bull_rush_terminations))})
         candidate=IntervalCandidate(encounter.id,next_boundary,checkpoint,tuple(movement),tuple(fences),
             context.snapshot,supported,provisional,changes,
             adult_member_candidate=adult_member_candidate,

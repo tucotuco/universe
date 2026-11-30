@@ -993,63 +993,16 @@ print(json.dumps({'time':e.time,'ids':ids,'objects':[(o.id,o.type,o.get_position
         self.assertTrue(migrated.startswith(b"PK\x03\x04"))
         self.assertEqual(restored.active_candidate.encounter.time, 0)
 
-    def test_supported_segmented_v10_archive_migrates_in_fresh_process(self):
-        from arena_persistence import decode
-
-        legacy=ROOT/"tests/fixtures/arena/legacy-per-scale-010-v10.uarena"
-        raw=legacy.read_bytes()
-        self.assertEqual(decode(raw)["manifest"]["save_schema"],
-                         "universe.generated-arena-save/10")
-        with tempfile.TemporaryDirectory(prefix="arena-v10-migration-") as directory:
-            migrated=Path(directory)/"migrated.uarena"
-            script="""import sys
-from pathlib import Path
-from arena_browser_session import GeneratedArenaSession
-source=Path(sys.argv[1]).read_bytes(); session=GeneratedArenaSession()
-view=session.load_encounter_bytes(source)
-assert view['time_seconds']==0
-Path(sys.argv[2]).write_bytes(session.save_encounter_bytes())
-"""
-            environment=dict(os.environ,PYTHONDONTWRITEBYTECODE="1",
-                PYTHONNOUSERSITE="1",PYTHONPATH=os.pathsep.join(
-                    (str(ROOT/"tests"),str(ROOT/"src"),str(ROOT/"examples"))))
-            result=subprocess.run([sys.executable,"-B","-c",script,str(legacy),
-                str(migrated)],cwd=ROOT,env=environment,capture_output=True,
-                text=True,timeout=60,check=False)
-            self.assertEqual(result.returncode,0,result.stderr)
-            current=migrated.read_bytes()
-            self.assertNotEqual(current,raw)
-            self.assertEqual(decode(current)["manifest"]["save_schema"],
-                             "universe.generated-arena-save/12")
-
-    def test_supported_segmented_v11_archive_migrates_in_fresh_process(self):
-        from arena_persistence import decode
-
-        legacy=ROOT/"tests/fixtures/arena/legacy-per-scale-011-v11.uarena"
-        raw=legacy.read_bytes()
-        self.assertEqual(decode(raw)["manifest"]["save_schema"],
-                         "universe.generated-arena-save/11")
-        with tempfile.TemporaryDirectory(prefix="arena-v11-migration-") as directory:
-            migrated=Path(directory)/"migrated.uarena"
-            script="""import sys
-from pathlib import Path
-from arena_browser_session import GeneratedArenaSession
-source=Path(sys.argv[1]).read_bytes(); session=GeneratedArenaSession()
-view=session.load_encounter_bytes(source)
-assert view['time_seconds']==0
-Path(sys.argv[2]).write_bytes(session.save_encounter_bytes())
-"""
-            environment=dict(os.environ,PYTHONDONTWRITEBYTECODE="1",
-                PYTHONNOUSERSITE="1",PYTHONPATH=os.pathsep.join(
-                    (str(ROOT/"tests"),str(ROOT/"src"),str(ROOT/"examples"))))
-            result=subprocess.run([sys.executable,"-B","-c",script,str(legacy),
-                str(migrated)],cwd=ROOT,env=environment,capture_output=True,
-                text=True,timeout=60,check=False)
-            self.assertEqual(result.returncode,0,result.stderr)
-            current=migrated.read_bytes()
-            self.assertNotEqual(current,raw)
-            self.assertEqual(decode(current)["manifest"]["save_schema"],
-                             "universe.generated-arena-save/12")
+    def test_obsolete_segmented_v10_and_v11_archives_are_clearly_rejected(self):
+        from arena_persistence import ArenaSaveRejected, decode
+        for filename, version in (
+                ('legacy-per-scale-010-v10.uarena', '10'),
+                ('legacy-per-scale-011-v11.uarena', '11')):
+            with self.subTest(version=version):
+                wire=(ROOT/'tests/fixtures/arena'/filename).read_bytes()
+                with self.assertRaisesRegex(ArenaSaveRejected,
+                        rf'unsupported legacy Arena save schema; expected universe.generated-arena-save/12'):
+                    decode(wire)
 
 
     def test_extended_seed14_combat_checkpoint_stays_strict_and_continues_exactly(self):

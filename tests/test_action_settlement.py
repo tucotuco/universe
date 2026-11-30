@@ -299,7 +299,7 @@ class TestActionSettlement(unittest.TestCase):
             self.build(s,r)
 
     def test_two_defenses_keep_every_outcome_and_practice_once(self):
-        other=self.world.make_weapon_for_being(self.b.id,'Dagger','Other parry')
+        other=self.world.make_weapon_for_being(self.b.id,'Short sword','Other parry')
         self.world.arm_being(self.b.id,other,'left hand')
         strike=self.attack(melee=True)
         one=MeleeDefense(self.enc,self.b.id,self.a.id,kind='parry',parry_motion='swing',target_action_id=strike.id,weapon_id=self.w3)
@@ -307,6 +307,8 @@ class TestActionSettlement(unittest.TestCase):
         s=self.snapshot(strike,one,two);r=self.evaluate(s,[1,20,20,1]);c=self.build(s,r)
         self.assertEqual(c.target(self.b.id).projected_hp,100)
         self.assertEqual(len(c.target(self.b.id).practice),2)
+        self.assertEqual({row.effect.skill for row in c.target(self.b.id).practice},
+                         {'Dagger','Short sword'})
         owned=[row for row in c.target(self.b.id).incoming if type(row.effect) is DefenseEffect]
         self.assertEqual([row.effect.success for row in owned],[False,True])
         self.assertEqual(len(c.actions[strike.id].defenses),2)

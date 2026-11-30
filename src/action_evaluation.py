@@ -459,9 +459,18 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
                 source = wd['event_history'].get(source_id)
                 source_data = native_data(source, (MeleeStrike, Action)) if type(source) in (MeleeStrike, Action) else None
                 resolution = None if source_data is None else source_data.get('resolution')
+                source_target = None if source_data is None else source_data.get('target_id')
+                actor_object = objects.get(ad.get('actor_id'))
+                actor_tags = ({} if actor_object is None else actor_object.current.tags)
+                coupled = actor_tags.get('universe.native_bull_rush_coupling', {})
+                members = coupled.get('participant_ids', ()) if type(coupled) is dict else ()
+                target_matches = source_target == ad.get('target_id')
+                new_rush_obstruction = (ad.get('event_type') == 'bull rush'
+                    and source_target in members and ad.get('target_id') not in members
+                    and ad.get('target_id') in ed['being_list'])
                 common = (source_data is not None
                     and source_data.get('actor_id') == ad.get('actor_id')
-                    and source_data.get('target_id') == ad.get('target_id')
+                    and (target_matches or new_rush_obstruction)
                     and source_data.get('end_time') == ad.get('start_time')
                     and type(resolution) is ActionProposal)
                 if (type(source) is MeleeStrike and common
@@ -609,7 +618,9 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
         authored_size = cd.get('tags', {}).get('size_category')
         if type(authored_size) is str:
             object_size_category = freeze(authored_size)
-        data = {'hardness': freeze(cd['hardness']), 'weight': freeze(cd.get('weight')),
+        data = {'hardness': freeze(cd['hardness']),
+                'is_magical': freeze(cd.get('is_magical', False)),
+                'weight': freeze(cd.get('weight')),
                 'length_m': freeze((cd.get('length') or 0) * 0.0254),
                 'size_category': object_size_category,
                 'parent_container_id': freeze(od.get('parent_container_id')),
@@ -1023,9 +1034,6 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
                 and snapshot.entity(a.target_id).category != 'being'
                 and not (a.family == 'combat' and a.data['event_type'] == 'touch')):
             raise UnsupportedEvaluation('non-Being combat target lacks a native saving-throw contract')
-        if (a.family == 'object_strike' and a.data['event_type'] == 'strike object'
-                and snapshot.entity(a.target_id).category == 'being'):
-            raise EvaluationIntegrityError('Strike an object requires an Object target')
         if (a.family == 'object_strike' and a.data['event_type'] == 'break weapon'
                 and snapshot.entity(a.target_id).category != 'being'):
             raise EvaluationIntegrityError('Break weapon requires its aware Being opponent')
@@ -2404,11 +2412,11 @@ def _defense(snapshot, action, rng):
                 outcome = 'blocked'
                 dependency = DefenseEffect(action.id, strike.id, kind, True, True)
                 return ActionProposal(action.id, actor.id, (attacker.id,), outcome, (), (dependency,))
-            skill = ('unarmed combat' if kind == 'parry' and action.data.get('instrument_id') is None
+            skill = ('unarmed combat' if kind == 'parry' and action.instrument_id is None
                 else snapshot.entity(action.instrument_id).data['original_type']
                     if kind == 'parry' else 'tumble')
             skill_book = (actor.data['skills'] if kind == 'parry'
-                          and action.data.get('instrument_id') is None
+                          and action.instrument_id is None
                           else actor.data['weapon_skills'] if kind == 'parry'
                           else actor.data['skills'])
             rank = skill_book.get(skill, 0) or 0
@@ -2956,7 +2964,7 @@ def _represented_extra_legs(being):
 
 
 def _bull_rush_momentum_effect(snapshot, action):
-    """Build the owner's perfectly inelastic axial contact result."""
+    """Build a momentum-conserving axial collision for the moving Rush group."""
     actor, target = snapshot.entity(action.actor_id), snapshot.entity(action.target_id)
     if actor.position is None or target.position is None:
         return None
@@ -2967,22 +2975,40 @@ def _bull_rush_momentum_effect(snapshot, action):
     if distance <= 0:
         return None
     axis = tuple(value/distance for value in delta)
-    masses = actor.data.get('moving_mass_kg'), target.data.get('moving_mass_kg')
+    action_data=getattr(action,'data',{})
+    coupling = (actor.data.get('tags', {}).get('universe.native_bull_rush_coupling', {})
+        if action_data.get('bull_rush_continuation') is True else {})
+    prior = coupling.get('participant_ids', ()) if type(coupling) in (dict, MappingProxyType) else ()
+    if (type(prior) is not tuple or any(type(identity) is not str for identity in prior)
+            or len(set(prior)) != len(prior) or actor.id not in prior
+            or target.id in prior):
+        prior = (actor.id,)
+    elif not prior:
+        prior = (actor.id,)
+    existing = tuple(snapshot.entity(identity) for identity in prior)
+    masses = tuple(member.data.get('moving_mass_kg') for member in existing)
     if any(type(value) not in (int, float) or not math.isfinite(value) or value <= 0
-           for value in masses):
+           for value in masses + (target.data.get('moving_mass_kg'),)):
         return None
+    new_mass = target.data.get('moving_mass_kg')
     va = snapshot.motion_velocities_m_s.get(actor.id, (0.0, 0.0, 0.0))
     vb = snapshot.motion_velocities_m_s.get(target.id, (0.0, 0.0, 0.0))
+    old_velocities = tuple(snapshot.motion_velocities_m_s.get(member.id, (0.0, 0.0, 0.0))
+                           for member in existing)
     if any(type(value) not in (int, float) or not math.isfinite(value)
-           for value in tuple(va)+tuple(vb)):
+           for vector in old_velocities + (tuple(va), tuple(vb)) for value in vector):
         return None
     ua = sum(a*b for a,b in zip(va, axis))
     ub = sum(a*b for a,b in zip(vb, axis))
-    common = (masses[0]*ua + masses[1]*ub)/(masses[0]+masses[1])
+    total_mass = sum(masses)
+    momentum = sum(mass * sum(v * d for v, d in zip(velocity, axis))
+                   for mass, velocity in zip(masses, old_velocities))
+    common = (momentum + new_mass*ub)/(total_mass+new_mass)
     new_a = tuple(v + direction*(common-ua) for v,direction in zip(va,axis))
     new_b = tuple(v + direction*(common-ub) for v,direction in zip(vb,axis))
     return BullRushMotionEffect(action.id, actor.id, target.id, axis,
-        float(masses[0]), float(masses[1]), common, new_a, new_b)
+        float(total_mass),
+        float(new_mass), common, new_a, new_b)
 
 
 def _charge_overrun_destination(snapshot, action):
@@ -3330,6 +3356,15 @@ def _grappling(snapshot, action, rng, dependencies=()):
             return ActionProposal(action.id,actor.id,(target.id,),'failed',
                 termination if action.data.get('bull_rush_continuation') is True else ())
         if action.data.get('bull_rush_continuation') is True:
+            coupling = actor.data.get('tags', {}).get(
+                'universe.native_bull_rush_coupling', {})
+            members = (coupling.get('participant_ids', ())
+                if type(coupling) in (dict, MappingProxyType) else ())
+            if target.id not in members:
+                momentum = _bull_rush_momentum_effect(snapshot, action)
+                return (ActionProposal(action.id, actor.id, (target.id,), 'mass_unknown')
+                    if momentum is None else ActionProposal(action.id,actor.id,
+                        (target.id,), 'success_pending_displacement', (momentum,)))
             return ActionProposal(action.id,actor.id,(target.id,),
                                   'success_pending_displacement')
         momentum = _bull_rush_momentum_effect(snapshot, action)
@@ -3521,7 +3556,7 @@ def _grappling(snapshot, action, rng, dependencies=()):
 
 
 def _object_strike(snapshot, action, rng):
-    """Resolve the adopted immobile, nonmagical Object branch transactionally."""
+    """Resolve supported R61 stationary and held nonmagical Object strikes."""
     actor, target = snapshot.entity(action.actor_id), snapshot.entity(action.target_id)
     priority_penalty = action.data.get('multiple_action_priority', 0) or 0
     unarmed_break = (action.data['event_type'] == 'break weapon'
@@ -3644,11 +3679,34 @@ def _object_strike(snapshot, action, rng):
     hardness = target.data.get('hardness')
     if type(hardness) not in (int, float) or hardness < 0 or target.hp <= 0:
         return ActionProposal(action.id, actor.id, (target.id,), 'unsupported_object', metadata=metadata)
-    # The first native adapter deliberately handles unattended, stationary,
-    # non-magical Objects. Attended/magic saving-throw branches need their
-    # subject-specific save rules and are rejected before any random draw.
-    if target.data.get('parent_container_id') is not None:
-        return ActionProposal(action.id, actor.id, (target.id,), 'attended_object', metadata=metadata)
+    holder_id = target.data.get('parent_container_id')
+    holder = snapshot.entities.get(holder_id) if holder_id is not None else None
+    attended = holder is not None
+    if attended and holder.category != 'being':
+        return ActionProposal(action.id, actor.id, (target.id,), 'unsupported_object', metadata=metadata)
+    if target.category == 'being':
+        # An animated Object has Being identity and uses the ordinary creature
+        # strike pipeline; no synthetic Being facts are manufactured here.
+        from dataclasses import replace as dataclass_replace
+        from types import MappingProxyType
+        data = dict(action.data)
+        data['event_type'] = action.data['object_motion']
+        proposal=_combat(snapshot, dataclass_replace(action, family='melee',
+            data=MappingProxyType(data)), rng, ())
+        if (proposal.outcome in ('normal','critical','fatal','stunned',
+                'stunned_critical','parried','dodged')
+                and not any(type(effect) is PracticeEffect for effect in proposal.effects)):
+            practice=PracticeEffect(action.id,actor.id,
+                weapon.data['original_type'],10)
+            proposal=dataclass_replace(proposal,
+                target_ids=tuple(dict.fromkeys(proposal.target_ids+(actor.id,))),
+                effects=proposal.effects+(practice,))
+        return proposal
+    # R61 requires a magical item's creator-level save. The native Object
+    # definitions do not retain creator experience provenance, so such a save
+    # cannot be derived safely, for attended or unattended magic.
+    if target.data.get('is_magical') is True:
+        return ActionProposal(action.id, actor.id, (target.id,), 'unsupported_object', metadata=metadata)
     if weapon.category != 'weapon' or weapon.hp <= 0 or action.instrument_id not in actor.data['held']:
         return ActionProposal(action.id, actor.id, (target.id,), 'weapon_unavailable', metadata=metadata)
     if distance is None or actor.position is None or target.position is None:
@@ -3666,12 +3724,24 @@ def _object_strike(snapshot, action, rng):
     if adjustment is None:
         return ActionProposal(action.id, actor.id, (target.id,), 'unable_to_act', metadata=metadata)
     skill = actor.data['weapon_skills'].get(weapon.data['original_type'], 0)
+    size_adjustment = 0
+    if attended:
+        size_adjustment = {'diminutive': 3, 'tiny': 2, 'small': 1,
+            'medium': 0, 'large': -1, 'huge': -2,
+            'gargantuan': -3, 'colossal': -4}.get(target.data.get('size_category'))
+        if size_adjustment is None or type(holder.data.get('strategy', {}).get('defense')) is not int:
+            return ActionProposal(action.id, actor.id, (target.id,), 'unsupported_object', metadata=metadata)
     def hits(roll, dc):
-        return attack_hits(roll, skill + actor.data['strategy']['attack'] - priority_penalty, 0, dc - adjustment)
-    # An immobile unattended object has no independent save; doubled natural
-    # 20 uses the ordinary critical confirmation rule against that same DC.
+        attack = skill + actor.data['strategy']['attack'] - priority_penalty + size_adjustment
+        defense = holder.data['strategy']['defense'] if attended else 0
+        return attack_hits(roll, attack, defense,
+                           dc + (5 if attended else 0) - adjustment)
+    def attended_save(dc):
+        return (attended and saving_throw(rng.roll('1d20'), dc,
+            saving_throw_experience_modifier(experience_level(holder.data['experience']))))
     outcome = hit_outcome(snapshot.difficulty, rng.roll, hits,
-                          lambda dc: True, lambda dc: True)
+                          attended_save if attended else lambda dc: True,
+                          lambda dc: True)
     effects = ()
     if outcome in ('normal', 'critical'):
         potential = attack

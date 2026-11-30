@@ -14,15 +14,13 @@ from arena_native_snapshot import encode as encode_native, decode as decode_nati
 
 
 SCHEMA = 'universe.generated-arena-save/12'
-_PREVIOUS_SCHEMAS = frozenset(('universe.generated-arena-save/11', 'universe.generated-arena-save/10', 'universe.generated-arena-save/9', 'universe.generated-arena-save/8', 'universe.generated-arena-save/7', 'universe.generated-arena-save/6', 'universe.generated-arena-save/5', 'universe.generated-arena-save/4'))
+_PREVIOUS_SCHEMAS = frozenset()
 MAX_BYTES = 64 * 1024 * 1024
 MAX_NATIVE_STATE_BYTES = 64 * 1024 * 1024
 MAX_ARCHIVE_ENTRIES = 4098
 MAX_ARCHIVE_CONTENT_BYTES = 64 * 1024 * 1024
 _FIELDS = frozenset(('schema','native_state_base64','session','sha256'))
 _ARCHIVE_SCHEMA = 'universe.generated-arena-portable-archive/3'
-_LEGACY_ARCHIVE_SCHEMA = 'universe.generated-arena-portable-archive/2'
-_EARLIER_ARCHIVE_SCHEMA = 'universe.generated-arena-portable-archive/1'
 _NATIVE_SESSION_SCHEMA = 'universe.generated-arena-native-session/1'
 _NATIVE_SESSION_FIELDS = frozenset((
     'schema', 'native_state_zlib_base64', 'session', 'sha256'))
@@ -186,8 +184,8 @@ def encode_native_session(session, native_save_wire):
 
     Native state/history remain owned by ``native_persistence``. This small
     consumer envelope carries only the generated Arena map and source-profile
-    metadata needed to restore the browser view; accepted `/10`–`/12` files
-    continue to use their existing strict readers below.
+    metadata needed to restore the browser view; current portable `/12` files
+    and the native-session envelope remain supported.
     """
     if type(native_save_wire) is not bytes or not native_save_wire:
         raise ArenaSaveRejected('native Save payload is empty or malformed')
@@ -265,24 +263,14 @@ def _decode_archive(wire):
             raise ArenaSaveRejected(f'Arena archive {name} is not canonical')
         return value
     manifest=parse('manifest.json')
-    legacy_v11_archive = (type(manifest) is dict
-        and manifest.get('schema') == _LEGACY_ARCHIVE_SCHEMA
-        and manifest.get('save_schema') == 'universe.generated-arena-save/11')
-    legacy_v10_archive = (type(manifest) is dict
-        and manifest.get('schema') == _EARLIER_ARCHIVE_SCHEMA
-        and manifest.get('save_schema') == 'universe.generated-arena-save/10')
-    legacy_archive = legacy_v11_archive or legacy_v10_archive
+    if type(manifest) is dict and manifest.get('save_schema') != SCHEMA:
+        raise ArenaSaveRejected(
+            f"unsupported legacy Arena save schema; expected {SCHEMA}")
     current_fields={'schema','save_schema','entry_count','history_segment_count',
             'snapshot_cursor','snapshot_sha256','definitions_sha256','entries','metrics','sha256'}
-    legacy_v11_fields={'schema','save_schema','entry_count','history_segment_count',
-            'snapshot_cursor','snapshot_sha256','definitions_sha256','entries','metrics','sha256'}
-    legacy_fields={'schema','save_schema','entry_count','history_segment_count',
-            'snapshot_cursor','snapshot_sha256','entries','metrics','sha256'}
     _need_archive(type(manifest) is dict
-        and ((set(manifest)==current_fields and manifest['schema']==_ARCHIVE_SCHEMA
-              and manifest['save_schema']==SCHEMA)
-             or (legacy_v11_archive and set(manifest)==legacy_v11_fields)
-             or (legacy_v10_archive and set(manifest)==legacy_fields)),
+        and set(manifest)==current_fields and manifest['schema']==_ARCHIVE_SCHEMA
+        and manifest['save_schema']==SCHEMA,
         'Arena archive manifest schema is unknown or malformed')
     payload={key:value for key,value in manifest.items() if key!='sha256'}
     _need_archive(type(manifest['sha256']) is str and hashlib.sha256(_canonical(payload)).hexdigest()==manifest['sha256'],
@@ -291,11 +279,8 @@ def _decode_archive(wire):
                    'snapshot_depth','history_wire_nodes','history_max_depth',
                    'history_segments','history_owned_nodes',
                    'total_inventory_nodes','history_field_entries'}
-    if not legacy_v10_archive:
-        metric_fields |= {'definitions_bytes','definitions_nodes',
-                          'aggregate_document_nodes'}
-    if not legacy_archive:
-        metric_fields.add('completed_action_roots')
+    metric_fields |= {'definitions_bytes','definitions_nodes',
+                      'aggregate_document_nodes','completed_action_roots'}
     metrics=manifest['metrics']
     history_field_entries=metrics.get('history_field_entries') if type(metrics) is dict else None
     _need_archive(type(metrics) is dict and set(metrics)==metric_fields
@@ -327,14 +312,13 @@ def _decode_archive(wire):
     expected_names=[f'history/segment-{index:06d}.json'
                     for index in range(len(segment_names))]
     fixed_entries={'snapshot.json','session.json'}
-    if not legacy_v10_archive:
-        fixed_entries.add('definitions.json')
+    fixed_entries.add('definitions.json')
     _need_archive(segment_names==expected_names
         and manifest['history_segment_count']==len(segment_names)
         and set(raw)-{'manifest.json'}==fixed_entries | set(segment_names),
         'Arena archive history segments are missing, duplicated or unordered')
     snapshot_wire=raw['snapshot.json']
-    definitions_wire=None if legacy_v10_archive else raw['definitions.json']
+    definitions_wire=raw['definitions.json']
     snapshot_value=parse('snapshot.json')
     expected_field_entries={}
     for descriptor in snapshot_value['history_fields']:
@@ -348,22 +332,12 @@ def _decode_archive(wire):
                   'Arena archive history field counts disagree with its snapshot')
     _need_archive(hashlib.sha256(snapshot_wire).hexdigest()==manifest['snapshot_sha256'],
                   'Arena resumable snapshot digest does not match')
-    _need_archive(legacy_v10_archive or
-        hashlib.sha256(definitions_wire).hexdigest()==manifest['definitions_sha256'],
+    _need_archive(hashlib.sha256(definitions_wire).hexdigest()==manifest['definitions_sha256'],
         'Arena immutable definition digest does not match')
     inventory,archive_metrics=reassemble(snapshot_wire,
         tuple(raw[name] for name in segment_names),snapshot_value=snapshot_value,
         definitions_wire=definitions_wire,
         include_metrics=True)
-    if legacy_archive:
-        try:
-            from arena_native_snapshot import (
-                _migrate_legacy_v5_inventory, _migrate_legacy_v6_inventory)
-            inventory = (_migrate_legacy_v6_inventory(inventory)
-                         if legacy_v11_archive
-                         else _migrate_legacy_v5_inventory(inventory))
-        except (TypeError, ValueError) as exc:
-            raise ArenaSaveRejected(f'legacy /10 Arena native graph was refused: {exc}') from exc
     sections={row[0]:row[1:] for row in inventory[1][1:]}
     nodes=sections['nodes'][0]
     encounter_rows=[row for row in nodes if row[1]=='encounter.Encounter']
@@ -373,19 +347,17 @@ def _decode_archive(wire):
         and cursor[1].isdigit() and int(cursor[1])==manifest['snapshot_cursor'],
         'Arena history cursor disagrees with native Encounter state')
     _need_archive(metrics['snapshot_bytes']==len(snapshot_wire)
-        and (legacy_v10_archive or metrics['definitions_bytes']==len(definitions_wire))
+        and metrics['definitions_bytes']==len(definitions_wire)
         and metrics['history_bytes']==sum(len(raw[name]) for name in segment_names)
         and metrics['snapshot_nodes']==archive_metrics['snapshot_nodes']
-        and (legacy_v10_archive or metrics['definitions_nodes']==archive_metrics['definition_nodes'])
+        and metrics['definitions_nodes']==archive_metrics['definition_nodes']
         and metrics['history_wire_nodes']==archive_metrics['history_wire_nodes']
-        and (legacy_v10_archive or metrics['aggregate_document_nodes']
-             ==archive_metrics['aggregate_document_nodes'])
+        and metrics['aggregate_document_nodes']==archive_metrics['aggregate_document_nodes']
         and metrics['snapshot_depth']==archive_metrics['snapshot_depth']
         and metrics['history_max_depth']==archive_metrics['history_max_depth']
         and metrics['history_owned_nodes']==archive_metrics['history_owned_nodes']
         and metrics['total_inventory_nodes']==len(nodes)
-        and (legacy_archive or metrics['completed_action_roots']
-             ==archive_metrics.get('completed_action_roots', 0))
+        and metrics['completed_action_roots']==archive_metrics.get('completed_action_roots', 0)
         and metrics['history_segments']==len(segment_names),
         'Arena archive measured content does not match its manifest')
     session=parse('session.json')
@@ -405,6 +377,17 @@ def decode(wire):
         except ArenaSaveRejected:raise
         except (UnicodeDecodeError,json.JSONDecodeError,RecursionError) as exc:
             raise ArenaSaveRejected(f'Arena save is not valid UTF-8 JSON: {exc}') from exc
+        if type(data) is dict and data.get('schema') in (
+                'universe.generated-arena-save/11',
+                'universe.generated-arena-save/10',
+                'universe.generated-arena-save/9',
+                'universe.generated-arena-save/8',
+                'universe.generated-arena-save/7',
+                'universe.generated-arena-save/6',
+                'universe.generated-arena-save/5',
+                'universe.generated-arena-save/4'):
+            raise ArenaSaveRejected(
+                f"unsupported legacy Arena save schema {data['schema']}; expected {SCHEMA} or {_NATIVE_SESSION_SCHEMA}")
         if (type(data) is not dict
                 or (data.get('schema') == _NATIVE_SESSION_SCHEMA
                     and set(data) != _NATIVE_SESSION_FIELDS)
