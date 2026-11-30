@@ -208,6 +208,8 @@ def main() -> None:
         "docs/assignments/U-ACT-FULL-003-R76-action-closure.md",
         "docs/assignments/archive/U-ACT-FULL-003-R76-action-closure.md",
         "docs/encounters/action-reassessment-r77.md",
+        "docs/design/persistence-capability-matrix.md",
+        "tests/test_persistence_capability_matrix.py",
         "docs/reports/U-ACT-FULL-003-phase2-reassessment-report.md",
         "docs/process/DEVELOPMENT-PROCESS.md",
         "AGENTS.md",

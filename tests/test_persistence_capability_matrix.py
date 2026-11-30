@@ -56,8 +56,8 @@ class NativePersistenceCapabilityMatrixTests(unittest.TestCase):
 
     def test_matrix_states_arena_only_and_native_restore_boundary(self):
         text = MATRIX.read_text()
-        self.assertIn('159 types', text)
-        self.assertIn('104 domain types plus five structural container types', text)
+        self.assertIn('164 types', text)
+        self.assertIn('109 domain types plus five structural container types', text)
         self.assertIn('older `/12` persistence contract', text)
         self.assertIn('Arena-independent native capture/export/strict-load API', text)
         self.assertIn('remaining work is the focused served-UI smoke and final acceptance gate', text)
