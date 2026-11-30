@@ -1,6 +1,6 @@
 # Phase 3 scenario-to-Action index
 
-Every canonical Action ID is listed below. A scenario reference identifies a prepared starting state, not a guarantee that the Action is immediately actionable: follow the catalog’s current eligibility and reason text, then satisfy prerequisites through native Actions. No hidden entity ID needs to be entered. Scenario IDs refer to files described in [the owner walkthrough](README.md).
+Every canonical Action ID is listed below. Loading a scenario makes its Encounter active at the saved time without advancing it; Run remains ordinary movement. A scenario reference identifies a prepared starting state, not a guarantee that the Action is immediately actionable: follow the catalog’s current eligibility and reason text, then satisfy prerequisites through native Actions. Search and Listen are target-free. No hidden entity ID needs to be entered. Scenario IDs refer to files described in [the owner walkthrough](README.md). The full 65-row scenario-00 starting-state audit, including exact visible reasons and Drop's Dagger parameter, is in the [PT-004 availability snapshot](../../docs/reports/PT-004-scenario-00-action-availability.json).
 
 | Canonical ID | Action | Scenario and owner path |
 |---|---|---|

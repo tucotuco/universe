@@ -2,13 +2,14 @@
 
 ## Result and boundary
 
-**Current execution disposition: COMPLETE** for PT-002–PT-005 engineering corrections and findings reconciliation. Phase 1 and Phase 2 remain accepted. PT-001 is owner-confirmed: scenario 00 now loads. This execution implements observer-known Being hover details, the seven-section Being dialog, a full 65-Action availability review and the requested ordered/collapsible Action presentation. Focused shipped-JavaScript and production-route-handler checks pass. Owner visual/playtest verification remains pending; U-ACT-FULL-003 is still the sole ACTIVE program and is not owner-accepted overall.
+**Current execution disposition: COMPLETE** for PT-004 owner-adopted Arena playtest corrections. Phase 1 and Phase 2 remain accepted; PT-001 is owner-confirmed. The latest verification and updated scenario-00 Action availability supersede the earlier PT-004 audit below: Load now activates at saved time, Search/Listen are target-free, Drop exposes held-object parameters, and all four Object-strike rows share the adopted target categories. The PT-002, PT-003, and PT-005 interface improvements remain in place and await owner verification. U-ACT-FULL-003 remains the sole ACTIVE program and is not owner-accepted overall.
 
 Deliverables:
 
 - [Owner walkthrough and diagnostic workflow](../../workspace/encounter-playtest/README.md)
 - [65-Action scenario index](../../workspace/encounter-playtest/scenario-action-index.md)
 - [scenario manifest](U-ACT-FULL-003-phase3-scenario-manifest.json), [ground loadout profile](../../examples/arena_profiles/action-playtest-ground-kit.json), and 17 current-format starts in `workspace/encounter-playtest/scenarios/`
+- [PT-004 scenario-00 availability snapshot](PT-004-scenario-00-action-availability.json), with all 65 exact player-visible Action statuses and reasons
 - [Updated live register](../../TASKS.md), with Phase 3 current under the existing ACTIVE program
 - [Archived Phase 2 assignment](../assignments/archive/U-ACT-FULL-003-phase2-comprehensive-reassessment.md) and [accepted Phase 2 report](archive/U-ACT-FULL-003-phase2-reassessment-report.md)
 
@@ -137,77 +138,9 @@ The owner confirms that the delivered `workspace/encounter-playtest/scenarios/00
 - Being position components are displayed using one decimal place. This formatting is local to the presentation; the native position remains unrounded. Other Objects and Being identity/details are rendered only from the observer-owned view.
 - The 65 stable native Action IDs are sorted into the owner’s ten requested groups. The supplemental multiple-action controls stay with Being/Object manipulation and do not create duplicate group headings. Categories are collapsible and retain the requested order while actionable-only filtering hides empty categories. Canonical actionable/total counts and native unavailability reasons remain. Each row identifies its selected Being/Object target or explains that it is a defensive, possession, perception, actor-state, or general/movement Action; Delay, Run, and Move are not represented as targeting the selected Being.
 
-### PT-004 scenario 00 audit
+### PT-004 scenario 00 audit — superseded by immediate activation
 
-The delivered file was loaded through the shipped `/api/generated/load` request handler. At time zero, inspecting `Tobe (Arena)` yields four available canonical Actions: **Delay, Run, Dodge, Move**. This exactly explains the owner’s “four entries” observation; it is four available entries, not an inventory missing 61 Actions. Dodge is natively selectable with zero derived strategy points, and its retained reason says those points derive from Dexterity, Tumble ranks, and armor. Delay is the native wait Action, Run is the first target-free activation Choice, and Move is the separate ordinary movement planner. The updated catalog labels each as general/movement or actor-state and explicitly says it does not target the inspected Being.
-
-At time zero the Being-targeted Swing/Thrust choices require activation of the native Encounter. After the native `/api/generated/run` route, time remains zero but the Encounter is active; the target-specific catalog then exposes ten choices: Delay, Dodge, Charge, Swing at Being, Throw, Thrust at Being, Touch, Move, Change Facing, and Change Posture. Swing and Thrust are available at a measured 5.710426 m center separation (Dagger options, four seconds). Their native reason states that the weapon’s reach is handled by the Action evaluator; no declaration-time reach gate was added. The resolver remains authoritative at impact. Charge still requires the native movement plan/speed/reach requirements; Touch resolves contact at its boundary. The same 65 stable rows remain in both catalogs.
-
-At time zero the production route returns the following exact native reasons for all 61 unavailable canonical Actions (stable ID first). These are observer-facing eligibility explanations; they do not disclose hidden objective data. Availability is reevaluated after native activation.
-
-| Stable Action ID | Action | Exact native unavailability reason |
-|---|---|---|
-| `deflect` | Deflect | Deflect requires a free functional hand and nonzero Unarmed combat skill. |
-| `pick-up` | Pick up | Select a currently perceived ground Object first. |
-| `ready-object` | ready object | No other native Ready Object motion is currently available. |
-| `shoot-fixed-location` | Shoot at Location | No held launcher and compatible carried ammunition are available. |
-| `spot` | Spot | Spot is unavailable for generated Beings: the native Spot resolver requires target geometry; the generated candidate has none and resolves as unmodeled_target. |
-| `block` | Block | No native shield is equipped in a functioning arm. |
-| `parry` | Parry (armed) | Parry requires an actually held weapon with advanced weapon skill. |
-| `parry-unarmed` | Parry (unarmed) | Unarmed Parry requires a functional arm and positive Unarmed skill. |
-| `yield` | Yield | Choose a native destination away from the attacker before Yield. |
-| `charge` | Charge | Move or choose Run to activate the native Encounter before attacking. |
-| `coup-de-grace` | coup de grace | Activate the native Encounter before choosing Coup de grace. |
-| `feint-armed` | feint (armed) | Activate the native Encounter before choosing Feint. |
-| `feint-unarmed` | feint (unarmed) | Activate the native Encounter before choosing Feint. |
-| `shield-bash` | Shield bash | Shield bash requires an eligible equipped shield, known dominant hand, and supported attack motion. |
-| `shoot-object` | Shoot at Object | No held bow or crossbow and compatible ammunition are currently available. |
-| `stun` | Stun | Select a currently perceived Being and acquire extraordinary Stun skill. |
-| `subdue` | Subdue | Select a present Being and hold a represented bludgeon weapon. |
-| `swing-at-being` | swing at being | Move or choose Run to activate the native Encounter before attacking. |
-| `throw` | throw | ThrowAction requires explicitly selected native transactional progression |
-| `thrust-at-being` | thrust at being | Move or choose Run to activate the native Encounter before attacking. |
-| `touch` | Touch | Activate the native Encounter before choosing Touch. |
-| `two-handed-swing-at-being` | two-handed swing at being | Select an aware opposing Being and a held weapon that passes the native two-handed hand, shield, timing, reach and skill checks. |
-| `two-handed-thrust-at-being` | two-handed thrust at being | Select an aware opposing Being and a held weapon that passes the native two-handed hand, shield, timing, reach and skill checks. |
-| `listen` | Listen | No unfamiliar participant has a supported source fact for this discovery Action. |
-| `search` | Search | No unfamiliar participant has a supported source fact for this discovery Action. |
-| `don-shield` | don shield | Select a currently perceived carried Shield. |
-| `draw` | Draw | Select a currently perceived, carried Weapon first. |
-| `drop` | Drop | Select an Object held in your functional hand. |
-| `orient-tower-shield` | Orient Tower Shield | Select an owned planted Tower shield to choose its facing. |
-| `plant-tower-shield` | Plant Tower Shield | Select a carried, unborne Tower shield to plant it at the current location. |
-| `regrip` | Regrip | Select a held Object and an empty functional hand. |
-| `remove-shield` | remove shield | Select a currently perceived carried Shield. |
-| `break-weapon-armed` | break weapon (armed) | No currently perceived pending attack by this Being targets the player. |
-| `disarm-armed` | disarm (armed) | Select a perceived weapon held by the opposing Being. |
-| `disarm-unarmed` | disarm (unarmed) | Select a perceived weapon held by the opposing Being. |
-| `swing-at-object` | swing at object | Select a currently perceived Object first. |
-| `thrust-at-object` | thrust at object | Select a currently perceived Object first. |
-| `two-handed-swing-at-object` | two-handed swing at object | Select an unattended Object and a held Weapon that passes native two-handed timing, size, reach, path, and hand checks. |
-| `two-handed-thrust-at-object` | two-handed thrust at object | Select an unattended Object and a held Weapon that passes native two-handed timing, size, reach, path, and hand checks. |
-| `break-hold` | break hold | Activate the native Encounter before physical-contact Actions. |
-| `bull-rush` | bull rush | Activate the native Encounter before physical-contact Actions. |
-| `end-run` | end-run | No currently clear exit hex is reachable through this Being at the selected ordinary movement rate. |
-| `grab-being` | grab being | Activate the native Encounter before physical-contact Actions. |
-| `grab-object` | grab object | Select a currently perceived weapon held by an opposing Being. |
-| `grapple` | grapple | Activate the native Encounter before physical-contact Actions. |
-| `grapple-escape` | grapple escape | Activate the native Encounter before physical-contact Actions. |
-| `overrun` | overrun | Activate the native Encounter before physical-contact Actions. |
-| `pin-from-above` | pin from above | Activate the native Encounter before physical-contact Actions. |
-| `pin-from-below` | pin from below | Activate the native Encounter before physical-contact Actions. |
-| `pull` | Pull | Pull requires an established physical Grip on the selected Being. |
-| `release-grip` | release grip | You do not maintain a physical Grip on this Being. |
-| `reverse` | reverse | Activate the native Encounter before physical-contact Actions. |
-| `takedown` | takedown | Activate the native Encounter before physical-contact Actions. |
-| `trip` | trip | Activate the native Encounter before physical-contact Actions. |
-| `wrest` | wrest | Select a currently perceived weapon held by an opposing Being. |
-| `nock` | Nock | Ready prepares only the selected motion; the benefit remains until this Weapon is used. |
-| `break-weapon-unarmed` | break weapon (unarmed) | Unarmed Break weapon requires positive Unarmed combat skill. |
-| `change-facing` | Change facing | Requires an active Encounter, positioned able Being, no existing player plan, and a represented eligible change. |
-| `change-posture` | Change posture | Requires an active Encounter, positioned able Being, no existing player plan, and a represented eligible change. |
-| `span-crossbow` | Span crossbow | Select a held crossbow with two functional hands. |
-| `load-crossbow` | Load crossbow | Select a held crossbow with two functional hands. |
+The earlier audit below this heading assumed the pre-PT-004 start path, where Load left the Encounter inactive and Run was the first-choice activation mechanism. PT-004 explicitly supersedes that model. Its old availability counts and explanations are removed from current reporting; the complete current scenario-00 availability snapshot is linked in the PT-004 closeout below.
 
 ### Verification and limits
 
@@ -234,6 +167,40 @@ PT-001 is owner-confirmed. PT-002–PT-005 are engineering-complete pending owne
 ## PT-002–PT-005 continuation checkpoint
 
 - This continuation adds the exact scenario-00 time-zero unavailability explanations above, derived from the delivered archive through the production `/api/generated/load` and `/api/generated/inspect` handlers. The focused route test and `python tools/check_uact_delivery.py --report` both passed; no suite-wide run was made.
-- The 65 canonical IDs, four initially actionable entries, ten post-activation entries, and owner verification boundary are unchanged. TASKS.md continues to identify U-ACT-FULL-003 as the sole ACTIVE program and PT-002–PT-005 as OWNER VERIFY.
+- Historical PT-002–PT-005 counts were superseded by the owner-adopted PT-004 immediate-activation model. The PT-004 closeout below records the current start-state counts, exact remaining reasons, and owner verification boundary. TASKS.md continues to identify U-ACT-FULL-003 as the sole ACTIVE program.
 - Execution interval: Start `2026-11-30T22:26:26Z`; End `2026-11-30T22:28:51Z`; elapsed `PT2M25S`.
 - Termination disposition: **COMPLETE** for this continuation; there is no remaining engineering work in the authorized PT-002–PT-005 corrections.
+
+## PT-004 — owner-adopted playtest corrections
+
+### Implementation
+
+- Loaded Encounters now activate at their saved time before the Load response is published. Generated sessions are active at time zero as well. Activation changes only native progression/activation state: it does not move time, draw RNG, create Actions, or modify pending Actions. Run is an ordinary movement Action.
+- Search and Listen are eligible without a selected target or represented discovery candidate. A six-second no-candidate resolution completes lawfully without fabricating evidence, reading hidden identity/properties, or consuming discovery RNG. Existing authored premises, successful observer-owned evidence, and Reality/Observation separation remain intact.
+- Drop is catalog-available whenever an eligible held Object can be dropped. Its parameters include the visible held Dagger in scenario 00; no separate Object inspection is needed. The shipped interface submits that option to the native custody Action.
+- Swing/Thrust at Object and both two-handed variants accept the same perceived Object categories, including nested/attended/worn Objects and animated Being identity. Native R78 resolution retains target-circumstance handling; two-handed hand/size/weapon constraints remain. The catalog does not reject by reach or path before resolution, and its explanation now says where those checks occur. Unsupported magical-save provenance still fails closed.
+- The Nock reason now describes its own Bow/Arrow prerequisites and timing, distinctly from Ready.
+- The owner’s rapid-development choice was followed: all 17 current-format starts were regenerated after the last source edit. The seven historical projectile archives remain byte-identical.
+
+### Scenario 00 availability audit
+
+The [complete 65-row availability snapshot](PT-004-scenario-00-action-availability.json) was captured by loading the delivered scenario in the native session implementation. It contains player-visible labels/reasons only, with no hidden objective facts or opaque entity handles. At time 0 the Encounter is active, has no pending Actions, and has 65 catalog entries. Nine are actionable before selecting another target: Delay, Run, Dodge, Listen, Search, Drop, Move, Change facing, and Change posture. Drop offers `Dagger` as a parameter.
+
+The remaining 56 rows are reported individually in the snapshot. Forty-seven presently say “Select …” and are catalog/parameter selection gates; they do not by themselves mean their native Action is ineligible after a lawful target/parameter is selected. The remaining nine explain current actor/resource/equipment/skill state or an explicit representation limitation: Deflect (free hand and skill), Ready Object (no object motion available that needs Ready), Shoot at Location (no held launcher/compatible ammunition), Block (no shield in a functional arm), armed and unarmed Parry (their held-weapon/skill or functional-arm/skill requirements), Coup de grace (a helpless perceived Being and supported motion), Nock (held ordinary Bow and compatible carried Arrow), and Spot (generated Being geometry is not represented by the native Spot resolver). Search and Listen are actionable without discovery candidates. The Spot geometry limitation is retained and reported; PT-004 did not adopt a new Spot subsystem.
+
+All four Object-strike variants were scheduled and resolved against a worn Armor Object. The focused far-target case confirms that the two-handed variants remain catalog-selectable without a pre-resolution reach check. Native tests cover held Object defense/size and animated Being identity. Remaining restrictions are the adopted weapon/motion/two-handed hand-and-size requirements, actual lawful target selection/perception, native resolution at its boundary, and fail-closed handling where magical-save provenance is missing.
+
+### Verification
+
+- `tests.test_playtest_scenario_delivery.TestPlaytestScenarioDelivery.test_all_delivered_starts_load_and_round_trip_on_fresh_production_server` — **1 passed**. A newly launched production server loaded all 17 final starts via HTTP, saved and loaded each again in current format, and confirmed active time-zero states with 65 catalog rows and no pending programs.
+- Ten focused tests passed in 31.935 seconds: pristine activation and current-format restoration; target-free Search/Listen privacy and no-candidate resolution; shipped object-strike selector; all four variants against worn Armor; far-target two-handed selection; shipped JavaScript/UI controls; held Object resolution; two-handed native grip/damage; and fail-closed magical provenance. An additional animated-Being Object-strike test passed. Python compilation of the changed runtime, route, and regression modules passed.
+- `python tools/check_uact_delivery.py --report` passed: 65 canonical Actions are DONE (bounded), R63/history and persistence sentinels remain intact, and all seven historical projectile-archive hashes match.
+- `git diff --check` passed. No full regression suite or broad Action reassessment was run.
+
+### Execution closeout and return boundary
+
+- Execution disposition: **COMPLETE** for PT-004 engineering; return to the owner verification boundary. No simulation-rule decision remains unresolved.
+- Execution start `2026-11-30T22:55:52Z`; continuation checkpoint `2026-11-30T23:12:32Z`; final continuation start `2026-11-30T23:41:01Z`; end `2026-11-30T23:49:32Z`; total elapsed `PT53M40S` (active continuations included).
+- The checkout is `main` at `50a26c1` (332 commits ahead of `origin/main`). The shared index and worktree contained extensive pre-existing staged, unstaged, and untracked work. They were not reset, cleaned, stashed, or replaced. No push occurred.
+- The reviewed runtime/adoption/test scope was committed locally as `50a26c1` (`Implement PT-004 Arena playtest corrections`) through an isolated index after reviewing all 21 staged paths; `python tools/check_publication_safety.py --staged` passed with zero findings. The shared index remains preserved.
+- PT-002, PT-003, and PT-005 interface improvements remain preserved and **OWNER VERIFY**. No interactive browser walkthrough or visual acceptance is claimed. U-ACT-FULL-003 remains the sole ACTIVE program and is not owner-accepted overall.

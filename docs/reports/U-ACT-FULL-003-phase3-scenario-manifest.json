@@ -13,9 +13,9 @@
     "opponent_strategy": "attack_only",
     "ground_profile_id": null,
     "action_catalog_entries": 65,
-    "initial_actionable_count": 4,
+    "initial_actionable_count": 9,
     "starting_time_seconds": 0,
-    "archive_bytes": 252107,
+    "archive_bytes": 467313,
     "http_generate_save_load": "PASS"
   },
   {
@@ -32,9 +32,9 @@
     "opponent_strategy": "attack_only",
     "ground_profile_id": "uact-phase3-ground-kit",
     "action_catalog_entries": 65,
-    "initial_actionable_count": 4,
+    "initial_actionable_count": 9,
     "starting_time_seconds": 0,
-    "archive_bytes": 272619,
+    "archive_bytes": 492599,
     "http_generate_save_load": "PASS"
   },
   {
@@ -51,9 +51,9 @@
     "opponent_strategy": "none",
     "ground_profile_id": null,
     "action_catalog_entries": 65,
-    "initial_actionable_count": 4,
+    "initial_actionable_count": 8,
     "starting_time_seconds": 0,
-    "archive_bytes": 242443,
+    "archive_bytes": 435332,
     "http_generate_save_load": "PASS"
   },
   {
@@ -70,9 +70,9 @@
     "opponent_strategy": "none",
     "ground_profile_id": null,
     "action_catalog_entries": 65,
-    "initial_actionable_count": 4,
+    "initial_actionable_count": 8,
     "starting_time_seconds": 0,
-    "archive_bytes": 243939,
+    "archive_bytes": 438349,
     "http_generate_save_load": "PASS"
   },
   {
@@ -89,9 +89,9 @@
     "opponent_strategy": "none",
     "ground_profile_id": null,
     "action_catalog_entries": 65,
-    "initial_actionable_count": 5,
+    "initial_actionable_count": 10,
     "starting_time_seconds": 0,
-    "archive_bytes": 252954,
+    "archive_bytes": 449777,
     "http_generate_save_load": "PASS"
   },
   {
@@ -108,9 +108,9 @@
     "opponent_strategy": "none",
     "ground_profile_id": null,
     "action_catalog_entries": 65,
-    "initial_actionable_count": 5,
+    "initial_actionable_count": 10,
     "starting_time_seconds": 0,
-    "archive_bytes": 253088,
+    "archive_bytes": 450918,
     "http_generate_save_load": "PASS"
   },
   {
@@ -127,9 +127,9 @@
     "opponent_strategy": "none",
     "ground_profile_id": null,
     "action_catalog_entries": 65,
-    "initial_actionable_count": 4,
+    "initial_actionable_count": 9,
     "starting_time_seconds": 0,
-    "archive_bytes": 252709,
+    "archive_bytes": 451465,
     "http_generate_save_load": "PASS"
   },
   {
@@ -146,9 +146,9 @@
     "opponent_strategy": "none",
     "ground_profile_id": null,
     "action_catalog_entries": 65,
-    "initial_actionable_count": 4,
+    "initial_actionable_count": 9,
     "starting_time_seconds": 0,
-    "archive_bytes": 259297,
+    "archive_bytes": 456032,
     "http_generate_save_load": "PASS"
   },
   {
@@ -165,9 +165,9 @@
     "opponent_strategy": "none",
     "ground_profile_id": null,
     "action_catalog_entries": 65,
-    "initial_actionable_count": 5,
+    "initial_actionable_count": 9,
     "starting_time_seconds": 0,
-    "archive_bytes": 244081,
+    "archive_bytes": 437637,
     "http_generate_save_load": "PASS"
   },
   {
@@ -184,9 +184,9 @@
     "opponent_strategy": "none",
     "ground_profile_id": null,
     "action_catalog_entries": 65,
-    "initial_actionable_count": 5,
+    "initial_actionable_count": 9,
     "starting_time_seconds": 0,
-    "archive_bytes": 243948,
+    "archive_bytes": 437170,
     "http_generate_save_load": "PASS"
   },
   {
@@ -203,9 +203,9 @@
     "opponent_strategy": "none",
     "ground_profile_id": null,
     "action_catalog_entries": 65,
-    "initial_actionable_count": 4,
+    "initial_actionable_count": 9,
     "starting_time_seconds": 0,
-    "archive_bytes": 243336,
+    "archive_bytes": 440633,
     "http_generate_save_load": "PASS"
   },
   {
@@ -222,9 +222,9 @@
     "opponent_strategy": "none",
     "ground_profile_id": null,
     "action_catalog_entries": 65,
-    "initial_actionable_count": 4,
+    "initial_actionable_count": 8,
     "starting_time_seconds": 0,
-    "archive_bytes": 244900,
+    "archive_bytes": 443169,
     "http_generate_save_load": "PASS"
   },
   {
@@ -241,9 +241,9 @@
     "opponent_strategy": "none",
     "ground_profile_id": null,
     "action_catalog_entries": 65,
-    "initial_actionable_count": 4,
+    "initial_actionable_count": 8,
     "starting_time_seconds": 0,
-    "archive_bytes": 245519,
+    "archive_bytes": 440623,
     "http_generate_save_load": "PASS"
   },
   {
@@ -260,9 +260,9 @@
     "opponent_strategy": "none",
     "ground_profile_id": null,
     "action_catalog_entries": 65,
-    "initial_actionable_count": 4,
+    "initial_actionable_count": 9,
     "starting_time_seconds": 0,
-    "archive_bytes": 247218,
+    "archive_bytes": 443843,
     "http_generate_save_load": "PASS"
   },
   {
@@ -279,9 +279,9 @@
     "opponent_strategy": "none",
     "ground_profile_id": null,
     "action_catalog_entries": 65,
-    "initial_actionable_count": 4,
+    "initial_actionable_count": 9,
     "starting_time_seconds": 0,
-    "archive_bytes": 281132,
+    "archive_bytes": 506376,
     "http_generate_save_load": "PASS"
   },
   {
@@ -298,9 +298,9 @@
     "opponent_strategy": "none",
     "ground_profile_id": null,
     "action_catalog_entries": 65,
-    "initial_actionable_count": 4,
+    "initial_actionable_count": 9,
     "starting_time_seconds": 0,
-    "archive_bytes": 281211,
+    "archive_bytes": 510620,
     "http_generate_save_load": "PASS"
   },
   {
@@ -317,9 +317,9 @@
     "opponent_strategy": "none",
     "ground_profile_id": null,
     "action_catalog_entries": 65,
-    "initial_actionable_count": 65,
+    "initial_actionable_count": 9,
     "starting_time_seconds": 0,
-    "archive_bytes": 281316,
+    "archive_bytes": 511098,
     "http_generate_save_load": "PASS",
     "fresh_process_load": "PASS"
   }
