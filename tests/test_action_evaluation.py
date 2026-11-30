@@ -2273,6 +2273,46 @@ class TestActionEvaluation(unittest.TestCase):
         self.assertEqual(restored_encounter.inspect_committed(action.end_time)
             .action(action.id).facts.outcome, receipt.facts.outcome)
 
+    def test_two_handed_swing_object_uses_native_grip_and_damage_multiplier(self):
+        from object import ObjectDefinition, ObjectInstance
+        target = ObjectInstance(ObjectDefinition('two-handed swing target', 12, 12, 12,
+            20, 1, 1, 6), name='Two-handed swing target')
+        target.set_position(CartesianPosition(.5, 0, 0))
+        self.world.add_object(target)
+        self.enc.add_object(target.id)
+        self.enc.mark_aware(self.a.id, target.id)
+        self.a.size_category = 'medium'
+        self.a.current.body_parts['left hand'] = None
+        from atomic_publication import RNGCursor
+        self.enc.enable_transactional_progression(quiescent=True,
+            rng_owner=RNGCursor(random.Random(42).getstate()))
+        weapon = self.world.get_object_by_id(self.w1)
+        action = Action(self.world, 0, 1, 'strike object', self.a.id,
+            target.id, self.w1)
+        action.object_motion = 'swing'
+        action.two_handed = True
+        from melee_combat import effective_melee_reach_meters
+        action.reach = effective_melee_reach_meters(self.a.current, weapon.current)
+        action.end_time = max(1, math.ceil(weapon.current.attacks['S']['t']))
+        self.enc.schedule_action(action)
+        values = iter((15, 3))
+        def roll(ctx, dice):
+            value = next(values)
+            ctx.trace.append(RandomDraw(ctx.action_id, dice,
+                int(dice[2:].split('+')[0]), value))
+            return value
+        with patch.object(_ProvisionalRandom, 'roll', roll):
+            self.enc.step(action.end_time)
+        receipt = self.enc.inspect_committed(action.end_time).action(action.id)
+        object_damage = next(effect.amount for effect in receipt.facts.effects
+            if type(effect) is DamageEffect and effect.component == 'object')
+        self.assertEqual(object_damage, 3)  # floor(1.5 * 3) minus hardness 1
+        from native_persistence import export_save, load_save
+        restored_world, restored_encounter, _ = load_save(export_save(self.enc))
+        self.assertTrue(restored_world.get_event_by_id(action.id).two_handed)
+        self.assertEqual(restored_encounter.inspect_committed(action.end_time)
+            .action(action.id).facts.outcome, receipt.facts.outcome)
+
     def test_touch_unprotected_object_and_opposed_touch_of_being_protected_object(self):
         from object import ObjectDefinition, ObjectInstance
         from atomic_publication import RNGCursor
