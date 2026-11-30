@@ -12,7 +12,7 @@ Implementation links name the current authoritative code/test families; the row 
 
 ## Current canonical inventory and per-entry status
 
-This is the authoritative selectable current-Encounter inventory (65 entries), normalized from configured labels, Arena-only Actions, and adopted catalog Actions as recorded under U-ACT-039. A `PARTIAL` entry names an adopted behavior that is not implemented or a material verification gap for that behavior. Do not treat unadopted extensions or generic chronology, rollback, privacy, cross-mode, or persistence permutations as closure gates. The prior table is historical audit evidence; the 65 rows below are the current dispositions.
+This is the authoritative selectable current-Encounter inventory (65 entries), normalized from configured labels, Arena-only Actions, and adopted catalog Actions as recorded under U-ACT-039. A `PARTIAL` entry names an adopted behavior that is not implemented or a material verification gap for that behavior. Do not treat unadopted extensions or generic chronology, rollback, privacy, cross-mode, or persistence permutations as closure gates. The prior table is historical audit evidence; the 65 rows below are the current dispositions. The Phase 2 source-linked reassessment is recorded in [action-reassessment-r77.md](action-reassessment-r77.md).
 
 | Stable ID | Name | Rule reference | Native / Arena route | Status and specific outstanding work |
 |---|---|---|---|---|
@@ -85,7 +85,7 @@ This is the authoritative selectable current-Encounter inventory (65 entries), n
 
 ### Explicitly non-selectable/deferred and non-Action concepts
 
-- Aliases merged into current IDs: `Shoot Being`/`Shoot Object` → `Shoot at Object`; `Shoot fixed location` → `Shoot at Location`; `Touch Being`/`Touch Object` → `Touch`; `Ready weapon` → `Draw`; `Deflect (unarmed)` → `Deflect`.
+- Aliases merged into current IDs: `Shoot Being`/`Shoot Object` → `Shoot at Object`; `Shoot fixed location` → `Shoot at Location`; `Touch Being`/`Touch Object` → `Touch`; `Ready weapon` → `ready-object` (unified Ready; Draw remains distinct); `Deflect (unarmed)` → `Deflect`.
 - Retired/deferred selectable forms: `Disengage` (ordinary movement governs spacing), `Dismount rider`, general `Escape`, `Hold Being`, `Hold Object`, and `Launch at Being`/`Launch at Object` (merged into Shoot). Their applicable native grip, maintenance, custody, movement, escape, mount and launch state is preserved where already implemented. `Quick-draw` has no independent Action/timing rule; historical skill/save provenance remains compatible.
 - Not independent: `Multiple action` is a composition/resource mechanism; `Undefended attack` is a defense-level condition. Attack target, weapon, motion, facing/direction, fixed/tracked aim, chosen shield, hand/grip, preparation mode, timing and allocation are parameters or state. Automatic events include flight, impact, ongoing movement and Hold maintenance. They do not inflate the 65-entry catalog.
 - Deferred future subsystems remain in the original rule text and old U-ACT rows: mounts/riding, armor don/remove and partial armor, magic/saving effects not represented in native state, generic container retrieval, general recovery, mapping, tumbling specialties, and non-implemented physical restraint variants. They are not silently deleted from the adopted rules and are not independent additions unless adopted and routed later.
