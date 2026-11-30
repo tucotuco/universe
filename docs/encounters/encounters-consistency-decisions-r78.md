@@ -24,4 +24,4 @@ Weapon-backed Parry practice is attributed to the selected weapon's typed identi
 
 ## Persistence scope disposition
 
-The owner withdraws support and migration requirements for obsolete Save formats, including Arena `/10` and `/11`. Current published formats retain strict schema validation, identity preservation, Save/Load, and deterministic continuation. Unsupported legacy formats are rejected clearly. Historical Save artifacts remain preserved; no readiness migration is required.
+The owner withdraws support and migration requirements for obsolete Save formats, including the obsolete Arena `/8`, `/10`, and `/11` schemas. Current published formats retain strict schema validation, identity preservation, Save/Load, and deterministic continuation. Unsupported legacy formats are rejected clearly. Historical Save artifacts remain preserved; no readiness migration is required.

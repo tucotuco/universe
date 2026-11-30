@@ -1,23 +1,6 @@
 # Operative Encounter rules — consolidated adopted read (through Revision 78)
-**Authority:** This is a navigable, derived reading copy of adopted rules and explicit provisional implementation notes. It carries forward R77 and applies the owner-adopted Revision 78 amendment below. R77 source sections are retained verbatim; the R78 decision record controls on its stated subjects. The source documents remain the provenance and edit authority.
-**Known operative precedence:** R63 governs authoritative spatial precision. R71–R77 remain effective as listed in the prior consolidated read. R78 generalizes Bull Rush contact to variable-membership coupled motion, confirms the R61 Object-strike scope, clarifies armed Parry practice attribution, and withdraws obsolete Save-format migration requirements. No other R77 or earlier adopted rule is changed.
-
-## Revision 78 effective amendment
-
-### Generalized Bull Rush
-
-On successful initial contact with a resisting Being, R77's two-participant inelastic momentum transfer remains in force. On a successful continuation contest against a **new eligible Being obstruction**, add that Being to the existing coupled moving system using total moving mass `M`, common axial velocity `v`, and the new Being's moving mass `m` and pre-contact axial velocity `u`:
-
-`v_new = (M × v + m × u) / (M + m)`.
-
-The resulting system shares the new common axial velocity along the Rush axis. Moving masses include carried equipment. Preserve all participant identities and exact R63 spatial positions. Successful ordinary continuation against an already incorporated participant maintains motion and momentum without another impulse. Failure, tie, or Yield terminates the coupled phase but does not erase velocity. Do not reuse Pull or add sustained compressive force.
-
-Eligible Being obstructions are distinct from immovable environmental obstructions: the Rush cannot pass through an immovable obstruction. General movable inanimate Object collisions are outside this extension. R61 supplies an individual Strength contest against one resisting Being and a Concerted Rush procedure for cooperating rushers against one opponent; it does not define a combined defense for multiple defenders obstructing one Rush at once. No combined formula is inferred. See [Revision 78 decision record](encounters-consistency-decisions-r78.md) for the precise open question.
-
-### Object strikes, Parry, and persistence
-
-All four Object-strike Actions remain governed by the adopted R61 animated-creature, held-Object, attended-save, and magical-save branches. Implement those requirements without inventing missing save provenance. Armed Parry practice uses the selected weapon identity; unarmed Parry uses Unarmed combat. Obsolete Save formats, including Arena `/10` and `/11`, are unsupported and require no migration; current published formats remain strict and preserve identity and deterministic continuation.
-
+**Authority:** This is a navigable, derived reading copy of adopted rules and explicit provisional implementation notes. Each source section is included verbatim below, retaining its own provenance and wording. Read the Revision 61 baseline first, then the effective supplements in this listed order; later supplements control only where they expressly amend or supersede earlier text. Revision 66 is historical and omitted from operative text; Revision 69 controls its Draw/Ready/Delay subject. The source files remain the archival provenance; edit those sources through an adopted decision, then regenerate this copy.
+**Known operative precedence:** Revision 63 governs authoritative spatial precision over R61 nearest-0.1 m commitment. Revision 64's universal one-second custody-only pickup is superseded by R71 strength-scaled hand pickup. Revision 65 adds generated-Arena perception. Revisions 67–70 govern Hold maintenance, Wrest/Touch, Draw/Ready/Delay and the zero-distance Disarm exception respectively. Revision 71 adopts Drop/Regrip and independently timed Bow Nock/Shoot with a two-second repeat-cycle floor. Revision 72 governs physical projectiles. Revision 73 governs current Action identities and catalog scope. Revision 74 adopts unarmed Parry/Break weapon, crossbow operation timing, Touch circumstances, provisional Pull and siege-engine physical models, and in-situ facing/posture plus two-handed Object-strike requirements. Revision 75 generalizes physical Grips and Rope state. Revision 76 adopts slack-to-taut inelastic capture and continued Rope constraints. Revision 77 adopts Bull Rush axial momentum transfer, unified Object readiness with fail-closed unknown preparation, and six-second Search of authored reachable Objects/areas; R76 Throw preparation/release timing remains in the Throw Action. Revision 78 adopts variable-membership inelastic axial Bull Rush collisions and states the Object-strike, armed-Parry attribution, and obsolete-Save disposition without inventing missing save provenance. The 2026-11-15 and 2026-11-18 adopted shield supplements govern shield variants. All remaining R61 and R62 mechanics remain controlling unless expressly changed.
 ## Source contents
 
 ---
@@ -3609,6 +3592,39 @@ Reality remains independent of each observer's Awareness and Observation. Succes
 ## Authority
 
 This supplement changes only the stated ordinary Action behavior. It does not adopt general perception, environmental propagation, mounted or concerted Bull Rush, or deferred material/terrain mechanics. R63 continues to govern authoritative spatial precision. No owner readiness value remains unresolved for the bounded current catalog.
+
+
+---
+
+## Source: `encounters-consistency-decisions-r78.md`
+
+# Adopted Encounter mechanics — Revision 78
+
+**Status:** Adopted by the owner on 30 November 2026 during U-ACT-FULL-003 Phase 2.
+
+## Generalized Bull Rush momentum transfer
+
+A successful Bull Rush against a new eligible Being obstruction adds that Being to the existing coupled moving system through a perfectly inelastic axial collision. Let `M` be the total moving mass of the current coupled participants, `v` their common axial velocity, and `m` and `u` the new Being's moving mass and pre-contact axial velocity along the same axis. The resulting common axial velocity is:
+
+`v_new = (M × v + m × u) / (M + m)`.
+
+Moving mass includes carried equipment. The collision conserves axial momentum and preserves each Being's identity and authoritative spatial position. A successful ordinary continuation contest maintains the existing common velocity; it does not add a second impulse. A successful contest against a new eligible Being applies the collision above and adds that Being to the group. Failed, tied, or yielded continuation ends the coupled phase without erasing stored velocity; later movement and stopping follow applicable rules.
+
+An eligible Being obstruction is distinct from an immovable environmental obstruction. A Rush may not pass through an immovable obstacle. A new eligible Being may be challenged and, on success, incorporated. General movable inanimate Object collisions are not part of this extension. Do not use Pull or introduce sustained compressive force.
+
+R61's ordinary individual Strength contest and its stated modifiers remain in force for a single resisting Being. Its Concerted Rush procedure covers cooperating rushers against one resisting opponent; it does not specify a combined resistance contest when multiple defending Beings obstruct one coupled Rush at once. No combined Strength formula is adopted. The exact unresolved rule question is whether such defenders contest successively as separate obstructions or participate in one joint resistance contest, and, if joint, how their side's total is formed.
+
+## Object-strike scope confirmation
+
+The previously adopted R61 Object-strike requirements remain controlling for all four Object-strike Actions: creature treatment for animated Objects, holder defense/Object-size/+5 DC for Objects held by an opponent, attended-item saves, creator-level saves for magic items, and the better holder/item save for attended magic items. This revision authorizes implementation of those existing rules; it does not invent missing creator, attendant, or magical saving-throw provenance.
+
+## Armed Parry attribution
+
+Weapon-backed Parry practice is attributed to the selected weapon's typed identity. Unarmed Parry remains attributed to Unarmed combat. This is an implementation clarification and does not alter the adopted Parry contest.
+
+## Persistence scope disposition
+
+The owner withdraws support and migration requirements for obsolete Save formats, including the obsolete Arena `/8`, `/10`, and `/11` schemas. Current published formats retain strict schema validation, identity preservation, Save/Load, and deterministic continuation. Unsupported legacy formats are rejected clearly. Historical Save artifacts remain preserved; no readiness migration is required.
 
 
 ---
