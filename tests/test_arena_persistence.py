@@ -960,13 +960,14 @@ print(json.dumps({'time':e.time,'ids':ids,'objects':[(o.id,o.type,o.get_position
                     decode_native(reseal(mutate))
 
 
-    def test_pinned_native_v4_schema_migrates_to_current_compact_wire(self):
+    def test_obsolete_pinned_native_v4_schema_is_rejected_clearly(self):
         import base64
         import hashlib
         from arena_native_snapshot import (_LEGACY_V4_COMPATIBILITY,
             _canonical as native_canonical, capture, encode as encode_native,
             decode as decode_native)
-        from arena_persistence import _canonical as save_canonical
+        from arena_persistence import (_canonical as save_canonical,
+            ArenaSaveRejected, decode as decode_arena)
 
         source = GeneratedArenaSession(root_seed_factory=lambda: 20261115)
         source.generate({"starting_experience": "10000", "width_cells": "5",
@@ -987,11 +988,9 @@ print(json.dumps({'time':e.time,'ids':ids,'objects':[(o.id,o.type,o.get_position
         legacy_save = save_canonical(dict(outer_payload,
             sha256=hashlib.sha256(save_canonical(outer_payload)).hexdigest()))
 
-        restored = GeneratedArenaSession()
-        restored.load_encounter_bytes(legacy_save)
-        migrated = restored.save_encounter_bytes()
-        self.assertTrue(migrated.startswith(b"PK\x03\x04"))
-        self.assertEqual(restored.active_candidate.encounter.time, 0)
+        with self.assertRaisesRegex(ArenaSaveRejected,
+                r'unsupported legacy Arena save schema universe\.generated-arena-save/8; expected universe\.generated-arena-save/12'):
+            decode_arena(legacy_save)
 
     def test_obsolete_segmented_v10_and_v11_archives_are_clearly_rejected(self):
         from arena_persistence import ArenaSaveRejected, decode
