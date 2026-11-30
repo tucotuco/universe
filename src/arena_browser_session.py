@@ -370,7 +370,24 @@ class GeneratedArenaSession:
                     # Native transactional progression is the only path that
                     # switches the normal browser Save to native persistence.
                     return self.save_encounter_bytes()
-                native_wire = export_save(self._active.encounter)
+                # Target-free Search can attach an observer-owned Object
+                # evidence ledger to the actor and its accepted SpotAction.
+                # Bind that exact ledger by stable observer identity so the
+                # native graph can preserve and rebind it across Save/Load.
+                from checkpoint_adapters import RecipientBinding
+                candidate = self._active
+                recipient_bindings = []
+                for participant in candidate.participants:
+                    being = participant.native.being
+                    ledger = being.__dict__.get('_arena_search_object_ledger')
+                    if ledger is None:
+                        continue
+                    recipient_bindings.append(RecipientBinding(
+                        candidate.universe, candidate.encounter.id,
+                        f'arena-search-object-evidence:{being.id}',
+                        'observer_object_evidence', (being.id,), ledger))
+                native_wire = export_save(self._active.encounter,
+                    recipient_bindings=tuple(recipient_bindings))
                 return encode_native_session(self, native_wire)
             except (TypeError, ValueError, RuntimeError) as exc:
                 detail = str(exc)

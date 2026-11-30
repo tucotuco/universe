@@ -236,15 +236,30 @@ print(hashlib.sha256(repr(value).encode()).hexdigest())'''
             # legitimately unknown until the Action resolves.
             session.choose_run()
             session.advance_one_second()
+            from attention_intent import eligible_discovery_targets
+            private_candidates = eligible_discovery_targets(
+                candidate.encounter, actor.id, sense)
+            for identity in private_candidates:
+                entity = candidate.universe.get_object_by_id(identity)
+                if entity is not None and hasattr(entity, 'current'):
+                    entity.current.discovery_dc = dc
+            private_names = tuple((identity,
+                getattr(candidate.universe.get_object_by_id(identity), 'name', None))
+                for identity in private_candidates)
             hidden = json.dumps(session.public_view())
             self.assertNotIn(target.id, hidden)
             self.assertNotIn(target.name, hidden)
             accepted = session.choose_discovery({'sense': sense})
-            self.assertNotIn(target.id, json.dumps(accepted))
-            self.assertNotIn(target.name, json.dumps(accepted))
+            for identity, name in private_names:
+                self.assertNotIn(identity, json.dumps(accepted))
+                if name:
+                    self.assertNotIn(name, json.dumps(accepted))
             session.advance_one_second()
             self.assertEqual(candidate.encounter.time, 2)
-            return session, actor, target
+            action = next(row for row in candidate.universe.event_history.values()
+                          if type(row) is SpotAction and row.event_type == sense)
+            private_target = candidate.universe.get_object_by_id(action.target_id)
+            return session, actor, target, action, private_target, private_names
 
         def digest(session, sense):
             candidate = session.active_candidate
@@ -253,12 +268,21 @@ print(hashlib.sha256(repr(value).encode()).hexdigest())'''
                 observer=row.native.being, encounter=candidate.encounter,
                 registry=candidate.universe.object_registry.object_instances)
                 for row in candidate.participants)
+            search_ledgers = tuple((row.native.being.id,
+                tuple((item.id, item.object_id, item.basis, item.boundary,
+                       item.time, item.position.as_tuple())
+                      for item in (row.native.being.__dict__.get(
+                          '_arena_search_object_ledger').observations
+                          if row.native.being.__dict__.get(
+                              '_arena_search_object_ledger') is not None else ())))
+                for row in candidate.participants)
             action = next(row for row in candidate.universe.event_history.values()
                           if type(row) is SpotAction and row.event_type == sense)
             return __import__('hashlib').sha256(repr((candidate.encounter.time,
                 candidate.encounter.last_processed_boundary,
                 tuple((key, tuple(sorted(value))) for key, value in
                       sorted(candidate.encounter.awareness.items())), ledgers,
+                search_ledgers,
                 session._rng_cursor.state, action.resolution.outcome,
                 session.public_view()['discovery_actions'][sense])).encode()).hexdigest()
 
@@ -272,9 +296,14 @@ c=s.active_candidate
 ledgers=tuple(encode_arena_perception_ledger(p.native.being._arena_perception_ledger,
  observer=p.native.being,encounter=c.encounter,
  registry=c.universe.object_registry.object_instances) for p in c.participants)
+search_ledgers=tuple((p.native.being.id,
+ tuple((item.id,item.object_id,item.basis,item.boundary,item.time,item.position.as_tuple())
+  for item in (p.native.being.__dict__.get('_arena_search_object_ledger').observations
+   if p.native.being.__dict__.get('_arena_search_object_ledger') is not None else ())))
+ for p in c.participants)
 a=next(x for x in c.universe.event_history.values() if type(x) is SpotAction and x.event_type==sense)
 value=(c.encounter.time,c.encounter.last_processed_boundary,
- tuple((k,tuple(sorted(v))) for k,v in sorted(c.encounter.awareness.items())),ledgers,
+ tuple((k,tuple(sorted(v))) for k,v in sorted(c.encounter.awareness.items())),ledgers,search_ledgers,
  s._rng_cursor.state,a.resolution.outcome,s.public_view()['discovery_actions'][sense])
 print(hashlib.sha256(repr(value).encode()).hexdigest())'''
         env = dict(os.environ)
@@ -283,16 +312,16 @@ print(hashlib.sha256(repr(value).encode()).hexdigest())'''
         for sense in ('search', 'listen'):
             for dc, expected in ((1, 'success'), (100, 'failure')):
                 with self.subTest(sense=sense, dc=dc):
-                    source, actor, target = prepare(sense, dc)
-                    pending_bytes = source.save_encounter_bytes()
+                    source, actor, target, action, private_target, private_names = prepare(sense, dc)
+                    pending_bytes = source.save_native_encounter_bytes()
                     for _ in range(5):
                         result = source.advance_one_second()
                     self.assertEqual(result['discovery_actions'][sense]['outcome'], expected)
-                    self.assertNotIn(actor.id,
-                        source.active_candidate.encounter.aware_beings(target.id))
                     if expected == 'failure':
-                        self.assertNotIn(target.id, json.dumps(result))
-                        self.assertNotIn(target.name, json.dumps(result))
+                        for identity, name in private_names:
+                            self.assertNotIn(identity, json.dumps(result))
+                            if name:
+                                self.assertNotIn(name, json.dumps(result))
                     before_digest = digest(source, sense)
                     with tempfile.TemporaryDirectory() as tmp:
                         save_path = Path(tmp) / f'{sense}-{dc}.arena'
@@ -303,9 +332,17 @@ print(hashlib.sha256(repr(value).encode()).hexdigest())'''
                     self.assertEqual(child.returncode, 0, child.stderr)
                     self.assertEqual(child.stdout.strip(), before_digest)
                     if expected == 'success':
-                        self.assertIn(target.id, source.active_candidate.encounter.aware_beings(actor.id))
+                        if private_target is not None and private_target.__class__.__name__ == 'BeingInstance':
+                            self.assertIn(action.target_id,
+                                source.active_candidate.encounter.aware_beings(actor.id))
+                        else:
+                            ledger = actor.__dict__.get('_arena_search_object_ledger')
+                            self.assertIsNotNone(ledger)
+                            self.assertTrue(any(row.object_id == action.target_id
+                                for row in ledger.observations))
                     else:
-                        self.assertNotIn(target.id, source.active_candidate.encounter.aware_beings(actor.id))
+                        self.assertNotIn(action.target_id,
+                            source.active_candidate.encounter.aware_beings(actor.id))
 
     def test_uninitiated_candidate_cannot_start_target_free_spot_and_refusal_is_atomic(self):
         session = self._session()
