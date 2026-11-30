@@ -2,7 +2,7 @@
 
 ## Result and boundary
 
-**Current execution disposition: COMPLETE** for reproducing and correcting owner finding PT-001. Phase 1 and Phase 2 remain accepted. The owner has begun Phase 3 playtesting; PT-001 exposed scenario files generated before later source edits. All 17 starts have been regenerated and checked through a freshly launched production server. The owner can retry the walkthrough; this correction does not claim owner gameplay or visual acceptance. U-ACT-FULL-003 remains the sole ACTIVE program pending owner review.
+**Current execution disposition: COMPLETE** for PT-002–PT-005 engineering corrections and findings reconciliation. Phase 1 and Phase 2 remain accepted. PT-001 is owner-confirmed: scenario 00 now loads. This execution implements observer-known Being hover details, the seven-section Being dialog, a full 65-Action availability review and the requested ordered/collapsible Action presentation. Focused shipped-JavaScript and production-route-handler checks pass. Owner visual/playtest verification remains pending; U-ACT-FULL-003 is still the sole ACTIVE program and is not owner-accepted overall.
 
 Deliverables:
 
@@ -74,9 +74,9 @@ Result: `Ran 8 tests ... OK`; delivery gate `PASS`.
 
 ## `TASKS.md` and acceptance state
 
-- U-ACT-FULL-003 remains the sole ACTIVE program / NOT YET ACCEPTED overall; Phase 1 and Phase 2 remain accepted. Phase 3 owner playtesting has begun; PT-001 is corrected and the owner should retry the walkthrough.
+- U-ACT-FULL-003 remains the sole ACTIVE program / NOT YET ACCEPTED overall; Phase 1 and Phase 2 remain accepted. Phase 3 owner playtesting is underway; PT-001 is owner-confirmed and PT-002–PT-005 are implemented, with owner verification requested at this boundary.
 - U-ACT-039 remains DONE (bounded). The 65-ID/65-DONE coverage matrix was not reopened.
-- No owner rule decision remains open. The next required work is the owner's interactive playtest and concrete observation review; it is deliberately outside this execution.
+- No owner rule decision was introduced or reopened. The owner should visually verify PT-002–PT-005 in the Arena and continue the playtest; those human observations remain OWNER VERIFY.
 
 ## PT-001 — native inventory compatibility refusal
 
@@ -104,7 +104,7 @@ Native inventory compatibility refusals now emit a server-terminal diagnostic wi
 
 All 17 scenario starts were regenerated from the manifest's authored setup through the shipped production Generate and Save routes using the current tree. The package was then checked through production HTTP Load and current-format Save/Load. Scenario 03 used the same shipped launcher with its authored Draw fixture enabled; the others used the documented ground-profile configuration. The seven historical projectile archives were not touched.
 
-Permanent regression `tests/test_playtest_scenario_delivery.py` launches a fresh `examples/generated_arena_browser.py` process, loads each of the 17 delivered files over HTTP, saves each loaded state, and loads that current-format Save again. `tests/test_native_compatibility_diagnostics.py` asserts that the server log identifies the mismatched field without checkpoint content; the browser-route regression retains its generic player-facing refusal. The owner's 8053 launch command and URL remain valid; restart that command and retry `00-free-play-baseline.uarena` or any other supplied start.
+Permanent regression `tests/test_playtest_scenario_delivery.py` launches a fresh `examples/generated_arena_browser.py` process, loads each of the 17 delivered files over HTTP, saves each loaded state, and loads that current-format Save again. `tests/test_native_compatibility_diagnostics.py` asserts that the server log identifies the mismatched field without checkpoint content; the browser-route regression retains its generic player-facing refusal. The owner's documented 8053 launch command and URL remain valid. The owner later confirmed that `00-free-play-baseline.uarena` loads; no repeat retry is required for PT-001.
 
 ### Final current-tree verification
 
@@ -122,3 +122,46 @@ PT-001 code/diagnostic/regression commit: `a10ece5cb892c135c3a8edb8e753c6f9b02fd
 ## Local commits and safety
 
 Engineering artifact commit: `68b0d40816a0d200102aaf694c3a5a245d30df7e`. The final report/checker commit is separate. Both are local only; nothing was pushed. Scoped commit staging used an isolated index to preserve the shared pre-existing index. Each commit used an explicitly reviewed path list and passed `python tools/check_publication_safety.py --staged` with zero findings; `git diff --check` passed for those paths. Broader staged/unstaged/untracked project work remains untouched.
+
+
+## PT-001 owner confirmation
+
+The owner confirms that the delivered `workspace/encounter-playtest/scenarios/00-free-play-baseline.uarena` now loads successfully. The prior PT-001 correction remains in force: the saved archive had an obsolete whole-source compatibility fingerprint; the current-format route continues to reject mismatches and report the differing server-side fields. No compatibility validation was weakened. The earlier recorded fresh-server 17/17 Load and Save/Load results and byte-preservation of the seven original projectile archives remain unchanged.
+
+## PT-002–PT-005 — Being inspection and Action catalog
+
+### Implemented presentation
+
+- Being rows in the visible-entity list and Being markers on the map show only the observed Being name and type while hovered. The tooltip is removed on pointer leave, leaving the marker hit area, blur, or opening inspection. Existing click-to-inspect behavior remains. Tooltip content comes from observer-visible `entities` only; it never reads Reality, hidden objective state, or the NPC source specification.
+- The Being dialog has exactly seven full-width collapsible sections in the requested order. Section I places Identity then Experience on the left and Hands then Condition on the right. Section III puts Abilities left and Skills right. Section V puts Carried Equipment left, Other Objects right, and carried weight/encumbrance across the bottom. Section VI is titled “Action program” and retains the existing composer. Section VII is titled “Generated NPC specification (cheating),” preserves the source-record boundary note/content for the player’s own specification, and defaults closed. The entire VII section collapses as one unit. Expand all/Collapse all persist each section state through `sessionStorage` for the browser session. The Object inspector’s existing Action-selector collapse behavior is retained.
+- Being position components are displayed using one decimal place. This formatting is local to the presentation; the native position remains unrounded. Other Objects and Being identity/details are rendered only from the observer-owned view.
+- The 65 stable native Action IDs are sorted into the owner’s ten requested groups. The supplemental multiple-action controls stay with Being/Object manipulation and do not create duplicate group headings. Categories are collapsible and retain the requested order while actionable-only filtering hides empty categories. Canonical actionable/total counts and native unavailability reasons remain. Each row identifies its selected Being/Object target or explains that it is a defensive, possession, perception, actor-state, or general/movement Action; Delay, Run, and Move are not represented as targeting the selected Being.
+
+### PT-004 scenario 00 audit
+
+The delivered file was loaded through the shipped `/api/generated/load` request handler. At time zero, inspecting `Tobe (Arena)` yields four available canonical Actions: **Delay, Run, Dodge, Move**. This exactly explains the owner’s “four entries” observation; it is four available entries, not an inventory missing 61 Actions. Dodge is natively selectable with zero derived strategy points, and its retained reason says those points derive from Dexterity, Tumble ranks, and armor. Delay is the native wait Action, Run is the first target-free activation Choice, and Move is the separate ordinary movement planner. The updated catalog labels each as general/movement or actor-state and explicitly says it does not target the inspected Being.
+
+At time zero the Being-targeted Swing/Thrust choices require activation of the native Encounter. After the native `/api/generated/run` route, time remains zero but the Encounter is active; the target-specific catalog then exposes ten choices: Delay, Dodge, Charge, Swing at Being, Throw, Thrust at Being, Touch, Move, Change Facing, and Change Posture. Swing and Thrust are available at a measured 5.710426 m center separation (Dagger options, four seconds). Their native reason states that the weapon’s reach is handled by the Action evaluator; no declaration-time reach gate was added. The resolver remains authoritative at impact. Charge still requires the native movement plan/speed/reach requirements; Touch resolves contact at its boundary. The same 65 stable rows remain in both catalogs.
+
+The exact time-zero unavailable reasons were audited across all 61 unavailable canonical rows. They are state-grounded categories: missing/unselected target or associated Object; the first Run/Move activation boundary for Being attacks and physical contact; unsupported initial Spot geometry or absent authored source facts for Listen/Search; missing functional hands, equipment, ammunition, acquired skill, or established Grip; no qualifying attack, destination, planted shield, or current movement plan; and Actions whose supported native option is not present in this baseline. The route returns the exact native row reason for each entry, including the explicit generated-geometry limitation for Spot, no authored source-fact limitations for Listen/Search, 0-point Dodge, and the transactional-progression requirement for Throw before activation. After activation those transition-dependent reasons are reevaluated from the live state; Swing, Thrust, Throw, Charge, Touch, and the in-situ Actions become available when their actual requirements pass. No Action was made selectable by bypassing a native prerequisite.
+
+### Verification and limits
+
+- `PYTHONPATH=../npc-generator python -m unittest tests.test_arena_playtest_ui -v` — **2 passed**. The route test invokes the production request-handler dispatch for `/api/generated/load`, `/inspect`, and `/run`; the shipped-JavaScriptCore harness executes the actual rendered functions and checks the seven sections, order/layout, session preference restore, 0.1 m display without source-state mutation, NPC section boundary, all 65 exact IDs/order, supplemental controls, filter/group behavior, tooltip removal/privacy, and preserved click inspection.
+- Focused existing checks: `test_shipped_action_filter_counts_refreshes_and_restores_session_preference`, `test_shipped_page_initialization_generate_and_obsolete_load_rejection`, `test_action_catalog_reconciles_native_controls_without_duplicate_rows`, `test_action_inventory_is_invariant_across_beings_targets_time_and_save_load`, and `test_character_sheet_reads_native_state_without_history_or_opponent_disclosure` — **5 passed**. The full regression suite was not run.
+- A fresh listening server could not be started in this managed execution environment: binding `127.0.0.1` failed with `PermissionError: [Errno 1] Operation not permitted`. The tests therefore exercised the shipped production HTTP route handlers in-process and actual shipped JavaScript in JavaScriptCore; no claim of a fresh TCP-server verification is made for this PT-002–PT-005 execution. PT-001’s separately recorded fresh-server 17-scenario verification is unaffected.
+- The seven historical projectile archives and all 17 delivered current-format scenario files were not modified. No native rules, Action resolver, persistence schema, or R78 mechanics changed. No broad Action development, full suite, Phase 2 reassessment, or push occurred. No interactive browser or owner visual verification was performed by Codex.
+
+### Return boundary
+
+PT-001 is owner-confirmed. PT-002–PT-005 are engineering-complete pending owner visual/playtest verification. The owner should use the existing launch command and scenario 00, hover the opposing Being marker and visible-entity row, inspect the seven-section dialog, expand/collapse sections and Action groups, compare the start/activated Action availability, and continue the walkthrough. This report does not claim owner playtest acceptance.
+
+
+## PT-002–PT-005 execution closeout
+
+- Execution disposition: **COMPLETE** for the assigned engineering corrections; return to the owner verification boundary.
+- Execution interval: Start `2026-11-30T21:33:21Z`; End `2026-11-30T22:17:38Z`; Elapsed `PT44M17S`. The interval will be reconciled to the final report commit timestamp before closeout.
+- Source and focused regression commit: `d420b06` (`Implement Phase 3 Being inspection corrections`), local only.
+- Verification: 7 focused tests passed against the exact committed source snapshot; `python -m py_compile examples/arena_web.py tests/test_arena_playtest_ui.py` passed; `python tools/check_uact_delivery.py --report` passed the 65-DONE, R63/history and seven-archive gates. No full regression suite was run.
+- The code commit's isolated staged paths were `examples/arena_web.py`, `tests/arena_action_filter_js_harness.swift`, `tests/arena_being_dialog_js_harness.swift`, and `tests/test_arena_playtest_ui.py`. `git diff --cached --check` and `python tools/check_publication_safety.py --staged` passed with zero findings.
+- Task-entry checkout: `main` at `dd087c5b531f8728fe01020317b0538d191c5a8e`, tracking `origin/main`, 324 commits ahead. The shared index and worktree contained extensive pre-existing staging and unrelated modifications; only the explicit audited paths above and the final TASKS/report paths were committed through isolated indexes. The final docs/TASKS commit is a local follow-up; no push occurred.
