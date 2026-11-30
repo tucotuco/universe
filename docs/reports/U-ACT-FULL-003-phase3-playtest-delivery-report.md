@@ -235,5 +235,5 @@ PT-001 is owner-confirmed. PT-002–PT-005 are engineering-complete pending owne
 
 - This continuation adds the exact scenario-00 time-zero unavailability explanations above, derived from the delivered archive through the production `/api/generated/load` and `/api/generated/inspect` handlers. The focused route test and `python tools/check_uact_delivery.py --report` both passed; no suite-wide run was made.
 - The 65 canonical IDs, four initially actionable entries, ten post-activation entries, and owner verification boundary are unchanged. TASKS.md continues to identify U-ACT-FULL-003 as the sole ACTIVE program and PT-002–PT-005 as OWNER VERIFY.
-- Execution interval: Start `2026-11-30T22:26:26Z`; End `2026-11-30T22:28:14Z`; elapsed `PT1M48S`.
+- Execution interval: Start `2026-11-30T22:26:26Z`; End `2026-11-30T22:28:51Z`; elapsed `PT2M25S`.
 - Termination disposition: **COMPLETE** for this continuation; there is no remaining engineering work in the authorized PT-002–PT-005 corrections.
