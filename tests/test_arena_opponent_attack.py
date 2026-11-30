@@ -663,31 +663,14 @@ class TestArenaOpponentAttack(unittest.TestCase):
         self.assertNotEqual(moving_player.get_position(), old_position)
         self.assertTrue(moving._opponent_melee_pending(moved_candidate, moving_opponent))
 
-    def test_old_arena_save_schema_loads_with_autonomous_strategy_disabled(self):
-        import hashlib
-        from arena_persistence import _canonical, _session_record
-        from arena_native_snapshot import encode as encode_native
-        from arena_persistence import decode as decode_portable
-
-        session, _candidate, _player, _opponent, _ = create_session()
-        # A legacy file never selected an opponent strategy. Re-encode its
-        # exact old closed field set and digest, then exercise normal loading.
-        current = decode_portable(session.save_encounter_bytes())
-        native_wire = encode_native(current["decoded_native"])
-        data = {"schema": "universe.generated-arena-save/4",
-                "native_state_base64": __import__('base64').b64encode(
-                    native_wire).decode("ascii"),
-                "session": _session_record(session,native_wire)}
-        data["schema"] = "universe.generated-arena-save/4"
-        data["session"].pop("opponent_strategy")
-        data["session"].pop("encounter_mode", None)
-        data["session"].pop("arena_strategies", None)
-        data["session"].pop("authored_scenario_id", None)
-        data["sha256"] = hashlib.sha256(_canonical(data)).hexdigest()
-        wire = _canonical(data)
+    def test_obsolete_arena_save_schema_is_rejected_by_owner_disposition(self):
+        # Owner disposition withdrew compatibility with every obsolete Arena
+        # Save schema. Historical bytes remain evidence, not import promises.
+        wire = b'{"schema":"universe.generated-arena-save/4"}'
         restored = GeneratedArenaSession()
-        view = restored.load_encounter_bytes(wire)
-        self.assertEqual(view["opponent_strategy"], "none")
+        with self.assertRaisesRegex(ArenaBrowserRequestError,
+                "unsupported legacy Arena save schema"):
+            restored.load_encounter_bytes(wire)
 
 
 if __name__ == "__main__":

@@ -267,7 +267,17 @@ class _Graph:
             _need(obj.check_periods == values['check_periods'] and obj.fatigue_levels == values['fatigue_levels'],
                   'Exertion definition differs from the native reconstruction contract')
         elif tag == 'being.BeingDefinition':
+            # BeingDefinition inherits ObjectDefinition's runtime field, but
+            # Beings have no separate Ready profile and its constructor does
+            # not accept that inherited default. Preserve only the canonical
+            # inherited None value while reconstructing the Being definition.
+            _need(values.pop('ready_profiles', None) is None,
+                  'BeingDefinition has an unsupported Ready profile')
             obj = BeingDefinition(**values)
+            # Keep the inherited ObjectDefinition placeholder in the closed
+            # native graph so schema comparison remains exact.
+            obj.ready_profiles = None
+            values['ready_profiles'] = None
         elif tag == 'object.ObjectDefinition':
             obj = ObjectDefinition(**values)
         elif tag == 'weapon.WeaponDefinition':
@@ -280,7 +290,8 @@ class _Graph:
                 values['weapon_size'],width=values['width'],height=values['height'],
                 is_magical=values['is_magical'],tags=values['tags'],
                 weapon_categories=values['weapon_categories'],
-                magic_bonus=values.get('magic_bonus'))
+                magic_bonus=values.get('magic_bonus'),
+                ready_profiles=values['ready_profiles'])
             obj.discovery_dc=values['discovery_dc']
         elif tag == 'armor.ArmorDefinition':
             defenses=values['defenses']
@@ -291,7 +302,8 @@ class _Graph:
                 values['hit_points'],length=values['length'],width=values['width'],
                 height=values['height'],hardness=values['hardness'],
                 is_magical=values['is_magical'],tags=values['tags'],
-                weapon_categories=values['weapon_categories'])
+                weapon_categories=values['weapon_categories'],
+                ready_profiles=values['ready_profiles'])
             obj.discovery_dc=values['discovery_dc']
         elif tag in ('object.ObjectInstance','weapon.WeaponInstance','armor.ArmorInstance'):
             constructors={'object.ObjectInstance':ObjectInstance,

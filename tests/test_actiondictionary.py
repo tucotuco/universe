@@ -71,7 +71,8 @@ class TestActionDictionary(unittest.TestCase):
 
     def test_load_actions2(self):
         self.action_dict.load_actions(self.actions_file)
-        self.assertEqual(len(self.action_dict.actions), 53)
+        # R77's adopted Actions extended the configuration catalog.
+        self.assertEqual(len(self.action_dict.actions), 59)
         for action in self.action_dict.actions:
             action_dict = self.action_dict.actions[action]
             self.assertIsInstance(action_dict, dict)

@@ -34,11 +34,12 @@ from arena_state_candidate import (
 SCHEMA = "universe.arena.host-accepted-quarantined-being-state/1"
 TRUST = "host-accepted post-Spot state claim; native historical receipt authenticity is not established"
 _EXPECTED_BEING_FIELDS = frozenset((
-    "_atomic_target_history", "_posture", "_skill_practice_baselines", "current",
+    "_arena_search_object_ledger", "_atomic_target_history", "_posture",
+    "_skill_practice_baselines", "current",
     "effective_fitness", "exertion", "fatigue_level", "front_facing",
     "geometry", "hex_facing", "id", "name", "original", "parent_container_id",
     "personal_history", "physical_fatigue", "physiology_id", "possessions",
-    "skill_experience", "skill_use_history", "spatial_state", "strategy",
+    "size_category", "skill_experience", "skill_use_history", "spatial_state", "strategy",
     "top_facing", "type", "visual_occlusion", "weapons",
 ))
 
@@ -317,6 +318,7 @@ def _construct_private_beings(candidate_view, candidate):
     """Rebuild the two native BeingInstances from their reviewed constructor graph."""
     try:
         from checkpoint_reconstruction import _Graph
+        from checkpoint_inventory import owned_node_ref
         from being import BeingInstance
         from spatial.state import SpatialState
         from spatial.geometry import Sphere
@@ -325,7 +327,9 @@ def _construct_private_beings(candidate_view, candidate):
         graph = _Graph(_tuple_graph(data))
         native = []
         for participant in candidate_view.participants:
-            root_ref = ("owned-path", "arena-state", participant.being_id)
+            # The candidate graph uses compact deterministic owned-node IDs.
+            # Derive the same reference from the authored arena-state path.
+            root_ref = owned_node_ref(("arena-state", participant.being_id))
             if graph.nodes.get(root_ref, (None,))[0] != "tuple":
                 raise ArenaStateAdmissionRejected("candidate native Being root is missing")
             root_content = graph.nodes[root_ref][1]
@@ -352,6 +356,8 @@ def _construct_private_beings(candidate_view, candidate):
                     or fields["original"].obj_type != "Human"
                     or type(fields["current"]).__name__ != "BeingDefinition"):
                 raise ArenaStateAdmissionRejected("candidate native definitions/identity differ from host-approved state")
+            if fields["_arena_search_object_ledger"] is not None or fields["size_category"] is not None:
+                raise ArenaStateAdmissionRejected("candidate Arena Being has unsupported search or size state")
             from being import BeingInstance
             if fields["_posture"] not in (None, "standing", "crouching", "lying") \
                     or (fields["hex_facing"] is not None

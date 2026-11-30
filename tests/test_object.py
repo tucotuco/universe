@@ -9,6 +9,7 @@ __version__ = "test_object.py 2024-03-15T22:54-03:00"
 # TODO: Make sure an ObjectInstance is inside one and only one ObjectInstance as it's immediate container
 
 import unittest
+from measured_values import truncate_measurement
 import sys
 import os
 
@@ -161,9 +162,11 @@ class TestObjectInstance(unittest.TestCase):
     def test_widen(self):
         width = self.apple_inst.current.width
         self.apple_inst.widen('0.14')
-        self.assertEqual(self.apple_inst.current.width, width+0.14)
+        self.assertEqual(self.apple_inst.current.width,
+                         truncate_measurement(width+0.14))
         self.apple_inst.widen(0.1)
-        self.assertEqual(self.apple_inst.current.width, width+0.24)
+        self.assertEqual(self.apple_inst.current.width,
+                         truncate_measurement(width+0.24))
     
     def test_deepen(self):
         height = self.apple_inst.current.height
@@ -234,7 +237,7 @@ class TestObjectDictionary(unittest.TestCase):
             "Brick", "Brocade (yd.)", "Rock"
         ],
         "Missile": [
-            "Arrow (ea.)", "Bolt, hand crossbow", "Rock"
+            "Arrow (ea.)", "Arrow (light)", "Arrow (war)", "Bolt, hand crossbow", "Bolt, hand crossbow (light)", "Bolt, light crossbow", "Bolt, heavy crossbow", "Bolt, repeating crossbow", "Bolt, ballista", "Dart, ballista", "Pellet (stone)", "Pellet (lead)", "Rock"
         ],
         "Provisions": [
             "Barley, rye, corn  (lb.)", "Beef (lb.)"
@@ -250,7 +253,8 @@ class TestObjectDictionary(unittest.TestCase):
         ]
         }
         self.object_dict.load(self.objects_file)
-        self.assertEqual(len(self.object_dict.objects), 27)
+        # R77's accepted Ready inventory added ten ordinary configured Objects.
+        self.assertEqual(len(self.object_dict.objects), 37)
         for object in self.object_dict.objects:
             object_dict = self.object_dict.objects[object]
         self.assertIsInstance(object_dict, ObjectDefinition)

@@ -60,8 +60,9 @@ class NativePersistenceCapabilityMatrixTests(unittest.TestCase):
         self.assertIn('109 domain types plus five structural container types', text)
         self.assertIn('older `/12` persistence contract', text)
         self.assertIn('Arena-independent native capture/export/strict-load API', text)
-        self.assertIn('remaining work is the focused served-UI smoke and final acceptance gate', text)
-        self.assertIn('remaining work is the focused served-UI smoke and final acceptance gate', text)
+        self.assertIn('Arena `/10` and `/11` are obsolete and unsupported', text)
+        self.assertIn('Phase 3 owner-led Arena playtesting has not begun',
+                      (ROOT / 'docs/reports/U-ACT-FULL-003-phase2-reassessment-report.md').read_text())
         self.assertIn('test_progressive_reproduction_history_restores_and_continues_in_fresh_process', text)
         self.assertIn('test_statistical_reproduction_outcomes_resume_with_positive_and_zero_results', text)
         self.assertIn('test_initial_history_precedes_first_boundary_movement_and_survives_fresh_load', text)

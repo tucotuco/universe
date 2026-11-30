@@ -2,6 +2,8 @@ import math
 import unittest
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[1]
+
 from projectile_physics import (
     COLLISION_PROFILES,
     CollisionProfile,
@@ -216,8 +218,8 @@ class ProjectilePhysicsTests(unittest.TestCase):
             self.assertEqual((profile.restitution, profile.entry_j,
                               profile.traverse_j), (restitution, entry, traverse))
             self.assertEqual(profile.status, 'provisional engineering estimates')
-        adopted = Path('docs/encounters/encounters-consistency-decisions-r72.md').read_text()
-        operative = Path('docs/encounters/operative-encounter-rules-r72.md').read_text()
+        adopted = (ROOT / 'docs/encounters/encounters-consistency-decisions-r72.md').read_text()
+        operative = (ROOT / 'docs/encounters/operative-encounter-rules-r72.md').read_text()
         for profile_id in expected:
             self.assertIn(f'`{profile_id}`', adopted)
             self.assertIn(f'`{profile_id}`', operative)

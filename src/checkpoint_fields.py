@@ -167,8 +167,11 @@ FIELD_ADAPTERS = {
         "required": 'boundary encounter_id state'.split(),
     },
     'being.BeingDefinition': {
-        "allowed": 'abilities actions alignment armor_class armor_id body_parts challenge_rating cost discovery_dc experience hardness height hit_dice hit_points immunities is_magical languages length max_speed obj_type physiology_id psionics race reactions resistances senses skills spells states tags traits vulnerabilities weapon_categories ready_profiles weight width'.split(),
-        "required": 'abilities actions alignment armor_class armor_id body_parts challenge_rating cost discovery_dc experience hardness height hit_dice hit_points immunities is_magical languages length max_speed obj_type physiology_id psionics race reactions resistances senses skills spells states tags traits vulnerabilities weapon_categories ready_profiles weight width'.split(),
+        # ObjectDefinition contributes a runtime ready_profiles=None default,
+        # but Beings have no separate Ready operation and the BeingDefinition
+        # constructor deliberately does not accept a Ready profile.
+        "allowed": 'abilities actions alignment armor_class armor_id body_parts challenge_rating cost discovery_dc experience hardness height hit_dice hit_points immunities is_magical languages length max_speed obj_type physiology_id psionics race reactions ready_profiles resistances senses skills spells states tags traits vulnerabilities weapon_categories weight width'.split(),
+        "required": 'abilities actions alignment armor_class armor_id body_parts challenge_rating cost discovery_dc experience hardness height hit_dice hit_points immunities is_magical languages length max_speed obj_type physiology_id psionics race reactions ready_profiles resistances senses skills spells states tags traits vulnerabilities weapon_categories weight width'.split(),
     },
     'being.BeingDictionary': {
         "allowed": 'object_categories objects'.split(),

@@ -407,7 +407,7 @@ class TestArenaMeleeAttack(unittest.TestCase):
         self.assertEqual(result["time"], view["time_seconds"] + 4)
         self.assertEqual(result["melee_action"]["status"], "completed")
         self.assertEqual(result["melee_action"]["outcome"], "normal")
-        self.assertIn("Thrust resolved: normal", result["actionResult"])
+        self.assertIn("normal after 4 seconds.", result["actionResult"])
 
     def test_hex_reach_uses_target_occupancy_and_strict_interior_overlap(self):
         layout = ArenaHexLayout.rectangle(5, 5)

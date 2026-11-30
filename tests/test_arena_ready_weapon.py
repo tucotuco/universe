@@ -1757,7 +1757,7 @@ print(json.dumps({'action_id':a.id,'weapon_id':w.id,'time':e.time,
 """
         restored = subprocess.run([sys.executable, "-B", "-c", script, action_id, weapon.id],
             input=session.save_encounter_bytes(), cwd=ROOT,
-            capture_output=True, check=False, timeout=60)
+            capture_output=True, env=CHILD_ENV, check=False, timeout=60)
         self.assertEqual(restored.returncode, 0, restored.stderr.decode("utf-8", "replace"))
         result = json.loads(restored.stdout)
         self.assertEqual(result, {"action_id": action_id, "weapon_id": weapon.id,

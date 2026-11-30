@@ -204,6 +204,7 @@ def main() -> None:
         "docs/encounters/action-reassessment-r77.md",
         "docs/encounters/encounters-consistency-decisions-r78.md",
         "docs/encounters/operative-encounter-rules-r78.md",
+        "docs/encounters/tools/build_operative_rules.py",
         "docs/process/DEVELOPMENT-PROCESS.md",
         "docs/reports/U-ACT-FULL-003-phase2-reassessment-report.md",
         "src/action_evaluation.py",

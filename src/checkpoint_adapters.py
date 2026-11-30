@@ -1524,6 +1524,8 @@ class NativeInventory(_Inventory):
         _require(type(d['max_speed']) is Speed and type(d['abilities']) is Abilities
                  and type(d['skills']) is Skills and type(d['states']) is States,
                  'Being definition has unsupported native value object')
+        _require(d['ready_profiles'] is None,
+                 'Being definition cannot declare a separate Ready operation')
         for name in ('tags','senses','vulnerabilities','resistances','immunities',
                      'languages','psionics','spells','traits','actions','reactions','body_parts'):
             _require(type(d[name]) is dict,'Being definition map field is malformed: '+name)

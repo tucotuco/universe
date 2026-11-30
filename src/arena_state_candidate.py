@@ -37,7 +37,9 @@ _TOP_FIELDS = frozenset((
 _ENCOUNTER_FIELDS = frozenset((
     "_active_fatigue_frame", "_advancing", "_atomic_interval_history",
     "_boundary_context", "_choice_book", "_coordinator_time", "_dispatching",
-    "_interval_start", "_physiology_registry", "_running", "_transactional_mode",
+    "_disarm_landing_receipts", "_interval_start", "_native_rng_origin_state",
+    "_physiology_registry", "_running", "_shield_allocation_choices",
+    "_transactional_mode",
     "active_boundary", "awareness", "being_list", "boundary_fault", "cancelled_action_list",
     "difficulty_class", "end_time", "event_type", "fatigue_frame_history",
     "finished_action_list", "id", "initiated", "initiation", "arena_activation",
@@ -53,7 +55,7 @@ _UNIVERSE_FIELDS = frozenset((
 ))
 _CHOICE_BOOK_FIELDS = frozenset((
     "encounter", "lock", "_counter", "_drafts", "_closed_drafts", "_tokens",
-    "_choices", "_reservations", "_registered", "_states",
+    "_choices", "_reservations", "_registered", "_states", "_paused",
 ))
 _SPOT_ACTION_FIELDS = frozenset((
     "id", "name", "type", "universe", "event_type", "start_time", "end_time",
@@ -658,6 +660,8 @@ def _capture_payload(summary, prefix):
                      and not encounter._dispatching and encounter._boundary_context is None
                      and encounter._active_fatigue_frame is None
                      and encounter._physiology_registry is None
+                     and encounter._disarm_landing_receipts == []
+                     and encounter._shield_allocation_choices == []
                      and encounter.initiation is None and encounter.end_time is None
                      and encounter.event_type is None and encounter.location is None
                      and encounter.parent_event_id is None and encounter.map is None
@@ -793,7 +797,8 @@ def _capture_payload(summary, prefix):
             choice_fields = _fields(choice_book)
             _require(set(choice_fields) == _CHOICE_BOOK_FIELDS
                      and choice_book.encounter is encounter
-                     and choice_book.lock is world._schedule_lock,
+                     and choice_book.lock is world._schedule_lock
+                     and choice_book._paused == {},
                      "ChoiceBook has an unrepresented field or foreign ownership")
             from action_choice import _Accepted
             _require(set(choice_book._drafts) == set(choice_book._closed_drafts)

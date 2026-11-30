@@ -95,8 +95,19 @@ class TestEncounterBoundaries(unittest.TestCase):
     def test_batch_order_is_priority_then_accepted_queue_not_fractional_timestamp(self):
         log = []
         first = self.probe(1.8, lambda: log.append('first'))
-        second = self.probe(1.2, lambda: log.append('second'))
-        priority = self.probe(1.9, lambda: log.append('priority'))
+        # This is a queue-order test, not a Multiple-action test. Give each
+        # overlapping probe its own actor so the fixture obeys the adopted
+        # same-Being Multiple-action prerequisite.
+        second_actor = self.world.get_object_by_id(
+            self.world.make_being('Human', 'Second actor'))
+        priority_actor = self.world.get_object_by_id(
+            self.world.make_being('Human', 'Priority actor'))
+        self.enc.add_being(second_actor.id)
+        self.enc.add_being(priority_actor.id)
+        second = BoundaryProbe(self.enc, second_actor, self.b, 1.2,
+                               lambda: log.append('second'))
+        priority = BoundaryProbe(self.enc, priority_actor, self.b, 1.9,
+                                 lambda: log.append('priority'))
         priority.resolution_priority = -1
         for action in (first, second, priority):
             self.enc.schedule_action(action)
