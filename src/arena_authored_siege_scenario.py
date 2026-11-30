@@ -17,6 +17,7 @@ SCENARIOS = {
     'physical-siege-light-catapult': 'Light catapult',
     'physical-siege-heavy-catapult': 'Heavy catapult',
     'physical-siege-trebuchet': 'Trebuchet',
+    'physical-siege-heavy-catapult-bull-rush': 'Heavy catapult',
 }
 
 
@@ -150,6 +151,43 @@ def author_scenario(candidate, scenario_id):
     engine_row = ArenaGroundObject(
         f'{scenario_id}:engine', engine.id, 'weapon', engine_type,
         'authored-r74-siege-engine', center.column, center.row, engine_position)
+    if scenario_id == 'physical-siege-heavy-catapult-bull-rush':
+        # This owner scenario uses the existing five-Being Heavy Catapult
+        # roster, placed before observer evidence is initialized. Three
+        # distinct lawful hexes put one declared target and one subsequent
+        # Being obstruction on the same axial lane; the emplacement stays
+        # adjacent and the complete crew remains within its 1.5 m station.
+        labels = ('Rush attacker', 'Designated target', 'Being obstruction',
+                  'Heavy crew 4', 'Heavy crew 5')
+        addresses = (HexAddress(4, 4), HexAddress(4, 5), HexAddress(4, 6),
+                     HexAddress(5, 5), HexAddress(6, 5))
+        for index, (participant, label, address) in enumerate(
+                zip(participants, labels, addresses)):
+            being = participant.native.being
+            center_position = layout.center_position(address)
+            # Keep the authored axial gaps strictly below the native 0.9144 m
+            # one-yard gate despite binary64 representation at exact centers.
+            offset = (2 - index) * 0.00001 if index < 3 else 0.0
+            position = CartesianPosition(center_position.x,
+                center_position.y + offset, center_position.z)
+            being.set_position(position)
+            being.set_name(label)
+            being.size_category = 'medium'
+            if index == 0:
+                being.set_hex_facing(3)
+            placement = replace(participant.placement,
+                column=address.column, row=address.row, position=position)
+            participants[index] = replace(participant, placement=placement)
+        lane_origin = layout.center_position(HexAddress(4, 4))
+        lane_middle = layout.center_position(HexAddress(4, 5))
+        engine_position = CartesianPosition(
+            lane_origin.x + 1.0, lane_middle.y, lane_middle.z)
+        engine.set_position(engine_position)
+        engine_address = layout.cell_at_position(engine_position)
+        if engine_address is None:
+            raise ValueError('authored Bull Rush emplacement lies outside the Arena map')
+        engine_row = replace(engine_row, column=engine_address.column,
+            row=engine_address.row, position=engine_position)
     return replace(candidate,
         participants=tuple(participants),
         ground_objects=tuple(candidate.ground_objects) + (engine_row,),

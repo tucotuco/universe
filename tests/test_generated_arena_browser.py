@@ -355,6 +355,56 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         self.assertEqual(original_tick['time_seconds'], restored_tick['time_seconds'])
         self.assertEqual(self.session._rng_cursor.state, restored._rng_cursor.state)
 
+    def test_r78_authored_bull_rush_obstruction_scenario_has_visible_lawful_axial_roster(self):
+        status, generated = self.request('/api/generated/generate', {
+            'starting_experience': '10000', 'width_cells': '10',
+            'height_cells': '10', 'root_seed': '74033',
+            'equipment_mode': 'unequipped', 'opponent_strategy': 'none',
+            'encounter_mode': 'player_vs_arena',
+            'authored_scenario': 'physical-siege-heavy-catapult-bull-rush'})
+        self.assertEqual(status, 200, generated)
+        candidate = self.session.active_candidate
+        self.assertEqual(len(candidate.participants), 5)
+        player = candidate.participants[0].native.being
+        target = candidate.participants[1].native.being
+        obstruction = candidate.participants[2].native.being
+        self.assertEqual((player.name, target.name, obstruction.name),
+            ('Rush attacker', 'Designated target', 'Being obstruction'))
+        self.assertEqual({row.native.being.size_category
+            for row in candidate.participants}, {'medium'})
+        self.assertEqual(candidate.arena_map.layout.distance(
+            candidate.arena_map.layout.cell_at_position(player.get_position()),
+            candidate.arena_map.layout.cell_at_position(target.get_position())), 1)
+        self.assertEqual(candidate.arena_map.layout.distance(
+            candidate.arena_map.layout.cell_at_position(target.get_position()),
+            candidate.arena_map.layout.cell_at_position(obstruction.get_position())), 1)
+        view = self.session.public_view()
+        visible = {row['name'] for row in view['entities']
+            if row['category'] == 'being'}
+        visible.add(view['player']['name'])
+        self.assertTrue({'Rush attacker', 'Designated target',
+            'Being obstruction'} <= visible, visible)
+        for being in (target, obstruction):
+            self.assertTrue(candidate.encounter.is_aware(player.id, being.id))
+        self.assertEqual(len(view['action_catalog']['entries']), 65)
+        wire = self.session.save_encounter_bytes()
+        restored = GeneratedArenaSession(root_seed_factory=lambda: 74034)
+        restored_view = restored.load_encounter_bytes(wire)
+        self.assertEqual(len(restored.active_candidate.participants), 5)
+        self.assertEqual(restored_view['time_seconds'], 0)
+        self.assertEqual({row.native.being.id for row in restored.active_candidate.participants},
+            {row.native.being.id for row in candidate.participants})
+        status, waiting = self.request('/api/generated/delay', {'defense': 0})
+        self.assertEqual(status, 200, waiting)
+        status, active = self.request('/api/generated/advance', {'seconds': 1})
+        self.assertEqual(status, 200, active)
+        target_handle = next(row['handle'] for row in active['entities']
+            if row['name'] == 'Designated target')
+        inspected = self.session.inspect_entity({'handle': target_handle})
+        bull_rush = next(row for row in inspected['action_catalog']['entries']
+            if row['action_id'] == 'bull-rush')
+        self.assertEqual(bull_rush['status'], 'available', bull_rush)
+
     def test_r74_generated_heavy_catapult_and_trebuchet_full_crew_save_load(self):
         from archery_catalog import siege_engine_profile_for
         original_session = self.session

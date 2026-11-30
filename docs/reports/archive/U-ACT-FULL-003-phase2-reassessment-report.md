@@ -4,7 +4,7 @@
 
 The current engineering objective is a coherent, inspectable Encounter simulation that resolves detail on demand while preserving Reality, observer-owned Observation, and Belief; persistent Being/Object identity; deterministic Actions; atomic consequences; and reproducible current-format Saves. Phase 1 remains coordinator-accepted at R77 with all 65 canonical Action scopes DONE (bounded). Phase 2 now incorporates the owner's R78 decisions and authorized corrections. Phase 3 owner-led Arena playtesting has not begun.
 
-**Current disposition:** Phase 2 comprehensive reassessment, authorized R78 implementation and regression reconciliation are complete for coordinator review. The owner closed F-02: one designated Bull Rush target; other Beings are sequential physical obstructions; simultaneous multi-body resolution is deferred to future general collision mechanics. No owner rule decision remains open. Missing creator-level magical-save provenance remains explicitly fail-closed; no provenance or save value is invented. U-ACT-FULL-003 remains the sole ACTIVE program and NOT YET ACCEPTED overall. Phase 3 has not begun. Interface walkthrough remains **OWNER VERIFY**.
+**Current disposition:** The coordinator accepted Phase 2 at R78 after the comprehensive reassessment, authorized implementation corrections and the final 2,619-test regression run passed. The owner closed F-02: one designated Bull Rush target; other Beings are sequential physical obstructions; simultaneous multi-body resolution is deferred to future general collision mechanics. No owner rule decision remains open. Missing creator-level magical-save provenance remains explicitly fail-closed; no provenance or save value is invented. U-ACT-FULL-003 remains the sole ACTIVE program and is NOT YET ACCEPTED overall; Phase 3 owner playtesting is the remaining program boundary and had not begun during this Phase 2 execution. Interface walkthrough remains **OWNER VERIFY**.
 
 ## Assignment and current state
 
@@ -25,7 +25,7 @@ The R77 readiness inventory remains the recorded complete configuration evidence
 
 ## Consolidated owner playtest delivery
 
-Phase 3 has **not** started. This Phase 2 report and the updated [canonical matrix](../encounters/action-implementation-coverage.md) are being reconciled for coordinator review. F-02 is closed by owner disposition; no multi-defender resistance rule is required for the one-target Action. No playtest, browser walkthrough or visual claim is implied. Interactive review remains **OWNER VERIFY**.
+Phase 3 has **not** started. The coordinator subsequently accepted this Phase 2 report and the updated [canonical matrix](../encounters/action-implementation-coverage.md) at R78. F-02 is closed by owner disposition; no multi-defender resistance rule is required for the one-target Action. No playtest, browser walkthrough or visual claim is implied. Interactive review remains **OWNER VERIFY**.
 
 ## Findings and remaining decision
 
@@ -94,7 +94,7 @@ These classifications sum to **189**. The 20 `PermissionError: [Errno 1] Operati
 
 Before the final integration boundary, affected-module and focused runs included checkpoint/Arena admission (101 tests), native persistence (75), Arena browser/session (110), checkpoint identity/reservation/restore families (35), projectile contacts (9), observer/checkpoint/Search privacy (45), R63 movement continuation and schedule/resource groups, and a final focused 4-test rerun of the remaining late failures. These runs passed. The full integration result above is the final acceptance-boundary verification; the per-case baseline record preserves exact identities for audit.
 
-The initial HTTP baseline was restricted from opening localhost sockets; approved elevated local execution removed that limitation for the final run. The final log still contains expected HTTP refusal/status exercises and benign runtime warnings, but the test process exits successfully. No current-functionality test failure remains. No genuinely unresolved owner decision remains: F-02 is closed by the owner's one-target/sequential-obstruction disposition; F-01's absent magical save provenance remains explicitly fail-closed; F-05 compatibility withdrawal is applied. Phase 3 remains pending coordinator review, and UI walkthrough remains **OWNER VERIFY**.
+The initial HTTP baseline was restricted from opening localhost sockets; approved elevated local execution removed that limitation for the final run. The final log still contains expected HTTP refusal/status exercises and benign runtime warnings, but the test process exits successfully. No current-functionality test failure remains. No genuinely unresolved owner decision remains: F-02 is closed by the owner's one-target/sequential-obstruction disposition; F-01's absent magical save provenance remains explicitly fail-closed; F-05 compatibility withdrawal is applied. Phase 2 was accepted by the coordinator at R78. The current Phase 3 owner-playtesting assignment prepares materials and stops before any owner walkthrough; interactive review remains **OWNER VERIFY** until performed by the owner.
 
 The 2,588-test retained baseline and 2,619-test final output are complete local artifacts and are not committed. The final delivery gate, archive digest check and publication scan are recorded below and in the local Git audit. No push occurred.
 
@@ -104,7 +104,7 @@ At this regression-reconciliation resumption: branch `main`, HEAD a2d4743, upstr
 
 ## Execution record
 
-Execution disposition: **COMPLETE** for the authorized Phase 2 comprehensive reassessment and R78 follow-up work, subject to coordinator review; U-ACT-FULL-003 remains ACTIVE / NOT YET ACCEPTED overall. No Phase 3 work began.
+Execution disposition: **COMPLETE** for the authorized Phase 2 comprehensive reassessment and R78 follow-up work; the coordinator accepted Phase 2 at R78. U-ACT-FULL-003 remains ACTIVE / NOT YET ACCEPTED overall. Owner playtesting had not begun during this execution.
 
 Execution intervals (America/Argentina/Salta, UTC−03:00):
 
@@ -116,4 +116,4 @@ Execution intervals (America/Argentina/Salta, UTC−03:00):
 Known active time across these two fully timed closeout intervals is `PT4H6M12S`. Two earlier interval Ends were not recorded and are excluded rather than estimated.
 
 Code checkpoint at task entry: `2369db3b2200b8ce78b67ed0e3e043a42187e2b3`
-Engineering closeout commits: `b30b3ab749411a995489ebf6b3f0db49a34ee618`, `1a93c84cf4448fb176f26ddc60de1f5001d8ab51`, `dc7449a8e9b5710d7081eba81c9c06701dc1e385`, `9117b223f9a115bfd36390ffdd19a33f50c7adbe`, `768afecf8a49ac3068c3ad3833317f364f7c77cd`, `e6c1835a1bbb5ce2d67e8c76d00464f0defea5ce`, `535af65583099c06192dae1aa1bc527e86350951`, `696c37f88ce75b3e14b5d6ab9627d2bb8f7e1778`, `a2d474335c7ab299cd855bc69cf813b78451c7e9`, `52444d2b82adf5c84d394402c3d8dee662c33bb8`, `d536c41a35a569e8d0ee7b5c75bda71c09f692bd`
+Engineering closeout commits: `b30b3ab749411a995489ebf6b3f0db49a34ee618`, `1a93c84cf4448fb176f26ddc60de1f5001d8ab51`, `dc7449a8e9b5710d7081eba81c9c06701dc1e385`, `9117b223f9a115bfd36390ffdd19a33f50c7adbe`, `768afecf8a49ac3068c3ad3833317f364f7c77cd`, `e6c1835a1bbb5ce2d67e8c76d00464f0defea5ce`, `535af65583099c06192dae1aa1bc527e86350951`, `696c37f88ce75b3e14b5d6ab9627d2bb8f7e1778`, `a2d474335c7ab299cd855bc69cf813b78451c7e9`, `52444d2b82adf5c84d394402c3d8dee662c33bb8`, `d536c41a35a569e8d0ee7b5c75bda71c09f692bd`, `d0a4bfe646e2100e43cabbd0a0ff05fbaaa71929`

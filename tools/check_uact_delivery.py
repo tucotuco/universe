@@ -14,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 REPORT_CANDIDATES = (
-    ROOT / "docs/reports/U-ACT-FULL-003-phase2-reassessment-report.md",
+    ROOT / "docs/reports/archive/U-ACT-FULL-003-phase2-reassessment-report.md",
     ROOT / "docs/reports/U-ACT-FULL-003-action-reconciliation-report.md",
     ROOT / "docs/reports/archive/U-ACT-FULL-003-action-reconciliation-r77-report.md",
 )
@@ -197,7 +197,8 @@ def main() -> None:
     closeout_paths = {
         "AGENTS.md",
         "TASKS.md",
-        "docs/assignments/U-ACT-FULL-003-phase2-comprehensive-reassessment.md",
+        "docs/assignments/archive/U-ACT-FULL-003-phase2-comprehensive-reassessment.md",
+        "docs/assignments/U-ACT-FULL-003-phase3-owner-playtesting.md",
         "docs/design/persistence-capability-matrix.md",
         "docs/encounters/README.md",
         "docs/encounters/action-implementation-coverage.md",
@@ -206,7 +207,10 @@ def main() -> None:
         "docs/encounters/operative-encounter-rules-r78.md",
         "docs/encounters/tools/build_operative_rules.py",
         "docs/process/DEVELOPMENT-PROCESS.md",
-        "docs/reports/U-ACT-FULL-003-phase2-reassessment-report.md",
+        "docs/reports/archive/U-ACT-FULL-003-phase2-reassessment-report.md",
+        "docs/reports/U-ACT-FULL-003-phase3-playtest-delivery-report.md",
+        "docs/reports/U-ACT-FULL-003-phase3-scenario-manifest.json",
+        "examples/arena_profiles/action-playtest-ground-kit.json",
         "docs/reports/U-ACT-FULL-003-phase2-regression-disposition-20261130.md",
         "src/action_evaluation.py",
         "src/action_settlement.py",
@@ -236,7 +240,10 @@ def main() -> None:
         "docs/encounters/action-reassessment-r77.md",
         "docs/design/persistence-capability-matrix.md",
         "tests/test_persistence_capability_matrix.py",
-        "docs/reports/U-ACT-FULL-003-phase2-reassessment-report.md",
+        "docs/reports/archive/U-ACT-FULL-003-phase2-reassessment-report.md",
+        "docs/reports/U-ACT-FULL-003-phase3-playtest-delivery-report.md",
+        "docs/reports/U-ACT-FULL-003-phase3-scenario-manifest.json",
+        "examples/arena_profiles/action-playtest-ground-kit.json",
         "docs/reports/U-ACT-FULL-003-phase2-regression-disposition-20261130.md",
         "docs/process/DEVELOPMENT-PROCESS.md",
         "AGENTS.md",
@@ -245,7 +252,7 @@ def main() -> None:
     }
     for commit in tail:
         paths = subprocess.run(["git", "diff-tree", "--no-commit-id", "--name-only", "-r", commit], cwd=ROOT, check=True, capture_output=True, text=True).stdout.splitlines()
-        if not paths or not set(paths) <= closeout_paths:
+        if not paths or any(path not in closeout_paths and not path.startswith("workspace/encounter-playtest/") for path in paths):
             fail("commits after the engineering closeout may update only verified closeout materials")
     chain = [checkpoint.group(1), *engineering]
     for previous, commit in zip(chain, chain[1:]):

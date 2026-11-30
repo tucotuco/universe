@@ -1,0 +1,326 @@
+[
+  {
+    "file": "00-free-play-baseline.uarena",
+    "root_seed": 14,
+    "authored_scenario": null,
+    "player": "Tobe",
+    "starting_experience": "10000",
+    "map_cells": [
+      "10",
+      "5"
+    ],
+    "equipment_mode": "equipped",
+    "opponent_strategy": "attack_only",
+    "ground_profile_id": null,
+    "action_catalog_entries": 65,
+    "initial_actionable_count": 4,
+    "starting_time_seconds": 0,
+    "archive_bytes": 252082,
+    "http_generate_save_load": "PASS"
+  },
+  {
+    "file": "01-ground-kit-melee-shields-objects.uarena",
+    "root_seed": 14,
+    "authored_scenario": null,
+    "player": "Tobe",
+    "starting_experience": "10000",
+    "map_cells": [
+      "10",
+      "5"
+    ],
+    "equipment_mode": "equipped",
+    "opponent_strategy": "attack_only",
+    "ground_profile_id": "uact-phase3-ground-kit",
+    "action_catalog_entries": 65,
+    "initial_actionable_count": 4,
+    "starting_time_seconds": 0,
+    "archive_bytes": 272590,
+    "http_generate_save_load": "PASS"
+  },
+  {
+    "file": "02-unarmed-contact-control.uarena",
+    "root_seed": 603102,
+    "authored_scenario": null,
+    "player": "Tobe",
+    "starting_experience": "10000",
+    "map_cells": [
+      "12",
+      "10"
+    ],
+    "equipment_mode": "unequipped",
+    "opponent_strategy": "none",
+    "ground_profile_id": null,
+    "action_catalog_entries": 65,
+    "initial_actionable_count": 4,
+    "starting_time_seconds": 0,
+    "archive_bytes": 242425,
+    "http_generate_save_load": "PASS"
+  },
+  {
+    "file": "03-dagger-draw.uarena",
+    "root_seed": 20261130,
+    "authored_scenario": "ordinary-dagger-draw",
+    "player": "Tobe",
+    "starting_experience": "10000",
+    "map_cells": [
+      "10",
+      "5"
+    ],
+    "equipment_mode": "unequipped",
+    "opponent_strategy": "none",
+    "ground_profile_id": null,
+    "action_catalog_entries": 65,
+    "initial_actionable_count": 4,
+    "starting_time_seconds": 0,
+    "archive_bytes": 243952,
+    "http_generate_save_load": "PASS"
+  },
+  {
+    "file": "04-shortbow-fixed.uarena",
+    "root_seed": 20261130,
+    "authored_scenario": "physical-archery-shortbow",
+    "player": "Tobe",
+    "starting_experience": "10000",
+    "map_cells": [
+      "10",
+      "5"
+    ],
+    "equipment_mode": "unequipped",
+    "opponent_strategy": "none",
+    "ground_profile_id": null,
+    "action_catalog_entries": 65,
+    "initial_actionable_count": 5,
+    "starting_time_seconds": 0,
+    "archive_bytes": 252860,
+    "http_generate_save_load": "PASS"
+  },
+  {
+    "file": "05-shortbow-tracked.uarena",
+    "root_seed": 20261126,
+    "authored_scenario": "physical-archery-shortbow",
+    "player": "Tobe",
+    "starting_experience": "10000",
+    "map_cells": [
+      "15",
+      "5"
+    ],
+    "equipment_mode": "unequipped",
+    "opponent_strategy": "none",
+    "ground_profile_id": null,
+    "action_catalog_entries": 65,
+    "initial_actionable_count": 5,
+    "starting_time_seconds": 0,
+    "archive_bytes": 253078,
+    "http_generate_save_load": "PASS"
+  },
+  {
+    "file": "06-light-crossbow.uarena",
+    "root_seed": 603105,
+    "authored_scenario": "physical-archery-light-crossbow",
+    "player": "Tobe",
+    "starting_experience": "10000",
+    "map_cells": [
+      "12",
+      "10"
+    ],
+    "equipment_mode": "unequipped",
+    "opponent_strategy": "none",
+    "ground_profile_id": null,
+    "action_catalog_entries": 65,
+    "initial_actionable_count": 4,
+    "starting_time_seconds": 0,
+    "archive_bytes": 252836,
+    "http_generate_save_load": "PASS"
+  },
+  {
+    "file": "07-repeating-crossbow.uarena",
+    "root_seed": 603106,
+    "authored_scenario": "physical-archery-repeating-crossbow",
+    "player": "Tobe",
+    "starting_experience": "10000",
+    "map_cells": [
+      "12",
+      "10"
+    ],
+    "equipment_mode": "unequipped",
+    "opponent_strategy": "none",
+    "ground_profile_id": null,
+    "action_catalog_entries": 65,
+    "initial_actionable_count": 4,
+    "starting_time_seconds": 0,
+    "archive_bytes": 259341,
+    "http_generate_save_load": "PASS"
+  },
+  {
+    "file": "08-deflect-success-and-dodge.uarena",
+    "root_seed": 20262005,
+    "authored_scenario": "physical-projectile-deflect-demo",
+    "player": "Tobe",
+    "starting_experience": "10000",
+    "map_cells": [
+      "30",
+      "5"
+    ],
+    "equipment_mode": "unequipped",
+    "opponent_strategy": "none",
+    "ground_profile_id": null,
+    "action_catalog_entries": 65,
+    "initial_actionable_count": 5,
+    "starting_time_seconds": 0,
+    "archive_bytes": 244089,
+    "http_generate_save_load": "PASS"
+  },
+  {
+    "file": "09-deflect-failure.uarena",
+    "root_seed": 20262004,
+    "authored_scenario": "physical-projectile-deflect-demo",
+    "player": "Tobe",
+    "starting_experience": "10000",
+    "map_cells": [
+      "10",
+      "5"
+    ],
+    "equipment_mode": "unequipped",
+    "opponent_strategy": "none",
+    "ground_profile_id": null,
+    "action_catalog_entries": 65,
+    "initial_actionable_count": 5,
+    "starting_time_seconds": 0,
+    "archive_bytes": 243891,
+    "http_generate_save_load": "PASS"
+  },
+  {
+    "file": "10-spot-search-listen.uarena",
+    "root_seed": 73111,
+    "authored_scenario": "arena-spot-demo",
+    "player": "Tobe",
+    "starting_experience": "10000",
+    "map_cells": [
+      "5",
+      "5"
+    ],
+    "equipment_mode": "unequipped",
+    "opponent_strategy": "none",
+    "ground_profile_id": null,
+    "action_catalog_entries": 65,
+    "initial_actionable_count": 4,
+    "starting_time_seconds": 0,
+    "archive_bytes": 243366,
+    "http_generate_save_load": "PASS"
+  },
+  {
+    "file": "11-free-object-pull.uarena",
+    "root_seed": 74005,
+    "authored_scenario": "physical-pull-object-demo",
+    "player": "Tobe",
+    "starting_experience": "1000",
+    "map_cells": [
+      "10",
+      "5"
+    ],
+    "equipment_mode": "unequipped",
+    "opponent_strategy": "none",
+    "ground_profile_id": null,
+    "action_catalog_entries": 65,
+    "initial_actionable_count": 4,
+    "starting_time_seconds": 0,
+    "archive_bytes": 244896,
+    "http_generate_save_load": "PASS"
+  },
+  {
+    "file": "12-two-participant-rope-tug.uarena",
+    "root_seed": 74081,
+    "authored_scenario": "physical-rope-tug-demo",
+    "player": "Tobe",
+    "starting_experience": "1000",
+    "map_cells": [
+      "10",
+      "10"
+    ],
+    "equipment_mode": "unequipped",
+    "opponent_strategy": "none",
+    "ground_profile_id": null,
+    "action_catalog_entries": 65,
+    "initial_actionable_count": 4,
+    "starting_time_seconds": 0,
+    "archive_bytes": 245519,
+    "http_generate_save_load": "PASS"
+  },
+  {
+    "file": "13-light-catapult.uarena",
+    "root_seed": 74030,
+    "authored_scenario": "physical-siege-light-catapult",
+    "player": "Tobe",
+    "starting_experience": "10000",
+    "map_cells": [
+      "10",
+      "10"
+    ],
+    "equipment_mode": "unequipped",
+    "opponent_strategy": "none",
+    "ground_profile_id": null,
+    "action_catalog_entries": 65,
+    "initial_actionable_count": 4,
+    "starting_time_seconds": 0,
+    "archive_bytes": 247269,
+    "http_generate_save_load": "PASS"
+  },
+  {
+    "file": "14-heavy-catapult-full-minimum-crew.uarena",
+    "root_seed": 74031,
+    "authored_scenario": "physical-siege-heavy-catapult",
+    "player": "Tobe",
+    "starting_experience": "10000",
+    "map_cells": [
+      "10",
+      "10"
+    ],
+    "equipment_mode": "unequipped",
+    "opponent_strategy": "none",
+    "ground_profile_id": null,
+    "action_catalog_entries": 65,
+    "initial_actionable_count": 4,
+    "starting_time_seconds": 0,
+    "archive_bytes": 281155,
+    "http_generate_save_load": "PASS"
+  },
+  {
+    "file": "15-trebuchet-full-minimum-crew.uarena",
+    "root_seed": 74032,
+    "authored_scenario": "physical-siege-trebuchet",
+    "player": "Tobe",
+    "starting_experience": "10000",
+    "map_cells": [
+      "10",
+      "10"
+    ],
+    "equipment_mode": "unequipped",
+    "opponent_strategy": "none",
+    "ground_profile_id": null,
+    "action_catalog_entries": 65,
+    "initial_actionable_count": 4,
+    "starting_time_seconds": 0,
+    "archive_bytes": 281193,
+    "http_generate_save_load": "PASS"
+  },
+  {
+    "file": "16-bull-rush-sequential-being-obstruction.uarena",
+    "root_seed": 74033,
+    "authored_scenario": "physical-siege-heavy-catapult-bull-rush",
+    "player": "Rush attacker",
+    "starting_experience": "10000",
+    "map_cells": [
+      "10",
+      "10"
+    ],
+    "equipment_mode": "unequipped",
+    "opponent_strategy": "none",
+    "ground_profile_id": null,
+    "action_catalog_entries": 65,
+    "initial_actionable_count": 65,
+    "starting_time_seconds": 0,
+    "archive_bytes": 281316,
+    "http_generate_save_load": "PASS",
+    "fresh_process_load": "PASS"
+  }
+]

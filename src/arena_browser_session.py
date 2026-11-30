@@ -496,7 +496,8 @@ class GeneratedArenaSession:
                 universe,encounter,rng_owner=roots
             siege_scenario = meta.get('authored_scenario_id') in (
                 'physical-siege-light-catapult',
-                'physical-siege-heavy-catapult', 'physical-siege-trebuchet')
+                'physical-siege-heavy-catapult', 'physical-siege-trebuchet',
+                'physical-siege-heavy-catapult-bull-rush')
             expected_participants = (2 if not siege_scenario else
                 (2 if meta['authored_scenario_id'] == 'physical-siege-light-catapult'
                  else 5))
@@ -7303,7 +7304,8 @@ class GeneratedArenaSession:
                 "physical-pull-object-demo",
                 "physical-rope-tug-demo",
                 "physical-siege-light-catapult",
-                "physical-siege-heavy-catapult", "physical-siege-trebuchet"):
+                "physical-siege-heavy-catapult", "physical-siege-trebuchet",
+                "physical-siege-heavy-catapult-bull-rush"):
             raise ArenaBrowserRequestError("authored_scenario is not an available opt-in scenario")
         if scenario_id == "ordinary-dagger-draw" and self._authored_draw_scenario is None:
             raise ArenaBrowserRequestError("the selected authored scenario is unavailable in this Arena server")

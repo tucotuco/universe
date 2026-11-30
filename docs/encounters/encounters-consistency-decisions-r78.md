@@ -12,7 +12,7 @@ Moving mass includes carried equipment. The collision conserves axial momentum a
 
 An eligible Being obstruction is distinct from an immovable environmental obstruction. A Rush may not pass through an immovable obstacle. A new eligible Being may be challenged and, on success, incorporated. General movable inanimate Object collisions are not part of this extension. Do not use Pull or introduce sustained compressive force.
 
-R61's ordinary individual Strength contest and its stated modifiers remain in force for a single resisting Being. Its Concerted Rush procedure covers cooperating rushers against one resisting opponent; it does not specify a combined resistance contest when multiple defending Beings obstruct one coupled Rush at once. No combined Strength formula is adopted. The exact unresolved rule question is whether such defenders contest successively as separate obstructions or participate in one joint resistance contest, and, if joint, how their side's total is formed.
+R61's ordinary individual Strength contest and its stated modifiers remain in force for the single designated target Being. Other Beings met during coupled movement are physical obstructions, not additional declared targets. The implemented R78 mechanism contests each newly encountered eligible Being sequentially and applies another inelastic collision on success. The owner confirms this sequential mechanism for Phase 2 closure. Simultaneous multi-body obstruction resolution belongs to future general collision mechanics and is deferred; it creates no current Bull Rush requirement. No combined Strength formula, simultaneous multi-target contest, or R79 rule is adopted.
 
 ## Object-strike scope confirmation
 

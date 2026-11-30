@@ -462,7 +462,8 @@ def decode(wire):
         raise ArenaSaveRejected('Arena display-name records are malformed')
     scenario = s.get('authored_scenario_id')
     expected_source_count = (5 if scenario in (
-        'physical-siege-heavy-catapult', 'physical-siege-trebuchet') else 2)
+        'physical-siege-heavy-catapult', 'physical-siege-trebuchet',
+        'physical-siege-heavy-catapult-bull-rush') else 2)
     if (type(s['source_beings']) is not list
             or len(s['source_beings']) != expected_source_count):
         raise ArenaSaveRejected('Arena source Being records are malformed')
@@ -494,7 +495,8 @@ def decode(wire):
             'physical-pull-object-demo',
             'physical-rope-tug-demo',
             'physical-siege-light-catapult', 'physical-siege-heavy-catapult',
-            'physical-siege-trebuchet'):
+            'physical-siege-trebuchet',
+            'physical-siege-heavy-catapult-bull-rush'):
         raise ArenaSaveRejected('Arena authored scenario provenance is unsupported')
     if s['movement_plan_base64'] is not None:
         try:base64.b64decode(s['movement_plan_base64'],validate=True)

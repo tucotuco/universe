@@ -1,0 +1,21 @@
+{
+  "format": "universe-arena-ground-loadout-profile",
+  "schema_version": 1,
+  "profile_id": "uact-phase3-ground-kit",
+  "title": "Phase 3 · melee, shields, Object handling",
+  "mode": "explicit_items",
+  "items": [
+    {"category": "weapon", "native_type_key": "Dagger"},
+    {"category": "weapon", "native_type_key": "Short sword"},
+    {"category": "weapon", "native_type_key": "Greatsword (2-handed)"},
+    {"category": "weapon", "native_type_key": "Quarterstaff"},
+    {"category": "shield", "native_type_key": "Buckler"},
+    {"category": "shield", "native_type_key": "Small shield"},
+    {"category": "shield", "native_type_key": "Tower shield"},
+    {"category": "object", "native_type_key": "Brick"},
+    {"category": "object", "native_type_key": "Rock"},
+    {"category": "object", "native_type_key": "Linen pillow"},
+    {"category": "object", "native_type_key": "Ale (pint)"},
+    {"category": "object", "native_type_key": "Backpack (80 lb. capacity)"}
+  ]
+}
