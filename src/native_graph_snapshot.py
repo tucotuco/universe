@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 import threading
 from types import MappingProxyType
@@ -620,7 +621,19 @@ def _validate_inventory(envelope, *, allow_legacy_paths=False,
     compatibility, body = envelope
     from checkpoint_inventory import _compatibility
     expected_compatibility = _compatibility() if expected_compatibility is None else expected_compatibility
-    _need(compatibility == expected_compatibility, 'native inventory compatibility mismatch')
+    if compatibility != expected_compatibility:
+        saved = {row[0]: row[1:] for row in compatibility
+                 if type(row) is tuple and row}
+        current = {row[0]: row[1:] for row in expected_compatibility
+                   if type(row) is tuple and row}
+        mismatched_fields = sorted(key for key in saved.keys() | current.keys()
+                                   if saved.get(key) != current.get(key))
+        logging.getLogger('universe.persistence').warning(
+            'native checkpoint compatibility refusal: mismatched_fields=%s '
+            'saved=%s current=%s', mismatched_fields,
+            {key: saved.get(key) for key in mismatched_fields},
+            {key: current.get(key) for key in mismatched_fields})
+        _need(False, 'native inventory compatibility mismatch')
     expected_sections = ({'root', 'nodes', 'rng', 'readiness',
                           'native-adapters', 'host-bindings'} if native else
                          {'root', 'nodes', 'rng', 'readiness'})
