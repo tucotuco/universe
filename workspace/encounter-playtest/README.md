@@ -2,7 +2,7 @@
 
 This is the current-format, time-zero Arena scenario set for the owner-led Phase 3 walkthrough. It prepares the Encounter; **no owner playtest or visual acceptance is claimed**. Phase 1's 65 bounded Action closures and Phase 2 at R78 remain accepted. The [scenario-to-Action index](scenario-action-index.md) covers every canonical ID and calls out prerequisites and unavailable starting paths.
 
-The 17 `.uarena` files were generated through the production Arena Generate and Save HTTP routes. Each was loaded through the production HTTP Load route and restored in a fresh Python process. Each begins at Encounter time 0. The original seven historical projectile archives in `workspace/projectile-playtest/` are unchanged and are not part of this current-format kit.
+The 17 `.uarena` files were regenerated through the production Arena Generate and Save HTTP routes against the current working tree. A freshly launched production server loaded every file through HTTP Load; each was then saved and loaded again through the same current-format routes. Every start begins at Encounter time 0. The original seven historical projectile archives in `workspace/projectile-playtest/` are unchanged and are not part of this current-format kit.
 
 ## Launch and load
 
@@ -19,6 +19,8 @@ Open [http://127.0.0.1:8053/](http://127.0.0.1:8053/). The command serves the sh
 Choose **Load Encounter**, then select a file from `workspace/encounter-playtest/scenarios/`. The loaded encounter is active at time 0. Select the visible Being or Object in the map/list to open its Action catalog. The catalog has 65 canonical rows; its default actionable filter shows choices legal at the current state. Uncheck the filter to inspect unavailable reasons. Choose an offered target and parameters in the UI; do not type internal entity IDs. Use **Advance** to resolve the next boundary.
 
 To restart, stop only the Arena process launched from this command with Ctrl+C, rerun it, and hard-refresh the page (Cmd+Shift+R on macOS; Ctrl+Shift+R elsewhere). Use **Save Encounter** for a current-format `.uarena` before and after a playtest question. Preserve the supplied start files; save owner progress under a new filename.
+
+If Load refuses a Save for native compatibility, the browser shows a generic refusal. The Arena server terminal records the mismatched persistence component and saved/current compatibility fingerprints. Those diagnostics contain compatibility metadata only; they do not expose hidden Encounter facts in the player interface.
 
 ## Recommended first walkthrough
 
