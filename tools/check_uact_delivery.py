@@ -213,6 +213,7 @@ def main() -> None:
         "src/arena_persistence.py",
         "src/atomic_publication.py",
         "src/interval_staging.py",
+        "src/attention_intent.py",
         "src/native_persistence.py",
         "tests/test_action_evaluation.py",
         "tests/test_action_settlement.py",
