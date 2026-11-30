@@ -34,7 +34,6 @@ from attention_intent import accept_spot_attention
 from arena_hex_map import HexAddress
 from spatial.state import CartesianPosition
 from hex_facing import nearest_facing
-from measured_values import truncate_position
 
 
 class TestGeneratedArenaBrowser(unittest.TestCase):
@@ -69,7 +68,7 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "darwin" and shutil.which("swift"),
                          "JavaScriptCore via Swift is available on macOS only")
-    def test_shipped_page_initialization_generate_and_load_controls(self):
+    def test_shipped_page_initialization_generate_and_obsolete_load_rejection(self):
         _, page = self.request("/")
         initial = self.session.public_view()
         with tempfile.TemporaryDirectory(prefix="arena-controls-js-") as directory:
@@ -110,10 +109,10 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         self.assertEqual(fresh["map"]["height_cells"], 10)
         archive = (ROOT / "workspace/projectile-playtest/01-shortbow-fixed-shoot.uarena").read_bytes()
         status, loaded = self.request("/api/generated/load", raw_body=archive)
-        self.assertEqual(status, 200)
-        self.assertEqual(loaded["time_seconds"], 0)
+        self.assertEqual(status, 409)
+        self.assertIn("Saved Arena file was refused", loaded["error"])
 
-    def test_generate_defaults_and_original_archive_load_on_production_http_server(self):
+    def test_generate_defaults_and_obsolete_archive_rejection_on_production_http_server(self):
         server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(self.session))
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
@@ -148,9 +147,8 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
                                {"Content-Type": "application/octet-stream"})
             response = connection.getresponse()
             loaded = json.loads(response.read())
-            self.assertEqual(response.status, 200, loaded)
-            self.assertEqual(loaded["time_seconds"], 0)
-            self.assertEqual(len(loaded["action_catalog"]["entries"]), 65)
+            self.assertEqual(response.status, 409, loaded)
+            self.assertIn("Saved Arena file was refused", loaded["error"])
         finally:
             connection.close()
             server.shutdown()
@@ -355,56 +353,6 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         self.assertEqual(original_tick['time_seconds'], restored_tick['time_seconds'])
         self.assertEqual(self.session._rng_cursor.state, restored._rng_cursor.state)
 
-    def test_r78_authored_bull_rush_obstruction_scenario_has_visible_lawful_axial_roster(self):
-        status, generated = self.request('/api/generated/generate', {
-            'starting_experience': '10000', 'width_cells': '10',
-            'height_cells': '10', 'root_seed': '74033',
-            'equipment_mode': 'unequipped', 'opponent_strategy': 'none',
-            'encounter_mode': 'player_vs_arena',
-            'authored_scenario': 'physical-siege-heavy-catapult-bull-rush'})
-        self.assertEqual(status, 200, generated)
-        candidate = self.session.active_candidate
-        self.assertEqual(len(candidate.participants), 5)
-        player = candidate.participants[0].native.being
-        target = candidate.participants[1].native.being
-        obstruction = candidate.participants[2].native.being
-        self.assertEqual((player.name, target.name, obstruction.name),
-            ('Rush attacker', 'Designated target', 'Being obstruction'))
-        self.assertEqual({row.native.being.size_category
-            for row in candidate.participants}, {'medium'})
-        self.assertEqual(candidate.arena_map.layout.distance(
-            candidate.arena_map.layout.cell_at_position(player.get_position()),
-            candidate.arena_map.layout.cell_at_position(target.get_position())), 1)
-        self.assertEqual(candidate.arena_map.layout.distance(
-            candidate.arena_map.layout.cell_at_position(target.get_position()),
-            candidate.arena_map.layout.cell_at_position(obstruction.get_position())), 1)
-        view = self.session.public_view()
-        visible = {row['name'] for row in view['entities']
-            if row['category'] == 'being'}
-        visible.add(view['player']['name'])
-        self.assertTrue({'Rush attacker', 'Designated target',
-            'Being obstruction'} <= visible, visible)
-        for being in (target, obstruction):
-            self.assertTrue(candidate.encounter.is_aware(player.id, being.id))
-        self.assertEqual(len(view['action_catalog']['entries']), 65)
-        wire = self.session.save_encounter_bytes()
-        restored = GeneratedArenaSession(root_seed_factory=lambda: 74034)
-        restored_view = restored.load_encounter_bytes(wire)
-        self.assertEqual(len(restored.active_candidate.participants), 5)
-        self.assertEqual(restored_view['time_seconds'], 0)
-        self.assertEqual({row.native.being.id for row in restored.active_candidate.participants},
-            {row.native.being.id for row in candidate.participants})
-        status, waiting = self.request('/api/generated/delay', {'defense': 0})
-        self.assertEqual(status, 200, waiting)
-        status, active = self.request('/api/generated/advance', {'seconds': 1})
-        self.assertEqual(status, 200, active)
-        target_handle = next(row['handle'] for row in active['entities']
-            if row['name'] == 'Designated target')
-        inspected = self.session.inspect_entity({'handle': target_handle})
-        bull_rush = next(row for row in inspected['action_catalog']['entries']
-            if row['action_id'] == 'bull-rush')
-        self.assertEqual(bull_rush['status'], 'available', bull_rush)
-
     def test_r74_generated_heavy_catapult_and_trebuchet_full_crew_save_load(self):
         from archery_catalog import siege_engine_profile_for
         original_session = self.session
@@ -475,6 +423,56 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
                                  self.session._rng_cursor.state)
         finally:
             self.session = original_session
+
+    def test_r78_authored_bull_rush_obstruction_scenario_has_visible_lawful_axial_roster(self):
+        status, generated = self.request('/api/generated/generate', {
+            'starting_experience': '10000', 'width_cells': '10',
+            'height_cells': '10', 'root_seed': '74033',
+            'equipment_mode': 'unequipped', 'opponent_strategy': 'none',
+            'encounter_mode': 'player_vs_arena',
+            'authored_scenario': 'physical-siege-heavy-catapult-bull-rush'})
+        self.assertEqual(status, 200, generated)
+        candidate = self.session.active_candidate
+        self.assertEqual(len(candidate.participants), 5)
+        player = candidate.participants[0].native.being
+        target = candidate.participants[1].native.being
+        obstruction = candidate.participants[2].native.being
+        self.assertEqual((player.name, target.name, obstruction.name),
+            ('Rush attacker', 'Designated target', 'Being obstruction'))
+        self.assertEqual({row.native.being.size_category
+            for row in candidate.participants}, {'medium'})
+        self.assertEqual(candidate.arena_map.layout.distance(
+            candidate.arena_map.layout.cell_at_position(player.get_position()),
+            candidate.arena_map.layout.cell_at_position(target.get_position())), 1)
+        self.assertEqual(candidate.arena_map.layout.distance(
+            candidate.arena_map.layout.cell_at_position(target.get_position()),
+            candidate.arena_map.layout.cell_at_position(obstruction.get_position())), 1)
+        view = self.session.public_view()
+        visible = {row['name'] for row in view['entities']
+            if row['category'] == 'being'}
+        visible.add(view['player']['name'])
+        self.assertTrue({'Rush attacker', 'Designated target',
+            'Being obstruction'} <= visible, visible)
+        for being in (target, obstruction):
+            self.assertTrue(candidate.encounter.is_aware(player.id, being.id))
+        self.assertEqual(len(view['action_catalog']['entries']), 65)
+        wire = self.session.save_encounter_bytes()
+        restored = GeneratedArenaSession(root_seed_factory=lambda: 74034)
+        restored_view = restored.load_encounter_bytes(wire)
+        self.assertEqual(len(restored.active_candidate.participants), 5)
+        self.assertEqual(restored_view['time_seconds'], 0)
+        self.assertEqual({row.native.being.id for row in restored.active_candidate.participants},
+            {row.native.being.id for row in candidate.participants})
+        status, waiting = self.request('/api/generated/delay', {'defense': 0})
+        self.assertEqual(status, 200, waiting)
+        status, active = self.request('/api/generated/advance', {'seconds': 1})
+        self.assertEqual(status, 200, active)
+        target_handle = next(row['handle'] for row in active['entities']
+            if row['name'] == 'Designated target')
+        inspected = self.session.inspect_entity({'handle': target_handle})
+        bull_rush = next(row for row in inspected['action_catalog']['entries']
+            if row['action_id'] == 'bull-rush')
+        self.assertEqual(bull_rush['status'], 'available', bull_rush)
 
     def test_r74_pull_native_http_composer_accepts_established_grip(self):
         from action import Action
@@ -882,9 +880,7 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         observed_terminal = next(row for row in reversed(player_ledger.history)
             if row.entity_id == practice_weapon.id and row.boundary == 5)
         self.assertEqual(observed_terminal.present_state, "ground")
-        from measured_values import truncate_position
-        self.assertEqual(observed_terminal.position,
-                         truncate_position(flight.collision_position))
+        self.assertEqual(observed_terminal.position, flight.collision_position)
         practice_view = self.session.public_view()
         observed_projectile = next(row for row in practice_view["entities"]
             if row["handle"] == self.session._view_handles[practice_weapon.id])
@@ -1051,9 +1047,7 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
         self.assertTrue(boundary_rows[4].currently_observable)
         self.assertEqual(boundary_rows[5].present_state, "ground")
         self.assertTrue(boundary_rows[5].currently_observable)
-        from measured_values import truncate_position
-        self.assertEqual(boundary_rows[5].position,
-            truncate_position(flight.landing_position))
+        self.assertEqual(boundary_rows[5].position, flight.landing_position)
         saved = self.session.save_encounter_bytes()
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "deflected.arena"
@@ -1296,7 +1290,7 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
                     self.assertEqual(target.name in json.dumps(result['entities']),selected)
                     if selected:
                         self.assertFalse(result['spot_available'])
-                        self.assertFalse(result['listen_available'])
+                        self.assertTrue(result['listen_available'])
                     else:
                         self.assertTrue(result['spot_available'])
                         self.assertTrue(result['listen_available'])
@@ -1309,7 +1303,7 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
                     self.assertIn(target.id,candidate.encounter.aware_beings(actor.id))
                     self.assertNotIn(actor.id,candidate.encounter.aware_beings(target.id))
                     self.assertFalse(result['spot_available'])
-                    self.assertFalse(result['listen_available'])
+                    self.assertTrue(result['listen_available'])
                     self.assertTrue(result['search_available'])
                 from examples.arena_web import _GENERATED_PAGE
                 self.assertIn("e.currently_observable?' · currently evidenced':' · last known'",
@@ -1344,12 +1338,41 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
                 self.request('/api/generated/advance', {'seconds': 1})
                 before = (candidate.encounter.time, set(candidate.universe.event_history),
                           self.session._rng_cursor.state)
-                status, refused = self.request('/api/generated/' + sense, {'sense': sense})
-                self.assertEqual(status, 409)
-                self.assertNotIn(target.id, json.dumps(refused))
-                self.assertNotIn(target.name, json.dumps(refused))
-                self.assertEqual(before, (candidate.encounter.time,
-                    set(candidate.universe.event_history), self.session._rng_cursor.state))
+                status, accepted = self.request('/api/generated/' + sense, {'sense': sense})
+                self.assertEqual(status, 200)
+                self.assertEqual(accepted['discovery_actions'][sense]['status'], 'executing')
+                self.assertNotIn(target.id, json.dumps(accepted))
+                self.assertNotIn(target.name, json.dumps(accepted))
+                self.assertEqual(before[0], candidate.encounter.time)
+                self.assertEqual(before[1], set(candidate.universe.event_history))
+                self.assertEqual(before[2], self.session._rng_cursor.state)
+                pending_wire = self.session.save_encounter_bytes()
+                resumed = GeneratedArenaSession(root_seed_factory=lambda: 91)
+                resumed_view = resumed.load_encounter_bytes(pending_wire)
+                self.assertEqual(resumed_view['time_seconds'], before[0])
+                self.assertNotIn(target.id, json.dumps(resumed_view))
+                self.assertNotIn(target.name, json.dumps(resumed_view))
+                self.assertEqual(resumed._rng_cursor.state, before[2])
+                repeated = GeneratedArenaSession(root_seed_factory=lambda: 92)
+                repeated.load_encounter_bytes(pending_wire)
+                result = None
+                for _ in range(6):
+                    status, result = self.request('/api/generated/advance', {'seconds': 1})
+                    self.assertEqual(status, 200, result)
+                    resumed_view = resumed.advance_one_second()
+                    repeated_view = repeated.advance_one_second()
+                    self.assertEqual(resumed_view['time_seconds'], repeated_view['time_seconds'])
+                self.assertEqual(result['discovery_actions'][sense]['outcome'],
+                                 'no_discoverable_entity')
+                self.assertEqual(resumed_view['discovery_actions'][sense]['outcome'],
+                                 'no_discoverable_entity')
+                self.assertEqual(repeated_view['discovery_actions'][sense]['outcome'],
+                                 'no_discoverable_entity')
+                self.assertEqual(resumed._rng_cursor.state, repeated._rng_cursor.state)
+                self.assertEqual(resumed._rng_cursor.state, before[2])
+                self.assertNotIn(target.id, json.dumps(result))
+                self.assertNotIn(target.name, json.dumps(result))
+                self.assertEqual(before[2], self.session._rng_cursor.state)
                 self.assertNotIn(target.id, candidate.encounter.aware_beings(actor.id))
 
     def raw_request(self, path, raw, content_type="application/octet-stream"):
@@ -1563,7 +1586,8 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
         deflect_row = next(row for row in inspected["action_catalog"]["entries"]
             if row["name"] == "Deflect")
         self.assertIn("One-second preparation", deflect_row["reason"])
-        self.assertIn("No held bow or crossbow", shoot_row["reason"])
+        self.assertIn("No held launcher and compatible carried ammunition",
+                      shoot_row["reason"])
         time_before_deflect = encounter.time
         rng_before_deflect = self.session._rng_cursor.state
         pending_before_deflect = tuple(encounter.pending_action_list)
@@ -2139,7 +2163,7 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
 
         status, selected = self.request("/api/generated/inspect", {"handle": target_handle})
         self.assertEqual(status, 200)
-        program_row = next(row for row in selected["action_catalog"]["entries"]
+        program_row = next(row for row in selected["action_catalog"]["controls"]
                            if row["name"] == "Multiple Grapple + Break hold")
         self.assertEqual(program_row["status"], "available", program_row["reason"])
         choices_before = encounter.choice_state
@@ -2297,6 +2321,18 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
         ledger._current[attacker.id] = evidence
         ledger._history = [evidence if row.entity_id == attacker.id else row
                            for row in ledger._history]
+        attacker.strategy.attack = 0
+        self.assertEqual(self.request("/api/generated/run", {})[0], 200)
+        strike = MeleeStrike(candidate.encounter, attacker.id, defender.id, attacker_weapon_id,
+            motion="thrust", reach=effective_melee_reach_meters(attacker.current,
+                attacker_weapon.current), strategy=Strategy(timing=3))
+        candidate.encounter.schedule_action(strike)
+        self.assertEqual(strike.end_time, 2)
+        self.assertEqual(self.request("/api/generated/advance", {"seconds": 1})[0], 200)
+        self.assertEqual(strike._status(candidate.encounter)[0], "in_reach")
+        # Choose the retreat destination for the boundary where Yield is
+        # declared. An earlier one-second movement plan is consumed when the
+        # preceding boundary advances and cannot authorize a later Yield.
         layout = candidate.arena_map.layout
         start_cell = layout.cell_at_position(defender.get_position())
         destinations = [layout.center_position(address, z=defender.get_position().z)
@@ -2313,14 +2349,6 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
             "column": destination_cell.column, "row": destination_cell.row,
             "rate": "walk", "facing_policy": "turn"})
         self.assertEqual(status, 200, movement)
-        attacker.strategy.attack = 0
-        strike = MeleeStrike(candidate.encounter, attacker.id, defender.id, attacker_weapon_id,
-            motion="thrust", reach=effective_melee_reach_meters(attacker.current,
-                attacker_weapon.current), strategy=Strategy(timing=3))
-        candidate.encounter.schedule_action(strike)
-        self.assertEqual(strike.end_time, 2)
-        self.assertEqual(self.request("/api/generated/advance", {"seconds": 1})[0], 200)
-        self.assertEqual(strike._status(candidate.encounter)[0], "in_reach")
         attacker_handle = self.session._view_handles[attacker.id]
         status, accepted = self.request("/api/generated/yield", {"handle": attacker_handle})
         self.assertEqual(status, 200, accepted)
@@ -2501,7 +2529,7 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
         rejected_status, rejected = self.request("/api/generated/touch", {
             "handle": "not-a-currently-perceived-being"})
         self.assertEqual(rejected_status, 409)
-        self.assertIn("opposing Being", rejected["error"])
+        self.assertIn("currently perceived", rejected["error"])
         self.assertEqual(self.session.active_candidate.encounter.choice_state, choices_before)
         self.assertEqual(self.session._rng_cursor.state, rng_before)
         status, accepted = self.request("/api/generated/touch", {"handle": target["handle"]})
@@ -2580,6 +2608,18 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
         candidate = self.session.active_candidate
         encounter = candidate.encounter
         player, target = (row.native.being for row in candidate.participants)
+        from dataclasses import replace
+        player_start = player.get_position()
+        target.set_position(CartesianPosition(player_start.x + .1,
+            player_start.y, player_start.z))
+        target.set_hex_facing(nearest_facing((player_start.x - target.get_position().x,
+            player_start.y - target.get_position().y, 0)))
+        ledger = object.__getattribute__(player, "__dict__")["_arena_perception_ledger"]
+        target_evidence = replace(next(row for row in ledger.current
+            if row.entity_id == target.id), position=target.get_position())
+        ledger._current[target.id] = target_evidence
+        ledger._history = [target_evidence if row.entity_id == target.id else row
+                           for row in ledger.history]
         # An explicit native test-world skill input, established before the
         # first committed boundary so the receipt remains closed and portable.
         player.set_skill_level(candidate.universe.get_skill_dictionary(), "multi-action", 1)
@@ -2587,8 +2627,9 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
         status, activated = self.request("/api/generated/advance", {"seconds": 1})
         self.assertEqual(status, 200)
         target_handle = self.session._view_handles[target.id]
-        self.assertEqual(self.request("/api/generated/inspect", {"handle": target_handle})[0], 200)
-        target_row = next(row for row in self.session.public_view()["action_catalog"]["entries"]
+        status, inspected = self.request("/api/generated/inspect", {"handle": target_handle})
+        self.assertEqual(status, 200)
+        target_row = next(row for row in inspected["action_catalog"]["controls"]
                           if row["name"] == "Multiple Touch")
         self.assertEqual(target_row["status"], "available")
         choices_before = encounter.choice_state
@@ -2602,7 +2643,7 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
         status, accepted_view = self.request("/api/generated/multiple-touch", {
             "handle": target_handle, "priorities": [1, 2]})
         self.assertEqual(status, 200)
-        self.assertEqual(next(row for row in accepted_view["action_catalog"]["entries"]
+        self.assertEqual(next(row for row in accepted_view["action_catalog"]["controls"]
                           if row["name"] == "Cancel Action program")["status"], "available")
         accepted = next(record for record in encounter._choice_book._choices.values()
                         if record.view.state == "accepted")
@@ -3058,6 +3099,82 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
         self.assertEqual(action.resolution.outcome,"uncertain_path")
         self.assertEqual(ground.hit_points(),hp_before)
         self.assertEqual(self.session._rng_cursor.state,rng_before)
+
+    def test_all_four_object_strike_actions_select_and_resolve_a_worn_object(self):
+        profile=json.loads((ROOT/"examples/arena_profiles/action-playtest-ground-kit.json").read_text())
+        self.session=GeneratedArenaSession(root_seed_factory=lambda:20261130,
+            ground_loadout_profile=profile)
+        status,_=self.request("/api/generated/generate",{
+            "starting_experience":"10000","width_cells":"10","height_cells":"5",
+            "equipment_mode":"equipped","opponent_strategy":"none"})
+        self.assertEqual(status,200)
+        candidate=self.session.active_candidate
+        player=candidate.participants[0].native.being
+        player.size_category="medium"
+        target_id=player.current.armor_id
+        target=candidate.universe.get_object_by_id(target_id)
+        handle=self.session._view_handles[target_id]
+        status,view=self.request("/api/generated/inspect",{"handle":handle})
+        self.assertEqual(status,200,view)
+        entries={row["name"]:row for row in view["action_catalog"]["entries"]}
+        names=("swing at object","thrust at object",
+               "two-handed swing at object","two-handed thrust at object")
+        for name in names:
+            self.assertEqual(entries[name]["status"],"available",entries[name]["reason"])
+            self.assertEqual(entries[name]["target"]["handle"],handle)
+            self.assertTrue(entries[name]["weapon_options"])
+        weapon_handle=entries[names[0]]["weapon_options"][0]["handle"]
+        for name,motion,two_handed in ((names[0],"swing",False),(names[1],"thrust",False),
+                                       (names[2],"swing",True),(names[3],"thrust",True)):
+            status,accepted=self.request("/api/generated/object-strike",{
+                "handle":handle,"motion":motion,"weapon_handle":weapon_handle,
+                "two_handed":two_handed})
+            self.assertEqual(status,200,accepted)
+            action=next(member.action for record in candidate.encounter._choice_book._choices.values()
+                for member in record.members if member.action.event_type=="strike object"
+                and member.action.target_id==target_id
+                and member.action.start_time==candidate.encounter.time)
+            self.assertEqual(action.two_handed,two_handed)
+            while action.resolution is None:
+                status,result=self.request("/api/generated/advance",{"seconds":1})
+                self.assertEqual(status,200,result)
+            self.assertNotIn(action.resolution.outcome,
+                ("unsupported_object","unplaced","uncertain_path","out_of_reach"),
+                f"{name}: {action.resolution.outcome}")
+            self.assertEqual(target.parent_container_id,player.id)
+            self.assertEqual(target.id,player.current.armor_id)
+
+    def test_two_handed_object_strike_catalog_does_not_precheck_reach(self):
+        profile=json.loads((ROOT/"examples/arena_profiles/action-playtest-ground-kit.json").read_text())
+        self.session=GeneratedArenaSession(root_seed_factory=lambda:20261131,
+            ground_loadout_profile=profile)
+        status,_=self.request("/api/generated/generate",{
+            "starting_experience":"10000","width_cells":"10","height_cells":"5",
+            "equipment_mode":"equipped","opponent_strategy":"none"})
+        self.assertEqual(status,200)
+        candidate=self.session.active_candidate
+        player=candidate.participants[0].native.being
+        player.size_category="medium"
+        target=candidate.participants[1].native.being
+        from dataclasses import replace
+        from spatial.state import CartesianPosition
+        origin=player.get_position()
+        target.set_position(CartesianPosition(origin.x+20.0,origin.y,origin.z))
+        ledger=player._arena_perception_ledger
+        row=ledger._current[target.id]
+        updated=replace(row,position=target.get_position())
+        ledger._current[target.id]=updated
+        ledger._history=[updated if evidence.entity_id==target.id else evidence
+                         for evidence in ledger._history]
+        status,view=self.request("/api/generated/inspect",{
+            "handle":self.session._view_handles[target.id]})
+        self.assertEqual(status,200,view)
+        rows={row["name"]:row for row in view["action_catalog"]["entries"]}
+        for name in ("two-handed swing at object","two-handed thrust at object"):
+            self.assertEqual(rows[name]["status"],"available",rows[name]["reason"])
+            self.assertIn("reach",rows[name]["reason"])
+            self.assertIn("at resolution",rows[name]["reason"])
+            self.assertTrue(rows[name]["weapon_options"])
 
     def test_coup_de_grace_uses_browser_choice_and_pending_native_save_load(self):
         page=self.request("/")[1]
@@ -3959,8 +4076,12 @@ print(json.dumps({'time':c.encounter.time,'outcome':facts.outcome,'shield_id':sh
                          (2, 1, 1))
 
     def test_observer_safe_zero_cost_shield_allocation_control(self):
+        from dataclasses import replace
+        from arena_perception import ArenaPerceptionEvidence
         from melee_combat import MeleeStrike
+        from spatial.state import CartesianPosition
         from spatial.geometry import Sphere
+        from strategy import Strategy
         self.session = GeneratedArenaSession(root_seed_factory=lambda: 14)
         status, generated = self.request("/api/generated/generate", {
             "starting_experience": "10000", "width_cells": "10", "height_cells": "5",
@@ -3969,25 +4090,39 @@ print(json.dumps({'time':c.encounter.time,'outcome':facts.outcome,'shield_id':sh
         candidate = self.session.active_candidate
         encounter = candidate.encounter
         player, opponent = (row.native.being for row in candidate.participants)
+        opponent.set_position(CartesianPosition(player.get_position().x + .1,
+            player.get_position().y, player.get_position().z))
+        opponent.set_hex_facing(nearest_facing((player.get_position().x - opponent.get_position().x,
+            player.get_position().y - opponent.get_position().y, 0)))
+        ledger = object.__getattribute__(player, "__dict__")["_arena_perception_ledger"]
+        evidence = replace(next(row for row in ledger.current if row.entity_id == opponent.id),
+                           position=opponent.get_position(), time=0.0)
+        ledger._current[opponent.id] = evidence
+        ledger._history = [evidence if row.entity_id == opponent.id else row
+                           for row in ledger.history]
         for hand, item_id in tuple(player.current.body_parts.items()):
             if hand in ("left hand", "right hand") and item_id is not None:
                 player.current.body_parts[hand] = None
                 if item_id in player.weapons:
                     player.weapons.remove(item_id)
+        ledger = object.__getattribute__(player, "__dict__")["_arena_perception_ledger"]
         shield_ids = []
         for hand, name in (("left hand", "Player left allocation shield"),
                            ("right hand", "Player right allocation shield")):
-            shield_id = candidate.universe.make_weapon_for_being(player.id, "Small shield", name)
-            candidate.universe.arm_being(player.id, shield_id, hand)
+            shield_id = encounter.make_weapon_for_being(player.id, "Small shield", name)
+            encounter.arm_being(player.id, shield_id, hand)
+            shield = candidate.universe.get_object_by_id(shield_id)
+            shield.parent_container_id = player.id
+            evidence = ArenaPerceptionEvidence(player.id, shield_id, "object", shield.name,
+                "Small shield", None, "carried", 0, 0.0, owner_id=player.id,
+                equipment_status=f"held in {hand}")
+            ledger._current[shield_id] = evidence
+            ledger._history.append(evidence)
             shield_ids.append(shield_id)
-        status, _ = self.request("/api/generated/destination", {
-            "column": 8, "row": 1, "rate": "walk", "facing_policy": "turn"})
-        self.assertEqual(status, 200)
-        status, _ = self.request("/api/generated/advance", {"seconds": 1})
-        self.assertEqual(status, 200)
+        self.assertEqual(self.request("/api/generated/run", {})[0], 200)
         weapon_id = next(iter(opponent.armed_with(candidate.universe).values()))
         strike = MeleeStrike(encounter, opponent.id, player.id, weapon_id,
-                             motion="swing", reach=20)
+                             motion="swing", reach=20, strategy=Strategy(timing=3))
         encounter.schedule_action(strike)
         hidden = candidate.universe.get_object_by_id(
             candidate.universe.make_being("Human", "Unobserved attacker"))
@@ -4002,11 +4137,11 @@ print(json.dumps({'time':c.encounter.time,'outcome':facts.outcome,'shield_id':sh
             hidden.id, "Dagger", "Unobserved attack weapon")
         candidate.universe.arm_being(hidden.id, hidden_weapon, "right hand")
         hidden_strike = MeleeStrike(encounter, hidden.id, player.id, hidden_weapon,
-                                    motion="swing", reach=20)
+                                    motion="swing", reach=20, strategy=Strategy(timing=3))
         encounter.schedule_action(hidden_strike)
         self.session.advance_one_second()
         state = self.session._view_unlocked()
-        entries = [row for row in state["action_catalog"]["entries"]
+        entries = [row for row in state["action_catalog"]["controls"]
                    if row["name"] == "Allocate passive shield coverage"]
         self.assertEqual(len(entries), 2)
         self.assertEqual({row["shield_handle"] for row in entries},
@@ -4035,7 +4170,7 @@ print(json.dumps({'time':c.encounter.time,'outcome':facts.outcome,'shield_id':sh
         self.assertEqual(encounter._shield_allocation_choices[-1],
             (strike.end_time, player.id, allocated_shield_id, ((strike.id, 1, 0),)))
         before_choices = tuple(encounter._shield_allocation_choices)
-        refreshed_entries = [row for row in accepted["action_catalog"]["entries"]
+        refreshed_entries = [row for row in accepted["action_catalog"]["controls"]
                              if row["name"] == "Allocate passive shield coverage"]
         self.assertEqual(len(refreshed_entries), 2)
         status, refused = self.request("/api/generated/shield-allocation", {
@@ -4099,6 +4234,7 @@ print(json.dumps({'time':c.encounter.time,'outcome':facts.outcome,'shield_id':sh
             "starting_experience": "10000", "width_cells": "10", "height_cells": "5",
             "equipment_mode": "equipped", "opponent_strategy": "none", "root_seed": "15"})
         self.assertEqual(status, 200, generated)
+        self.assertEqual(self.request("/api/generated/run", {})[0], 200)
         status, _ = self.request("/api/generated/destination", {
             "column": 8, "row": 1, "rate": "walk", "facing_policy": "turn"})
         self.assertEqual(status, 200)
@@ -4112,13 +4248,20 @@ print(json.dumps({'time':c.encounter.time,'outcome':facts.outcome,'shield_id':sh
                 player.current.body_parts[hand] = None
                 if item_id in player.weapons:
                     player.weapons.remove(item_id)
+        ledger = object.__getattribute__(player, "__dict__")["_arena_perception_ledger"]
         shield_ids = []
         for hand, name in (("left hand", "Observed-flight left shield"),
                            ("right hand", "Observed-flight right shield")):
-            shield_id = candidate.universe.make_weapon_for_being(player.id, "Small shield", name)
-            candidate.universe.arm_being(player.id, shield_id, hand)
+            shield_id = encounter.make_weapon_for_being(player.id, "Small shield", name)
+            encounter.arm_being(player.id, shield_id, hand)
+            shield = candidate.universe.get_object_by_id(shield_id)
+            shield.parent_container_id = player.id
+            evidence = ArenaPerceptionEvidence(player.id, shield_id, "object", shield.name,
+                "Small shield", None, "carried", encounter.time, encounter.time,
+                owner_id=player.id, equipment_status=f"held in {hand}")
+            ledger._current[shield_id] = evidence
+            ledger._history.append(evidence)
             shield_ids.append(shield_id)
-        ledger = object.__getattribute__(player, "__dict__")["_arena_perception_ledger"]
         visible_id = candidate.universe.make_object_for_being(opponent.id, "Rock", "Observed rock")
         hidden_id = candidate.universe.make_object_for_being(opponent.id, "Rock", "Unseen rock")
         player_position = player.get_position()
@@ -4137,7 +4280,7 @@ print(json.dumps({'time':c.encounter.time,'outcome':facts.outcome,'shield_id':sh
 
         before_time = encounter.time
         state = self.session._view_unlocked()
-        entries = [row for row in state["action_catalog"]["entries"]
+        entries = [row for row in state["action_catalog"]["controls"]
                    if row["name"] == "Allocate passive shield coverage"]
         self.assertEqual(len(entries), 2)
         self.assertTrue(all([option["kind"] for option in row["attack_options"]
@@ -4266,9 +4409,27 @@ print(json.dumps({'time':c.encounter.time,'outcome':facts.outcome,'shield_id':sh
             self.assertGreater(player.get_hit_points(), 0)
             self.assertEqual(player.hex_facing, 3)
             start = player.get_position()
-            target = max(candidate.arena_map.layout.addresses(), key=lambda cell: math.dist(
-                candidate.arena_map.layout.center_position(cell, z=start.z).as_tuple(),
-                start.as_tuple()))
+            layout = candidate.arena_map.layout
+            origin = layout.cell_at_position(start)
+            occupied = {layout.cell_at_position(row.native.being.get_position())
+                for row in candidate.participants[1:]}
+            occupied.update(HexAddress(row.column, row.row)
+                            for row in candidate.ground_objects)
+            from movement_intent import MovementIntentRefusal, _movement_hexes
+            valid_routes = []
+            for cell in layout.addresses():
+                if cell == origin or cell in occupied:
+                    continue
+                destination = layout.center_position(cell, z=start.z)
+                try:
+                    route = _movement_hexes(start, destination, layout) - {origin}
+                except MovementIntentRefusal:
+                    continue
+                if not route & occupied:
+                    valid_routes.append((math.dist(start.as_tuple(),
+                        destination.as_tuple()), cell))
+            self.assertTrue(valid_routes, "native race fixture needs a legal clear route")
+            target = max(valid_routes)[1]
             status, plan = self.request("/api/generated/destination", {
                 "column": target.column, "row": target.row,
                 "rate": rate, "facing_policy": "turn"})
@@ -4292,9 +4453,27 @@ print(json.dumps({'time':c.encounter.time,'outcome':facts.outcome,'shield_id':sh
                               player.get_hit_points(), player.hex_facing),
                              ("High elf", "Elf", 7, 4))
             start = player.get_position()
-            target = max(candidate.arena_map.layout.addresses(), key=lambda cell: math.dist(
-                candidate.arena_map.layout.center_position(cell, z=start.z).as_tuple(),
-                start.as_tuple()))
+            layout = candidate.arena_map.layout
+            origin = layout.cell_at_position(start)
+            occupied = {layout.cell_at_position(row.native.being.get_position())
+                for row in candidate.participants[1:]}
+            occupied.update(HexAddress(row.column, row.row)
+                            for row in candidate.ground_objects)
+            from movement_intent import MovementIntentRefusal, _movement_hexes
+            valid_routes = []
+            for cell in layout.addresses():
+                if cell == origin or cell in occupied:
+                    continue
+                destination = layout.center_position(cell, z=start.z)
+                try:
+                    route = _movement_hexes(start, destination, layout) - {origin}
+                except MovementIntentRefusal:
+                    continue
+                if not route & occupied:
+                    valid_routes.append((math.dist(start.as_tuple(),
+                        destination.as_tuple()), cell))
+            self.assertTrue(valid_routes, "low-HP race fixture needs a clear legal route")
+            target = max(valid_routes)[1]
             self.assertEqual(self.request("/api/generated/destination", {
                 "column": target.column, "row": target.row,
                 "rate": rate, "facing_policy": "turn"})[0], 200)
@@ -4321,7 +4500,7 @@ print(json.dumps({'time':c.encounter.time,'outcome':facts.outcome,'shield_id':sh
         self.assertIn('accept=".uarena,.zip,application/zip,.json,application/json"', page)
         self.assertIn('/api/generated/save', page)
         self.assertIn('/api/generated/load', page)
-        self.assertIn('id="generate" disabled', page)
+        self.assertIn('id="generate"', page)
         self.assertIn('id="spot" disabled', page)
         self.assertIn('id="rate"', page)
         self.assertIn('id="facingPolicy"', page)
@@ -4346,6 +4525,11 @@ print(json.dumps({'time':c.encounter.time,'outcome':facts.outcome,'shield_id':sh
         source = self.session.active_candidate
         source_player = source.participants[0].native.being
         source_opponent = source.participants[1].native.being
+        self.assertTrue(source.encounter.initiated)
+        self.assertEqual(source.encounter.time, 0)
+        self.assertFalse(source.encounter.pending_action_list)
+        self.assertEqual(self.session._rng_cursor.state,
+                         random.Random(source.root_seed).getstate())
         wire = self.session.save_encounter_bytes()
         from arena_browser_session import GeneratedArenaSession
         restored = GeneratedArenaSession(root_seed_factory=lambda: 1)
@@ -4354,6 +4538,12 @@ print(json.dumps({'time':c.encounter.time,'outcome':facts.outcome,'shield_id':sh
         target_player = target.participants[0].native.being
         target_opponent = target.participants[1].native.being
         self.assertEqual(restored_view["time_seconds"], 0)
+        self.assertTrue(target.encounter.initiated)
+        self.assertEqual(target.encounter.progression_mode, "transactional")
+        self.assertFalse(target.encounter.pending_action_list)
+        self.assertFalse(target.encounter.finished_action_list)
+        self.assertFalse(target.encounter.cancelled_action_list)
+        self.assertTrue(restored_view["run_available"])
         self.assertEqual((target_player.id, target_opponent.id),
                          (source_player.id, source_opponent.id))
         from checkpoint_reconstruction import _projection
@@ -4367,9 +4557,26 @@ print(json.dumps({'time':c.encounter.time,'outcome':facts.outcome,'shield_id':sh
         self.assertEqual(restored_view["entities"][0]["name"], generated["entities"][0]["name"])
 
         start = target_player.get_position()
-        destination = max(target.arena_map.layout.addresses(), key=lambda cell:
-            math.dist(target.arena_map.layout.center_position(cell, z=start.z).as_tuple(),
-                      start.as_tuple()))
+        from movement_intent import MovementIntentRefusal, _movement_hexes
+        layout = target.arena_map.layout
+        origin = layout.cell_at_position(start)
+        occupied = {layout.cell_at_position(row.native.being.get_position())
+            for row in target.participants[1:]}
+        occupied.update(HexAddress(row.column, row.row) for row in target.ground_objects)
+        clear_routes = []
+        for cell in layout.addresses():
+            if cell == origin or cell in occupied:
+                continue
+            destination_position = layout.center_position(cell, z=start.z)
+            try:
+                route = _movement_hexes(start, destination_position, layout) - {origin}
+            except MovementIntentRefusal:
+                continue
+            if not route & occupied:
+                clear_routes.append((math.dist(start.as_tuple(),
+                    destination_position.as_tuple()), cell))
+        self.assertTrue(clear_routes, "pristine save fixture needs a legal movement route")
+        destination = max(clear_routes)[1]
         restored.choose_destination({"column": destination.column, "row": destination.row,
                                      "rate": "walk", "facing_policy": "turn"})
         self.assertTrue(target.encounter.initiated)
@@ -4440,7 +4647,7 @@ print(json.dumps({'time':c.encounter.time,'outcome':facts.outcome,'shield_id':sh
             with self.assertRaisesRegex(ArenaSaveRejected, "player_id is malformed"):
                 __import__("arena_persistence").decode(
                     save_canonical(malformed_metadata))
-        with patch("arena_persistence.MAX_BYTES", len(wire)):
+        with patch("arena_persistence.MAX_NATIVE_STATE_BYTES", len(native_inner) - 1):
             with patch("native_persistence.load_save",
                        side_effect=AssertionError("oversized inner Save was loaded")):
                 with self.assertRaisesRegex(ArenaSaveRejected,
@@ -4579,13 +4786,10 @@ print(json.dumps({'encounter_id':e.id,
         self.assertEqual(initial_restore.active_candidate.encounter.id,
                          pristine.active_candidate.encounter.id)
         legacy_v10 = GeneratedArenaSession()
-        legacy_v10.load_encounter_bytes(
-            (ROOT / "tests/fixtures/arena/legacy-per-scale-010-v10.uarena").read_bytes())
-        legacy_http_compatible = legacy_v10.save_native_encounter_bytes()
-        self.assertTrue(legacy_http_compatible.startswith(b"PK\x03\x04"))
-        from arena_persistence import decode as decode_arena_save
-        self.assertEqual(decode_arena_save(legacy_http_compatible)["manifest"]["save_schema"],
-                         "universe.generated-arena-save/12")
+        with self.assertRaisesRegex(ArenaBrowserRequestError,
+                                    "unsupported legacy Arena save schema"):
+            legacy_v10.load_encounter_bytes(
+                (ROOT / "tests/fixtures/arena/legacy-per-scale-010-v10.uarena").read_bytes())
 
         spectator = GeneratedArenaSession(root_seed_factory=lambda: 29)
         spectator.generate({"starting_experience": "10000", "width_cells": "5",
@@ -4766,7 +4970,7 @@ print(json.dumps({'encounter_id':e.id,
             status, view = self.request("/api/generated/advance", {"seconds": 1})
             self.assertEqual(status, 200)
             self.assertNotIn(hidden.id, json.dumps(view))
-        self.assertEqual(player.get_position(), truncate_position(target))
+        self.assertEqual(player.get_position(), target)
         self.assertIn("event=canvas_hex_selected", stream.getvalue())
         self.assertIn("event=rate_selected rate=walk", stream.getvalue())
         self.assertIn("action=generate status=accepted http=200 xp=0 map=5x5", stream.getvalue())
@@ -5268,8 +5472,10 @@ print(json.dumps({'encounter_id':e.id,
                     yield from exposed_keys(child)
         encoded = json.dumps(state).lower()
         for forbidden in ("source_sha256", "source_record", "native_id", "awareness",
-                          "target_id", "action_id", "participants"):
+                          "target_id", "participants"):
             self.assertNotIn(forbidden, set(exposed_keys(state)))
+        self.assertTrue(all(type(row.get("action_id")) is str
+                            for row in state["action_catalog"]["entries"]))
         self.assertEqual(state["character"]["identity"]["class_levels"],
                          state["character"]["experience"]["class_allocation"])
         self.assertEqual(state["character"]["experience"]["class_allocation"][0]["id"], 1)
@@ -5330,11 +5536,22 @@ print(json.dumps({'encounter_id':e.id,
         catalog = state["action_catalog"]
         action_entries = {row["name"]: row for row in catalog["entries"]}
         with (ROOT / "src/config/actions.tsv").open(encoding="utf-8") as source:
-            source_names = {line.split("\t", 1)[0] for line in source.read().splitlines()[1:]}
-        self.assertTrue((source_names - {"parry (armed)", "parry (unarmed)",
-            "deflect (unarmed)"}).issubset(action_entries))
+            source_names = {line.split("\t", 1)[0].casefold()
+                            for line in source.read().splitlines()[1:]}
+        source_aliases = {"ready weapon": "draw",
+            "shoot fixed location": "shoot at location",
+            "shoot being": "shoot at object", "shoot object": "shoot at object",
+            "touch being": "touch", "touch object": "touch"}
+        retired_or_composite = {"multiple action", "undefended attack", "disengage",
+            "dismount rider", "escape", "hold being", "hold object",
+            "launch at being", "launch at object"}
+        source_names = {source_aliases.get(name, name)
+            for name in source_names
+            if name not in retired_or_composite | {"parry (armed)", "parry (unarmed)",
+                                                    "deflect (unarmed)"}}
+        self.assertTrue(source_names.issubset({name.casefold() for name in action_entries}))
         self.assertEqual(action_entries["Deflect"]["status"], "unavailable")
-        self.assertIn("Parry", action_entries)
+        self.assertIn("Parry (armed)", action_entries)
         self.assertEqual(action_entries["Run"]["status"], "available")
         self.assertEqual(action_entries["Spot"]["status"], "unavailable")
         self.assertEqual(action_entries["Pick up"]["status"], "unavailable")
@@ -5375,14 +5592,14 @@ print(json.dumps({'encounter_id':e.id,
         before_choices = dict(candidate.encounter._choice_book._choices)
         native_name, native_id = native.name, native.id
         self.assertNotIn(native.id, json.dumps(state))
-        self.assertEqual(self.session.public_view(), state)
+        self.assertEqual(json.loads(json.dumps(self.session.public_view())), state)
         self.assertEqual((candidate.encounter.time, self.session._rng_cursor.state),
                          (time_before, rng_before))
         self.assertEqual(candidate.encounter._choice_book._choices, before_choices)
         self.assertEqual(self.request("/api/generated/action", {"action": "ready weapon"})[0], 404)
-        self.assertEqual(self.session.public_view(), state)
+        self.assertEqual(json.loads(json.dumps(self.session.public_view())), state)
         self.assertEqual(self.request("/api/generated/pickup", {"handle": target["handle"]})[0], 409)
-        self.assertEqual(self.session.public_view(), state)
+        self.assertEqual(json.loads(json.dumps(self.session.public_view())), state)
         self.request("/api/generated/trace", {"seq": 1, "event": "entity_selected"})
         status, inspected = self.request("/api/generated/inspect", {"handle": target["handle"]},
                                          {"X-Arena-Client-Seq": "1"})
@@ -5419,7 +5636,7 @@ print(json.dumps({'encounter_id':e.id,
                                  moving["player"]["position_meters"])
         expected_destination = self.session.active_candidate.arena_map.layout.center_position(
             HexAddress(cell["column"], cell["row"]))
-        self.assertEqual(player.get_position(), truncate_position(expected_destination))
+        self.assertEqual(player.get_position(), expected_destination)
         if not self.session.active_candidate.encounter.initiated:
             self.assertEqual(self.request("/api/generated/run", {})[0], 200)
             self.assertEqual(self.request("/api/generated/advance", {"seconds": 1})[0], 200)
@@ -6389,7 +6606,7 @@ print(json.dumps({'missile_id':missile.id,'status':flight.status,
             "starting_experience": "not-an-integer", "width_cells": "10", "height_cells": "5"})
         self.assertEqual(status, 409)
         self.assertIs(self.session.active_candidate, candidate)
-        self.assertEqual(self.session.public_view(), two)
+        self.assertEqual(json.loads(json.dumps(self.session.public_view())), two)
         self.session.generate({"starting_experience": "10000", "width_cells": "10",
                                "height_cells": "5"})
         status, stale = self.request("/api/generated/ready-weapon",

@@ -1,6 +1,6 @@
-# Operative Encounter rules — consolidated adopted read (through Revision 78)
+# Operative Encounter rules — consolidated adopted read (through Revision 78 and PT-004)
 **Authority:** This is a navigable, derived reading copy of adopted rules and explicit provisional implementation notes. Each source section is included verbatim below, retaining its own provenance and wording. Read the Revision 61 baseline first, then the effective supplements in this listed order; later supplements control only where they expressly amend or supersede earlier text. Revision 66 is historical and omitted from operative text; Revision 69 controls its Draw/Ready/Delay subject. The source files remain the archival provenance; edit those sources through an adopted decision, then regenerate this copy.
-**Known operative precedence:** Revision 63 governs authoritative spatial precision over R61 nearest-0.1 m commitment. Revision 64's universal one-second custody-only pickup is superseded by R71 strength-scaled hand pickup. Revision 65 adds generated-Arena perception. Revisions 67–70 govern Hold maintenance, Wrest/Touch, Draw/Ready/Delay and the zero-distance Disarm exception respectively. Revision 71 adopts Drop/Regrip and independently timed Bow Nock/Shoot with a two-second repeat-cycle floor. Revision 72 governs physical projectiles. Revision 73 governs current Action identities and catalog scope. Revision 74 adopts unarmed Parry/Break weapon, crossbow operation timing, Touch circumstances, provisional Pull and siege-engine physical models, and in-situ facing/posture plus two-handed Object-strike requirements. Revision 75 generalizes physical Grips and Rope state. Revision 76 adopts slack-to-taut inelastic capture and continued Rope constraints. Revision 77 adopts Bull Rush axial momentum transfer, unified Object readiness with fail-closed unknown preparation, and six-second Search of authored reachable Objects/areas; R76 Throw preparation/release timing remains in the Throw Action. Revision 78 adopts variable-membership inelastic axial Bull Rush collisions and states the Object-strike, armed-Parry attribution, and obsolete-Save disposition without inventing missing save provenance. The 2026-11-15 and 2026-11-18 adopted shield supplements govern shield variants. All remaining R61 and R62 mechanics remain controlling unless expressly changed.
+**Known operative precedence:** Revision 63 governs authoritative spatial precision over R61 nearest-0.1 m commitment. Revision 64's universal one-second custody-only pickup is superseded by R71 strength-scaled hand pickup. Revision 65 adds generated-Arena perception. Revisions 67–70 govern Hold maintenance, Wrest/Touch, Draw/Ready/Delay and the zero-distance Disarm exception respectively. Revision 71 adopts Drop/Regrip and independently timed Bow Nock/Shoot with a two-second repeat-cycle floor. Revision 72 governs physical projectiles. Revision 73 governs current Action identities and catalog scope. Revision 74 adopts unarmed Parry/Break weapon, crossbow operation timing, Touch circumstances, provisional Pull and siege-engine physical models, and in-situ facing/posture plus two-handed Object-strike requirements. Revision 75 generalizes physical Grips and Rope state. Revision 76 adopts slack-to-taut inelastic capture and continued Rope constraints. Revision 77 adopts Bull Rush axial momentum transfer, unified Object readiness with fail-closed unknown preparation, and six-second Search of authored reachable Objects/areas; R76 Throw preparation/release timing remains in the Throw Action. Revision 78 adopts variable-membership inelastic axial Bull Rush collisions and states the Object-strike, armed-Parry attribution, and obsolete-Save disposition without inventing missing save provenance. PT-004 records owner-adopted Arena activation, target-free Search/Listen, Drop selection, and Object-strike target-category clarifications without changing their adopted mechanics. The 2026-11-15 and 2026-11-18 adopted shield supplements govern shield variants. All remaining R61 and R62 mechanics remain controlling unless expressly changed.
 ## Source contents
 
 ---
@@ -3612,7 +3612,7 @@ Moving mass includes carried equipment. The collision conserves axial momentum a
 
 An eligible Being obstruction is distinct from an immovable environmental obstruction. A Rush may not pass through an immovable obstacle. A new eligible Being may be challenged and, on success, incorporated. General movable inanimate Object collisions are not part of this extension. Do not use Pull or introduce sustained compressive force.
 
-R61's ordinary individual Strength contest and its stated modifiers remain in force for a single resisting Being. Its Concerted Rush procedure covers cooperating rushers against one resisting opponent; it does not specify a combined resistance contest when multiple defending Beings obstruct one coupled Rush at once. No combined Strength formula is adopted. The exact unresolved rule question is whether such defenders contest successively as separate obstructions or participate in one joint resistance contest, and, if joint, how their side's total is formed.
+R61's ordinary individual Strength contest and its stated modifiers remain in force for the single designated target Being. Other Beings met during coupled movement are physical obstructions, not additional declared targets. The implemented R78 mechanism contests each newly encountered eligible Being sequentially and applies another inelastic collision on success. The owner confirms this sequential mechanism for Phase 2 closure. Simultaneous multi-body obstruction resolution belongs to future general collision mechanics and is deferred; it creates no current Bull Rush requirement. No combined Strength formula, simultaneous multi-target contest, or R79 rule is adopted.
 
 ## Object-strike scope confirmation
 
@@ -3746,3 +3746,32 @@ This adoption record supplements the revision-61 Shields section after revision 
 ## Implementation boundary
 
 `OrientedPanel` provides finite vertical surface, segment, bounds and exact ballistic-curve intersection geometry and is included in native Save/Load. The native Throw resolver uses panel-path intersection for non-missile thrown trajectories. A general launched-missile Action and its combat profile are not currently in the native Action contract; the adopted consequence is recorded, but launched-missile application support remains incomplete until that executable path is represented.
+
+
+---
+
+## Source: `adoptions/2026-11-30-arena-playtest-corrections-pt004.md`
+
+# Adopted Arena playtest corrections — PT-004 (2026-11-30)
+
+**Authority:** Owner-adopted execution and interface clarifications to the bounded Arena implementation. These corrections do not change Action durations, resolution formulas, or the adopted R61/R78 combat rules.
+
+## Encounter start
+
+A successfully loaded pristine Encounter is active and playable immediately at its saved time. In a time-zero Arena, eligible Actions are selectable as soon as Load succeeds. Activation records the native progression mode without advancing Encounter time, consuming RNG, creating Actions, or changing pending Actions. Newly generated Arena sessions also enter this same active time-zero state. Run remains an ordinary movement Action and does not initialize the Encounter.
+
+## Search and Listen
+
+Search and Listen are target-free Actions. Their eligibility does not depend on selecting a Being or Object, or on the existence of an unfamiliar Being or represented discovery candidate. Each resolves at its adopted duration using applicable authored premises and discovery difficulties. With no represented candidate, resolution records no discovery without inventing information or revealing objective identity or properties. Successful discovery publishes only appropriate observer-owned evidence; Reality remains independent of Awareness and Observation. No general sound-propagation or statistical-perception subsystem is implied.
+
+## Drop
+
+When the acting Being holds an eligible Object, Drop is available from the Action catalog and presents eligible held Objects as Action parameters. A separate Object inspection step is not required. Native custody, functional-hand availability, timing, and persistent Object identity continue to govern resolution.
+
+## Object strikes
+
+Swing at Object, Thrust at Object, Two-handed Swing at Object, and Two-handed Thrust at Object share the same perceived Object target categories. A perceived Object within lawful reach at resolution may be selected whether unattended, attended, held, worn, carried, protected, or represented as an animated Being. The applicable adopted R78 resolution governs its circumstances. Two-handed weapon-use requirements remain in force. Missing magical-save provenance remains fail-closed. Arena selection does not reject a target early solely for reach; reach and physical path resolve natively at the Action boundary.
+
+## Scenario packages
+
+The owner prioritizes rapid development over backward compatibility. When implementation changes invalidate supplied current-format playtest starts, regenerate the complete 17-scenario package after source changes and verify it against a fresh production server. Current-format strict Save validation remains mandatory. Preserve the seven original historical projectile archives byte-identically.

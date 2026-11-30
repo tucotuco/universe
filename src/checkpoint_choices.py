@@ -192,8 +192,10 @@ def _action_descriptor(action, world, encounter):
         specific = ('minimum_distance','practice_experience')
         _require(data.get('declared_roll') is None, 'unsupported RunAction declaration field')
     else:
-        _require(data.get('target_id') is not None and data.get('_encounter') is None,
-                 'SpotAction must be pending and unbound to a live Encounter')
+        target_id = data.get('target_id')
+        _require((target_id is not None or data.get('event_type') in ('search', 'listen'))
+                 and data.get('_encounter') is None,
+                 'SpotAction must be pending, and only Search/Listen may be target-free')
         _require(data.get('ledger') is None and data.get('group_fully_visible') is False,
                  'Group observation Spot declarations are not yet portable')
         _require(data.get('location_ledger') is None,

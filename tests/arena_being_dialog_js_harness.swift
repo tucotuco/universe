@@ -27,6 +27,7 @@ function $(id){return document.getElementById(id)}
 function appendFamilyIcon(){}
 function conciseEntityLabel(entity){return entity.name||entity.type||'Object'}
 var __inspected=null;function inspectEntity(handle){__inspected=handle}
+var __dropHandle=null;function submitDrop(handle){__dropHandle=handle}
 let currentView=null,mapView=null;
 function __all(root,predicate,result=[]){if(predicate(root))result.push(root);for(const child of root.children||[])__all(child,predicate,result);return result}
 function __text(root){return [root.textContent||'',...(root.children||[]).map(__text)].join(' ')}
@@ -34,6 +35,7 @@ function __text(root){return [root.textContent||'',...(root.children||[]).map(__
 context.evaluateScript(prelude)
 context.evaluateScript("globalThis.__catalog = \(catalogJSON)")
 context.evaluateScript(shippedCode)
+context.evaluateScript("submitDrop = function(handle){globalThis.__dropHandle=handle}")
 guard let hoverStart = html.range(of: "let mapBeingHoverHandle=null,mapBeingHoverTooltip=null;"),
       let hoverEnd = html.range(of: "let popupKind=null,popupTrigger=null;", range: hoverStart.lowerBound..<html.endIndex) else {
     fputs("shipped map hover code was not found\n", stderr)
@@ -76,9 +78,10 @@ if(rows.some(e=>e.hidden))throw Error('Action group filter did not unhide rows')
 const expand=__all(__body,e=>e.tagName==='BUTTON'&&e.textContent==='Expand all')[0];expand.listeners.click();if(sections.some(e=>!e.open))throw Error('Expand all did not open all seven sections');
 const collapse=__all(__body,e=>e.tagName==='BUTTON'&&e.textContent==='Collapse all')[0];collapse.listeners.click();if(sections.some(e=>e.open))throw Error('Collapse all did not close all seven sections');
 if(Object.keys(sessionStorage.values).filter(k=>k.startsWith(BEING_SECTION_STORAGE_PREFIX)).length!==7)throw Error('section expansion preference was not stored for this session');renderCharacterSheet(character,__catalog,'Actions for Tobe (Arena)',false,known,{source:'test NPC profile'});const restoredSections=__body.children.filter(e=>e.className==='being-section');if(restoredSections.length!==7||restoredSections.some(e=>e.open))throw Error('browser-session section expansion preferences were not restored');
+renderActionSelector({entries:[{action_id:'drop',name:'Drop',status:'available',reason:'Choose held Object',drop_options:[{handle:'held-dagger',name:'Dagger',hand:'right hand'},{handle:'held-rock',name:'Rock',hand:'left hand'}]}],controls:[]},null,__body,false,false);const dropChoice=__all(__body,e=>e.tagName==='SELECT'&&e.attrs['aria-label']==='Held Object to Drop')[0],dropButton=__all(__body,e=>e.tagName==='BUTTON'&&e.id==='actionDrop')[0];if(!dropChoice||!dropButton)throw Error('available Drop did not offer held Objects in its Action selector');dropChoice.value='held-rock';dropButton.listeners.click();if(__dropHandle!=='held-rock')throw Error('Drop did not submit the selected held Object handle');
 renderEntities({entities:[known[0]]});const beingButton=__all(__entities,e=>e.className==='entity-being')[0];beingButton.listeners.pointerenter();const tooltip=__all(beingButton,e=>e.getAttribute?e.getAttribute('role')==='tooltip':e.attrs.role==='tooltip')[0];if(!tooltip||tooltip.textContent!=='Tobe (Arena) · Human')throw Error('Being hover did not expose minimal observer-known identity');beingButton.listeners.pointerleave();if(__all(beingButton,e=>e.attrs&&e.attrs.role==='tooltip').length)throw Error('Being hover information persisted after pointer leave');beingButton.listeners.click();if(__inspected!=='being-1')throw Error('click no longer opens Being inspection');
 currentView={entities:[{...known[0],position_meters:{x:10,y:10}}]};mapView={toX:x=>x,toY:y=>y};updateMapBeingHover({clientX:10,clientY:10});if(__documentBody.children.length!==1||__documentBody.children[0].textContent!=='Tobe (Arena) · Human')throw Error('map Being marker hover did not show observer-known identity');updateMapBeingHover({clientX:50,clientY:50});if(__documentBody.children.length!==0)throw Error('map hover information persisted after leaving the Being marker');
-globalThis.__result=JSON.stringify({sections:sections.map(e=>e.children[0].textContent),categoryCount:categories.length,canonicalRows:rows.filter(e=>e.dataset.actionId).length,position:'1.2, 2.3, 0.0',tooltipRemoved:true,mapTooltipRemoved:true,clickPreserved:true});
+globalThis.__result=JSON.stringify({sections:sections.map(e=>e.children[0].textContent),categoryCount:categories.length,canonicalRows:rows.filter(e=>e.dataset.actionId).length,position:'1.2, 2.3, 0.0',tooltipRemoved:true,mapTooltipRemoved:true,clickPreserved:true,dropTarget:__dropHandle});
 """#
 context.evaluateScript(test)
 if let exception = context.exception?.toString(), !exception.isEmpty {

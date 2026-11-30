@@ -1125,7 +1125,12 @@ class SpotAction(Action):
         if self.event_type in ('search', 'listen'):
             target = encounter.get_entity(self.target_id)
             if target is None:
-                raise ValueError(f'{self.event_type.title()} requires a participating target')
+                # Search and Listen are target-free Actions. No represented
+                # candidate is a lawful six-second attempt with no discovery.
+                if self.target_id is not None:
+                    raise ValueError(f'{self.event_type.title()} target is not a participating Entity')
+                return PreparedSchedule.from_action(self,
+                    initialization=(('_encounter', encounter),))
             from being import BeingInstance
             from object import ObjectInstance
             if self.event_type == 'listen' and type(target) is not BeingInstance:
@@ -1174,8 +1179,12 @@ class SpotAction(Action):
             raise RuntimeError("spotting activity has not been scheduled")
         actor = self._encounter.get_being(self.actor_id)
         target = self._encounter.get_entity(self.target_id)
-        if actor is None or target is None:
-            raise ValueError("spotting requires participating actor and target")
+        if actor is None:
+            raise ValueError("discovery requires a participating actor")
+        if target is None:
+            if self.event_type in ('search', 'listen') and self.target_id is None:
+                return ActionResolution('no_discoverable_entity')
+            raise ValueError("Spot requires its privately bound discovery candidate")
         distance = self._encounter.distance_between_entities(self.actor_id, self.target_id)
         self.path_status = None
         self.roll = None

@@ -615,6 +615,10 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
                 if type(obj) is BeingInstance else obj.current.size_category())
         except (AttributeError, TypeError, ValueError):
             object_size_category = None
+        object_size_category = {
+            'D': 'diminutive', 'T': 'tiny', 'S': 'small', 'M': 'medium',
+            'L': 'large', 'H': 'huge', 'G': 'gargantuan', 'C': 'colossal',
+        }.get(object_size_category, object_size_category)
         authored_size = cd.get('tags', {}).get('size_category')
         if type(authored_size) is str:
             object_size_category = freeze(authored_size)
@@ -3057,8 +3061,9 @@ def _charge_overrun_destination(snapshot, action):
         exclude_ids=(target.id,))
     if path.intersections or path.unmodeled_entity_ids:
         return None
-    from measured_values import truncate_position
-    return truncate_position(destination).as_tuple()
+    # R63 keeps the authoritative destination at the full precision produced
+    # by the spatial calculation; rounding here would change occupancy state.
+    return destination.as_tuple()
 
 
 def _grappling(snapshot, action, rng, dependencies=()):
@@ -3679,14 +3684,6 @@ def _object_strike(snapshot, action, rng):
     metadata = () if distance is None else (('distance', distance),)
     if actor.hp <= 0 or actor.data['fatigue_level'] >= 5:
         return ActionProposal(action.id, actor.id, (target.id,), 'unable_to_act', metadata=metadata)
-    hardness = target.data.get('hardness')
-    if type(hardness) not in (int, float) or hardness < 0 or target.hp <= 0:
-        return ActionProposal(action.id, actor.id, (target.id,), 'unsupported_object', metadata=metadata)
-    holder_id = target.data.get('parent_container_id')
-    holder = snapshot.entities.get(holder_id) if holder_id is not None else None
-    attended = holder is not None
-    if attended and holder.category != 'being':
-        return ActionProposal(action.id, actor.id, (target.id,), 'unsupported_object', metadata=metadata)
     if target.category == 'being':
         # An animated Object has Being identity and uses the ordinary creature
         # strike pipeline; no synthetic Being facts are manufactured here.
@@ -3704,6 +3701,25 @@ def _object_strike(snapshot, action, rng):
                 target_ids=tuple(dict.fromkeys(proposal.target_ids+(actor.id,))),
                 effects=proposal.effects+(practice,))
         return proposal
+    hardness = target.data.get('hardness')
+    if type(hardness) not in (int, float) or hardness < 0 or target.hp <= 0:
+        return ActionProposal(action.id, actor.id, (target.id,), 'unsupported_object', metadata=metadata)
+    holder_id = target.data.get('parent_container_id')
+    holder = None
+    seen_containers = set()
+    while holder_id is not None and holder_id not in seen_containers:
+        seen_containers.add(holder_id)
+        container = snapshot.entities.get(holder_id)
+        if container is None:
+            break
+        if container.category == 'being':
+            holder = container
+            break
+        holder_id = container.data.get('parent_container_id')
+    attended = holder is not None
+    if distance is None and attended and holder.position is not None:
+        distance = snapshot.distance(actor.id, holder.id)
+        metadata = () if distance is None else (('distance', distance),)
     # R61 requires a magical item's creator-level save. The native Object
     # definitions do not retain creator experience provenance, so such a save
     # cannot be derived safely, for attended or unattended magic.
@@ -3711,11 +3727,12 @@ def _object_strike(snapshot, action, rng):
         return ActionProposal(action.id, actor.id, (target.id,), 'unsupported_object', metadata=metadata)
     if weapon.category != 'weapon' or weapon.hp <= 0 or action.instrument_id not in actor.data['held']:
         return ActionProposal(action.id, actor.id, (target.id,), 'weapon_unavailable', metadata=metadata)
-    if distance is None or actor.position is None or target.position is None:
+    if distance is None or actor.position is None or (target.position is None and not attended):
         return ActionProposal(action.id, actor.id, (target.id,), 'unplaced')
     if distance > action.data['reach']:
         return ActionProposal(action.id, actor.id, (target.id,), 'out_of_reach', metadata=metadata)
-    path = snapshot.physical_path(actor.id, target.id)
+    path_target_id = holder.id if attended and target.position is None else target.id
+    path = snapshot.physical_path(actor.id, path_target_id)
     if path is not None and path.intersections:
         return ActionProposal(action.id, actor.id, (target.id,), 'blocked', metadata=metadata)
     if path is not None and path.unmodeled_entity_ids:
@@ -4755,6 +4772,10 @@ def _activity(snapshot, action, rng):
                              ('dispersion_angle_degrees', deviation),
                              ('dispersion_heading_degrees', float(heading)),
                              ('dispersion_quantile_d100', magnitude_q)))
+    elif action.family == 'spot' and action.target_id is None:
+        if action.data['event_type'] not in ('search', 'listen'):
+            raise UnsupportedEvaluation('Spot requires its privately bound discovery candidate')
+        outcome = 'no_discoverable_entity'
     else:
         target = snapshot.entity(action.target_id)
         distance = snapshot.distance(actor.id, target.id)
@@ -4781,7 +4802,10 @@ def _activity(snapshot, action, rng):
                 metadata.extend((('discovery_dc', base_dc), ('spotting_dc_adjustment', adjustment),
                                  ('racial_action_bonus', racial), ('effective_dc', dc)))
                 outcome = 'success' if roll + racial >= dc else 'failure'
-                if outcome == 'success':
+                # Awareness is the Encounter's Being-to-Being relation. A
+                # successful discovery of an Object is published through the
+                # observer-owned ObjectObservationLedger by observer settlement.
+                if outcome == 'success' and target.category == 'being':
                     effects.append(AwarenessEffect(action.id, actor.id, target.id, distance, None))
         else:
             from discovery import HearingConditions, SpottingConditions, discovery_dc, racial_discovery_bonus

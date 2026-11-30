@@ -248,7 +248,7 @@ def _movement_activation_state(encounter, *, allow_first_choice=False):
 
 
 def _action_activation_state(encounter, record):
-    """Validate the exact first-Arena-Choice binding for full native Saves."""
+    """Validate first-Choice or loaded-start Arena activation for native Saves."""
     from encounter import ArenaActionActivation
     from activities import (DelayAction, ReadyPreparationAction,
                             ReadyWeaponAction, RunAction)
@@ -265,11 +265,24 @@ def _action_activation_state(encounter, record):
     _require(data['encounter_id'] == encounter.id
              and type(data['actor_id']) is str
              and data['actor_id'] in encounter.being_list
-             and type(data['choice_id']) is str and data['choice_id']
              and type(data['time']) in (int, float) and math.isfinite(data['time'])
              and data['time'] == encounter.start_time
-             and data['activation_kind'] == 'first_player_choice',
+             and type(data['activation_kind']) is str,
              'Arena first-Choice activation identity or start cursor is invalid')
+    if data['activation_kind'] in ('loaded_saved_state', 'generated_session_state'):
+        _require(data['choice_id'] == ''
+                 and encounter.last_processed_boundary == math.floor(encounter.start_time)
+                 and not encounter.pending_action_list and not encounter.finished_action_list
+                 and not encounter.cancelled_action_list
+                 and not encounter.__dict__.get('_atomic_interval_history')
+                 and not encounter._choice_book._choices
+                 and not encounter._choice_book._drafts
+                 and not encounter._choice_book._registered,
+                 'loaded-state activation must not manufacture an Action or advance the Encounter')
+        return record
+    _require(type(data['choice_id']) is str and data['choice_id']
+             and data['activation_kind'] == 'first_player_choice',
+             'Arena first-Choice activation kind or Choice identity is invalid')
     record_choice = encounter._choice_book._choices.get(data['choice_id'])
     _require(record_choice is not None
              and record_choice.view.id == data['choice_id']

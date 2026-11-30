@@ -486,7 +486,8 @@ def _portable_action(inspection, live, world, encounter, boundary, effect_ids):
                 or d['path_status'] is not None
                 or d['ledger'] is not None or d['group_fully_visible'] is not False):
             raise ReceiptDescriptorRejected('SpotAction has an unsupported process binding or live sampled result')
-        if d['target_id'] is None or d['target_id']==d['actor_id']:
+        if ((d['target_id'] is None and d['event_type'] not in ('search','listen'))
+                or d['target_id']==d['actor_id']):
             raise ReceiptDescriptorRejected('SpotAction target reference is invalid')
         params=(('spotting_conditions',_value(d['spotting_conditions'])),
                 ('declared_roll',_value(d['declared_roll'])))
@@ -498,8 +499,15 @@ def _portable_action(inspection, live, world, encounter, boundary, effect_ids):
     if proposal.action_id!=aid or proposal.actor_id!=d['actor_id'] or proposal.defenses:
         raise ReceiptDescriptorRejected('unsupported proposal identity or defense family')
     if proposal.outcome not in (('unplaced','no_movement','success','partial') if type(live) is RunAction else
-                                ('unplaced','out_of_range','unmodeled_target','no_clear_path','success','failure')):
+                                ('unplaced','out_of_range','unmodeled_target','no_clear_path','success','failure',
+                                 'no_discoverable_entity')):
         raise ReceiptDescriptorRejected('unknown native Run/Spot outcome')
+    from observer_proposals import AwarenessEffect
+    if proposal.outcome == 'no_discoverable_entity' and (
+            type(live) is not SpotAction or d['event_type'] not in ('search','listen')
+            or d['target_id'] is not None
+            or any(type(row.effect) is AwarenessEffect for row in inspection.effects)):
+        raise ReceiptDescriptorRejected('target-free Search/Listen outcome contains unsupported evidence')
     if tuple(row.identity for row in inspection.effects)!=tuple(effect_ids):
         raise ReceiptDescriptorRejected('Action/effect identity list disagrees with receipt')
     if tuple(row.effect for row in inspection.effects if row.identity.channel=='effect')!=tuple(proposal.effects):
@@ -921,7 +929,7 @@ def validate_receipt_descriptor(value):
             _validate_encoded(action.declaration[3][1]);_id(action.declaration[4][1],'Action Encounter')
             _validate_encoded(action.start);_validate_encoded(action.end)
             _validate_encoded(action.metadata)
-            if action.outcome not in ('unplaced','no_movement','success','partial','out_of_range','unmodeled_target','no_clear_path','failure'):
+            if action.outcome not in ('unplaced','no_movement','success','partial','out_of_range','unmodeled_target','no_clear_path','failure','no_discoverable_entity'):
                 raise ReceiptDescriptorRejected('unknown committed Run/Spot outcome')
             action_start=_decoded_number(action.start,'Action start')
             action_end=_decoded_number(action.end,'Action end')

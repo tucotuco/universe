@@ -61,6 +61,10 @@ class TestPlaytestScenarioDelivery(unittest.TestCase):
                 self.assertEqual(view.get("time_seconds"), 0, row["file"])
                 self.assertEqual(len(view["action_catalog"]["entries"]), 65,
                                  row["file"])
+                self.assertTrue(view.get("run_available"), row["file"])
+                self.assertTrue(view.get("search_available"), row["file"])
+                self.assertTrue(view.get("listen_available"), row["file"])
+                self.assertEqual(view.get("action_programs", []), [], row["file"])
 
                 connection.request("GET", "/api/generated/save")
                 saved = connection.getresponse()
@@ -78,6 +82,7 @@ class TestPlaytestScenarioDelivery(unittest.TestCase):
                                  row["file"])
                 self.assertEqual(len(json.loads(restored_body)["action_catalog"]["entries"]),
                                  65, row["file"])
+                self.assertTrue(json.loads(restored_body).get("run_available"), row["file"])
             connection.close()
         finally:
             if server.poll() is None:

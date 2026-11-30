@@ -68,7 +68,7 @@ class EncounterInitiation:
 
 @dataclass(frozen=True)
 class ArenaActionActivation:
-    """Arena authority to start the native timeline from its first player Choice."""
+    """Arena authority to start the native timeline at its first playable state."""
 
     encounter_id: str
     actor_id: str
@@ -250,8 +250,8 @@ class Encounter(Event):
         need(type(plan.universe) is Universe and not is_quarantined(plan.universe),
              'construction requires a private, unquarantined Universe shell')
         need(type(plan.start_time) is int and plan.start_time == 0
-             and type(plan.time) is int and 1 <= plan.time <= 4096,
-             'only a bounded validated movement boundary prefix is supported')
+             and type(plan.time) is int and plan.time == 1,
+             'only the validated 0-to-1 movement boundary prefix is supported')
         need(type(plan.encounter_id) is str and plan.encounter_id
              and plan.encounter_id != '0', 'Encounter logical identity is invalid')
         need(type(plan.being_ids) is tuple and len(plan.being_ids) == 2
@@ -1217,6 +1217,36 @@ class Encounter(Event):
                 data = object.__getattribute__(action, "__dict__")
                 data.clear(); data.update(state["action"])
                 raise
+
+    def activate_arena_from_pristine_state(self, actor_id, *, rng_owner,
+                                            activation_kind='loaded_saved_state'):
+        """Make a pristine Arena playable without time, Action, or RNG use."""
+        from transactional_progression import mode_of
+        from atomic_publication import publication_boundary
+
+        if activation_kind not in ('loaded_saved_state', 'generated_session_state'):
+            raise RuntimeError("unsupported pristine Arena activation source")
+        if not self.arena_activation_enabled:
+            raise RuntimeError("saved Encounter is not an Arena activation candidate")
+        if self.initiated:
+            if (self.arena_activation is not None or self.arena_movement_activation is not None
+                    or self.initiation is not None):
+                return False
+            raise RuntimeError("initiated Arena has no valid native activation record")
+        if (self.time != self.start_time or actor_id not in self.being_list
+                or self.initiation is not None or self.arena_activation is not None
+                or self.arena_movement_activation is not None or self.pending_action_list
+                or self.finished_action_list or self.cancelled_action_list
+                or self._choice_book._choices or self._choice_book._drafts
+                or self._choice_book._registered or self.__dict__.get('_atomic_interval_history')):
+            raise RuntimeError("only a pristine saved Arena can be activated without an Action")
+        with publication_boundary(self, quiescent=True), self._choice_book.lock:
+            self._assert_timeline()
+            self._ensure_arena_progression_mode(rng_owner)
+            self.initiated = True
+            self.arena_activation = ArenaActionActivation(
+                self.id, actor_id, "", self.time, activation_kind)
+        return True
 
     def activate_arena_for_player_movement(self, actor_id, movement_decision_id, *, rng_owner):
         """Atomically accept a target-free movement plan as first Arena activity.

@@ -1,4 +1,4 @@
-"""Narrow Agent attention-intent adapter for native deliberate Spot.
+"""Narrow Agent attention-intent adapter for native discovery Actions.
 
 The adapter accepts no target ID and returns no Action/target identity. Native
 developer APIs remain omniscient; this is an owner-facing response boundary,
@@ -55,12 +55,16 @@ def accept_discovery_attention(encounter, actor_id, sense, *, location_ledger=No
                 return AttentionIntentResult(False, 'not_accepted')
 
         candidates = eligible_discovery_targets(encounter, actor_id, sense)
-        if not candidates or (sense == 'spot' and len(candidates) != 1):
+        if sense == 'spot' and len(candidates) != 1:
             return AttentionIntentResult(False, 'not_accepted')
 
-        target_id = candidates[0] if sense != 'search' else sorted(candidates)[0]
+        # The declared Action is target-free. Bind an authored candidate
+        # privately when one exists; with none, retain a genuinely null target
+        # and resolve the six-second attempt as no_discoverable_entity.
+        target_id = (None if not candidates else
+            candidates[0] if sense != 'search' else sorted(candidates)[0])
         object_ledger = None
-        target = encounter.get_entity(target_id)
+        target = None if target_id is None else encounter.get_entity(target_id)
         from object import ObjectInstance
         if sense == 'search' and type(target) is ObjectInstance:
             from object_observation import ObjectObservationLedger

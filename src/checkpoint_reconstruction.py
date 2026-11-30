@@ -806,20 +806,24 @@ def _admit_pristine_arena_reconstruction(result):
     movement_started=(encounter.initiated is True
         and encounter.arena_movement_activation is not None
         and encounter.arena_activation is None and encounter.initiation is None)
+    loaded_started=(encounter.initiated is True
+        and encounter.arena_activation is not None
+        and encounter.arena_activation.activation_kind in
+            ('loaded_saved_state', 'generated_session_state')
+        and encounter.arena_movement_activation is None and encounter.initiation is None)
     pristine=(encounter.initiated is False
         and encounter.arena_movement_activation is None
         and encounter.arena_activation is None and encounter.initiation is None)
     if (binding is None or binding.encounter() is not encounter
             or binding.rng_owner is not rng_owner or mode_of(encounter)!='transactional'
             or not encounter.arena_activation_enabled or encounter.time!=encounter.start_time
-            or not (pristine or movement_started)
+            or not (pristine or movement_started or loaded_started)
             or encounter.pending_action_list or encounter.finished_action_list
             or encounter.cancelled_action_list or encounter._choice_book._choices
             or encounter.__dict__.get('_atomic_interval_history')):
         raise ReconstructionRejected('only a pristine or time-zero movement-activated native Arena can enter ordinary play')
     # A pristine Encounter still selects transactional mode at real activation.
-    # A movement-activated one retains its native cursor binding and accepted
-    # plan so its first interval can proceed through Encounter.step normally.
+    # Loaded and movement-activated Encounters retain their native cursor binding.
     if pristine:
         _BINDINGS.pop(id(encounter),None)
         object.__getattribute__(encounter,'__dict__').pop('_transactional_mode',None)
@@ -877,11 +881,13 @@ def _rebuild_future_choices(graph, choices, world, encounter, native_objects):
                     field('minimum_distance'), field('practice_experience'))
             else:
                 target_id = field('target_id')
-                _need(target_id in native_objects and target_id in encounter.being_list,
-                      'accepted Spot target reference is not an Encounter Being')
+                sense = field('event_type')
+                _need((target_id in native_objects and target_id in encounter.being_list)
+                      if target_id is not None else sense in ('search', 'listen'),
+                      'accepted Spot target reference is invalid for its sense')
                 action = SpotAction(world, actor_id, target_id, start, duration,
                     field('declared_roll'), spotting_conditions=field('spotting_conditions'),
-                    sense=field('event_type'))
+                    sense=sense)
             Identifiable.__init__(action, field('display_name'), id=action_id)
             effort_data = values.get('strategy_effort')
             _need(type(effort_data) is tuple and len(effort_data) == 4,
@@ -1201,10 +1207,22 @@ def _preflight_initial_graph(graph, by_tag, universe_id, encounter_id, choices):
     arena_enabled = graph.data(encounter_fields['arena_activation_enabled'])
     _need(type(arena_enabled) is bool,
           'Arena activation-enabled state is not a native Boolean')
-    _need(encounter_fields['arena_activation'] == ('null',),
-          'Action-activated Arena Encounter is outside the initial reconstruction path')
     _need(encounter_fields['initiation'] == ('null',),
           'target-directed Encounter initiation is outside the bounded checkpoint subset')
+    action_activation_value=encounter_fields['arena_activation']
+    action_activation=(None if action_activation_value == ('null',)
+                       else graph.value(action_activation_value))
+    loaded_activation=action_activation is not None
+    if loaded_activation:
+        from encounter import ArenaActionActivation
+        _need(type(action_activation) is ArenaActionActivation
+              and action_activation.encounter_id == encounter_id
+              and action_activation.actor_id in graph.data(encounter_fields['being_list'])
+              and action_activation.choice_id == ''
+              and action_activation.time == graph.data(encounter_fields['start_time'])
+              and action_activation.activation_kind in
+                  ('loaded_saved_state', 'generated_session_state'),
+              'loaded Arena activation record differs from its native identity')
     movement_activation_value=encounter_fields['arena_movement_activation']
     movement_activation=(None if movement_activation_value == ('null',)
                          else graph.value(movement_activation_value))
@@ -1219,8 +1237,9 @@ def _preflight_initial_graph(graph, by_tag, universe_id, encounter_id, choices):
               and movement_activation.movement_decision_id,
               'movement activation record differs from its native Arena identity')
     if arena_enabled:
-        _need(graph.data(encounter_fields['initiated']) is (movement_activation is not None)
-              and encounter_fields['arena_activation'] == ('null',)
+        _need(graph.data(encounter_fields['initiated']) is
+                  (movement_activation is not None or loaded_activation)
+              and (action_activation is None or movement_activation is None)
               and encounter_fields['initiation'] == ('null',),
               'initial Arena activation fields are inconsistent')
     _need(graph.data(encounter_fields['id']) == encounter_id,

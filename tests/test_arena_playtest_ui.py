@@ -51,6 +51,7 @@ class TestArenaPlaytestUI(unittest.TestCase):
         self.assertEqual(result["canonicalRows"], 65)
         self.assertTrue(result["tooltipRemoved"])
         self.assertTrue(result["clickPreserved"])
+        self.assertEqual(result["dropTarget"], "held-rock")
 
     def test_scenario00_production_http_routes_load_inspect_and_run_catalog(self):
         from test_generated_arena_browser import TestGeneratedArenaBrowser
@@ -61,14 +62,39 @@ class TestArenaPlaytestUI(unittest.TestCase):
         self.assertEqual(status, 200, view)
         self.assertEqual(view["time_seconds"], 0)
         self.assertEqual(len(view["action_catalog"]["entries"]), 65)
+        self.assertTrue(view["run_available"])
+        self.assertTrue(view["search_available"])
+        self.assertTrue(view["listen_available"])
+        self.assertEqual({a["action_id"] for a in view["action_catalog"]["entries"]
+                          if a["status"] == "available"},
+                         {"delay", "run", "dodge", "listen", "search", "drop", "move",
+                          "change-facing", "change-posture"})
         target = next(e for e in view["entities"] if e["category"] == "being")
         status, view = helper.request("/api/generated/inspect", {"handle": target["handle"]})
         self.assertEqual(status, 200, view)
         initial = {a["action_id"]: a for a in view["action_catalog"]["entries"]}
-        self.assertEqual({key for key, row in initial.items() if row["status"] == "available"},
-                         {"delay", "run", "dodge", "move"})
-        self.assertIn("activate the native Encounter", initial["swing-at-being"]["reason"])
+        self.assertEqual(sum(row["status"] == "available" for row in initial.values()), 16)
+        self.assertTrue(helper.session.active_candidate.encounter.initiated)
+        self.assertEqual(helper.session.active_candidate.encounter.time, 0)
+        self.assertEqual(initial["drop"]["drop_options"][0]["name"], "Dagger")
+        dagger_handle = initial["drop"]["drop_options"][0]["handle"]
+        dagger_id = next(key for key, handle in helper.session._view_handles.items()
+                         if handle == dagger_handle)
+        status, accepted_drop = helper.request("/api/generated/drop", {"handle": dagger_handle})
+        self.assertEqual(status, 200, accepted_drop)
+        self.assertEqual(helper.session.active_candidate.encounter.time, 0)
+        status, after_drop = helper.request("/api/generated/advance", {"seconds": 1})
+        self.assertEqual(status, 200, after_drop)
+        dagger = helper.session.active_candidate.universe.get_object_by_id(dagger_id)
+        self.assertIsNone(dagger.parent_container_id)
+        self.assertNotIn(dagger_id, helper.session.active_candidate.participants[0].native.being.possessions)
         status, view = helper.request("/api/generated/run", {})
+        self.assertEqual(status, 200, view)
+        from activities import RunAction
+        self.assertTrue(any(type(action) is RunAction and action.actor_id ==
+            helper.session.active_candidate.participants[0].native.being.id
+            for action in helper.session.active_candidate.universe.event_history.values()))
+        status, view = helper.request("/api/generated/advance", {"seconds": 1})
         self.assertEqual(status, 200, view)
         status, view = helper.request("/api/generated/inspect", {"handle": target["handle"]})
         self.assertEqual(status, 200, view)

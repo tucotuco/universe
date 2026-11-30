@@ -45,7 +45,7 @@ def capture_accepted_plan(session):
     from arena_browser_session import GeneratedArenaSession, _MovementPlan, _RATES
     from arena_hex_map import ArenaHexLayout, HexAddress
     from arena_initialization import ArenaInitializationCandidate, ArenaWorldPremise
-    from encounter import ArenaMovementActivation
+    from encounter import ArenaActionActivation, ArenaMovementActivation
     from spatial.state import CartesianPosition
 
     if type(session) is not GeneratedArenaSession:
@@ -57,13 +57,22 @@ def capture_accepted_plan(session):
             raise MovementPlanRejected("an accepted, still-pending Arena movement plan is required")
         encounter = candidate.encounter
         activation = encounter.arena_movement_activation
+        action_activation = encounter.arena_activation
+        valid_activation = (
+            type(activation) is ArenaMovementActivation
+            and activation.encounter_id == encounter.id and activation.time == 0
+            and activation.activation_kind == "first_player_movement") or (
+            type(action_activation) is ArenaActionActivation
+            and action_activation.encounter_id == encounter.id
+            and action_activation.actor_id == candidate.participants[0].native.being.id
+            and action_activation.time == 0 and action_activation.choice_id == ""
+            and action_activation.activation_kind in
+                ("loaded_saved_state", "generated_session_state"))
         if (type(encounter.time) is not int or not 0 <= encounter.time <= 4096
                 or encounter.last_processed_boundary != encounter.time
                 or not encounter.initiated or encounter.progression_mode != "transactional"
-                or type(activation) is not ArenaMovementActivation
-                or activation.encounter_id != encounter.id or activation.time != 0
-                or activation.activation_kind != "first_player_movement"):
-            raise MovementPlanRejected("only the committed initial movement-activation boundary is supported")
+                or not valid_activation):
+            raise MovementPlanRejected("only a committed initial Arena activation boundary is supported")
         layout = candidate.arena_map.layout
         if (type(layout) is not ArenaHexLayout or type(layout.cell_ids) is not range
                 or layout.cell_ids != range(layout.width_columns * layout.height_rows)):
@@ -75,7 +84,9 @@ def capture_accepted_plan(session):
                 or premise.terrain_multiplier != 1.0 or premise.hampered_multiplier != 1.0):
             raise MovementPlanRejected("unsupported native Arena movement-rate premise")
         player = candidate.participants[0].native.being
-        if (activation.actor_id != player.id
+        activation_actor_id = (activation.actor_id if type(activation) is ArenaMovementActivation
+                               else action_activation.actor_id)
+        if (activation_actor_id != player.id
                 or type(plan.destination) is not CartesianPosition or type(plan.address) is not HexAddress
                 or not layout.contains(plan.address) or plan.rate not in _RATES
                 or plan.facing_policy not in ("turn", "maintain")
@@ -89,7 +100,8 @@ def capture_accepted_plan(session):
             raise MovementPlanRejected("accepted destination differs from its native hex-cell center")
         row = ArenaMovementPlanCheckpoint(
             SCHEMA, candidate.universe.id, encounter.id, player.id, plan.decision_id,
-            activation.time, encounter.time,
+            (activation.time if type(activation) is ArenaMovementActivation
+             else action_activation.time), encounter.time,
             (plan.destination.x, plan.destination.y, plan.destination.z),
             (plan.address.column, plan.address.row),
             (layout.width_columns, layout.height_rows), plan.rate,

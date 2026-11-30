@@ -1755,8 +1755,6 @@ class TestActionEvaluation(unittest.TestCase):
             key=lambda address: (layout.center_yards(address)[0]*dx
                                  +layout.center_yards(address)[1]*dy)),
             z=self.b.get_position().z)
-        from measured_values import truncate_position
-        expected=truncate_position(expected)
         overrun=Action(self.world,2,6,'overrun',self.a.id,self.b.id,None)
         overrun.charge_continuation_source_id=charge.id
         self.assertEqual(self.enc.prepare_action(overrun).end_time,8)
@@ -2176,12 +2174,20 @@ class TestActionEvaluation(unittest.TestCase):
     def test_r61_held_nonmagical_object_strike_uses_holder_defense_and_size(self):
         from object import ObjectDefinition, ObjectInstance
         from atomic_publication import RNGCursor
+        self.b.set_position(CartesianPosition(.5, 0, 0))
+        container = ObjectInstance(ObjectDefinition('carried container', 12, 12, 12,
+            20, 1, 2, 20), name='Carried container')
+        container.set_position(CartesianPosition(.5, 0, 0))
+        container.parent_container_id = self.b.id
+        self.world.add_object(container)
+        self.enc.add_object(container.id)
+        self.b.possessions.append(container.id)
         target = ObjectInstance(ObjectDefinition('held test object', 12, 12, 12,
             20, 1, 2, 20, tags={'size_category': 'tiny'}), name='Held test object')
-        target.set_position(CartesianPosition(.5, 0, 0))
-        target.parent_container_id = self.b.id
+        target.parent_container_id = container.id
         self.world.add_object(target)
         self.enc.add_object(target.id)
+        self.b.possessions.append(target.id)
         self.enc.mark_aware(self.a.id, target.id)
         self.enc.enable_transactional_progression(quiescent=True,
             rng_owner=RNGCursor(random.Random(413).getstate()))

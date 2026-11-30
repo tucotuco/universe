@@ -99,7 +99,8 @@ _OUTCOMES = {
     'defense': frozenset(('ready', 'unable_to_defend', 'no_threat', 'deflected', 'evaded', 'failed', 'blocked', 'yielded', 'no_space')),
     'run': frozenset(('unplaced', 'no_movement', 'success', 'partial')),
     'spot': frozenset(('unplaced', 'unmodeled_target', 'no_clear_path', 'success', 'failure',
-                       'no_search_access', 'no_audible_evidence', 'impossible')),
+                       'no_search_access', 'no_audible_evidence', 'impossible',
+                       'no_discoverable_entity')),
     'throw': frozenset(('unplaced', 'unavailable', 'released')),
     'experimental_archery': frozenset(('unavailable', 'unsupported_pairing', 'unsupported_trajectory', 'released')),
     'shoot': frozenset(('unavailable', 'unreachable', 'released')),
@@ -1463,11 +1464,21 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
                 held_break_target = (ordinary_object_strike
                     and action.data.get('event_type') == 'break weapon'
                     and recipient.data.get('parent_container_id') in (actor.id, body.id))
+                custody_owner_id = recipient.data.get('parent_container_id')
+                custody_seen = set()
+                while (custody_owner_id is not None and custody_owner_id not in custody_seen
+                       and not (custody_owner_id in participants
+                                and entities.get(custody_owner_id) is not None
+                                and entities[custody_owner_id].category == 'being')):
+                    custody_seen.add(custody_owner_id)
+                    container = entities.get(custody_owner_id)
+                    custody_owner_id = (None if container is None else
+                        container.data.get('parent_container_id'))
+                custody_owner = entities.get(custody_owner_id) if custody_owner_id is not None else None
                 held_object_strike = (ordinary_object_strike
                     and action.data.get('event_type') == 'strike object'
-                    and recipient.data.get('parent_container_id') in participants
-                    and entities[recipient.data['parent_container_id']].category == 'being'
-                    and entities[recipient.data['parent_container_id']].id != action.actor_id
+                    and custody_owner_id in participants and custody_owner is not None
+                    and custody_owner.category == 'being'
                     and recipient.data.get('is_magical') is not True)
                 _require((ordinary_object_strike or missile_contact)
                          and recipient.category in ('object','weapon','armor')

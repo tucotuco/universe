@@ -146,6 +146,17 @@ def _native_spot_actions(candidate, actor_id, sense=None):
     return tuple(actions[key] for key in sorted(actions))
 
 
+def _native_spot_action_pending(candidate, actor_id, sense):
+    """Check scheduling state, not historical discovery outcomes."""
+    pending = set(candidate.encounter.pending_action_list)
+    pending.update(member.action.id
+        for record in candidate.encounter._choice_book._choices.values()
+        if record.view.state == 'accepted'
+        for member in record.members)
+    return any(action.id in pending
+        for action in _native_spot_actions(candidate, actor_id, sense))
+
+
 @dataclass(frozen=True)
 class _MovementPlan:
     decision_id: str
@@ -684,6 +695,10 @@ class GeneratedArenaSession:
                             and (encounter.arena_movement_activation.actor_id!=plan_data.actor_id
                                  or encounter.arena_movement_activation.time!=0))):
                     raise ArenaBrowserRequestError("Saved movement plan disagrees with native activation state")
+            # A saved time-zero Arena becomes playable on successful Load. This
+            # records native activation only; it does not schedule an Action,
+            # advance time, or draw from the restored RNG owner.
+            encounter.activate_arena_from_pristine_state(meta['player_id'], rng_owner=rng_owner)
         except ArenaBrowserRequestError:
             raise
         except (TypeError,ValueError,RuntimeError,KeyError,IndexError) as exc:
@@ -886,13 +901,14 @@ class GeneratedArenaSession:
                       "outcome": self._player_action_outcome}
         spot_action = None
         discovery_actions = {}
-        if self._authored_scenario_id == "arena-spot-demo":
-            for sense in ('spot', 'search', 'listen'):
+        for sense in ('spot', 'search', 'listen'):
+            if sense != 'spot' or self._authored_scenario_id == "arena-spot-demo":
                 spot_candidates = _native_spot_actions(candidate, player.native.being.id, sense)
                 native_spot = (max(spot_candidates, key=lambda item: (item.start_time, item.end_time, item.id))
                                if spot_candidates else None)
                 if native_spot is None:
-                    discovery_actions[sense] = {"name": sense.title(), "status": "available",
+                    discovery_actions[sense] = {"name": sense.title(),
+                                                "status": "available" if candidate.encounter.initiated else "unavailable",
                                                 "outcome": None, "duration_seconds": 6,
                                                 "seconds_remaining": 0}
                     continue
@@ -912,7 +928,7 @@ class GeneratedArenaSession:
                 discovery_actions[sense] = {"name": sense.title(), "status": spot_status,
                     "outcome": spot_outcome, "duration_seconds": 6,
                     "seconds_remaining": max(0, math.ceil(native_spot.end_time-candidate.encounter.time))}
-            spot_action = discovery_actions.get('spot')
+        spot_action = discovery_actions.get('spot')
         pickup_action = None
         if self._pickup_action_id is not None:
             native_pickup = candidate.universe.get_event_by_id(self._pickup_action_id)
@@ -1442,7 +1458,10 @@ class GeneratedArenaSession:
             "selected_entity": selected,
             "action_catalog": action_catalog,
             "action_programs": action_programs,
-            "run_available": self._player_action_id is None and not candidate.encounter.initiated,
+            "run_available": (candidate.encounter.initiated and not any(
+                type(action) is RunAction and action.actor_id == player.native.being.id
+                and action.id in candidate.encounter.pending_action_list
+                for action in candidate.universe.event_history.values())),
             "advance_available": (self._encounter_mode == "arena_vs_arena" or
                                    (disarm_landing_choice is None and ((self._player_action_id is not None
                                     and self._player_action_outcome is None)
@@ -1483,12 +1502,14 @@ class GeneratedArenaSession:
             "spot_reason": ("Native target-free Spot is a six-second Action; it does not disclose a target identity."
                 if self._authored_scenario_id == "arena-spot-demo" and candidate.encounter.initiated
                 else _SPOT_DISABLED),
-            "search_available": (self._authored_scenario_id == "arena-spot-demo"
-                and candidate.encounter.initiated and self._encounter_mode == "player_vs_arena"
-                and discovery_candidate_available['search'] and not discovery_action_pending),
-            "listen_available": (self._authored_scenario_id == "arena-spot-demo"
-                and candidate.encounter.initiated and self._encounter_mode == "player_vs_arena"
-                and discovery_candidate_available['listen'] and not discovery_action_pending),
+            "search_available": (candidate.encounter.initiated
+                and self._encounter_mode == "player_vs_arena"
+                and supported_actions.get(SpotAction, False)
+                and not _native_spot_action_pending(candidate, player.native.being.id, 'search')),
+            "listen_available": (candidate.encounter.initiated
+                and self._encounter_mode == "player_vs_arena"
+                and supported_actions.get(SpotAction, False)
+                and not _native_spot_action_pending(candidate, player.native.being.id, 'listen')),
         }
 
     @staticmethod
@@ -3651,19 +3672,41 @@ class GeneratedArenaSession:
             raise ArenaBrowserRequestError('The native Object-strike scheduler or resolver is unavailable.')
         if type(two_handed) is not bool:
             raise ArenaBrowserRequestError('Two-handed Object-strike grip must be an explicit Boolean.')
-        if evidence is None or evidence.category not in ('object','weapon','armor') or evidence.present_state not in ('ground','present'):
+        if evidence is None or evidence.category not in ('being','object','weapon','armor'):
             raise ArenaBrowserRequestError('Select a currently perceived Object first.')
         encounter = candidate.encounter
         target = candidate.universe.get_object_by_id(entity_id) if type(entity_id) is str else None
+        from being import BeingInstance
         from object import ObjectInstance
         from weapon import WeaponInstance
         from armor import ArmorInstance
-        if type(target) not in (ObjectInstance, WeaponInstance, ArmorInstance) or not encounter.is_aware(player.id, target.id):
+        if type(target) not in (BeingInstance, ObjectInstance, WeaponInstance, ArmorInstance) or not encounter.is_aware(player.id, target.id):
             raise ArenaBrowserRequestError('The selected target is not an observer-authorized native Object.')
-        if target.parent_container_id is not None:
-            raise ArenaBrowserRequestError('This first native branch supports unattended ground Objects only.')
-        if type(target.current.hardness) not in (int,float) or target.current.hardness < 0 or target.current.hit_points <= 0:
+        if type(target) is not BeingInstance and (type(target.current.hardness) not in (int,float)
+                or target.current.hardness < 0 or target.current.hit_points <= 0):
             raise ArenaBrowserRequestError('The Object has no supported material hardness and positive hit points.')
+        holder = None
+        parent_id = target.parent_container_id
+        seen_containers = set()
+        while parent_id is not None and parent_id not in seen_containers:
+            seen_containers.add(parent_id)
+            parent = candidate.universe.get_object_by_id(parent_id)
+            if parent is None:
+                break
+            if isinstance(parent, BeingInstance):
+                holder = parent
+                break
+            parent_id = parent.parent_container_id
+        if holder is not None:
+            size_category = (None if type(target) is BeingInstance
+                             else target.current.size_category())
+            size_category = {'D':'diminutive','T':'tiny','S':'small','M':'medium',
+                'L':'large','H':'huge','G':'gargantuan','C':'colossal'}.get(
+                    size_category,size_category)
+            if (type(target) is not BeingInstance
+                    and (type(size_category) is not str
+                         or type(holder.strategy.defense) is not int)):
+                raise ArenaBrowserRequestError('Attended Object strike requires the adopted object-size and holder-defense facts.')
         if not encounter.initiated or encounter.progression_mode != 'transactional':
             raise ArenaBrowserRequestError('Activate the native Encounter before striking an Object.')
         weapon_id = (self._initial_ready_weapon_id(candidate, player)
@@ -3676,6 +3719,40 @@ class GeneratedArenaSession:
             raise ArenaBrowserRequestError('Strike an Object requires a usable, actually held Weapon.')
         if motion not in weapon.get_melee_types():
             raise ArenaBrowserRequestError(f'The native {weapon.current.obj_type} does not support {motion}.')
+        from hand_resources import functional_hands
+        hands = functional_hands(player.current.body_parts,
+            getattr(getattr(player.current, 'states', None), 'states', {}))
+        weapon_hand = next((hand for hand in ('left hand', 'right hand')
+                            if player.current.body_parts.get(hand) == weapon.id), None)
+        if weapon_hand is None:
+            raise ArenaBrowserRequestError('Object strike requires the Weapon in a represented hand.')
+        actor_size = {None: None, 'diminutive': 'D', 'tiny': 'T', 'small': 'S',
+            'medium': 'M', 'large': 'L', 'huge': 'H', 'gargantuan': 'G',
+            'colossal': 'C'}.get(player.size_category)
+        size_order = 'DTSMLHGC'
+        weapon_size = weapon.get_weapon_size()
+        if two_handed:
+            other_hand = 'left hand' if weapon_hand == 'right hand' else 'right hand'
+            other_object_id = player.current.body_parts.get(other_hand)
+            other_object = (None if other_object_id is None else
+                candidate.universe.get_object_by_id(other_object_id))
+            shield_names = set(candidate.universe.library.weapon_dictionary
+                               .get_objects_in_category('Shields'))
+            size_delta = (None if actor_size not in tuple(size_order) or weapon_size not in tuple(size_order)
+                          else size_order.index(weapon_size) - size_order.index(actor_size))
+            if (weapon_hand not in hands or other_hand not in hands
+                    or size_delta is None or size_delta > 1
+                    or (other_object_id is not None and
+                        (other_object is None or other_object.current.obj_type not in shield_names
+                         or 'buckler' not in other_object.current.obj_type.casefold()))):
+                raise ArenaBrowserRequestError(
+                    'Two-handed Object strike requires two functional hands, known Being and Weapon sizes, and a free other hand or buckler.')
+        elif actor_size in tuple(size_order) and weapon_size in tuple(size_order):
+            size_delta = size_order.index(weapon_size) - size_order.index(actor_size)
+            if size_delta > 1:
+                raise ArenaBrowserRequestError('The Weapon is more than one size category larger than the Being.')
+            if size_delta == 1:
+                raise ArenaBrowserRequestError('A Weapon one size larger than the Being requires two hands.')
         from melee_combat import effective_melee_reach_meters
         reach = effective_melee_reach_meters(player.current, weapon.current)
         action = Action(candidate.universe, encounter.time, encounter.time + 1,
@@ -3689,8 +3766,11 @@ class GeneratedArenaSession:
             prepared = encounter.prepare_action(action)
         except Exception as exc:
             raise ArenaBrowserRequestError('Native Strike an object Choice is unavailable.') from exc
-        distance = (None if player.get_position() is None or target.get_position() is None
-                    else math.dist(player.get_position().as_tuple(),target.get_position().as_tuple()))
+        target_position = target.get_position()
+        if target_position is None and holder is not None:
+            target_position = holder.get_position()
+        distance = (None if player.get_position() is None or target_position is None
+                    else math.dist(player.get_position().as_tuple(), target_position.as_tuple()))
         return action, prepared, distance, reach
 
     def choose_object_strike(self, payload):
@@ -4859,7 +4939,7 @@ class GeneratedArenaSession:
             if name.casefold() in (
                     "two-handed swing at object", "two-handed thrust at object"):
                 motion = "swing" if "swing" in name.casefold() else "thrust"
-                target_view = (None if selected is None or selected.get("category") != "object"
+                target_view = (None if selected is None or selected.get("category") not in ("object", "being")
                     else {"handle": handle, "name": selected["name"],
                           "type": selected["type"], "present_state": selected["present_state"]})
                 weapon_options = (self._object_strike_weapon_options(candidate, player,
@@ -4868,8 +4948,8 @@ class GeneratedArenaSession:
                 pending = self._melee_action_pending(candidate,
                     self._player_melee_action(candidate, player))
                 status = "available" if weapon_options and not pending else "unavailable"
-                reason = ("Choose a held Weapon, both functional hands, and an available second hand (or a buckler); the native resolver applies the adopted damage rule." if status == "available" else
-                    "Select an unattended Object and a held Weapon that passes native two-handed timing, size, reach, path, and hand checks.")
+                reason = ("Choose a held Weapon, both functional hands, and an available second hand (or a buckler); the native resolver applies reach, path, and the adopted damage rule at resolution." if status == "available" else
+                    "Select a perceived Object target and a held Weapon that satisfies native two-handed timing, size, and hand requirements.")
                 catalog_rows.append({"name": name, "group": "Object targets",
                     "target_type": "object", "required_skill": source_row["required_skill"],
                     "is_melee": source_row["is_melee"], "status": status,
@@ -4880,8 +4960,8 @@ class GeneratedArenaSession:
                 continue
             if name.casefold() in ("swing at object", "thrust at object"):
                 motion = "swing" if name.casefold().startswith("swing") else "thrust"
-                status, reason, duration = "unavailable", "Select a perceived, unattended Object with known hardness first.", None
-                object_view = (None if selected is None else {"handle": handle,
+                status, reason, duration = "unavailable", "Select a perceived Object target with supported hardness and hit points first.", None
+                object_view = (None if selected is None or selected.get("category") not in ("object", "being") else {"handle": handle,
                     "name": selected["name"], "type": selected["type"],
                     "present_state": selected["present_state"]})
                 weapon_options = (self._object_strike_weapon_options(candidate, player,
@@ -5595,10 +5675,13 @@ class GeneratedArenaSession:
                 "duration_seconds": charge_duration})
 
         if supported_actions.get(RunAction):
-            run_available = (self._player_action_id is None and not candidate.encounter.initiated)
-            run_reason = ("The native target-free Run Choice can activate this Arena."
+            run_available = (candidate.encounter.initiated and not any(
+                type(action) is RunAction and action.actor_id == player.id
+                and action.id in candidate.encounter.pending_action_list
+                for action in candidate.universe.event_history.values()))
+            run_reason = ("Ordinary target-free Run is available at the current Encounter time."
                           if run_available else
-                          "Run is only accepted as the first player Action; this Encounter is already activated.")
+                          "Run requires an active Encounter and no pending Run Action.")
             run_status = "available" if run_available else "unavailable"
         else:
             run_status = "not_implemented"
@@ -5637,20 +5720,16 @@ class GeneratedArenaSession:
                     if enabled else "Requires an active Encounter, positioned able Being, no existing player plan, and a represented eligible change."),
                 "choices": choices if enabled else []})
         for sense in ('search', 'listen'):
-            sense_candidates = eligible_discovery_targets(
-                candidate.encounter, player.id, sense)
-            sense_eligible = (bool(sense_candidates) if sense == 'search'
-                              else len(sense_candidates) == 1)
-            enabled = (self._authored_scenario_id == "arena-spot-demo"
-                       and candidate.encounter.initiated
+            enabled = (candidate.encounter.initiated
                        and self._encounter_mode == "player_vs_arena"
-                       and sense_eligible)
+                       and supported_actions.get(SpotAction, False)
+                       and not _native_spot_actions(candidate, player.id, sense))
             arena_rows.append({"name": sense.title(), "group": "Discovery Actions",
                 "status": "available" if enabled else "unavailable",
-                "reason": ("Native six-second target-free Action; eligibility uses the authored "
-                    + ("reachable/examinable Object or searchable-area" if sense == 'search' else "audibility")
-                    + " source fact and does not disclose a target identity." if enabled else
-                    "No unfamiliar participant has a supported source fact for this discovery Action.")})
+                "reason": (f"Native six-second target-free {sense.title()}; no candidate or identity is required. "
+                    + ("Authored reachable/examinable premises determine whether discovery can occur." if sense == 'search' else
+                       "Authored audibility premises determine whether discovery can occur.")
+                    if enabled else "Activate the native Encounter before choosing this six-second Action.")})
         if evidence is not None and evidence.category == "being":
             bash_options = self._shield_bash_options(candidate, player, entity_id, evidence)
             catalog_rows.append({
@@ -6080,7 +6159,8 @@ class GeneratedArenaSession:
         ready_object = next((row for row in catalog_rows
                              if row.get("name", "").casefold() == "ready object"), None)
         nock_options = []
-        nock_reason = "Select a held ordinary Bow and compatible held Arrow."
+        nock_reason = ("Nock requires a held ordinary Bow and compatible carried Arrow; "
+                       "it is distinct from the Ready Action and uses its own adopted timing.")
         from weapon import WeaponInstance
         if supported_actions.get(ReadyPreparationAction, False):
             for held_weapon_id in dict.fromkeys(player.current.body_parts.values()):
@@ -6094,7 +6174,6 @@ class GeneratedArenaSession:
                     if row.entity_id == held_weapon_id), None)
                 options, option_reason = self._ready_preparation_options_unlocked(
                     candidate, player, held_weapon_id, held_evidence)
-                nock_reason = option_reason
                 for option in options:
                     if option.get("motion") != "nock":
                         continue
@@ -6189,26 +6268,47 @@ class GeneratedArenaSession:
         # Drop and Regrip use the exact same native state predicates as their
         # existing HTTP Choices. Ask the native scheduler to prepare each
         # candidate before advertising it as selectable.
-        drop_status, drop_reason = "unavailable", "Select an Object held in your functional hand."
+        drop_options = []
+        drop_reason = "No held Object is eligible for a native one-second Drop."
         regrip_status, regrip_reason, regrip_hands = (
             "unavailable", "Select a held Object and an empty functional hand.", [])
-        held_object = (entity_id is not None
-            and entity_id in player.possessions
-            and entity_id in tuple(player.current.body_parts.values()))
+        held_object_ids = tuple(dict.fromkeys(identity for slot, identity
+            in player.current.body_parts.items()
+            if slot in ("left hand", "right hand") and identity is not None))
+        for held_id in held_object_ids:
+            held_evidence = next((row for row in ledger.current
+                if row.entity_id == held_id and row.category == "object"
+                and row.present_state == "carried"), None)
+            held = candidate.universe.get_object_by_id(held_id)
+            held_handle = self._view_handles.get(held_id)
+            if (held is None or held_handle is None or held_evidence is None
+                    or held_id not in player.possessions or held.parent_container_id != player.id):
+                continue
+            try:
+                drop_action = Action(candidate.universe, candidate.encounter.time,
+                    candidate.encounter.time + 1, "drop object", player.id, held_id, None)
+                candidate.encounter.prepare_action(drop_action)
+            except (TypeError, ValueError, RuntimeError) as exc:
+                drop_reason = str(exc)
+                continue
+            drop_options.append({"handle": held_handle,
+                "name": held.name or held.current.obj_type,
+                "type": held.current.obj_type,
+                "hand": next((slot for slot, identity in player.current.body_parts.items()
+                    if identity == held_id), None)})
+        drop_status = "available" if drop_options else "unavailable"
+        if drop_options:
+            drop_reason = "Choose an eligible Object held by this Being; Drop uses the native one-second custody Action."
         selected_view = (None if selected is None else {"handle": handle,
             "name": selected["name"], "type": selected["type"],
             "present_state": selected["present_state"]})
+        held_object = (entity_id is not None
+            and entity_id in player.possessions
+            and entity_id in tuple(player.current.body_parts.values()))
         if held_object and evidence is not None and evidence.category == "object":
             from hand_resources import functional_hands
             obj = candidate.universe.get_object_by_id(entity_id)
             if obj is not None and obj.parent_container_id == player.id:
-                try:
-                    drop_action = Action(candidate.universe, candidate.encounter.time,
-                        candidate.encounter.time + 1, "drop object", player.id, entity_id, None)
-                    candidate.encounter.prepare_action(drop_action)
-                    drop_status, drop_reason = "available", "Drop this exact held Object as a native one-second Action."
-                except (TypeError, ValueError, RuntimeError) as exc:
-                    drop_reason = str(exc)
                 source_hand = next((slot for slot, identity in player.current.body_parts.items()
                                     if slot in ("left hand", "right hand")
                                     and identity == entity_id), None)
@@ -6279,7 +6379,8 @@ class GeneratedArenaSession:
                 pull_reason = "Pull requires an established physical Grip on the selected Being."
         arena_rows.extend((
             {"name": "Drop", "group": "Equipment", "status": drop_status,
-             "reason": drop_reason, "target": selected_view},
+             "reason": drop_reason, "target": selected_view,
+             "drop_options": drop_options},
             {"name": "Regrip", "group": "Equipment", "status": regrip_status,
              "reason": regrip_reason, "target": selected_view, "hands": regrip_hands},
             {"name": "Pull", "action_id": "pull", "event_type": "pull",
@@ -6299,6 +6400,11 @@ class GeneratedArenaSession:
             if type(name) is str and name.casefold() not in contextual:
                 contextual[name.casefold()] = row
         inventory_rows = []
+        inventory_names = {definition["name"].casefold()
+            for definition in _arena_action_inventory()}
+        inventory_source_aliases = {"ready weapon", "shoot fixed location",
+            "shoot being", "shoot object", "touch being", "touch object",
+            "deflect (unarmed)"}
         contextual_aliases = {"draw": "ready weapon"}
         for definition in _arena_action_inventory():
             lookup_name = definition["name"].casefold()
@@ -6321,8 +6427,18 @@ class GeneratedArenaSession:
             row["name"] = definition["name"]
             row["group"] = definition["group"]
             inventory_rows.append(row)
+        controls = {}
+        for row in (*catalog_rows, *arena_rows):
+            name = row.get("name")
+            if (type(name) is str and name.casefold() not in inventory_names
+                    and name.casefold() not in inventory_source_aliases):
+                target_handle = (row.get("target") or {}).get("handle")
+                key = (name.casefold(), row.get("shield_handle"), target_handle,
+                       row.get("event_type"))
+                controls.setdefault(key, row)
         return {"catalog_source": "native Action catalog",
                 "entries": inventory_rows,
+                "controls": list(controls.values()),
                 "program_resources": resources}
 
     def _throw_projectile_options(self, candidate, player, target_id):
@@ -7415,9 +7531,10 @@ class GeneratedArenaSession:
                     candidate.participants[0].native.being.name or "Player")
                 from arena_perception import refresh_candidate_names
                 refresh_candidate_names(encounter)
-                # Keep the Encounter legacy until real Arena activation; the
-                # session cursor is captured explicitly for a time-zero save.
                 rng_cursor = RNGCursor(random.Random(candidate.root_seed).getstate())
+                encounter.activate_arena_from_pristine_state(
+                    candidate.participants[0].native.being.id,
+                    rng_owner=rng_cursor, activation_kind='generated_session_state')
             except ArenaInitializationRefusal as exc:
                 refusal = exc.details.get("refusal", {})
                 message = refusal.get("message", exc.message) if type(refusal) is dict else exc.message
@@ -7536,23 +7653,20 @@ class GeneratedArenaSession:
             return self._view_unlocked()
 
     def choose_run(self):
-        """Accept the player's first native target-free Run Choice."""
+        """Schedule the player's ordinary native target-free Run Action."""
         with self._lock:
             if self._active is None:
                 raise ArenaBrowserRequestError("Generate an Encounter before choosing Run")
-            if self._player_action_id is not None:
-                raise ArenaBrowserRequestError("the first player Action has already been chosen")
             candidate = self._active
-            if candidate.encounter.initiated:
-                raise ArenaBrowserRequestError("the Arena timeline has already been activated")
+            if not candidate.encounter.initiated:
+                raise ArenaBrowserRequestError("Load or activate the Encounter before choosing Run")
             player = candidate.participants[0].native.being
             action = RunAction(candidate.universe, player.id, candidate.encounter.time,
                                duration=1, minimum_distance=0.1, experience=0)
             try:
-                candidate.encounter.activate_arena_for_player_action(
-                    player.id, action, rng_owner=self._rng_cursor)
+                candidate.encounter.schedule_action(action)
             except Exception as exc:
-                raise ArenaBrowserRequestError("native player Choice was not accepted; the Arena remains unchanged") from exc
+                raise ArenaBrowserRequestError("native Run Action was not accepted; the Arena remains unchanged") from exc
             self._player_action_id = action.id
             return self._view_unlocked()
 
@@ -7920,9 +8034,10 @@ class GeneratedArenaSession:
         from activities import SpotAction
         with self._lock:
             candidate = self._active
-            if (candidate is None or self._authored_scenario_id != "arena-spot-demo"
+            if (candidate is None
                     or self._encounter_mode != "player_vs_arena"
                     or not candidate.encounter.initiated
+                    or sense == 'spot' and self._authored_scenario_id != "arena-spot-demo"
                     or not _has_native_transactional_action_contract(SpotAction)):
                 raise ArenaBrowserRequestError("Native target-free discovery is unavailable in this scenario state.")
             player = candidate.participants[0].native.being
@@ -7932,12 +8047,6 @@ class GeneratedArenaSession:
                           for record in candidate.encounter._choice_book._choices.values())
                    for item in _native_spot_actions(candidate, player.id, sense)):
                 raise ArenaBrowserRequestError(f"A native {sense.title()} Action is already underway.")
-            if any(item.id in candidate.encounter.pending_action_list
-                   or any(item.id in record.view.action_ids
-                          and record.view.state in ("accepted", "executing")
-                          for record in candidate.encounter._choice_book._choices.values())
-                   for item in _native_spot_actions(candidate, player.id)):
-                raise ArenaBrowserRequestError("A native discovery Action is already underway.")
             try:
                 from attention_intent import accept_discovery_attention
                 result = accept_discovery_attention(candidate.encounter, player.id, sense)
