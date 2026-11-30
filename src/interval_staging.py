@@ -1621,6 +1621,8 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
     start/end read-set checks detect content/identity drift, not a world lock.
     """
     if type(encounter) is not Encounter:raise UnsupportedEvaluation('native Encounter interval adapter required')
+    if velocities is not None and type(velocities) is not dict:
+        raise UnsupportedEvaluation('movement requires a native velocity dict')
     world=object.__getattribute__(encounter,'__dict__')['universe']
     native_data(world,(Universe,))
     with _native_lock(world):

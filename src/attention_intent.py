@@ -55,7 +55,7 @@ def accept_discovery_attention(encounter, actor_id, sense, *, location_ledger=No
                 return AttentionIntentResult(False, 'not_accepted')
 
         candidates = eligible_discovery_targets(encounter, actor_id, sense)
-        if not candidates:
+        if not candidates or (sense == 'spot' and len(candidates) != 1):
             return AttentionIntentResult(False, 'not_accepted')
 
         target_id = candidates[0] if sense != 'search' else sorted(candidates)[0]
