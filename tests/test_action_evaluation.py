@@ -929,7 +929,8 @@ class TestActionEvaluation(unittest.TestCase):
 
     def test_voluntary_release_releases_only_the_selected_grip_without_rng(self):
         from physical_contact import active_contact_state
-        self.a.set_position(CartesianPosition(-3,0,0)); self.b.set_position(CartesianPosition(.2,0,0))
+        # Keep this Touch fixture within the Being’s actual arm reach.
+        self.a.set_position(CartesianPosition(-.2,0,0)); self.b.set_position(CartesianPosition(.2,0,0))
         self.a.current.body_parts['left hand'] = None
         self.a.current.body_parts['right hand'] = None
         self.a.current.skills.skills['improved grapple'] = 100

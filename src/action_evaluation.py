@@ -3670,6 +3670,9 @@ def _object_strike(snapshot, action, rng):
                     source_hp=own_hp if unarmed_break else weapon.hp
                     effects.append(DamageEffect(action.id,source_id,source_hp,'object'))
             outcome='broken' if breaks else 'normal'
+        if outcome in ('normal', 'miss', 'spectacular miss', 'drop weapon', 'hit self'):
+            effects.append(PracticeEffect(action.id, actor.id,
+                snapshot.entity(action.instrument_id).data['original_type'], 10))
         targets=tuple(sorted({defender.id,*(e.target_id for e in effects)}))
         return ActionProposal(action.id,actor.id,targets,outcome,tuple(effects),metadata=metadata)
     distance = snapshot.distance(actor.id, target.id)
@@ -3688,7 +3691,6 @@ def _object_strike(snapshot, action, rng):
         # An animated Object has Being identity and uses the ordinary creature
         # strike pipeline; no synthetic Being facts are manufactured here.
         from dataclasses import replace as dataclass_replace
-        from types import MappingProxyType
         data = dict(action.data)
         data['event_type'] = action.data['object_motion']
         proposal=_combat(snapshot, dataclass_replace(action, family='melee',
