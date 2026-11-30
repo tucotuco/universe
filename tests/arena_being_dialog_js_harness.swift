@@ -1,0 +1,88 @@
+import Foundation
+import JavaScriptCore
+
+guard CommandLine.arguments.count == 3 else {
+    fputs("usage: arena_being_dialog_js_harness.swift PAGE_HTML ACTION_CATALOG_JSON\n", stderr)
+    exit(2)
+}
+let html = (try? String(contentsOfFile: CommandLine.arguments[1], encoding: .utf8)) ?? ""
+guard let start = html.range(of: "function renderEntities(s){"),
+      let end = html.range(of: "\nfunction show(s){", range: start.lowerBound..<html.endIndex) else {
+    fputs("shipped Being dialog code was not found\n", stderr)
+    exit(2)
+}
+let shippedCode = String(html[start.lowerBound..<end.lowerBound])
+let catalogData = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[2]))
+let catalogJSON = String(data: catalogData, encoding: .utf8)!
+let context = JSContext()!
+context.exceptionHandler = { _, exception in
+    fputs("JavaScript error: \(exception?.toString() ?? "unknown")\n", stderr)
+}
+let prelude = #"""
+function __element(tag){return {tagName:tag.toUpperCase(),style:Object.create(null),children:[],dataset:Object.create(null),attrs:Object.create(null),listeners:Object.create(null),hidden:false,open:false,checked:false,disabled:false,value:'',textContent:'',appendChild(child){this.children.push(child);child.parentNode=this;return child},append(...items){for(const item of items)this.appendChild(item)},setAttribute(name,value){this.attrs[name]=String(value)},getAttribute(name){return this.attrs[name]},get lastChild(){return this.children[this.children.length-1]},addEventListener(name,fn){this.listeners[name]=fn},replaceChildren(...items){this.children=[];for(const item of items)this.appendChild(item)},remove(){if(this.parentNode)this.parentNode.children=this.parentNode.children.filter(x=>x!==this)},focus(){},getBoundingClientRect(){return {left:0,top:0}}}}
+var __body=__element('div'),__entities=__element('div'),__documentBody=__element('body');
+var __elements=Object.create(null);var document={body:__documentBody,createElement:__element,getElementById:id=>id==='dialogBody'?__body:id==='entities'?__entities:(__elements[id]||(__elements[id]=__element('div')))};
+var sessionStorage={values:Object.create(null),getItem(key){return Object.prototype.hasOwnProperty.call(this.values,key)?this.values[key]:null},setItem(key,value){this.values[key]=String(value)}};
+function $(id){return document.getElementById(id)}
+function appendFamilyIcon(){}
+function conciseEntityLabel(entity){return entity.name||entity.type||'Object'}
+var __inspected=null;function inspectEntity(handle){__inspected=handle}
+let currentView=null,mapView=null;
+function __all(root,predicate,result=[]){if(predicate(root))result.push(root);for(const child of root.children||[])__all(child,predicate,result);return result}
+function __text(root){return [root.textContent||'',...(root.children||[]).map(__text)].join(' ')}
+"""#
+context.evaluateScript(prelude)
+context.evaluateScript("globalThis.__catalog = \(catalogJSON)")
+context.evaluateScript(shippedCode)
+guard let hoverStart = html.range(of: "let mapBeingHoverHandle=null,mapBeingHoverTooltip=null;"),
+      let hoverEnd = html.range(of: "let popupKind=null,popupTrigger=null;", range: hoverStart.lowerBound..<html.endIndex) else {
+    fputs("shipped map hover code was not found\n", stderr)
+    exit(2)
+}
+context.evaluateScript(String(html[hoverStart.lowerBound..<hoverEnd.lowerBound]))
+if !html.contains("$('map').addEventListener('pointermove',updateMapBeingHover)") ||
+   !html.contains("$('map').addEventListener('pointerleave',clearMapBeingHover)") {
+    fputs("map marker hover and leave routes were not wired\n", stderr)
+    exit(2)
+}
+let test = #"""
+const identity={display_name:'Tobe (Arena)',native_type:'Human',race:'Human',age:24,age_category:'adult',class_levels:[],stature_inches:68.25,body_weight_pounds:160};
+const character={identity,experience:{total:10000,initial_total:10000,class_allocation:[]},condition:{hit_points_current:10,hit_points_maximum:10,legacy_fatigue_level:0,physical_fatigue_reserves:null,posture:'standing',conditions:[]},anatomy:{status:'available',hands:[{name:'left hand',functional:true,occupancy:'empty'},{name:'right hand',functional:true,occupancy:'empty'}]},abilities:[{name:'STR',score:12}],skills:[{kind:'initial_ordinary',status:'available',skills:[]}],movement:{position_meters:{x:1.234,y:2.286,z:0},cell:{column:2,row:1},hex_facing:3,posture:'standing',selected_plan:null,speed_status:'native'},inventory:{status:'available',items:[],carried_weight_pounds:0,encumbrance_status:'No encumbrance'}};
+const known=[{handle:'being-1',category:'being',name:'Tobe (Arena)',type:'Human',currently_observable:true},{handle:'object-1',category:'object',name:'Dagger',type:'Dagger',currently_observable:true}];
+renderCharacterSheet(character,__catalog,'Actions for Tobe (Arena)',false,known,{source:'test NPC profile'});
+const sections=__body.children.filter(e=>e.className==='being-section');
+const expected=['I. Identity, Experience and Condition','II. Actions','III. Abilities and Skills','IV. Position and movement','V. Equipment and Objects','VI. Action program','VII. Generated NPC specification (cheating)'];
+if(sections.length!==7||sections.map(e=>e.children[0].textContent).join('|')!==expected.join('|'))throw Error('Being dialog does not have the seven required full-width sections in order');
+if(sections[6].open!==false||!__text(sections[6]).includes('test NPC profile')||!__text(sections[6]).includes('Immutable generation-time source record'))throw Error('generated NPC specification content, information boundary, or default collapse is wrong');
+if(__text(sections[5]).includes('Compose an ordered native Action program')||!__text(sections[5]).includes('Add component')||!__text(sections[5]).includes('Submit native program'))throw Error('Action program title or existing composer content is wrong: '+__text(sections[5]));
+const firstGrid=__all(sections[0],e=>e.className==='being-section-grid')[0];
+if(firstGrid.children.length!==2||firstGrid.children[0].children.map(e=>e.children[0].textContent).join(',')!=='Identity,Experience'||firstGrid.children[1].children.map(e=>e.children[0].textContent).join(',')!=='Hands,Condition')throw Error('Identity/Experience/Hands/Condition column order is wrong');
+const skillGrid=__all(sections[2],e=>e.className==='being-section-grid')[0];if(skillGrid.children[0].children[0].children[0].textContent!=='Abilities'||skillGrid.children[1].children[0].children[0].textContent!=='Skills')throw Error('Abilities/Skills columns are wrong');
+const movementText=__text(sections[3]);if(!movementText.includes('(1.2, 2.3, 0.0) m'))throw Error('Being position was not displayed to 0.1 m');
+if(character.movement.position_meters.x!==1.234)throw Error('presentation rounded authoritative position');
+const equipmentGrid=sections[4].children[1].children[0];if(equipmentGrid.children.length!==3||equipmentGrid.children[0].children[0].children[0].textContent!=='Carried Equipment'||equipmentGrid.children[1].children[0].children[0].textContent!=='Other Objects'||equipmentGrid.children[2].className!=='sheet-weight-total')throw Error('Equipment/Object columns or spanning weight row are wrong');
+const catalogRoot=__all(sections[1],e=>e.className==='action-catalog')[0],categories=__all(catalogRoot,e=>e.className==='action-category');
+const groupNames=categories.map(e=>e.children[0].textContent);
+if(groupNames.join('|')!=='General Actions|Direct attacks|Special attacks|Missile weapons|Armed defenses|Unarmed and general defenses|Being and Object manipulation|Movement and positioning|Equipment handling and preparation|Perception')throw Error('Action categories are incomplete or out of order: '+groupNames.join('|'));
+const rows=__all(catalogRoot,e=>e.className==='action-row');if(rows.length!==67||new Set(rows.filter(e=>e.dataset.actionId).map(e=>e.dataset.actionId)).size!==65)throw Error('canonical Action ids are missing or duplicated');const initiallyVisible=rows.filter(e=>!e.hidden);if(initiallyVisible.length!==5||categories.filter(e=>!e.hidden).map(e=>e.children[0].textContent).join('|')!=='General Actions|Direct attacks')throw Error('actionable filtering hid available rows or changed category order');
+const expectedIds=['delay','run','move','swing-at-being','thrust-at-being','two-handed-swing-at-being','two-handed-thrust-at-being','swing-at-object','thrust-at-object','two-handed-swing-at-object','two-handed-thrust-at-object','shield-bash','break-weapon-armed','break-weapon-unarmed','stun','subdue','coup-de-grace','disarm-armed','disarm-unarmed','shoot-object','shoot-fixed-location','throw','nock','span-crossbow','load-crossbow','block','parry','feint-armed','parry-unarmed','feint-unarmed','dodge','yield','deflect','touch','grab-being','grab-object','grapple','grapple-escape','break-hold','pin-from-above','pin-from-below','reverse','takedown','trip','wrest','pull','release-grip','charge','bull-rush','overrun','end-run','change-facing','change-posture','pick-up','draw','ready-object','drop','regrip','don-shield','remove-shield','plant-tower-shield','orient-tower-shield','spot','listen','search'];if(rows.filter(e=>e.dataset.actionId).map(e=>e.dataset.actionId).join('|')!==expectedIds.join('|'))throw Error('canonical Actions are not in the exact adopted presentation order');
+const position=rows.findIndex(e=>e.dataset.actionId==='delay'),run=rows.findIndex(e=>e.dataset.actionId==='run'),move=rows.findIndex(e=>e.dataset.actionId==='move');
+if(position<0||run<0||move<0)throw Error('general Action IDs were not preserved');
+const rowText=id=>__text(rows.find(e=>e.dataset.actionId===id));if(!rowText('swing-at-being').includes('Target: selected Being')||!rowText('deflect').includes('Defensive preparation or response')||!rowText('pick-up').includes('Equipment / possession management')||!rowText('search').includes('Perception Action'))throw Error('Action target and purpose categories are not clearly distinguished');
+const labels=rows.filter(e=>['delay','run','move'].includes(e.dataset.actionId)).map(__text).join(' ');if(!labels.includes('does not target the selected Being'))throw Error('general Actions are described as targeting the selected Being');
+if(__text(__body).includes('HIDDEN-OBJECTIVE-SENTINEL'))throw Error('hidden objective information reached the Being dialog');
+const checkbox=__all(catalogRoot,e=>e.tagName==='INPUT')[0];checkbox.checked=false;checkbox.listeners.change();
+if(rows.some(e=>e.hidden))throw Error('Action group filter did not unhide rows');
+const expand=__all(__body,e=>e.tagName==='BUTTON'&&e.textContent==='Expand all')[0];expand.listeners.click();if(sections.some(e=>!e.open))throw Error('Expand all did not open all seven sections');
+const collapse=__all(__body,e=>e.tagName==='BUTTON'&&e.textContent==='Collapse all')[0];collapse.listeners.click();if(sections.some(e=>e.open))throw Error('Collapse all did not close all seven sections');
+if(Object.keys(sessionStorage.values).filter(k=>k.startsWith(BEING_SECTION_STORAGE_PREFIX)).length!==7)throw Error('section expansion preference was not stored for this session');renderCharacterSheet(character,__catalog,'Actions for Tobe (Arena)',false,known,{source:'test NPC profile'});const restoredSections=__body.children.filter(e=>e.className==='being-section');if(restoredSections.length!==7||restoredSections.some(e=>e.open))throw Error('browser-session section expansion preferences were not restored');
+renderEntities({entities:[known[0]]});const beingButton=__all(__entities,e=>e.className==='entity-being')[0];beingButton.listeners.pointerenter();const tooltip=__all(beingButton,e=>e.getAttribute?e.getAttribute('role')==='tooltip':e.attrs.role==='tooltip')[0];if(!tooltip||tooltip.textContent!=='Tobe (Arena) · Human')throw Error('Being hover did not expose minimal observer-known identity');beingButton.listeners.pointerleave();if(__all(beingButton,e=>e.attrs&&e.attrs.role==='tooltip').length)throw Error('Being hover information persisted after pointer leave');beingButton.listeners.click();if(__inspected!=='being-1')throw Error('click no longer opens Being inspection');
+currentView={entities:[{...known[0],position_meters:{x:10,y:10}}]};mapView={toX:x=>x,toY:y=>y};updateMapBeingHover({clientX:10,clientY:10});if(__documentBody.children.length!==1||__documentBody.children[0].textContent!=='Tobe (Arena) · Human')throw Error('map Being marker hover did not show observer-known identity');updateMapBeingHover({clientX:50,clientY:50});if(__documentBody.children.length!==0)throw Error('map hover information persisted after leaving the Being marker');
+globalThis.__result=JSON.stringify({sections:sections.map(e=>e.children[0].textContent),categoryCount:categories.length,canonicalRows:rows.filter(e=>e.dataset.actionId).length,position:'1.2, 2.3, 0.0',tooltipRemoved:true,mapTooltipRemoved:true,clickPreserved:true});
+"""#
+context.evaluateScript(test)
+if let exception = context.exception?.toString(), !exception.isEmpty {
+    fputs("Being dialog JavaScript harness failed: \(exception)\n", stderr)
+    exit(1)
+}
+print(context.globalObject?.forProperty("__result")?.toString() ?? "{}")
