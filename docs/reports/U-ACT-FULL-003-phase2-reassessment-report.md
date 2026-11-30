@@ -88,9 +88,9 @@ Execution intervals (America/Argentina/Salta, UTC−03:00):
 
 - Earlier recorded interval began `2026-11-30T00:59:47-03:00`; its End and Elapsed were not recorded and are not estimated.
 - Earlier resumed interval began `2026-11-30T02:03:43-03:00`; its End and Elapsed were not recorded and are not estimated.
-- Current closeout execution: Start: `2026-11-30T03:55:50-03:00` | End: `2026-11-30T04:57:47-03:00` | Elapsed: `PT1H1M57S`.
+- Current closeout execution: Start: `2026-11-30T03:55:50-03:00` | End: `2026-11-30T04:59:19-03:00` | Elapsed: `PT1H3M29S`.
 
-Known active time for this closeout is `PT1H1M57S`; the two earlier interval Ends were not recorded and are excluded rather than estimated. Calendar span from the earliest recorded Start to this End is `PT3H58M`, including inactive time.
+Known active time for this closeout is `PT1H3M29S`; the two earlier interval Ends were not recorded and are excluded rather than estimated. Calendar span from the earliest recorded Start to this End is `PT3H59M32S`, including inactive time.
 
 Code checkpoint at task entry: `2369db3b2200b8ce78b67ed0e3e043a42187e2b3`
 Engineering closeout commits: `b30b3ab749411a995489ebf6b3f0db49a34ee618`, `1a93c84cf4448fb176f26ddc60de1f5001d8ab51`, `dc7449a8e9b5710d7081eba81c9c06701dc1e385`, `9117b223f9a115bfd36390ffdd19a33f50c7adbe`, `768afecf8a49ac3068c3ad3833317f364f7c77cd`, `e6c1835a1bbb5ce2d67e8c76d00464f0defea5ce`
