@@ -28,13 +28,15 @@ The unprivileged test attempt failed at socket bind with `PermissionError: Opera
 - `PYTHONPATH=src:examples:tests:../npc-generator .venv/bin/python -m unittest tests.test_playtest_scenario_delivery.TestPlaytestScenarioDelivery.test_all_delivered_starts_load_and_round_trip_on_fresh_production_server -v` — **1 passed**, 17 production Load/Save/Load cycles.
 - Complete focused outputs were captured in local temporary artifacts.
 - `python tools/check_uact_delivery.py --report` and isolated-index publication-safety audit are recorded at closeout below. No full regression suite was run.
+- `python tools/check_uact_delivery.py --report` — **PASS**: canonical 65 Action statuses, sole active program, report/timing consistency, R63 and identity/history safeguards, and seven original projectile archive hashes.
+- `python tools/check_publication_safety.py --staged` — **PASS**, 0 findings, for both the isolated implementation and delivery stages.
 
 ## Execution record
 
 The owner should verify the shipped interface and playtest scenarios. No remaining owner rule decision was identified. No push occurred. Original historical archives, accepted Action scopes and unrelated repository work were preserved.
 
-Execution interval: Start: `2026-12-01T13:17:04Z` | End: `2026-12-01T13:53:23Z` | Elapsed: `PT36M19S`. Entry checkout was `main` at `4efbdbf57e363f8a39f424bf36bd727675a755be`, tracking `origin/main`; the shared worktree/index contained unrelated changes. The audited implementation commit is `af3fac28131b184430e05368cff224dd8b948878`; the audited scenario/documentation delivery is the following scoped local commit.
+Execution interval: Start: `2026-12-01T13:17:04Z` | End: `2026-12-01T13:54:56Z` | Elapsed: `PT37M52S`. Entry checkout was `main` at `4efbdbf57e363f8a39f424bf36bd727675a755be`, tracking `origin/main`; the shared worktree/index contained unrelated changes. Engineering closeout commits: `af3fac28131b184430e05368cff224dd8b948878`, `e3ac5c4f658fe4bb11496c67d5449db5acb099ec`
 
-Code checkpoint at task entry: `4efbdbf57e363f8a39f424bf36bd727675a755be`. Engineering closeout commits: `af3fac28131b184430e05368cff224dd8b948878`
+Code checkpoint at task entry: `4efbdbf57e363f8a39f424bf36bd727675a755be`.
 
 **Execution disposition:** `COMPLETE` for PT-017–PT-021 implementation, focused verification, delivery verification and reporting; return to **OWNER VERIFY**.
