@@ -1933,14 +1933,16 @@ def _shield_allocation_entries(row):
 
 
 def resolve_targeted_throw_arrival(snapshot, flight, projectile_id, rng):
-    """Resolve a represented projectile at its impact boundary.
+    """Resolve a thrown physical missile at its actual represented contact.
 
-    Ordinary Throw retains its point-target roll and adopted miss behavior. An
-    explicitly classified missile is supported only when its represented path
-    intersects a planted tower panel; an unobstructed Shoot target route is not
-    inferred. A Throw miss records its adopted d8 direction, but its unadopted
-    miss distance remains unresolved and is never converted into a guessed position.
+    The native Throw Action freezes aim dispersion in its launch velocity and
+    then shares the Shoot interval flight, geometry, contact ordering, Deflect,
+    impact-profile, custody, and persistence machinery. Arrival never performs
+    an abstract attack roll or manufactures a miss direction.
     """
+    if getattr(flight, 'is_missile', False) is not True:
+        raise EvaluationIntegrityError(
+            'unsupported legacy nonphysical Throw flight classification')
     collision_id = getattr(flight, 'collision_object_id', None)
     target = snapshot.entities.get(collision_id or flight.target_id)
     shield_allocations = tuple(row for row in snapshot.shield_allocations

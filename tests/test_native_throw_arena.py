@@ -1324,21 +1324,10 @@ print(json.dumps({'id':arrow.id,'embed':arrow.__dict__['_projectile_flight'].emb
             action.strategy = Strategy(extra_damage=10)
             actions.append(action)
 
-        # A future ranged producer can supply these facts through the same
-        # persisted release record. Current Throw itself remains non-missile.
-        import observer_proposals
-        evaluate = observer_proposals.evaluate_snapshot
-        def explicit_missile_facts(snapshot, action_ids=None):
-            result = evaluate(snapshot, action_ids)
-            proposals = tuple(replace(proposal, effects=tuple(
-                replace(effect, is_missile=True)
-                if type(effect) is ProjectileReleaseEffect else effect
-                for effect in proposal.effects)) for proposal in result.proposals)
-            return bind_evaluation_result(snapshot, proposals, result.trace,
-                                          result.provisional_rng_state)
-        with patch.object(observer_proposals, 'evaluate_snapshot', explicit_missile_facts):
-            enc.schedule_choice(tuple(actions))
-            enc.step(4)
+        # Native Throw now uses the same physical flight classification as
+        # Shoot; no fixture patch may substitute for the adopted rule path.
+        enc.schedule_choice(tuple(actions))
+        enc.step(4)
 
         # The represented path is already in flight. Moving the intended
         # Being does not erase an obstacle collision earlier on that path.
@@ -1351,6 +1340,13 @@ print(json.dumps({'id':arrow.id,'embed':arrow.__dict__['_projectile_flight'].emb
                                             _decision_preflight=True)
         refusal_rng = _ProvisionalRandom(rng.state)
         refusal_before = (refusal_rng.rng.getstate(), tuple(refusal_rng.trace))
+        from action_evaluation import EvaluationIntegrityError
+        with self.assertRaisesRegex(EvaluationIntegrityError,
+                'legacy nonphysical Throw flight classification'):
+            resolve_targeted_throw_arrival(refusal_snapshot,
+                replace(flights[0], is_missile=False), daggers[0].id, refusal_rng)
+        self.assertEqual((refusal_rng.rng.getstate(), tuple(refusal_rng.trace)),
+                         refusal_before)
         from action_evaluation import _first_tower_shield_path_intersection
         if _first_tower_shield_path_intersection(refusal_snapshot, flights[0]) is not None:
             with self.assertRaisesRegex(UnsupportedEvaluation, 'explicitly represented damage potential'):
@@ -1797,7 +1793,6 @@ print(json.dumps({'time':enc.time,'flights':[asdict(world.get_object_by_id(ident
         self.assertEqual(results[0], results[1])
 
     def test_native_release_and_each_integer_flight_boundary(self):
-        from measured_values import truncate_position
         world, enc, actor, projectile, rng, action = build_native_scene()
         initial_rng = rng.state
         authored_position = projectile.get_position()
@@ -1852,8 +1847,7 @@ print(json.dumps({'time':enc.time,'flights':[asdict(world.get_object_by_id(ident
             self.assertEqual(committed_flight.status, 'in_flight')
             self.assertEqual(state.impact_time, committed_flight.impact_time)
             expected = committed_flight.position_at(boundary)
-            self.assertEqual(projectile.get_position(),
-                             truncate_position(expected))
+            self.assertEqual(projectile.get_position(), expected)
             positions.append(projectile.get_position())
             previous_states.append(state)
         self.assertEqual(projectile.__dict__['_projectile_flight'].status, 'in_flight')
@@ -1979,9 +1973,9 @@ print(json.dumps({'time':enc.time,'flights':[asdict(world.get_object_by_id(ident
         projectile.spatial_state.position=CartesianPosition(before.x+0.25,before.y,before.z)
         with self.assertRaises(StaleInterval):
             validate_interval_candidate(enc,candidate,rng_owner=rng)
-        projectile.spatial_state.position=before
-        # A candidate stays stale once an authoritative dependency was
-        # replaced, even if an equal position is later restored.
+        projectile.spatial_state.position=CartesianPosition(before.x,before.y,before.z)
+        # Replacing the authoritative position with a distinct, equal-valued
+        # object still invalidates the candidate's identity fence.
         with self.assertRaises(StaleInterval):
             validate_interval_candidate(enc,candidate,rng_owner=rng)
 

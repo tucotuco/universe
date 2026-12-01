@@ -746,10 +746,10 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         player = candidate.participants[0].native.being
         player.set_skill_level(candidate.universe.library.skill_dictionary,
             "unarmed combat", 1)
-        candidate.encounter.activate_arena_for_player_action(player.id,
-            DelayAction(candidate.encounter, player.id, 0,
-                candidate.encounter.time), rng_owner=self.session._rng_cursor)
-        candidate.encounter.step(1)
+        status, result = self.request("/api/generated/action-program", {
+            "components": [{"kind": "delay"}]})
+        self.assertEqual(status, 200, result)
+        self.session.advance_one_second()
         status, result = self.request("/api/generated/action-program", {
             "components": [{"kind": "deflect", "handle": None,
                 "deflect_polar_degrees": 65,
@@ -1403,10 +1403,8 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
         projectile_id = universe.make_object_for_being(player.id, "Rock", "Scenario Rock")
         encounter.add_object(projectile_id)
         universe.get_object_by_id(projectile_id).current.weight = 5.0
-        encounter.activate_arena_for_player_action(player.id,
-            DelayAction(encounter, player.id, 0, encounter.time),
-            rng_owner=self.session._rng_cursor)
-        encounter.step(1)
+        # Generate has already activated a time-zero Arena. The player may
+        # choose this Throw immediately; Run/Delay is not initialization.
         view = self.session.public_view()
         target_row = next(row for row in view["entities"]
                           if row["category"] == "being" and row["name"].startswith(target.name))
@@ -1440,7 +1438,7 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
         self.assertIsNone(action.resolution)
         encounter.step(1)
         flight = universe.get_object_by_id(projectile_id).__dict__["_projectile_flight"]
-        self.assertEqual(flight.release_time, 6)
+        self.assertEqual(flight.release_time, 5)
         self.assertEqual(action.resolution.outcome, "released")
         self.assertEqual(flight.target_id, target.id)
         self.assertGreater(math.dist(flight.landing_position.as_tuple(),
@@ -1485,10 +1483,7 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
         encounter, universe = candidate.encounter, candidate.universe
         projectile_id = universe.make_object_for_being(player.id, "Rock", "Scenario Rock")
         encounter.add_object(projectile_id)
-        encounter.activate_arena_for_player_action(player.id,
-            DelayAction(encounter, player.id, 0, encounter.time),
-            rng_owner=self.session._rng_cursor)
-        encounter.step(1)
+        # Exercise the same immediately playable time-zero state as the Arena.
         self.session._rng_cursor.state = random.Random(165).getstate()
         view = self.session.public_view()
         target_row = next(row for row in view["entities"]
@@ -1499,7 +1494,7 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
             "kind": "throw", "handle": target_row["handle"],
             "projectile_handle": projectile_row["handle"]}]})
         self.assertEqual(status, 200)
-        encounter.step(5)
+        encounter.step(6)
         object_data = universe.get_object_by_id(projectile_id).__dict__
         flight = object_data["_projectile_flight"]
         state = object_data["_atomic_projectile_history"][-1]
@@ -1525,10 +1520,8 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
         weapon_id = universe.make_weapon_for_being(player.id, "Dagger", "Scenario Dagger")
         player.set_body_part_holds_object("right hand", weapon_id)
         encounter.add_object(weapon_id)
-        encounter.activate_arena_for_player_action(player.id,
-            DelayAction(encounter, player.id, 0, encounter.time),
-            rng_owner=self.session._rng_cursor)
-        encounter.step(1)
+        # The loaded/generated Arena is active at time zero; no Delay is
+        # required before selecting a native Throw.
         view = self.session.public_view()
         target_row = next(row for row in view["entities"]
             if row["category"] == "being" and row["name"].startswith(target.name))
@@ -1564,10 +1557,7 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
         weapon_id = universe.make_weapon_for_being(player.id, "Dagger", "Coup Dagger")
         player.set_body_part_holds_object("right hand", weapon_id)
         encounter.add_object(weapon_id)
-        encounter.activate_arena_for_player_action(player.id,
-            DelayAction(encounter, player.id, 0, encounter.time),
-            rng_owner=self.session._rng_cursor)
-        encounter.step(1)
+        # Native Coup de grace Throw can be selected as the first Action.
         view = self.session.public_view()
         target_row = next(row for row in view["entities"]
             if row["category"] == "being" and row["name"].startswith(target.name))

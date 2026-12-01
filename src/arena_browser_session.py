@@ -276,6 +276,9 @@ class GeneratedArenaSession:
         self._view_handles = {}
         self._shield_attack_handles = {}
         self._selected_entity_handle = None
+        # Action target is a player-owned parameter selection, independent of
+        # which Being/Object inspector is currently open.
+        self._action_target_entity_id = None
         self._display_names = {}
 
     @property
@@ -865,6 +868,45 @@ class GeneratedArenaSession:
                 return type_key
         return groups[0] + ' weapon'
 
+    def _estimate_visible_movement_category(self, candidate, being, motion_interval):
+        """Report a rate only when current visual speed uniquely matches R61."""
+        from being import BeingInstance
+        if (type(motion_interval) is not tuple or len(motion_interval) != 5
+                or type(being) is not BeingInstance):
+            return None
+        speed = math.sqrt(sum(float(value) ** 2 for value in motion_interval[2:]))
+        if not math.isfinite(speed) or speed <= 1e-9:
+            return None
+        try:
+            from action_evaluation import capture_snapshot
+            from movement_intent import (MovementRateConditions,
+                MovementIntentRefusal, evaluate_movement_rate)
+            snapshot = capture_snapshot(candidate.encounter,
+                int(candidate.encounter.last_processed_boundary) + 1,
+                _decision_preflight=True)
+            terrain = candidate.world_premise.terrain_multiplier
+            hampered = candidate.world_premise.hampered_multiplier
+            if (type(terrain) not in (int, float)
+                    or type(hampered) not in (int, float)):
+                return None
+            matches = set()
+            for rate in ('sprint', 'run', 'jog', 'hustle', 'walk'):
+                for concurrent in (False, True):
+                    conditions = MovementRateConditions(float(terrain),
+                        float(hampered), None, 'forward', concurrent)
+                    try:
+                        result = evaluate_movement_rate(being, rate,
+                            conditions, universe=candidate.universe,
+                            pre_action_snapshot=snapshot)
+                    except (MovementIntentRefusal, TypeError, ValueError):
+                        continue
+                    if math.isclose(speed, result.meters_per_second,
+                            rel_tol=1e-6, abs_tol=1e-6):
+                        matches.add(rate)
+            return next(iter(matches)).title() if len(matches) == 1 else None
+        except (TypeError, ValueError, RuntimeError, KeyError, AttributeError):
+            return None
+
     def _view_unlocked(self):
         if self._active is None:
             return {
@@ -1321,7 +1363,11 @@ class GeneratedArenaSession:
                 player.native.being.id, sense)) == 1)
             for sense in ('search', 'spot', 'listen')}
         action_catalog = self._action_catalog_unlocked(
-            candidate, player.native.being, selected, supported_actions,
+            candidate, player.native.being,
+            (None if self._action_target_entity_id is None else next((
+                row for row in perceived
+                if row.get("handle") == self._view_handles.get(
+                    self._action_target_entity_id)), None)), supported_actions,
             movement_available=movement_available)
         action_programs = self._action_program_views(
             candidate, player.native.being, ledger)
@@ -1331,19 +1377,32 @@ class GeneratedArenaSession:
             ready_preparation_action, delay_action, spot_action, melee_action,
             touch_action, grappling_action, feint_action, coup_de_grace_action,
             object_strike_action, disarm_action, defense_action)
+        def apparent_action_label(row):
+            name = row.get("name")
+            if type(name) is not str or not name:
+                return None
+            target_name = row.get("target_name")
+            target = row.get("target")
+            if (target_name is None and type(target) is dict
+                    and type(target.get("name")) is str):
+                target_name = target["name"]
+            return name + (" → " + target_name if target_name else "")
         player_actions = list(dict.fromkeys(
-            row["name"] for row in activity_fields
+            label for row in activity_fields
             if isinstance(row, dict) and row.get("status") in
                 ("executing", "committed", "preparing")
-            and row.get("seconds_remaining", 1) > 0))
+            and row.get("seconds_remaining", 1) > 0
+            for label in (apparent_action_label(row),) if label is not None))
         for program in action_programs:
             for component in program.get("components", ()):
                 if (component.get("status") == "executing"
                         and component.get("start_seconds", candidate.encounter.time)
                             <= candidate.encounter.time
                         < component.get("end_seconds", candidate.encounter.time)
-                        and component.get("name") not in player_actions):
-                    player_actions.append(component["name"])
+                        and apparent_action_label(component) not in player_actions):
+                    label = apparent_action_label(component)
+                    if label is not None:
+                        player_actions.append(label)
         player_activity = {"actions": player_actions}
         if (self._movement_plan is not None and self._movement_outcome == "progressed"
                 and movement_plan is not None and movement_plan["remaining_distance_meters"] > 0):
@@ -1352,17 +1411,49 @@ class GeneratedArenaSession:
         if (opponent_melee_action is not None
                 and opponent_melee_action.get("status") == "executing"
                 and opponent_melee_action.get("seconds_remaining", 1) > 0):
-            opponent_actions.append(opponent_melee_action["name"])
+            label = opponent_melee_action["name"]
+            if opponent_melee_action.get("target_name"):
+                label += " → " + opponent_melee_action["target_name"]
+            opponent_actions.append(label)
         if (opponent_defense_action is not None
                 and opponent_defense_action.get("status") in ("preparing", "committed", "executing")
                 and opponent_defense_action.get("seconds_remaining", 1) > 0):
-            opponent_actions.append(opponent_defense_action["name"])
+            label = opponent_defense_action["name"]
+            if opponent_defense_action.get("target_name"):
+                label += " → " + opponent_defense_action["target_name"]
+            opponent_actions.append(label)
         opponent_activity_view = {"actions": opponent_actions}
+        # A player's own movement plan is visible as an actual current rate;
+        # a different Being's rate stays absent unless the represented visual
+        # evidence supports a current category.
         opponent_handle = self._view_handles.get(opponent.id)
         for observed in perceived:
-            if (observed.get("currently_observable") is True
-                    and observed.get("handle") == opponent_handle and opponent_actions):
-                observed["apparent_activity"] = opponent_activity_view
+            if observed.get("currently_observable") is not True:
+                continue
+            activity = {"actions": []}
+            if observed.get("handle") == opponent_handle:
+                activity["actions"] = list(opponent_actions)
+            if observed.get("handle") == self._view_handles.get(player.native.being.id):
+                activity["actions"] = list(player_actions)
+                if "movement_category" in player_activity:
+                    activity["movement_category"] = player_activity["movement_category"]
+            elif observed.get("category") == "being":
+                native_being = candidate.universe.get_object_by_id(
+                    next((identity for identity, handle in self._view_handles.items()
+                          if handle == observed.get("handle")), ""))
+                category = (None if native_being is None else
+                    self._estimate_visible_movement_category(candidate,
+                        native_being, tuple(observed["observed_motion_interval"])
+                            if observed.get("observed_motion_interval") is not None
+                            else None))
+                if category is not None:
+                    activity["movement_category"] = category
+            if activity["actions"] or activity.get("movement_category"):
+                observed["apparent_activity"] = activity
+                if (selected_being is not None
+                        and selected is not None
+                        and selected.get("handle") == observed.get("handle")):
+                    selected_being["apparent_activity"] = activity
         discovery_action_pending = any(row.get('status') in ('accepted', 'executing')
                                        for row in discovery_actions.values())
         owned_projectiles = []
@@ -1452,6 +1543,10 @@ class GeneratedArenaSession:
                     "world_premise": candidate.world_premise.public_view(),
                     **candidate.arena_map.public_geometry()},
             "player_apparent_activity": player_activity,
+            "action_target_handle": next((row["handle"] for row in perceived
+                if row.get("currently_observable") is True
+                and row["handle"] == self._view_handles.get(
+                    self._action_target_entity_id)), None),
             "player": {"name": self._player_name,
                        "size_category": player.native.being.size_category,
                        "hex_facing": player.native.being.hex_facing,
@@ -2377,7 +2472,10 @@ class GeneratedArenaSession:
                 or evidence.time < action.start_time + 1
                 or not candidate.encounter.is_aware(player.id, opponent.id)):
             return None
-        return self._defense_action_view(candidate, opponent)
+        view = self._defense_action_view(candidate, opponent)
+        if action.target_id == player.id:
+            view["target_name"] = self._display_names.get(player.id, player.name)
+        return view
 
     def _opponent_defense_decision(self, candidate, actor_index=1):
         actor = candidate.participants[actor_index].native.being
@@ -2741,11 +2839,15 @@ class GeneratedArenaSession:
             return None
         if self._melee_action_pending(candidate, action):
             return {"name": action.event_type.title(), "status": "executing",
+                    "target_name": (self._display_names.get(player.id, player.name)
+                        if action.target_id == player.id else None),
                     "outcome": None,
                     "duration_seconds": action.end_time-action.start_time,
                     "seconds_remaining": max(0, math.ceil(action.end_time-candidate.encounter.time))}
         if action.id in candidate.encounter.cancelled_action_list:
             return {"name": action.event_type.title(), "status": "cancelled",
+                    "target_name": (self._display_names.get(player.id, player.name)
+                        if action.target_id == player.id else None),
                     "outcome": None,
                     "duration_seconds": action.end_time-action.start_time,
                     "seconds_remaining": 0}
@@ -2754,10 +2856,14 @@ class GeneratedArenaSession:
                 int(math.ceil(action.end_time))).action(action.id)
         except (ValueError, KeyError, AttributeError):
             return {"name": action.event_type.title(), "status": "completed",
+                    "target_name": (self._display_names.get(player.id, player.name)
+                        if action.target_id == player.id else None),
                     "outcome": "unavailable",
                     "duration_seconds": action.end_time-action.start_time,
                     "seconds_remaining": 0}
         return {"name": action.event_type.title(), "status": "completed",
+                "target_name": (self._display_names.get(player.id, player.name)
+                    if action.target_id == player.id else None),
                 "outcome": result.facts.outcome,
                 "duration_seconds": action.end_time-action.start_time,
                 "seconds_remaining": 0}
@@ -7609,6 +7715,7 @@ class GeneratedArenaSession:
             self._movement_outcome = None
             self._view_handles = {}
             self._selected_entity_handle = None
+            self._action_target_entity_id = None
             self._display_names = {}
             opponent = candidate.participants[1].native.being
             if opponent.name == self._player_name:
@@ -7640,6 +7747,7 @@ class GeneratedArenaSession:
             self._display_names = {}
             self._view_handles = {}
             self._selected_entity_handle = None
+            self._action_target_entity_id = None
             return self._view_unlocked()
 
     def choose_destination(self, payload):
@@ -7736,6 +7844,32 @@ class GeneratedArenaSession:
                         and not own_object)):
                 raise ArenaBrowserRequestError("entity is not supported by current observer evidence")
             self._selected_entity_handle = handle
+            self._action_target_entity_id = entity_id
+            return self._view_unlocked()
+
+    def select_action_target(self, payload):
+        """Select a currently perceived Action target without opening its inspector."""
+        from arena_perception import ArenaPerceptionLedger
+        if type(payload) is not dict or set(payload) != {"handle"}:
+            raise ArenaBrowserRequestError("Action target selection requires one handle or no target")
+        handle = payload["handle"]
+        with self._lock:
+            if self._active is None:
+                raise ArenaBrowserRequestError("Generate an Encounter before selecting an Action target")
+            player = self._active.participants[0].native.being
+            ledger = object.__getattribute__(player, "__dict__").get("_arena_perception_ledger")
+            if type(ledger) is not ArenaPerceptionLedger or ledger.observer_id != player.id:
+                raise ArenaBrowserRequestError("current observer evidence is unavailable")
+            if handle is None:
+                self._action_target_entity_id = None
+            elif type(handle) is str:
+                entity_id = next((key for key, value in self._view_handles.items()
+                                  if value == handle), None)
+                if entity_id is None or entity_id not in {row.entity_id for row in ledger.current}:
+                    raise ArenaBrowserRequestError("Action target is not currently perceived")
+                self._action_target_entity_id = entity_id
+            else:
+                raise ArenaBrowserRequestError("Action target must be a visible handle or null")
             return self._view_unlocked()
 
     def rename_entity(self, payload):
@@ -7744,7 +7878,8 @@ class GeneratedArenaSession:
         if type(payload) is not dict or set(payload) != {"handle", "name"}:
             raise ArenaBrowserRequestError("entity rename requires exactly handle and name")
         handle = payload["handle"]
-        name = self._validate_name(payload["name"])
+        raw_name = payload["name"]
+        name = "" if type(raw_name) is str and not raw_name.strip() else self._validate_name(raw_name)
         with self._lock:
             if self._active is None or type(handle) is not str:
                 raise ArenaBrowserRequestError("visible entity handle is unavailable")
@@ -7757,7 +7892,10 @@ class GeneratedArenaSession:
             evidence = next((row for row in ledger.current if row.entity_id == entity_id), None)
             if evidence is None:
                 raise ArenaBrowserRequestError("entity is no longer perceived by this observer")
-            self._display_names[entity_id] = name
+            if name:
+                self._display_names[entity_id] = name
+            else:
+                self._display_names.pop(entity_id, None)
             self._selected_entity_handle = handle
             return self._view_unlocked()
 

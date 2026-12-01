@@ -47,7 +47,7 @@ class TestArenaPlaytestUI(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertTrue(run.stdout.startswith("{"), f"Swift stdout={run.stdout!r}; stderr={run.stderr!r}")
         result = json.loads(run.stdout)
-        self.assertEqual(result["categoryCount"], 10)
+        self.assertEqual(result["categoryCount"], 9)
         self.assertEqual(result["canonicalRows"], 65)
         self.assertTrue(result["tooltipRemoved"])
         self.assertTrue(result["clickPreserved"])
@@ -69,6 +69,103 @@ class TestArenaPlaytestUI(unittest.TestCase):
         self.assertNotIn("target", scheduled["player_apparent_activity"])
         self.assertNotIn("seconds_remaining", scheduled["player_apparent_activity"])
         self.assertNotIn("movement_category", scheduled["player_apparent_activity"])
+
+    def test_other_being_movement_category_uses_only_current_observer_motion_evidence(self):
+        from dataclasses import replace
+        from action_evaluation import capture_snapshot
+        from movement_intent import MovementRateConditions, evaluate_movement_rate
+        from test_generated_arena_browser import TestGeneratedArenaBrowser
+
+        helper = TestGeneratedArenaBrowser()
+        helper.setUp()
+        status, view = helper.request("/api/generated/generate", {
+            "starting_experience": "10000", "width_cells": "10",
+            "height_cells": "5", "root_seed": "14",
+            "equipment_mode": "equipped", "opponent_strategy": "none",
+            "encounter_mode": "player_vs_arena"})
+        self.assertEqual(status, 200, view)
+        candidate = helper.session.active_candidate
+        observer, target = (row.native.being for row in candidate.participants)
+        snapshot = capture_snapshot(candidate.encounter,
+            candidate.encounter.last_processed_boundary + 1,
+            _decision_preflight=True)
+        expected = evaluate_movement_rate(target, "jog",
+            MovementRateConditions(candidate.world_premise.terrain_multiplier,
+                candidate.world_premise.hampered_multiplier, None,
+                "forward", False), universe=candidate.universe,
+            pre_action_snapshot=snapshot)
+        ledger = observer.__dict__["_arena_perception_ledger"]
+        prior = ledger._current[target.id]
+        represented = replace(prior, motion_interval=(0.0, 1.0,
+            expected.meters_per_second, 0.0, 0.0))
+        ledger._current[target.id] = represented
+        ledger._history = [represented if row.entity_id == target.id else row
+                           for row in ledger._history]
+
+        projected = helper.session.public_view()
+        target_handle = helper.session._view_handles[target.id]
+        observed = next(row for row in projected["entities"]
+            if row["handle"] == target_handle)
+        self.assertTrue(observed["currently_observable"])
+        self.assertEqual(observed["apparent_activity"]["movement_category"], "Jog")
+        self.assertNotIn("destination", observed["apparent_activity"])
+        self.assertNotIn("target_id", observed["apparent_activity"])
+
+    def test_action_target_selection_and_observer_object_designation_round_trip(self):
+        from arena_browser_session import GeneratedArenaSession
+        from test_generated_arena_browser import TestGeneratedArenaBrowser
+        helper = TestGeneratedArenaBrowser()
+        helper.setUp()
+        status, view = helper.request("/api/generated/generate", {
+            "starting_experience": "10000", "width_cells": "10",
+            "height_cells": "5", "root_seed": "14",
+            "equipment_mode": "equipped", "opponent_strategy": "attack_only",
+            "encounter_mode": "player_vs_arena"})
+        self.assertEqual(status, 200, view)
+        target = next(row for row in view["entities"] if row["category"] == "being")
+        time_before = view["time_seconds"]
+        rng_before = helper.session._rng_cursor.state
+        inspected_before = view["selected_entity"]
+        status, targeted = helper.request("/api/generated/action-target",
+                                          {"handle": target["handle"]})
+        self.assertEqual(status, 200, targeted)
+        self.assertEqual(targeted["time_seconds"], time_before)
+        self.assertEqual(helper.session._rng_cursor.state, rng_before)
+        self.assertEqual(targeted["action_target_handle"], target["handle"])
+        self.assertEqual(targeted["selected_entity"], inspected_before)
+        entries = {row["action_id"]: row for row in targeted["action_catalog"]["entries"]}
+        self.assertEqual(entries["swing-at-being"]["status"], "available")
+        status, untargeted = helper.request("/api/generated/action-target", {"handle": None})
+        self.assertEqual(status, 200, untargeted)
+        self.assertIsNone(untargeted["action_target_handle"])
+        self.assertEqual(untargeted["time_seconds"], time_before)
+        self.assertEqual(helper.session._rng_cursor.state, rng_before)
+        self.assertEqual({row["action_id"]: row for row in untargeted["action_catalog"]["entries"]}
+                         ["swing-at-being"]["status"], "unavailable")
+
+        object_row = next(row for row in untargeted["entities"]
+                          if row["category"] == "object" and row["currently_observable"])
+        original_name = object_row["name"]
+        designated = "Owner's sample item"
+        status, renamed = helper.request("/api/generated/rename-entity",
+            {"handle": object_row["handle"], "name": designated})
+        self.assertEqual(status, 200, renamed)
+        self.assertEqual(next(row for row in renamed["entities"]
+                              if row["handle"] == object_row["handle"])["name"], designated)
+        wire = helper.session.save_encounter_bytes()
+        restored = GeneratedArenaSession()
+        loaded = restored.load_encounter_bytes(wire)
+        self.assertEqual(next(row for row in loaded["entities"]
+                              if row["name"] == designated)["name"], designated)
+        loaded_object = next(row for row in loaded["entities"] if row["name"] == designated)
+        reset = restored.rename_entity({"handle": loaded_object["handle"], "name": ""})
+        self.assertEqual(next(row for row in reset["entities"]
+                              if row["category"] == "object" and row["name"] == original_name)["name"], original_name)
+        restored_wire = restored.save_encounter_bytes()
+        fresh = GeneratedArenaSession()
+        reloaded = fresh.load_encounter_bytes(restored_wire)
+        self.assertEqual(next(row for row in reloaded["entities"]
+                              if row["category"] == "object" and row["name"] == original_name)["name"], original_name)
 
     def test_scenario00_production_http_routes_load_inspect_and_run_catalog(self):
         from test_generated_arena_browser import TestGeneratedArenaBrowser

@@ -1302,8 +1302,8 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
                  and action.instrument_id == effect.target_id
                  and recipient.category in ('object','weapon'),
                  'projectile release must target its declared Object instrument')
-        _require(type(getattr(effect, 'is_missile', False)) is bool,
-                 'projectile release has an invalid missile-path classification')
+        _require(effect.is_missile is True,
+                 'Throw release must publish a physical missile path')
         _require(effect.release_time == action.boundary and effect.impact_time > effect.release_time
                  and action.nominal_end-action.start==expected_duration,
                  'invalid projectile release chronology')
