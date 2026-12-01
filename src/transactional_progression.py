@@ -1067,7 +1067,7 @@ def step_transactionally(encounter,duration,velocities,velocity_frame,*,adult_me
     _schedule_automatic_hold_check(encounter, encounter.time + 1)
     if not binding.running.acquire(blocking=False):raise TransactionalProgressionError('reentrant/concurrent transactional progression')
     try:
-        completed=[];motion=None;facing_updates=None;movement_stop_times=None;movement_targets=None;movement_decision_ids=[]
+        completed=[];motion=None;facing_updates=None;movement_stop_times=None;movement_targets=None;movement_decision_ids=[];movement_outcomes=[]
         first_initial_schedule=None
         first_initial_entities=None
         while encounter.time<end:
@@ -1113,9 +1113,11 @@ def step_transactionally(encounter,duration,velocities,velocity_frame,*,adult_me
                                                      validate_arena_movement_paths)
                         validate_grip_relative_movement(tuple(prepared for _,prepared in prepared_rows),
                                                         context.snapshot)
-                        validate_arena_movement_paths(
-                            tuple(prepared for _, prepared in prepared_rows),
-                            context.snapshot)
+                        prepared_rows = list(zip(
+                            [intent for intent, _ in prepared_rows],
+                            validate_arena_movement_paths(
+                                tuple(prepared for _, prepared in prepared_rows),
+                                context.snapshot)))
                         motion={intent.actor_id:prepared.velocity_meters_per_second
                                 for intent,prepared in prepared_rows}
                         facing_updates={intent.actor_id:prepared.facing_update
@@ -1130,6 +1132,10 @@ def step_transactionally(encounter,duration,velocities,velocity_frame,*,adult_me
                                               for intent,prepared in arrivals}
                         movement_decision_ids.extend(intent.decision_id
                                                      for intent,_ in prepared_rows)
+                        movement_outcomes.extend(
+                            (intent.actor_id, "occupied_next_hex")
+                            for intent, prepared in prepared_rows
+                            if prepared.blocked_by_occupied_hex)
                     else:
                         motion=dict(_motion(positions,velocities,encounter.local_frame,velocity_frame,end-start))
                         from movement_intent import validate_arena_velocity_paths
@@ -1149,7 +1155,8 @@ def step_transactionally(encounter,duration,velocities,velocity_frame,*,adult_me
                     # one interval; later boundaries in a long step are normal.
                     adult_member_candidate=None
                 finally:_ROUTED_OWNERSHIP.pop(id(encounter),None)
-        result=EncounterStep(start,end,tuple(motion),tuple(completed),tuple(movement_decision_ids))
+        result=EncounterStep(start,end,tuple(motion),tuple(completed),tuple(movement_decision_ids),
+                             tuple(movement_outcomes))
     finally:binding.running.release()
     # Optional native history recording observes only receipts that survived
     # the full publisher and rollback boundary. It runs after the progression

@@ -77,7 +77,9 @@ class TestArenaPlaytestUI(unittest.TestCase):
                                   "discardNoSend": True, "escapeDiscards": True,
                                   "backdropDiscards": True, "replacementDiscards": True,
                                   "emptyCommitNoAction": True,
-                                  "duplicateSuppressed": True, "fetchCalls": 3})
+                                  "setKeepOpen": True, "setUndoBaseline": True,
+                                  "failedSetRetainsDraft": True,
+                                  "duplicateSuppressed": True, "fetchCalls": 5})
 
     def test_player_apparent_action_projection_contains_only_current_action_labels(self):
         from test_generated_arena_browser import TestGeneratedArenaBrowser
@@ -91,10 +93,163 @@ class TestArenaPlaytestUI(unittest.TestCase):
         self.assertEqual(status, 200, generated)
         status, scheduled = helper.request("/api/generated/run", {})
         self.assertEqual(status, 200, scheduled)
-        self.assertEqual(scheduled["player_apparent_activity"]["actions"], ["Run"])
+        run_activity = scheduled["player_apparent_activity"]["actions"]
+        self.assertEqual(len(run_activity), 1)
+        self.assertRegex(run_activity[0], r"^Run in 1s \(t=1\)$")
         self.assertNotIn("target", scheduled["player_apparent_activity"])
         self.assertNotIn("seconds_remaining", scheduled["player_apparent_activity"])
         self.assertNotIn("movement_category", scheduled["player_apparent_activity"])
+
+    def test_observer_follow_plan_round_trips_and_retains_native_target_identity(self):
+        from arena_browser_session import GeneratedArenaSession
+        from test_generated_arena_browser import TestGeneratedArenaBrowser
+
+        helper = TestGeneratedArenaBrowser()
+        helper.setUp()
+        status, view = helper.request("/api/generated/generate", {
+            "starting_experience": "10000", "width_cells": "10",
+            "height_cells": "5", "root_seed": "20261201",
+            "equipment_mode": "equipped", "opponent_strategy": "none",
+            "encounter_mode": "player_vs_arena"})
+        self.assertEqual(status, 200, view)
+        target = next(row for row in view["entities"]
+                      if row["category"] == "being" and row["handle"] != view["player"]["handle"])
+        status, followed = helper.request("/api/generated/follow", {
+            "handle": target["handle"], "rate": "walk", "facing_policy": "turn"})
+        self.assertEqual(status, 200, followed)
+        target_id = helper.session._movement_plan.target_id
+        self.assertEqual(helper.session._view_handles[target_id], target["handle"])
+        self.assertEqual(followed["movement_plan"]["target_handle"], target["handle"])
+
+        status, archive = helper.request("/api/generated/save")
+        self.assertEqual(status, 200)
+        original = helper.session
+        restored = GeneratedArenaSession(root_seed_factory=lambda: 999)
+        helper.session = restored
+        status, loaded = helper.request("/api/generated/load", raw_body=archive)
+        self.assertEqual(status, 200, loaded)
+        self.assertEqual(restored._movement_plan.target_id, target_id)
+        self.assertEqual(loaded["time_seconds"], 0)
+        self.assertEqual(loaded["movement_plan"]["target_handle"],
+                         restored._view_handles[target_id])
+        self.assertEqual(restored._movement_plan.accepted_at, 0)
+        original_client = TestGeneratedArenaBrowser()
+        original_client.setUp()
+        original_client.session = original
+        for client in (original_client, helper):
+            status, advanced = client.request("/api/generated/advance", {"seconds": 1})
+            self.assertEqual(status, 200, advanced)
+        original_player = original.active_candidate.participants[0].native.being
+        restored_player = restored.active_candidate.participants[0].native.being
+        self.assertEqual(original_player.get_position(), restored_player.get_position())
+        self.assertEqual(original._rng_cursor.state, restored._rng_cursor.state)
+
+    def test_committed_melee_approach_stops_at_reach_resolves_and_clears(self):
+        from arena_browser_session import GeneratedArenaSession
+        from test_generated_arena_browser import TestGeneratedArenaBrowser
+
+        helper = TestGeneratedArenaBrowser()
+        helper.setUp()
+        status, generated = helper.request("/api/generated/generate", {
+            "starting_experience": "10000", "width_cells": "10",
+            "height_cells": "5", "root_seed": "20261201",
+            "equipment_mode": "equipped", "opponent_strategy": "none",
+            "encounter_mode": "player_vs_arena"})
+        self.assertEqual(status, 200, generated)
+        candidate = helper.session.active_candidate
+        player, target_native = (row.native.being for row in candidate.participants)
+        target = next(row for row in generated["entities"]
+                      if row["category"] == "being")
+        status, accepted = helper.request("/api/generated/action-program", {
+            "components": [{"kind": "melee", "motion": "thrust",
+                "handle": target["handle"], "strategy": {"attack": 0}}]})
+        self.assertEqual(status, 200, accepted)
+        plan = helper.session._movement_plan
+        self.assertEqual(plan.target_id, target_native.id)
+        self.assertIsNotNone(plan.associated_action_id)
+        action = next(member.action
+            for record in candidate.encounter._choice_book._choices.values()
+            for member in record.members if member.action.id == plan.associated_action_id)
+        self.assertEqual(plan.rate, "walk")
+
+        status, first = helper.request("/api/generated/advance", {"seconds": 1})
+        self.assertEqual(status, 200, first)
+        first_position = player.get_position()
+        self.assertEqual(first["time_seconds"], 1)
+        self.assertEqual(first["movement_plan"]["target_handle"], target["handle"])
+        wire = helper.session.save_native_encounter_bytes()
+        restored = GeneratedArenaSession(root_seed_factory=lambda: 1)
+        restored.load_encounter_bytes(wire)
+        restored_helper = TestGeneratedArenaBrowser()
+        restored_helper.setUp()
+        restored_helper.session = restored
+        for client in (helper, restored_helper):
+            status, state = client.request("/api/generated/advance", {"seconds": 1})
+            self.assertEqual(status, 200, state)
+            self.assertEqual(state["movement_outcome"], "within_reach")
+        restored_player = restored.active_candidate.participants[0].native.being
+        self.assertEqual(player.get_position(), restored_player.get_position())
+        self.assertEqual(helper.session._rng_cursor.state, restored._rng_cursor.state)
+        self.assertEqual(player.get_position(), first_position)
+
+        for client in (helper, restored_helper):
+            self.assertEqual(client.request("/api/generated/advance", {"seconds": 1})[0], 200)
+            self.assertEqual(client.request("/api/generated/advance", {"seconds": 1})[0], 200)
+        self.assertIn(action.id, candidate.encounter.finished_action_list)
+        self.assertIsNone(helper.session._movement_plan)
+        self.assertIsNone(restored._movement_plan)
+        self.assertEqual(player.get_position(), restored_player.get_position())
+
+    def test_replacing_melee_cancels_associated_approach_and_restores_history(self):
+        from arena_browser_session import GeneratedArenaSession
+        from test_generated_arena_browser import TestGeneratedArenaBrowser
+
+        helper = TestGeneratedArenaBrowser()
+        helper.setUp()
+        status, generated = helper.request("/api/generated/generate", {
+            "starting_experience": "10000", "width_cells": "10",
+            "height_cells": "5", "root_seed": "20261201",
+            "equipment_mode": "equipped", "opponent_strategy": "none",
+            "encounter_mode": "player_vs_arena"})
+        self.assertEqual(status, 200, generated)
+        target = next(row for row in generated["entities"]
+                      if row["category"] == "being")
+        status, attack = helper.request("/api/generated/action-program", {
+            "components": [{"kind": "melee", "motion": "thrust",
+                "handle": target["handle"], "strategy": {"attack": 0}}]})
+        self.assertEqual(status, 200, attack)
+        encounter = helper.session.active_candidate.encounter
+        replaced_id = helper.session._movement_plan.associated_action_id
+
+        status, replacement = helper.request("/api/generated/action-program", {
+            "components": [{"kind": "delay", "strategy": {"defense": 0}}],
+            "replace_pending": True})
+        self.assertEqual(status, 200, replacement)
+        self.assertIsNone(helper.session._movement_plan)
+        self.assertIn(replaced_id, encounter.cancelled_action_list)
+        replaced = helper.session.active_candidate.universe.get_event_by_id(replaced_id)
+        self.assertEqual(replaced.cancellation_reason, "replaced")
+
+        original = helper.session
+        wire = original.save_native_encounter_bytes()
+        restored = GeneratedArenaSession(root_seed_factory=lambda: 1)
+        restored.load_encounter_bytes(wire)
+        restored_helper = TestGeneratedArenaBrowser()
+        restored_helper.setUp()
+        restored_helper.session = restored
+        restored_encounter = restored.active_candidate.encounter
+        restored_action = restored.active_candidate.universe.get_event_by_id(replaced_id)
+        self.assertIn(replaced_id, restored_encounter.cancelled_action_list)
+        self.assertEqual(restored_action.cancellation_reason, "replaced")
+        for client in (helper, restored_helper):
+            status, view = client.request("/api/generated/advance", {"seconds": 1})
+            self.assertEqual(status, 200, view)
+        self.assertEqual(encounter.time, restored_encounter.time)
+        self.assertEqual(encounter.cancelled_action_list,
+                         restored_encounter.cancelled_action_list)
+        self.assertEqual(encounter.finished_action_list,
+                         restored_encounter.finished_action_list)
+        self.assertEqual(original._rng_cursor.state, restored._rng_cursor.state)
 
     def test_other_being_movement_category_uses_only_current_observer_motion_evidence(self):
         from dataclasses import replace

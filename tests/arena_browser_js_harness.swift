@@ -62,11 +62,13 @@ var __calls=[];
 var __lastPlan=null;
 function __refreshActionCatalog(){
   const entries=__serverState.action_catalog&&__serverState.action_catalog.entries||[];
+  const controls=__serverState.action_catalog&&__serverState.action_catalog.controls||[];
+  const allActions=[...entries,...controls];
   const run=entries.find(e=>e.name==='Run');
   if(run&&run.status!=='not_implemented'){run.status=__serverState.run_available?'available':'unavailable';run.reason=__serverState.run_available?'The native target-free Run Choice can activate this Arena.':'Run is only accepted as the first player Action; this Encounter is already activated.'}
   const pickup=entries.find(e=>e.name==='Pick up');
   if(pickup){const target=__serverState.selected_entity;pickup.target=target?{handle:target.handle,name:target.name,type:target.type,present_state:target.present_state}:null;if(__serverState.pickup_action&&__serverState.pickup_action.status==='executing'){pickup.status='unavailable';pickup.reason='A native Pick up Action is already resolving.'}else if(!target||target.category!=='object'||target.present_state!=='ground'){pickup.status='unavailable';pickup.reason='Select a currently perceived ground Object first.'}else if(!__serverState.run_available&&target.pickup_available){pickup.status='available';pickup.reason='Native one-second Pick up is currently available for this Object.'}else{pickup.status='unavailable';pickup.reason=target.pickup_unavailable_reason||'Move into the same hex as this Object before choosing Pick up.'}}
-  const ready=entries.find(e=>e.name.toLowerCase()==='ready weapon');if(ready){const target=__serverState.selected_entity;ready.target=target?{handle:target.handle,name:target.name,type:target.type,present_state:target.present_state}:null;if(__enableDrawableDraw&&target&&target.present_state==='carried'){ready.hands=['right hand'];ready.status='available';ready.display_name='Draw (2 s)';ready.reason='Test-authored worn sheath and free right hand; native ordinary drawing takes 2 seconds.'}else{ready.hands=[];ready.status='unavailable';ready.reason=target&&/held in (left|right) hand/.test(target.equipment_status||'')?'This Weapon is already held/readied.':target&&target.present_state==='carried'?'The carried Dagger has no authored drawable source location. Ground Pick up does not designate a sheath or hand; retrieval time is undetermined. Ordinary drawing is 2 seconds; post-strike re-readying is separate.':'Select a currently perceived, carried Weapon first.'}}
+  const ready=allActions.find(e=>e.action_id==='draw'||['draw','ready weapon'].includes(e.name.toLowerCase()));if(ready){const target=__serverState.selected_entity;ready.target=target?{handle:target.handle,name:target.name,type:target.type,present_state:target.present_state}:null;if(__enableDrawableDraw&&target&&target.present_state==='carried'){ready.hands=['right hand'];ready.status='available';ready.display_name='Draw (2 s)';ready.reason='Test-authored worn sheath and free right hand; native ordinary drawing takes 2 seconds.'}else{ready.hands=[];ready.status='unavailable';ready.reason=target&&/held in (left|right) hand/.test(target.equipment_status||'')?'This Weapon is already held/readied.':target&&target.present_state==='carried'?'The carried Dagger has no authored drawable source location. Ground Pick up does not designate a sheath or hand; retrieval time is undetermined. Ordinary drawing is 2 seconds; post-strike re-readying is separate.':'Select a currently perceived, carried Weapon first.'}}
 }
 function __response(){return {ok:true,json:()=>Promise.resolve(JSON.parse(JSON.stringify(__serverState)))}}
 function __clickMap(clientX,clientY){
@@ -93,6 +95,14 @@ function fetch(path,options={}){
       rate:b.rate,facing_policy:b.facing_policy,remaining_distance_meters:1};
     __lastPlan=JSON.parse(JSON.stringify(__serverState.movement_plan));
     __serverState.advance_available=true;__serverState.movement_outcome='destination_selected';
+  } else if(path==='/api/generated/follow'){
+    const target=__serverState.entities.find(e=>e.handle===body.handle);
+    if(!target)throw Error('shipped Follow submitted a handle outside current observer evidence');
+    __serverState.movement_plan={destination_cell:JSON.parse(JSON.stringify(target.cell)),
+      destination_position_meters:JSON.parse(JSON.stringify(target.position_meters)),
+      target_handle:body.handle,tracking_lost:false,rate:body.rate,
+      facing_policy:body.facing_policy,remaining_distance_meters:1};
+    __serverState.advance_available=true;__serverState.movement_outcome='tracking';
   } else if(path==='/api/generated/run'){
     __serverState.run_available=false;__serverState.advance_available=true;
     __serverState.player_action={name:'Run',status:'executing',outcome:null};__refreshActionCatalog();
@@ -122,6 +132,10 @@ function fetch(path,options={}){
     __serverState.movement_outcome=__serverState.movement_outcome||'progressed';
   } else if(path==='/api/generated/inspect'){
     __serverState.selected_entity=__serverState.entities.find(e=>e.handle===body.handle)||null;
+    if(__serverState.selected_entity&&__serverState.selected_entity.category==='being'){
+      const e=__serverState.selected_entity;
+      __serverState.selected_being={identity:{display_name:e.name,native_type:e.type,race:'Unknown',age:null,age_status:'Unknown',age_category:'Unknown',class_levels:null,class_levels_status:'Unknown',stature_inches:null,body_weight_pounds:null},experience:{total:null,initial_total:null,class_allocation:null,class_allocation_status:'Unknown'},abilities:[],skills:[],condition:{hit_points_current:null,hit_points_maximum:null,hit_points_maximum_status:'Unknown',legacy_fatigue_level:null,physical_fatigue_reserves:null,posture:'Unknown',conditions:null,status:'Unknown'},anatomy:{status:'unknown',hands:[]},movement:{position_meters:e.position_meters,cell:e.cell,hex_facing:null,posture:'Unknown',selected_plan:null,speed_status:'Unknown'},inventory:{status:'unavailable',items:[],carried_weight_pounds:null,encumbrance_status:'Unavailable from observer evidence.'}};
+    } else __serverState.selected_being=null;
     if(__serverState.selected_entity&&__serverState.selected_entity.category==='object'){
       const e=__serverState.selected_entity,p=__serverState.player.cell;
       e.pickup_available=!__serverState.run_available&&e.present_state==='ground'&&e.cell&&p&&e.cell.column===p.column&&e.cell.row===p.row;
@@ -174,13 +188,26 @@ globalThis.__done=false;globalThis.__failure='';globalThis.__result='';
   await generate.onclick();
   const generateRequest=__calls.find(call=>call.path==='/api/generated/generate');
   if(!generateRequest||generateRequest.body.starting_experience!=='10000'||generateRequest.body.width_cells!=='12'||generateRequest.body.height_cells!=='10')throw Error('Generate did not submit the displayed XP/map defaults');
+  const columns=__element('destinationColumn'),rows=__element('destinationRow'),follow=__element('followTarget');
+  if(columns.children.length!==currentView.map.width_cells||rows.children.length!==currentView.map.height_cells)throw Error('destination dimensions do not match the active map bounds');
+  const destinationColumn=(currentView.player.cell.column+1)%currentView.map.width_cells;
+  const destinationRow=(currentView.player.cell.row+1)%currentView.map.height_cells;
+  columns.value=String(destinationColumn);rows.value=String(destinationRow);__element('rate').value='jog';__element('facingPolicy').value='maintain';
+  await __element('chooseDimensionDestination').onclick();
+  const dimensionRequest=__calls.find(call=>call.path==='/api/generated/destination');
+  if(!dimensionRequest||dimensionRequest.body.column!==destinationColumn||dimensionRequest.body.row!==destinationRow||dimensionRequest.body.rate!=='jog'||dimensionRequest.body.facing_policy!=='maintain')throw Error('independent shipped destination dimensions/parameters were not submitted');
+  const perceivedTarget=currentView.entities.find(e=>e.currently_observable&&e.category==='being'&&e.handle!==currentView.player.handle);
+  if(!perceivedTarget||!follow.children.some(option=>option.value===perceivedTarget.handle))throw Error('Follow selector omitted a currently observed Being');
+  follow.value=perceivedTarget.handle;await __element('chooseFollowTarget').onclick();
+  const followRequest=__calls.find(call=>call.path==='/api/generated/follow');
+  if(!followRequest||followRequest.body.handle!==perceivedTarget.handle||followRequest.body.rate!=='jog'||followRequest.body.facing_policy!=='maintain'||currentView.movement_plan.target_handle!==perceivedTarget.handle)throw Error('shipped Follow did not submit observer handle and retain the target identity');
   await __element('loadFile').listeners.click();
   if(__element('saveFileInput').pickerCount!==1&&__element('saveFileInput').clickCount!==1)throw Error('Load Encounter did not activate the native file picker');
   const input=__element('saveFileInput');input.files=[{size:123,name:'saved.uarena'}];
   await input.listeners.change({target:input});
   const loadRequest=__calls.find(call=>call.path==='/api/generated/load');
   if(!loadRequest||loadRequest.method!=='POST'||loadRequest.body.size!==123||loadRequest.headers['Content-Type']!=='application/octet-stream')throw Error('selected native save file was not submitted to the Load route');
-  globalThis.__result=JSON.stringify({defaults:{xp:__element('xp').value,width:__element('width').value,height:__element('height').value},generateEnabled:!generate.disabled,invalidWidthExplanation:'specific',generateBody:generateRequest.body,loadPickerActivated:true,loadBody:loadRequest.body,loadContentType:loadRequest.headers['Content-Type']});
+  globalThis.__result=JSON.stringify({defaults:{xp:__element('xp').value,width:__element('width').value,height:__element('height').value},generateEnabled:!generate.disabled,invalidWidthExplanation:'specific',generateBody:generateRequest.body,destination:{column:dimensionRequest.body.column,row:dimensionRequest.body.row,rate:dimensionRequest.body.rate,facing_policy:dimensionRequest.body.facing_policy},follow:{handle:followRequest.body.handle,rate:followRequest.body.rate,facing_policy:followRequest.body.facing_policy},loadPickerActivated:true,loadBody:loadRequest.body,loadContentType:loadRequest.headers['Content-Type']});
 })().then(()=>globalThis.__done=true).catch(e=>{globalThis.__failure=String(e);globalThis.__done=true});
 """# : meleeOnly ? #"""
 globalThis.__done=false;globalThis.__failure='';globalThis.__result='';
@@ -215,11 +242,13 @@ globalThis.__done=false;globalThis.__failure='';globalThis.__result='';
   if(!__element('entityDialog').open||currentView.selected_entity.handle!==dagger.handle)throw Error('carried Dagger could not be inspected in its Entity popup');
   if(!__find(__element('dialogBody'),'pickup').disabled)throw Error('carried scenario Dagger incorrectly exposed ground Pick up');
   await __element('dialogClose').listeners.click();
+  await row.listeners.click();
+  await __element('dialogClose').listeners.click();
   await __clickPlayer();
   const actions=__find(__element('dialogBody'),'actionSelector');
   if(!actions)throw Error('Character popup omitted native Actions');actions.open=true;actions.listeners.toggle();
   const button=__find(__element('dialogBody'),'actionReadyWeapon'),hand=__find(__element('dialogBody'),'readyWeaponHand');
-  if(!button||button.disabled||button.textContent!=='Draw (2 s)'||!hand||hand.value!=='right hand')throw Error('eligible native Draw or authored free hand was not available');
+  if(!button||button.disabled||button.textContent!=='Draw (2 s)'||!hand||hand.value!=='right hand')throw Error('eligible native Draw or authored free hand was not available: '+JSON.stringify({button:button&&{disabled:button.disabled,text:button.textContent},hand:hand&&hand.value,draw:[...(currentView.action_catalog.entries||[]),...(currentView.action_catalog.controls||[])].find(x=>x.action_id==='draw'),selected:currentView.selected_entity}));
   await button.listeners.click();
   if(currentView.time_seconds!==0||currentView.ready_weapon_action.status!=='executing'||currentView.ready_weapon_action.seconds_remaining!==2)throw Error('Draw did not submit as the first player Choice at native time zero');
   if(!__element('actionResult').textContent.includes('awaiting two seconds'))throw Error('browser did not explain the pending Draw boundary');
@@ -245,7 +274,7 @@ globalThis.__done=false;globalThis.__failure='';globalThis.__result='';
   if(!body.includes('Identity and experience')||!body.includes('Initially acquired ordinary skills')||!body.includes('No items carried'))throw Error('native character projection missing from player popup');
   if(!body.includes('Age:')||!body.includes('Class XP'))throw Error('unsupported native fields are not labeled');
   const actionDisclosure=__find(__element('dialogBody'),'actionSelector');
-  if(!actionDisclosure||!__text(actionDisclosure).includes(`${currentView.action_catalog.entries.length} potential`))throw Error('native Action catalog is not displayed in the player popup');
+  if(!actionDisclosure||!__text(actionDisclosure).includes(` / ${currentView.action_catalog.entries.length} actionable`))throw Error('native Action catalog is not displayed in the player popup');
   actionDisclosure.open=true;actionDisclosure.listeners.toggle();
   if(!__find(__element('dialogBody'),'actionReadyWeapon').disabled)throw Error('unsupported Ready weapon was enabled');
   if(!__find(__element('dialogBody'),'actionPickup').disabled)throw Error('Pick up was enabled without an authorized target');
@@ -272,7 +301,7 @@ globalThis.__done=false;globalThis.__failure='';globalThis.__result='';
   before=movementCount();await __clickMap(mapView.toX(opponent.position_meters.x),mapView.toY(opponent.position_meters.y));
   body=__text(__element('dialogBody'));
   if(movementCount()!==before||!body.includes(opponent.type)||!body.includes(opponent.present_state)||body.includes('Total native XP')||body.includes('inventory'))throw Error('opponent popup exceeded observer projection or changed movement');
-  const targetActions=__find(__element('dialogBody'),'actionSelector');if(!targetActions||!__text(targetActions).includes(`Your Actions targeting ${opponent.name}`)||!__text(targetActions).includes(`${currentView.action_catalog.entries.length} potential`))throw Error('opponent inspection did not expose the player-authorized Action catalog for that target');
+  const targetActions=__find(__element('dialogBody'),'actionSelector');if(!targetActions||!__text(targetActions).includes(`Your Actions targeting ${opponent.name}`)||!__text(targetActions).includes(` / ${currentView.action_catalog.entries.length} actionable`))throw Error('opponent inspection did not expose the player-authorized Action catalog for that target: '+JSON.stringify({target:opponent&&opponent.name,summary:targetActions&&targetActions.children[0]&&targetActions.children[0].textContent,text:targetActions&&__text(targetActions).slice(0,500),selectedBeing:currentView.selected_being&&currentView.selected_being.identity&&currentView.selected_being.identity.display_name,catalog:currentView.action_catalog,calls:__calls.map(c=>c.path)}));
   await __element('dialogClose').listeners.click();
   const shield=currentView.entities.find(e=>e.category==='object'&&e.type.toLowerCase()==='shield');
   if(!shield)throw Error('Shield evidence missing');
@@ -342,7 +371,7 @@ globalThis.__done=false;globalThis.__failure='';globalThis.__result='';
   if(leftHand){leftHand.occupancy='empty';delete leftHand.object;}
   __enableDrawableDraw=true;__serverState.selected_entity=__serverState.entities.find(e=>e.handle===initialObject.handle);
   __refreshActionCatalog();show(__serverState);
-  const drawEntry=currentView.action_catalog.entries.find(e=>e.name.toLowerCase()==='ready weapon');
+  const drawEntry=[...(currentView.action_catalog.entries||[]),...(currentView.action_catalog.controls||[])].find(e=>e.action_id==='draw'||e.name.toLowerCase()==='ready weapon');
   const drawButton=__find(__element('dialogBody'),'actionReadyWeapon'),drawHand=__find(__element('dialogBody'),'readyWeaponHand');
   if(drawEntry.status!=='available'||drawEntry.display_name!=='Draw (2 s)'||!drawButton||drawButton.disabled||!drawHand||drawHand.value!=='right hand')throw Error('explicit native Draw prerequisites did not reach the browser selector');
   await drawButton.listeners.click();

@@ -22,7 +22,6 @@ from melee_combat import MeleeStrike
 from melee_defense import MeleeDefense
 from skill import SkillDictionary
 from spatial.state import CartesianPosition
-from measured_values import truncate_position
 
 
 class TestNativeMovementIntent(unittest.TestCase):
@@ -42,7 +41,7 @@ class TestNativeMovementIntent(unittest.TestCase):
         self.assertEqual(self.rng.state, random.Random(self.candidate.root_seed).getstate())
         self.global_rng = random.getstate()
 
-    def test_movement_refuses_known_occupied_hex_before_any_state_or_rng_commit(self):
+    def test_movement_stops_before_known_occupied_hex_and_commits_time(self):
         self.activate_run_observer()
         origin = HexAddress(1, 2)
         occupied = HexAddress(2, 2)
@@ -52,16 +51,17 @@ class TestNativeMovementIntent(unittest.TestCase):
         self.player.set_hex_facing(0)
         intent = MovementIntent(self.player.id,
             self.layout.center_position(destination), "sprint", "occupied-route", 1)
-        before = (self.encounter.time, self.player.get_position(), self.rng.state,
-                  random.getstate(), tuple(self.encounter.pending_action_list))
-        with self.assertRaises(MovementIntentRefusal) as refused:
-            self.encounter.step(1, movement_intent=intent,
-                movement_conditions=MovementRateConditions(
-                    terrain_multiplier=1.0, hampered_multiplier=1.0,
-                    direction="forward", concurrent_demanding_action=False))
-        self.assertEqual(refused.exception.code, "occupied_path")
-        self.assertEqual((self.encounter.time, self.player.get_position(), self.rng.state,
-                          random.getstate(), tuple(self.encounter.pending_action_list)), before)
+        before = self.player.get_position()
+        result = self.encounter.step(1, movement_intent=intent,
+            movement_conditions=MovementRateConditions(
+                terrain_multiplier=1.0, hampered_multiplier=1.0,
+                direction="forward", concurrent_demanding_action=False))
+        self.assertEqual(self.encounter.time, 1)
+        self.assertEqual(result.movement_outcomes, ((self.player.id, "occupied_next_hex"),))
+        self.assertNotEqual(self.player.get_position(), before)
+        self.assertNotEqual(self.player.get_position(), intent.destination)
+        self.assertEqual(self.layout.cell_at_position(self.player.get_position()), origin)
+        self.assertEqual(self.layout.cell_at_position(self.opponent.get_position()), occupied)
 
     def test_direct_native_velocity_cannot_bypass_occupied_hex_clearance(self):
         self.activate_run_observer()
@@ -81,7 +81,7 @@ class TestNativeMovementIntent(unittest.TestCase):
         self.activate_run_observer()
         start = self.player.get_position()
         intent = MovementIntent(self.player.id,
-            CartesianPosition(start.x + 100.0, start.y, start.z), "sprint", "unknown-route", 1)
+            CartesianPosition(start.x - 100.0, start.y, start.z), "sprint", "unknown-route", 1)
         with self.assertRaises(MovementIntentRefusal) as refused:
             self.encounter.step(1, movement_intent=intent,
                 movement_conditions=MovementRateConditions(
@@ -128,7 +128,7 @@ class TestNativeMovementIntent(unittest.TestCase):
                 terrain_multiplier=1.0, hampered_multiplier=1.0,
                 direction="forward", concurrent_demanding_action=False))
         self.assertEqual(self.player.get_position(),
-                         truncate_position(self.layout.center_position(item_cell)))
+                         self.layout.center_position(item_cell))
         self.assertEqual(self.encounter.time, 1)
 
     def test_movement_refuses_intersection_with_modeled_ground_object(self):
@@ -362,7 +362,12 @@ class TestNativeMovementIntent(unittest.TestCase):
 
     def activate_run_observer(self):
         self.session.choose_run()
-        return self.candidate.universe.event_history[self.session._player_action_id]
+        # Scheduled Choices are the native owner of not-yet-resolved Actions;
+        # event_history records only completed chronology.
+        return next(member.action
+            for record in self.encounter._choice_book._choices.values()
+            for member in record.members
+            if member.action.id == self.session._player_action_id)
 
     def declare_end_run(self, *, willing=False, exit_cell=HexAddress(3, 2), rate='run'):
         from activities import end_run_action
@@ -510,7 +515,7 @@ class TestNativeMovementIntent(unittest.TestCase):
                                 facing_policy="turn")
         self.encounter.step(1, movement_intent=intent, movement_conditions=self.conditions())
         self.assertEqual(self.player.get_position(),
-                         truncate_position(self.layout.center_position(destination)))
+                         self.layout.center_position(destination))
         remaining = math.ceil(strike.end_time) - self.encounter.time
         if remaining:
             self.encounter.step(remaining)
@@ -699,10 +704,10 @@ class TestNativeMovementIntent(unittest.TestCase):
         self.assertEqual(step.movement_decision_ids, ("arena-move-1",))
         self.assertIn(self.player.id, step.moved_entity_ids)
         self.assertEqual((step.start_time, step.end_time), (0, 1))
-        expected_end = truncate_position(CartesianPosition(
+        expected_end = CartesianPosition(
             start.x + direction[0] * 1.75 * 0.9144,
-            start.y + direction[1] * 1.75 * 0.9144, start.z))
-        self.assertLessEqual(math.dist(end.as_tuple(), expected_end.as_tuple()), 0.02)
+            start.y + direction[1] * 1.75 * 0.9144, start.z)
+        self.assertLessEqual(math.dist(end.as_tuple(), expected_end.as_tuple()), 1e-12)
         self.assertEqual(end.z, start.z)
         self.assertEqual(layout.cell_at_position(end), HexAddress(2, 1))
         self.assertEqual((self.player.front_facing, self.player.top_facing), facing_fields)
@@ -725,7 +730,12 @@ class TestNativeMovementIntent(unittest.TestCase):
                        "feint_action", "coup_de_grace_action", "object_strike_action",
                        "disarm_action", "paused_action", "action_programs",
                        "pause_available", "resume_available", "delay_action",
-                       "ready_preparation_action"}
+                       "ready_preparation_action", "projectiles", "spot_action",
+                       "action_target_handle", "player_apparent_activity",
+                       "search_available", "arena_strategies", "listen_available",
+                       "observation_history", "authored_scenario_id", "encounter_mode",
+                       "discovery_actions", "spectator_projection",
+                       "manual_controls_available", "disarm_landing_choice"}
         for projection in (public_before, public_after):
             encoded = repr(projection)
             self.assertEqual(set(projection), public_keys)

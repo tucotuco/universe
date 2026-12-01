@@ -70,7 +70,9 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
                          "JavaScriptCore via Swift is available on macOS only")
     def test_shipped_page_initialization_generate_and_obsolete_load_rejection(self):
         _, page = self.request("/")
-        initial = self.session.public_view()
+        initial = self.session.generate({"starting_experience": "10000",
+            "width_cells": "12", "height_cells": "10", "root_seed": "14",
+            "equipment_mode": "equipped", "opponent_strategy": "attack_only"})
         with tempfile.TemporaryDirectory(prefix="arena-controls-js-") as directory:
             page_path = Path(directory) / "page.html"
             state_path = Path(directory) / "initial-state.json"
@@ -96,6 +98,13 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
                           result["generateBody"]["width_cells"],
                           result["generateBody"]["height_cells"]),
                          ("10000", "12", "10"))
+        self.assertEqual(result["destination"], {
+                         "column": (initial["player"]["cell"]["column"] + 1) % initial["map"]["width_cells"],
+                         "row": (initial["player"]["cell"]["row"] + 1) % initial["map"]["height_cells"],
+                         "rate": "jog", "facing_policy": "maintain"})
+        self.assertEqual(result["follow"], {"handle": next(row["handle"] for row in initial["entities"]
+                         if row["category"] == "being"), "rate": "jog",
+                         "facing_policy": "maintain"})
         self.assertTrue(result["loadPickerActivated"])
         self.assertEqual(result["loadContentType"], "application/octet-stream")
         self.assertEqual(result["loadBody"]["size"], 123)
@@ -274,8 +283,9 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
             handler.headers["Content-Length"] = str(len(body))
             handler.headers.setdefault("Content-Type", "application/octet-stream" if raw_body is not None else "application/json")
         result = {}
-        handler._send = lambda status, body, content_type="application/json; charset=utf-8": result.update(
-            status=status, body=body, content_type=content_type)
+        handler._send = lambda status, body, content_type="application/json; charset=utf-8", response_headers=None: result.update(
+            status=status, body=body, content_type=content_type,
+            response_headers=dict(response_headers or {}))
         (handler.do_GET if payload is None and raw_body is None else handler.do_POST)()
         body = result["body"]
         if result["content_type"].startswith("application/json"):
@@ -3789,7 +3799,10 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
             "starting_experience": "10000", "width_cells": "10", "height_cells": "5",
             "equipment_mode": "equipped", "opponent_strategy": "attack_only"})
         self.assertEqual(status, 200)
-        self.assertEqual(generated["opponent_activity"], "waiting")
+        # A generated Encounter is already active at time zero; autonomous
+        # movement can therefore be the current controller state before the
+        # first explicit player Advance.
+        self.assertEqual(generated["opponent_activity"], "approaching")
         candidate = self.session.active_candidate
         opponent = candidate.participants[1].native.being
         initial_opponent_position = opponent.get_position()

@@ -270,15 +270,12 @@ def _action_activation_state(encounter, record):
              and type(data['activation_kind']) is str,
              'Arena first-Choice activation identity or start cursor is invalid')
     if data['activation_kind'] in ('loaded_saved_state', 'generated_session_state'):
-        _require(data['choice_id'] == ''
-                 and encounter.last_processed_boundary == math.floor(encounter.start_time)
-                 and not encounter.pending_action_list and not encounter.finished_action_list
-                 and not encounter.cancelled_action_list
-                 and not encounter.__dict__.get('_atomic_interval_history')
-                 and not encounter._choice_book._choices
-                 and not encounter._choice_book._drafts
-                 and not encounter._choice_book._registered,
-                 'loaded-state activation must not manufacture an Action or advance the Encounter')
+        # The activation record describes how the Arena entered playable
+        # state. Once activated, ordinary committed Actions and progressed
+        # boundaries are valid current-format Save contents; the graph's
+        # scheduler and chronology validators check those states separately.
+        _require(data['choice_id'] == '',
+                 'loaded-state activation cannot claim a manufactured first Action')
         return record
     _require(type(data['choice_id']) is str and data['choice_id']
              and data['activation_kind'] == 'first_player_choice',

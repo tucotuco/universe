@@ -111,6 +111,7 @@ class EncounterStep:
     moved_entity_ids: tuple
     completed_action_ids: tuple
     movement_decision_ids: tuple = ()
+    movement_outcomes: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -957,6 +958,13 @@ class Encounter(Event):
         planning_entry(self)
         validate_choice_actions(self, actions)
         return self._choice_book.schedule_complete(actions)
+
+    def schedule_replacement(self, actions, action_ids):
+        """Atomically replace explicitly selected unfinished Actions."""
+        self._assert_no_pending_disarm_landing()
+        planning_entry(self)
+        validate_choice_actions(self, actions)
+        return self._choice_book.replace_pending(actions, action_ids)
 
     def allocate_passive_shield_coverage(self, bearer_id, shield_id, attack_ids,
                                          *, size_points=0, timing_points=0,

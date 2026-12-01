@@ -324,6 +324,8 @@ class ChoiceBook:
         from scheduling import native_preparer
         from encounter import BoundaryInvariantError
         errors, packets, signatures = [], [], []
+        interrupted = ({interrupt} if isinstance(interrupt, str) else
+                       set(interrupt or ()))
         keys, ids = set(), set()
         candidates = {}
         if not draft.members:
@@ -373,7 +375,7 @@ class ChoiceBook:
                 reservation = Reservation(draft.id, packet.action_id, object_id,
                                           packet.start_time, math.ceil(packet.end_time))
                 for other in tuple(reservations) + self._all_reservations():
-                    if other.choice_id == exclude_choice or other.action_id == interrupt:
+                    if other.choice_id == exclude_choice or other.action_id in interrupted:
                         continue
                     overlap = max(reservation.start, other.start) < min(reservation.boundary, other.boundary)
                     unsettled = (reservation.start <= other.boundary < reservation.boundary
@@ -420,7 +422,7 @@ class ChoiceBook:
                     if record.view.id == exclude_choice or record.view.state not in ('accepted','executing'):
                         continue
                     for other_member,other_packet in zip(record.members,record.prepared):
-                        if (other_packet.action_id != interrupt
+                        if (other_packet.action_id not in interrupted
                                 and (other_packet.actor_id == crew_id
                                      or crew_id in other_packet.crew_ids)
                                 and max(packet.start_time,other_packet.start_time)
@@ -452,7 +454,7 @@ class ChoiceBook:
                             or record.view.state not in ('accepted', 'executing')):
                         continue
                     for other_member, other_packet in zip(record.members, record.prepared):
-                        if other_packet.action_id == interrupt:
+                        if other_packet.action_id in interrupted:
                             continue
                         if is_automatic_hold_schedule(book.encounter, other_member.action):
                             continue
@@ -570,7 +572,7 @@ class ChoiceBook:
                 for existing_member, existing_packet in zip(record.members, record.prepared):
                     if not _requires_multiple_action_capacity(existing_member.action):
                         continue
-                    if existing_packet.action_id == interrupt:
+                    if existing_packet.action_id in interrupted:
                         continue
                     if is_automatic_hold_schedule(book.encounter, existing_member.action):
                         continue
@@ -587,12 +589,25 @@ class ChoiceBook:
                                 interval=(packet.start_time, packet.end_time),
                                 conflicting_interval=(existing_packet.start_time,
                                                       existing_packet.end_time)))
-        if interrupt is not None:
-            old = self.encounter.universe.get_event_by_id(interrupt)
-            if (len(packets) != 1 or interrupt not in self.encounter.pending_action_list
-                    or old is None or old.actor_id != packets[0][1].actor_id):
+        if interrupted:
+            def old_action(identity):
+                live = self.encounter.universe.get_event_by_id(identity)
+                if live is not None:
+                    return live
+                return next((member.action for record in self._choices.values()
+                    if record.view.state in ('accepted', 'executing')
+                    for member in record.members if member.action.id == identity), None)
+            old_actions = [old_action(identity) for identity in interrupted]
+            replaceable = set(self.encounter.pending_action_list)
+            replaceable.update(member.action.id for record in self._choices.values()
+                if record.view.state == 'accepted' for member in record.members)
+            if (not packets or any(identity not in replaceable
+                    or old is None or old.actor_id != packets[0][1].actor_id
+                    for identity, old in zip(interrupted, old_actions))
+                    or any(packet.actor_id != packets[0][1].actor_id
+                           for _member, packet in packets)):
                 errors.append(ChoiceDiagnostic('invalid_interruption', 'choice',
-                    "Interruption requires this actor's pending Action"))
+                    "Replacement requires only this actor's unfinished pending Actions"))
         return tuple(errors), tuple(p for _, p in packets), tuple(signatures), tuple(reservations)
 
     def validate(self, draft, *, replacing=None, _arena_activation_preparation=False):
@@ -1029,6 +1044,93 @@ class ChoiceBook:
             try:
                 view = self._accept(draft, packets, signatures, reservations)
                 if view.first_start == self.encounter.time and self.encounter.active_boundary is None and self.encounter.progression_mode == 'legacy':
+                    view = self.publish(view.id)
+                return view
+            except Exception:
+                self._restore_schedule(snapshot)
+                raise
+
+    def replace_pending(self, actions, action_ids):
+        """Atomically validate and replace this actor's unfinished Actions.
+
+        Candidate scheduling is evaluated while the old reservations are excluded,
+        but no authoritative state changes until the complete replacement passes.
+        Cancellation and acceptance then share the scheduler's rollback snapshot.
+        """
+        planning_entry(self.encounter)
+        validate_choice_actions(self.encounter, actions)
+        identities = tuple(dict.fromkeys(action_ids))
+        if not identities or any(type(identity) is not str for identity in identities):
+            raise ValueError('replacement needs explicit pending Action identities')
+        with self.lock:
+            enc = self.encounter
+            enc._assert_timeline()
+            if not enc.initiated:
+                raise RuntimeError('Encounter must be initiated before scheduling actions')
+            draft = self.propose(actions)
+            errors, packets, signatures, reservations = self._evaluate(
+                draft, interrupt=identities)
+            if errors:
+                raise ChoiceRejected(errors)
+            old_actions = [enc.universe.get_event_by_id(identity) or next(
+                (member.action for record in self._choices.values()
+                 if record.view.state in ('accepted', 'executing')
+                 for member in record.members if member.action.id == identity), None)
+                for identity in identities]
+            accepted_choice_by_id = {
+                identity: next((record for record in self._choices.values()
+                    if record.view.state == 'accepted'
+                    and any(member.action.id == identity for member in record.members)), None)
+                for identity in identities}
+            for record in tuple(self._choices.values()):
+                if record.view.state != 'accepted':
+                    continue
+                record_ids = {member.action.id for member in record.members}
+                if record_ids.intersection(identities) and not record_ids.issubset(identities):
+                    raise ValueError('replacement must name every unfinished member of a committed Action program')
+            snapshot = self._schedule_snapshot([member.action for member in draft.members] + old_actions)
+            try:
+                view = self._accept(draft, packets, signatures, reservations,
+                                    origin='atomic-replacement')
+                replaced_choice_ids = set()
+                for identity in identities:
+                    existing_choice = accepted_choice_by_id[identity]
+                    if identity in enc.pending_action_list:
+                        enc.cancel_action(identity, reason='replaced')
+                    elif existing_choice is not None:
+                        if existing_choice.view.id in replaced_choice_ids:
+                            continue
+                        replaced_members = tuple(zip(existing_choice.members,
+                                                     existing_choice.prepared))
+                        self._reservations = tuple(
+                            row for row in self._reservations
+                            if row.choice_id != existing_choice.view.id)
+                        self._choices[existing_choice.view.id] = replace(
+                            existing_choice,
+                            view=replace(existing_choice.view, state='finished'))
+                        # Accepted choices have not yet entered the Encounter's
+                        # published event history. Preserve their replacement
+                        # as durable lifecycle/cancellation facts. The old
+                        # Choice remains terminal so persistence can reconcile
+                        # its Action IDs against the native scheduler indexes.
+                        for old_member, old_packet in replaced_members:
+                            old_action = old_member.action
+                            if old_action.id not in enc.universe.event_history:
+                                enc.universe.event_history[old_action.id] = old_action
+                            self._registered[old_action.id] = (
+                                existing_choice.view.id, old_packet,
+                                declaration(old_action))
+                            self._states[old_action.id] = 'cancelled'
+                            old_action.canceled_at = enc.time
+                            old_action.cancellation_reason = 'replaced'
+                            if old_action.id not in enc.cancelled_action_list:
+                                enc.cancelled_action_list.append(old_action.id)
+                        self.revision += 1
+                        replaced_choice_ids.add(existing_choice.view.id)
+                    else:
+                        raise ValueError('replacement target began or completed before atomic settlement')
+                if (view.first_start == enc.time and enc.active_boundary is None
+                        and enc.progression_mode == 'legacy'):
                     view = self.publish(view.id)
                 return view
             except Exception:

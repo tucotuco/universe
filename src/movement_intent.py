@@ -140,6 +140,7 @@ class PreparedMovementIntent:
     rate_result: MovementRateResult
     facing_update: int | None = None
     arrival_time_seconds: float | None = None
+    blocked_by_occupied_hex: bool = False
 
 
 def _segment_hex_interval(start, end, center, vertices):
@@ -265,14 +266,53 @@ def validate_arena_movement_paths(prepared, snapshot):
     """
     from arena_hex_map import layout_from_encounter_map
     layout = layout_from_encounter_map(snapshot.encounter_map)
+    from dataclasses import replace
+    rows = list(prepared)
     routes = {}
-    for row in prepared:
+    movers = {row.intent.actor_id for row in rows}
+    stationary_being_cells = set()
+    if layout is not None:
+        for identity in snapshot.participant_ids:
+            if identity in movers:
+                continue
+            entity = snapshot.entity(identity)
+            if entity.category == "being" and entity.position is not None:
+                cell = layout.cell_at_position(entity.position)
+                if cell is not None:
+                    stationary_being_cells.add(cell)
+    for index, row in enumerate(rows):
         end = (row.intent.destination
                if row.arrival_time_seconds is not None
                and row.arrival_time_seconds <= 1.0 else CartesianPosition(
                    row.start_position.x + row.velocity_meters_per_second[0],
                    row.start_position.y + row.velocity_meters_per_second[1],
                    row.start_position.z + row.velocity_meters_per_second[2]))
+        if layout is not None and stationary_being_cells:
+            start_cell = layout.cell_at_position(row.start_position)
+            first_block = None
+            for cell in stationary_being_cells:
+                if cell == start_cell:
+                    continue
+                center = layout.center_position(cell, z=row.start_position.z)
+                interval = _segment_hex_interval(row.start_position, end, center,
+                                                 layout.vertex_offsets_meters)
+                if interval is not None and interval[0] < 1.0 - 1e-10:
+                    first_block = interval[0] if first_block is None else min(first_block, interval[0])
+            if first_block is not None:
+                fraction = max(0.0, first_block - 1e-8)
+                clipped = CartesianPosition(
+                    row.start_position.x + (end.x-row.start_position.x)*fraction,
+                    row.start_position.y + (end.y-row.start_position.y)*fraction,
+                    row.start_position.z + (end.z-row.start_position.z)*fraction)
+                # End just before the occupied hex. This is a spatial stop
+                # within the interval, not a new collision or force model.
+                velocity = tuple((b-a) for a,b in zip(row.start_position.as_tuple(),
+                                                       clipped.as_tuple()))
+                rows[index] = replace(row, velocity_meters_per_second=velocity,
+                                      arrival_time_seconds=None,
+                                      blocked_by_occupied_hex=True)
+                end = clipped
+                row = rows[index]
         routes[row.intent.actor_id] = (row.start_position, end)
     terminal_object_cells = {}
     for row in prepared:
@@ -289,6 +329,7 @@ def validate_arena_movement_paths(prepared, snapshot):
                for entity in snapshot.entities.values()):
             terminal_object_cells[row.intent.actor_id] = cell
     _validate_arena_routes(routes, snapshot, terminal_object_cells=terminal_object_cells)
+    return tuple(rows)
 
 
 def validate_end_run_path(actor_id, target_id, start, end, snapshot):

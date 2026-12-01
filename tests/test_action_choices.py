@@ -570,6 +570,66 @@ class TestActionChoices(unittest.TestCase):
         self.assertNotIn('canceled_at', old.__dict__)
         self.assertEqual(self.enc.pending_action_list, [old.id])
 
+    def test_multi_pending_replacement_reuses_reservations_and_is_atomic(self):
+        old = self.action(self.w1, end=4)
+        self.enc.schedule_action(old)
+        replacement = self.action(self.w1, end=2)
+        view = self.enc.schedule_replacement((ChoiceMember("new", replacement),), (old.id,))
+        self.assertIn(replacement.id, self.enc.pending_action_list)
+        self.assertNotIn(old.id, self.enc.pending_action_list)
+        self.assertIn(old.id, self.enc.cancelled_action_list)
+        self.assertEqual(old.cancellation_reason, "replaced")
+        self.assertEqual(self.enc._choice_book.view(view.id).action_ids, (replacement.id,))
+
+        pending_before = tuple(self.enc.pending_action_list)
+        canceled_before = tuple(self.enc.cancelled_action_list)
+        invalid = self.action(self.w3, actor=self.b, target=self.a)
+        with self.assertRaises(ChoiceRejected):
+            self.enc.schedule_replacement((ChoiceMember("foreign", invalid),),
+                                          (replacement.id,))
+        self.assertEqual(tuple(self.enc.pending_action_list), pending_before)
+        self.assertEqual(tuple(self.enc.cancelled_action_list), canceled_before)
+
+        failed = self.action(self.w1, end=3)
+        with patch.object(self.enc._choice_book, "_publish_updates",
+                          side_effect=RuntimeError("injected replacement publication failure")):
+            with self.assertRaises(RuntimeError):
+                self.enc.schedule_replacement((ChoiceMember("failed", failed),),
+                                              (replacement.id,))
+        self.assertEqual(tuple(self.enc.pending_action_list), pending_before)
+        self.assertEqual(tuple(self.enc.cancelled_action_list), canceled_before)
+        self.assertNotIn(failed.id, self.world.event_history)
+
+    def test_replacement_records_unpublished_choice_cancellation(self):
+        old = self.action(self.w1, end=4)
+        accepted = self.accept([old])
+        self.assertNotIn(old.id, self.world.event_history)
+        replacement = self.action(self.w1, end=2)
+
+        self.enc.schedule_replacement((ChoiceMember("new", replacement),), (old.id,))
+
+        self.assertEqual(self.enc._choice_book.view(accepted.id).state, "finished")
+        self.assertIn(old.id, self.enc.cancelled_action_list)
+        self.assertIs(self.world.get_event_by_id(old.id), old)
+        self.assertEqual(old.canceled_at, self.enc.time)
+        self.assertEqual(old.cancellation_reason, "replaced")
+
+    def test_replacement_cancels_an_accepted_choice_as_one_unit(self):
+        first = self.action(self.w1, start=0, end=1)
+        second = self.action(self.w2, start=1, end=2)
+        accepted = self.accept([first, second])
+        replacement = self.action(self.w1, start=0, end=1)
+
+        self.enc.schedule_replacement((ChoiceMember("new", replacement),),
+                                      accepted.action_ids)
+
+        self.assertEqual(self.enc._choice_book.view(accepted.id).state, "finished")
+        self.assertTrue(set(accepted.action_ids) <= set(self.enc.cancelled_action_list))
+        self.assertTrue(all(self.world.get_event_by_id(identity) is action
+            for identity, action in zip(accepted.action_ids, (first, second))))
+        self.assertTrue(all(action.cancellation_reason == "replaced"
+            for action in (first, second)))
+
     def test_endpoint_handoff_waits_for_settlement_even_after_first_action_finishes(self):
         rejected = []
         first = self.action(self.w1, end=2)

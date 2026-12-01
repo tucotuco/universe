@@ -9,11 +9,12 @@ import json
 import math
 
 
-SCHEMA = "universe.arena-movement-plan/1"
+SCHEMA = "universe.arena-movement-plan/2"
 _FIELDS = frozenset((
     "schema", "universe_id", "encounter_id", "actor_id", "decision_id",
     "accepted_at", "checkpoint_boundary", "destination", "cell",
     "layout", "rate", "facing_policy", "movement_sequence", "world_premise",
+    "target_id", "associated_action_id",
 ))
 _RATES = frozenset(("walk", "hustle", "jog", "run", "sprint"))
 
@@ -38,6 +39,8 @@ class ArenaMovementPlanCheckpoint:
     facing_policy: str
     movement_sequence: int
     world_premise: tuple[str, str, float, float, bool, bool]
+    target_id: str | None = None
+    associated_action_id: str | None = None
 
 
 def capture_accepted_plan(session):
@@ -90,24 +93,27 @@ def capture_accepted_plan(session):
                 or type(plan.destination) is not CartesianPosition or type(plan.address) is not HexAddress
                 or not layout.contains(plan.address) or plan.rate not in _RATES
                 or plan.facing_policy not in ("turn", "maintain")
-                or player.get_position() == plan.destination):
+                or (plan.target_id is None and player.get_position() == plan.destination)):
             raise MovementPlanRejected("accepted movement plan is stale or disagrees with native activation")
         if (type(session._movement_sequence) is not int or session._movement_sequence < 1
-                or plan.decision_id != f"arena-movement-{session._movement_sequence}"):
+                or plan.decision_id not in {
+                    f"arena-movement-{session._movement_sequence}",
+                    f"arena-follow-{session._movement_sequence}",
+                    f"arena-melee-approach-{session._movement_sequence}"}):
             raise MovementPlanRejected("movement decision sequence does not bind to the accepted plan")
         expected = layout.center_position(plan.address, z=plan.destination.z)
-        if expected != plan.destination:
+        if plan.target_id is None and expected != plan.destination:
             raise MovementPlanRejected("accepted destination differs from its native hex-cell center")
         row = ArenaMovementPlanCheckpoint(
             SCHEMA, candidate.universe.id, encounter.id, player.id, plan.decision_id,
-            (activation.time if type(activation) is ArenaMovementActivation
-             else action_activation.time), encounter.time,
+            plan.accepted_at, encounter.time,
             (plan.destination.x, plan.destination.y, plan.destination.z),
             (plan.address.column, plan.address.row),
             (layout.width_columns, layout.height_rows), plan.rate,
             plan.facing_policy, session._movement_sequence,
             (premise.terrain, premise.route, premise.terrain_multiplier,
-             premise.hampered_multiplier, premise.unobstructed, premise.collision_adjudicated))
+             premise.hampered_multiplier, premise.unobstructed, premise.collision_adjudicated),
+            plan.target_id, plan.associated_action_id)
         return encode(row)
 
 
@@ -124,6 +130,8 @@ def encode(row):
         "facing_policy": row.facing_policy,
         "movement_sequence": row.movement_sequence,
         "world_premise": list(row.world_premise),
+        "target_id": row.target_id,
+        "associated_action_id": row.associated_action_id,
     }
     _validate(row)
     return json.dumps(payload, sort_keys=True, separators=(",", ":"),
@@ -157,7 +165,8 @@ def decode(raw):
             payload["checkpoint_boundary"], tuple(payload["destination"]),
             tuple(payload["cell"]), tuple(payload["layout"]), payload["rate"],
             payload["facing_policy"], payload["movement_sequence"],
-            tuple(payload["world_premise"]))
+            tuple(payload["world_premise"]), payload["target_id"],
+            payload["associated_action_id"])
     except (TypeError, KeyError) as exc:
         raise MovementPlanRejected("movement-plan field has an unsupported shape") from exc
     _validate(row)
@@ -170,12 +179,19 @@ def _validate(row):
     def identifier(value):
         return type(value) is str and bool(value.strip()) and len(value) <= 512
 
+    allowed_decisions = {f"arena-movement-{row.movement_sequence}",
+                         f"arena-follow-{row.movement_sequence}",
+                         f"arena-melee-approach-{row.movement_sequence}"}
     if (row.schema != SCHEMA or not all(identifier(value) for value in
             (row.universe_id, row.encounter_id, row.actor_id, row.decision_id))
-            or row.decision_id != f"arena-movement-{row.movement_sequence}"):
+            or row.decision_id not in allowed_decisions
+            or (row.target_id is not None and not identifier(row.target_id))
+            or (row.associated_action_id is not None and not identifier(row.associated_action_id))
+            or (row.associated_action_id is not None and row.target_id is None)):
         raise MovementPlanRejected("movement-plan identity is malformed")
     if (type(row.accepted_at) not in (int, float) or not math.isfinite(row.accepted_at)
-            or row.accepted_at != 0 or type(row.checkpoint_boundary) is not int
+            or row.accepted_at < 0 or row.accepted_at > row.checkpoint_boundary
+            or type(row.checkpoint_boundary) is not int
             or row.checkpoint_boundary < 0 or row.checkpoint_boundary > 4096
             or type(row.movement_sequence) is not int
             or row.movement_sequence < 1):
@@ -196,8 +212,12 @@ def _validate(row):
     from arena_hex_map import ArenaHexLayout, HexAddress
     layout = ArenaHexLayout.rectangle(*row.layout)
     expected = layout.center_position(HexAddress(*row.cell), z=row.destination[2])
-    if tuple(expected.as_tuple()) != row.destination:
+    if row.target_id is None and tuple(expected.as_tuple()) != row.destination:
         raise MovementPlanRejected("movement destination is not its full-precision canonical hex center")
+    if row.target_id is not None:
+        from spatial.state import CartesianPosition
+        if layout.cell_at_position(CartesianPosition(*row.destination)) != HexAddress(*row.cell):
+            raise MovementPlanRejected("tracked destination does not match its observer-known map cell")
     if (type(row.world_premise) is not tuple or len(row.world_premise) != 6
             or row.world_premise != ("Plains", "Road", 1.0, 1.0, True, False)):
         raise MovementPlanRejected("movement premise is outside the initial Arena contract")

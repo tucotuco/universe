@@ -164,6 +164,10 @@ class _MovementPlan:
     address: HexAddress
     rate: str
     facing_policy: str
+    target_id: str | None = None
+    associated_action_id: str | None = None
+    tracking_lost: bool = False
+    accepted_at: float = 0
 
 
 class ArenaBrowserRequestError(ValueError):
@@ -245,6 +249,7 @@ class GeneratedArenaSession:
         self._arena_strategies = ["none", "none"]
         self._opponent_attack_refusal = "strategy_disabled"
         self._movement_plan = None
+        self._last_movement_rate = "walk"
         self._movement_sequence = 0
         self._movement_outcome = None
         self._trace = ArenaUITerminalTrace(trace_ui, stream=trace_stream)
@@ -690,7 +695,10 @@ class GeneratedArenaSession:
             plan_data=None if plan_wire is None else decode_plan(plan_wire)
             plan=(None if plan_data is None else _MovementPlan(
                 plan_data.decision_id, CartesianPosition(*plan_data.destination),
-                HexAddress(*plan_data.cell), plan_data.rate, plan_data.facing_policy))
+                HexAddress(*plan_data.cell), plan_data.rate, plan_data.facing_policy,
+                target_id=plan_data.target_id,
+                associated_action_id=plan_data.associated_action_id,
+                accepted_at=plan_data.accepted_at))
             if plan_data is not None:
                 if (plan_data.universe_id!=universe.id or plan_data.encounter_id!=encounter.id
                         or plan_data.actor_id!=meta['player_id'] or plan_data.checkpoint_boundary!=encounter.time
@@ -698,6 +706,23 @@ class GeneratedArenaSession:
                             and (encounter.arena_movement_activation.actor_id!=plan_data.actor_id
                                  or encounter.arena_movement_activation.time!=0))):
                     raise ArenaBrowserRequestError("Saved movement plan disagrees with native activation state")
+                if plan_data.target_id is not None:
+                    from arena_perception import ArenaPerceptionLedger
+                    target = universe.get_object_by_id(plan_data.target_id)
+                    target_ledger = object.__getattribute__(
+                        universe.get_object_by_id(meta['player_id']), "__dict__").get("_arena_perception_ledger")
+                    if (target is None or type(target_ledger) is not ArenaPerceptionLedger
+                            or target_ledger.observer_id != meta['player_id']
+                            or not any(row.entity_id == plan_data.target_id
+                                       for row in target_ledger.history)):
+                        raise ArenaBrowserRequestError(
+                            "Saved tracked movement target lacks the player's own retained observation evidence")
+                if plan_data.associated_action_id is not None:
+                    associated = universe.get_event_by_id(plan_data.associated_action_id)
+                    if (associated is None or associated.actor_id != meta['player_id']
+                            or associated.target_id != plan_data.target_id):
+                        raise ArenaBrowserRequestError(
+                            "Saved attack-associated movement disagrees with its native Action identity")
             # A saved time-zero Arena becomes playable on successful Load. This
             # records native activation only; it does not schedule an Action,
             # advance time, or draw from the restored RNG owner.
@@ -939,8 +964,19 @@ class GeneratedArenaSession:
         cell = None if address is None else {"column": address.column, "row": address.row}
         action = None
         if self._player_action_id is not None:
+            run_event = candidate.universe.get_event_by_id(self._player_action_id)
+            if run_event is None:
+                run_event = next((member.action
+                    for record in candidate.encounter._choice_book._choices.values()
+                    for member in record.members
+                    if member.action.id == self._player_action_id), None)
+            run_end = (None if run_event is None else
+                candidate.encounter._choice_book.effective_end(run_event))
             action = {"name": "Run", "status": "completed" if self._player_action_outcome else "executing",
-                      "outcome": self._player_action_outcome}
+                      "outcome": self._player_action_outcome,
+                      "seconds_remaining": (0 if run_end is None else max(0, math.ceil(
+                          run_end-candidate.encounter.time))),
+                      "end_time": run_end}
         spot_action = None
         discovery_actions = {}
         for sense in ('spot', 'search', 'listen'):
@@ -1111,6 +1147,14 @@ class GeneratedArenaSession:
         movement_available = player.native.being.posture in ("standing", "crouching", "lying")
         movement_available = movement_available and player.native.being.hex_facing is not None
         if self._movement_plan is not None:
+            target_evidence = (None if self._movement_plan.target_id is None else next(
+                (row for row in ledger.current
+                 if row.entity_id == self._movement_plan.target_id
+                 and row.currently_observable), None))
+            target_handle = None
+            if target_evidence is not None:
+                target_handle = self._view_handles.setdefault(
+                    target_evidence.entity_id, secrets.token_urlsafe(18))
             target = self._movement_plan.destination
             remaining = math.dist(position.as_tuple(), target.as_tuple())
             movement_plan = {
@@ -1120,6 +1164,8 @@ class GeneratedArenaSession:
                 "rate": self._movement_plan.rate,
                 "facing_policy": self._movement_plan.facing_policy,
                 "remaining_distance_meters": remaining,
+                "target_handle": target_handle,
+                "tracking_lost": self._movement_plan.tracking_lost,
             }
         supported_actions = {
             action_type: _has_native_transactional_action_contract(action_type)
@@ -1386,7 +1432,12 @@ class GeneratedArenaSession:
             if (target_name is None and type(target) is dict
                     and type(target.get("name")) is str):
                 target_name = target["name"]
-            return name + (" → " + target_name if target_name else "")
+            label = name + (" → " + target_name if target_name else "")
+            remaining = row.get("seconds_remaining")
+            resolves = row.get("end_time", row.get("end_seconds"))
+            if type(remaining) is int and type(resolves) in (int, float):
+                label += f" in {remaining}s (t={resolves:g})"
+            return label
         player_actions = list(dict.fromkeys(
             label for row in activity_fields
             if isinstance(row, dict) and row.get("status") in
@@ -1414,6 +1465,8 @@ class GeneratedArenaSession:
             label = opponent_melee_action["name"]
             if opponent_melee_action.get("target_name"):
                 label += " → " + opponent_melee_action["target_name"]
+            if type(opponent_melee_action.get("seconds_remaining")) is int:
+                label += f" · ≈{opponent_melee_action['seconds_remaining']}s (estimate)"
             opponent_actions.append(label)
         if (opponent_defense_action is not None
                 and opponent_defense_action.get("status") in ("preparing", "committed", "executing")
@@ -1421,6 +1474,8 @@ class GeneratedArenaSession:
             label = opponent_defense_action["name"]
             if opponent_defense_action.get("target_name"):
                 label += " → " + opponent_defense_action["target_name"]
+            if type(opponent_defense_action.get("seconds_remaining")) is int:
+                label += f" · ≈{opponent_defense_action['seconds_remaining']}s (estimate)"
             opponent_actions.append(label)
         opponent_activity_view = {"actions": opponent_actions}
         # A player's own movement plan is visible as an actual current rate;
@@ -1548,6 +1603,7 @@ class GeneratedArenaSession:
                 and row["handle"] == self._view_handles.get(
                     self._action_target_entity_id)), None),
             "player": {"name": self._player_name,
+                       "handle": self._view_handles.get(player.native.being.id),
                        "size_category": player.native.being.size_category,
                        "hex_facing": player.native.being.hex_facing,
                        "posture": player.native.being.posture,
@@ -3032,10 +3088,14 @@ class GeneratedArenaSession:
         """
         from action_choice import ChoiceMember
         from strategy import Strategy
-        if (type(payload) is not dict or set(payload) != {"components"}
+        if (type(payload) is not dict or set(payload) - {"components", "replace_pending"}
+                or "components" not in payload
                 or type(payload["components"]) is not list
                 or not 1 <= len(payload["components"]) <= 4):
             raise ArenaBrowserRequestError("An Action program needs one to four ordered components.")
+        replace_pending = payload.get("replace_pending", False)
+        if type(replace_pending) is not bool:
+            raise ArenaBrowserRequestError("replace_pending must be a boolean.")
         allowed = {"kind", "handle", "action", "motion", "hand", "position", "unarmed",
                    "value",
                    "shield_handle",
@@ -3337,11 +3397,45 @@ class GeneratedArenaSession:
                 members.append(ChoiceMember(key, action,
                     priority_penalty=component.get("priority_penalty")))
                 selected_handles.append(component.get("handle"))
+            pending_ids = ()
+            if replace_pending:
+                pending = {identity for identity in encounter.pending_action_list
+                    if (event := candidate.universe.get_event_by_id(identity)) is not None
+                    and event.actor_id == player.id and event.end_time > encounter.time}
+                for record in encounter._choice_book._choices.values():
+                    if record.view.state not in ("accepted", "executing"):
+                        continue
+                    pending.update(member.action.id for member in record.members
+                        if member.action.actor_id == player.id
+                        and member.action.end_time > encounter.time)
+                pending_ids = tuple(sorted(pending))
+                if not pending_ids:
+                    raise ArenaBrowserRequestError(
+                        "There are no unfinished Actions of yours available to replace.")
+            approach_actions = [member.action for member in members
+                if isinstance(member.action, MeleeStrike)
+                and member.action.event_type in ("swing", "thrust")
+                and member.action.target_id in encounter.being_list]
+            approach_targets = {action.target_id for action in approach_actions}
+            if len(approach_targets) > 1:
+                raise ArenaBrowserRequestError(
+                    "This program has reach-dependent attacks against different targets; no single approach can be selected.")
+            approach_plan = (None if not approach_actions else
+                self._melee_approach_plan(candidate, player, approach_actions[0], pending_ids))
             try:
-                view = encounter.schedule_choice(tuple(members))
+                if replace_pending:
+                    view = encounter.schedule_replacement(tuple(members), pending_ids)
+                else:
+                    view = encounter.schedule_choice(tuple(members))
             except Exception as exc:
                 raise ArenaBrowserRequestError(
-                    f"Native Action program rejected the complete declaration; no component was scheduled: {exc}") from exc
+                    f"Native Action program rejected the complete declaration; no component was scheduled or replaced: {exc}") from exc
+            if (replace_pending and self._movement_plan is not None
+                    and self._movement_plan.associated_action_id in pending_ids):
+                self._movement_plan = None
+            if approach_plan is not None:
+                self._movement_sequence += 1
+                self._movement_plan = approach_plan
             if selected_handles[0] is not None:
                 self._selected_entity_handle = selected_handles[0]
             self._trace.native_advance(None, None,
@@ -3774,9 +3868,9 @@ class GeneratedArenaSession:
             raise ArenaBrowserRequestError("Move or choose Run to activate the native Encounter before attacking.")
         if encounter.progression_mode != "transactional":
             raise ArenaBrowserRequestError("The native transactional Arena Action pathway is unavailable.")
-        latest = self._player_melee_action(candidate, player)
-        if self._melee_action_pending(candidate, latest):
-            raise ArenaBrowserRequestError("A native melee Action is already resolving for the player.")
+        # Pending Actions are left intact during declaration preflight. The
+        # native ChoiceBook decides whether the new complete choice composes
+        # with them; explicit replacement preflights against their cancellation.
         if player.get_hit_points() <= 0 or target.get_hit_points() <= 0:
             raise ArenaBrowserRequestError("Both Beings must have positive native hit points to schedule a strike.")
         weapon_id = (self._initial_ready_weapon_id(candidate, player)
@@ -4388,11 +4482,16 @@ class GeneratedArenaSession:
                 charge=payload.get("charge", False), weapon_id=weapon_id,
                 two_handed=payload.get("two_handed", False),
                 shield_bash=payload.get("shield_bash", False))
+            approach_plan = (None if payload.get("charge", False) else
+                self._melee_approach_plan(candidate, player, action))
             try:
                 candidate.encounter.schedule_action(action)
             except Exception as exc:
                 raise ArenaBrowserRequestError(
                     "native melee Choice was not accepted; Arena state is unchanged") from exc
+            if approach_plan is not None:
+                self._movement_sequence += 1
+                self._movement_plan = approach_plan
             self._selected_entity_handle = handle
             self._trace.native_advance(None, None,
                 f"action=melee_strike motion={motion} duration={prepared.end_time-prepared.start_time:g}s")
@@ -5038,11 +5137,7 @@ class GeneratedArenaSession:
                         reason = str(exc)
                 else:
                     reason = "The native MeleeStrike scheduler or resolver contract is unavailable."
-                pending_melee = self._player_melee_action(candidate, player)
-                if self._melee_action_pending(candidate, pending_melee):
-                    status = "unavailable"
-                    reason = "A player MeleeStrike is already resolving."
-                elif weapon_options:
+                if weapon_options:
                     status = "available"
                     first = weapon_options[0]
                     duration = first["duration_seconds"]
@@ -5068,9 +5163,7 @@ class GeneratedArenaSession:
                 options = ([option for option in self._melee_weapon_options(
                     candidate, player, entity_id, evidence, motion)
                     if option["grip"] == "two-handed"] if target_view is not None else [])
-                pending = self._melee_action_pending(candidate,
-                    self._player_melee_action(candidate, player))
-                status = "available" if options and not pending else "unavailable"
+                status = "available" if options else "unavailable"
                 reason = ("Choose a native weapon with both functional hands, no incompatible shield, "
                     "and the adopted two-handed damage rule." if status == "available" else
                     "Select an aware opposing Being and a held weapon that passes the native two-handed hand, shield, timing, reach and skill checks.")
@@ -5090,9 +5183,7 @@ class GeneratedArenaSession:
                 weapon_options = (self._object_strike_weapon_options(candidate, player,
                     entity_id, evidence, motion, two_handed=True)
                     if target_view is not None and supported_actions.get(Action, False) else [])
-                pending = self._melee_action_pending(candidate,
-                    self._player_melee_action(candidate, player))
-                status = "available" if weapon_options and not pending else "unavailable"
+                status = "available" if weapon_options else "unavailable"
                 reason = ("Choose a held Weapon, both functional hands, and an available second hand (or a buckler); the native resolver applies reach, path, and the adopted damage rule at resolution." if status == "available" else
                     "Select a perceived Object target and a held Weapon that satisfies native two-handed timing, size, and hand requirements.")
                 catalog_rows.append({"name": name, "group": "Object targets",
@@ -6588,7 +6679,11 @@ class GeneratedArenaSession:
         return {"catalog_source": "native Action catalog",
                 "entries": inventory_rows,
                 "controls": list(controls.values()),
-                "program_resources": resources}
+                "program_resources": resources,
+                "replacement_available": any(
+                    (event := candidate.universe.get_event_by_id(identity)) is not None
+                    and event.actor_id == player.id and event.end_time > candidate.encounter.time
+                    for identity in candidate.encounter.pending_action_list)}
 
     def _throw_projectile_options(self, candidate, player, target_id):
         """Return only direct player possessions with observer-owned opaque handles."""
@@ -7750,6 +7845,75 @@ class GeneratedArenaSession:
             self._action_target_entity_id = None
             return self._view_unlocked()
 
+    def _melee_approach_plan(self, candidate, player, action, replacing_ids=()):
+        """Build, without publishing, the one unambiguous Being approach plan."""
+        if (not isinstance(action, MeleeStrike) or action.event_type not in ("swing", "thrust")
+                or action.target_id not in candidate.encounter.being_list):
+            return None
+        if (self._movement_plan is not None
+                and self._movement_plan.associated_action_id not in set(replacing_ids)):
+            raise ArenaBrowserRequestError(
+                "This melee Action conflicts with the existing movement intention; stop it or replace it explicitly.")
+        ledger = object.__getattribute__(player, "__dict__").get("_arena_perception_ledger")
+        evidence = None if ledger is None else next(
+            (row for row in ledger.current if row.entity_id == action.target_id
+             and row.currently_observable and row.position is not None), None)
+        if evidence is None:
+            raise ArenaBrowserRequestError(
+                "Melee approach requires a currently perceived target position; no movement was committed.")
+        position = evidence.position
+        address = candidate.arena_map.layout.cell_at_position(position)
+        if address is None:
+            raise ArenaBrowserRequestError("Perceived melee target lies outside the modeled Arena map.")
+        sequence = self._movement_sequence + 1
+        rate = self._last_movement_rate
+        return _MovementPlan(f"arena-melee-approach-{sequence}", position, address,
+            rate, "turn", target_id=action.target_id, associated_action_id=action.id,
+            accepted_at=candidate.encounter.time)
+
+    def choose_follow(self, payload):
+        """Follow an observer-perceived Being/Object by stable native identity."""
+        if (type(payload) is not dict or set(payload) != {"handle", "rate", "facing_policy"}
+                or type(payload["handle"]) is not str):
+            raise ArenaBrowserRequestError("Follow requires a perceived target handle, rate, and facing policy.")
+        rate, facing_policy = payload["rate"], payload["facing_policy"]
+        if rate not in _RATES or facing_policy not in ("turn", "maintain"):
+            raise ArenaBrowserRequestError("Follow rate or facing policy is unsupported.")
+        with self._lock:
+            if self._active is None:
+                raise ArenaBrowserRequestError("Generate an Encounter before following a target.")
+            candidate = self._active
+            player = candidate.participants[0].native.being
+            entity_id = next((identity for identity, handle in self._view_handles.items()
+                              if handle == payload["handle"]), None)
+            ledger = object.__getattribute__(player, "__dict__").get("_arena_perception_ledger")
+            evidence = None if ledger is None else next(
+                (row for row in ledger.current if row.entity_id == entity_id
+                 and row.currently_observable and row.position is not None), None)
+            if evidence is None or evidence.category not in ("being", "object", "weapon", "armor"):
+                raise ArenaBrowserRequestError("Follow requires a currently perceived Being or Object.")
+            if entity_id == player.id:
+                raise ArenaBrowserRequestError("A Being cannot follow itself.")
+            if self._movement_plan is not None and self._movement_plan.associated_action_id is not None:
+                raise ArenaBrowserRequestError("Stop or replace the current attack-associated approach first.")
+            address = candidate.arena_map.layout.cell_at_position(evidence.position)
+            if address is None:
+                raise ArenaBrowserRequestError("Perceived target lies outside the modeled Arena map.")
+            decision_id = f"arena-follow-{self._movement_sequence + 1}"
+            if not candidate.encounter.initiated:
+                try:
+                    candidate.encounter.activate_arena_for_player_movement(
+                        player.id, decision_id, rng_owner=self._rng_cursor)
+                except Exception as exc:
+                    raise ArenaBrowserRequestError("Native Encounter activation failed; state is unchanged.") from exc
+            self._movement_sequence += 1
+            self._last_movement_rate = rate
+            self._movement_plan = _MovementPlan(decision_id, evidence.position, address,
+                rate, facing_policy, target_id=entity_id,
+                accepted_at=candidate.encounter.time)
+            self._movement_outcome = "tracking"
+            return self._view_unlocked()
+
     def choose_destination(self, payload):
         if type(payload) is not dict or set(payload) != {"column", "row", "rate", "facing_policy"}:
             raise ArenaBrowserRequestError(
@@ -7788,8 +7952,10 @@ class GeneratedArenaSession:
                     raise ArenaBrowserRequestError(
                         "native movement Choice was not accepted; Arena state is unchanged") from exc
             self._movement_sequence += 1
+            self._last_movement_rate = rate
             self._movement_plan = _MovementPlan(decision_id, destination, address,
-                                                rate, facing_policy)
+                                                rate, facing_policy,
+                                                accepted_at=candidate.encounter.time)
             self._movement_outcome = "destination_selected"
             return self._view_unlocked()
 
@@ -8488,7 +8654,53 @@ class GeneratedArenaSession:
                 movement_intents = []
                 movement_conditions = {}
                 plan = self._movement_plan
-                if plan is not None:
+                plan_should_move = plan is not None
+                plan_tracking_lost = False
+                plan_within_reach = False
+                plan_contact_reach_unknown = False
+                if plan is not None and plan.target_id is not None:
+                    if (plan.associated_action_id is not None
+                            and (plan.associated_action_id in candidate.encounter.cancelled_action_list
+                                 or plan.associated_action_id in candidate.encounter.finished_action_list)):
+                        self._movement_plan = None
+                        plan = None
+                        plan_should_move = False
+                    else:
+                        ledger = object.__getattribute__(player, "__dict__").get("_arena_perception_ledger")
+                        evidence = None if ledger is None else next(
+                            (row for row in ledger.current if row.entity_id == plan.target_id
+                             and row.currently_observable and row.position is not None), None)
+                        if evidence is not None:
+                            address = candidate.arena_map.layout.cell_at_position(evidence.position)
+                            if address is not None:
+                                plan = replace(plan, destination=evidence.position, address=address,
+                                               tracking_lost=False)
+                                self._movement_plan = plan
+                        else:
+                            plan_tracking_lost = True
+                            plan = replace(plan, tracking_lost=True)
+                            self._movement_plan = plan
+                        if plan.associated_action_id is not None:
+                            associated = candidate.universe.get_event_by_id(plan.associated_action_id)
+                            reach = None if associated is None else getattr(associated, "reach", None)
+                        else:
+                            reach = None
+                        distance = math.dist(player.get_position().as_tuple(),
+                                             plan.destination.as_tuple())
+                        if reach is None:
+                            # No adopted generic Touch reach is represented.
+                            # Continue the lawful approach to an obstruction;
+                            # only exact co-location is established contact.
+                            plan_contact_reach_unknown = plan.associated_action_id is None
+                            plan_within_reach = not plan_tracking_lost and distance <= 1e-9
+                        else:
+                            if (type(reach) not in (int, float) or not math.isfinite(reach)
+                                    or reach < 0):
+                                raise ArenaBrowserRequestError(
+                                    "Native attack reach is malformed; movement was not advanced.")
+                            plan_within_reach = not plan_tracking_lost and distance <= reach
+                        plan_should_move = not plan_within_reach
+                if plan is not None and plan_should_move:
                     player_id = candidate.participants[0].native.being.id
                     movement_intents.append(MovementIntent(
                         player_id, plan.destination, plan.rate,
@@ -8507,18 +8719,36 @@ class GeneratedArenaSession:
                     movement_conditions[opponent_id] = self._movement_conditions(
                         candidate, opponent_id)
                 if movement_intents:
-                    candidate.encounter.step(1, movement_intents=tuple(movement_intents),
+                    step_result = candidate.encounter.step(1, movement_intents=tuple(movement_intents),
                                              movement_conditions=movement_conditions)
                 elif plan is not None:
-                    candidate.encounter.step(1)
+                    step_result = candidate.encounter.step(1)
                 else:
-                    candidate.encounter.step(1)
+                    step_result = candidate.encounter.step(1)
                 if plan is not None:
                     if plan is self._movement_plan:
+                        if (plan.associated_action_id is not None
+                                and (plan.associated_action_id in candidate.encounter.cancelled_action_list
+                                     or plan.associated_action_id in candidate.encounter.finished_action_list)):
+                            self._movement_plan = None
+                            self._movement_outcome = (
+                                "attack_cancelled" if plan.associated_action_id
+                                in candidate.encounter.cancelled_action_list else "attack_resolved")
+                            plan = None
+                    if plan is not None and plan is self._movement_plan:
                         position = candidate.participants[0].native.being.get_position()
-                        if position == plan.destination:
+                        if plan.target_id is None and position == plan.destination:
                             self._movement_plan = None
                             self._movement_outcome = "arrived"
+                        elif any(actor_id == player.id and reason == "occupied_next_hex"
+                                 for actor_id, reason in getattr(step_result, "movement_outcomes", ())):
+                            self._movement_outcome = "blocked_occupied_hex"
+                        elif plan_tracking_lost:
+                            self._movement_outcome = "tracking_lost"
+                        elif plan_within_reach:
+                            self._movement_outcome = "within_reach"
+                        elif plan_contact_reach_unknown:
+                            self._movement_outcome = "contact_reach_not_defined"
                         else:
                             self._movement_outcome = "progressed"
                 if (self._player_action_id is not None
