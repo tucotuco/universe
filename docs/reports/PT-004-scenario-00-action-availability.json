@@ -1,6 +1,6 @@
 {
   "scenario": "00-free-play-baseline.uarena",
-  "observation": "Loaded Arena, default controlled Being selection, before owner input. Player-visible catalog only; hidden state and opaque handles are excluded.",
+  "observation": "Native time-zero Generate-equivalent state. Player-visible catalog only; hidden identities and opaque handles are excluded. Production HTTP verification is blocked in this execution environment.",
   "time_seconds": 0,
   "encounter_active": true,
   "pending_action_count": 0,
@@ -21,7 +21,7 @@
     {
       "action_id": "deflect",
       "name": "Deflect",
-      "display_name": "Deflect · prepare (1 s)",
+      "display_name": "Deflect \u00b7 prepare (1 s)",
       "status": "unavailable",
       "reason": "Deflect requires a free functional hand and nonzero Unarmed combat skill.",
       "duration_seconds": 1
@@ -231,12 +231,7 @@
       "action_id": "drop",
       "name": "Drop",
       "status": "available",
-      "reason": "Choose an eligible Object held by this Being; Drop uses the native one-second custody Action.",
-      "parameter_options": [
-        {
-          "name": "Dagger"
-        }
-      ]
+      "reason": "Choose an eligible Object held by this Being; Drop uses the native one-second custody Action."
     },
     {
       "action_id": "orient-tower-shield",
