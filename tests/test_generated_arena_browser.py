@@ -1615,7 +1615,7 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
                 (ROOT / "tests/fixtures/arena/empty.json").read_text()))
         status, page = self.request("/")
         self.assertEqual(status, 200)
-        self.assertIn("Compose an ordered native Action program", page)
+        self.assertIn("Native ordered program added to the draft", page)
         self.assertIn("Fixed Shoot aim ${axis} in meters", page)
         self.assertIn("Fixed Shoot aim radius in meters", page)
         self.assertNotIn('window.prompt("Fixed world-space aim point', page)

@@ -7872,6 +7872,35 @@ class GeneratedArenaSession:
                 raise ArenaBrowserRequestError("Action target must be a visible handle or null")
             return self._view_unlocked()
 
+    def preview_action_target(self, payload):
+        """Return a target-specific Action projection without changing selection state."""
+        from arena_perception import ArenaPerceptionLedger
+        if type(payload) is not dict or set(payload) != {"handle"}:
+            raise ArenaBrowserRequestError("Action target preview requires one handle or no target")
+        handle = payload["handle"]
+        with self._lock:
+            if self._active is None:
+                raise ArenaBrowserRequestError("Generate an Encounter before previewing an Action target")
+            previous_target = self._action_target_entity_id
+            player = self._active.participants[0].native.being
+            ledger = object.__getattribute__(player, "__dict__").get("_arena_perception_ledger")
+            if type(ledger) is not ArenaPerceptionLedger or ledger.observer_id != player.id:
+                raise ArenaBrowserRequestError("current observer evidence is unavailable")
+            if handle is None:
+                self._action_target_entity_id = None
+            elif type(handle) is str:
+                entity_id = next((key for key, value in self._view_handles.items()
+                                  if value == handle), None)
+                if entity_id is None or entity_id not in {row.entity_id for row in ledger.current}:
+                    raise ArenaBrowserRequestError("Action target is not currently perceived")
+                self._action_target_entity_id = entity_id
+            else:
+                raise ArenaBrowserRequestError("Action target must be a visible handle or null")
+            try:
+                return self._view_unlocked()
+            finally:
+                self._action_target_entity_id = previous_target
+
     def rename_entity(self, payload):
         """Edit only the player's session-local display name for a perceived Entity."""
         from arena_perception import ArenaPerceptionLedger

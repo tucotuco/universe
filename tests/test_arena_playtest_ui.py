@@ -23,10 +23,15 @@ class TestArenaPlaytestUI(unittest.TestCase):
         entries = []
         for line in inventory.read_text(encoding="utf-8").splitlines()[1:]:
             action_id, name, group = line.split("\t")
+            available = action_id in {"delay", "run", "move", "swing-at-being", "thrust-at-being"}
+            target_type = "being" if action_id.endswith("being") else "object" if action_id.endswith("object") else None
             entries.append({"action_id": action_id, "name": name,
                             "display_name": name, "group": group,
-                            "status": "available" if action_id in {"delay", "run", "move", "swing-at-being", "thrust-at-being"} else "unavailable", "reason": "fixture reason",
-                            "target_type": "being" if action_id.endswith("being") else None})
+                            "status": "available" if available else "unavailable", "reason": "fixture reason",
+                            "target_type": target_type,
+                            **({"target": {"handle": "being-1", "name": "Tobe (Arena)",
+                                            "type": "Human", "category": "being"}}
+                               if available and target_type == "being" else {})})
         self.assertEqual(len(entries), 65)
         catalog_path = None
         with tempfile.TemporaryDirectory(prefix="arena-being-ui-") as directory:
@@ -51,7 +56,28 @@ class TestArenaPlaytestUI(unittest.TestCase):
         self.assertEqual(result["canonicalRows"], 65)
         self.assertTrue(result["tooltipRemoved"])
         self.assertTrue(result["clickPreserved"])
-        self.assertEqual(result["dropTarget"], "held-rock")
+        self.assertTrue(result["dropStaged"])
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is available for shipped draft lifecycle checks")
+    def test_shipped_popup_draft_undo_commit_refusal_discard_and_duplicate_guard(self):
+        from test_generated_arena_browser import TestGeneratedArenaBrowser
+        helper = TestGeneratedArenaBrowser()
+        helper.setUp()
+        _, page = helper.request("/")
+        with tempfile.TemporaryDirectory(prefix="arena-draft-js-") as directory:
+            page_path = Path(directory) / "arena.html"
+            page_path.write_text(page, encoding="utf-8")
+            run = subprocess.run(
+                [shutil.which("node"), str(ROOT / "tests/arena_action_draft_node_harness.js"), str(page_path)],
+                check=False, capture_output=True, text=True, timeout=15)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        result = json.loads(run.stdout)
+        self.assertEqual(result, {"draftNoSend": True, "undo": True,
+                                  "commitSuccess": True, "refusalRetainsDraft": True,
+                                  "discardNoSend": True, "escapeDiscards": True,
+                                  "backdropDiscards": True, "replacementDiscards": True,
+                                  "emptyCommitNoAction": True,
+                                  "duplicateSuppressed": True, "fetchCalls": 3})
 
     def test_player_apparent_action_projection_contains_only_current_action_labels(self):
         from test_generated_arena_browser import TestGeneratedArenaBrowser
@@ -110,6 +136,32 @@ class TestArenaPlaytestUI(unittest.TestCase):
         self.assertEqual(observed["apparent_activity"]["movement_category"], "Jog")
         self.assertNotIn("destination", observed["apparent_activity"])
         self.assertNotIn("target_id", observed["apparent_activity"])
+
+    def test_action_target_preview_is_read_only_and_preserves_selection(self):
+        from test_generated_arena_browser import TestGeneratedArenaBrowser
+        helper = TestGeneratedArenaBrowser()
+        helper.setUp()
+        status, initial = helper.request("/api/generated/generate", {
+            "starting_experience": "10000", "width_cells": "10",
+            "height_cells": "5", "root_seed": "16",
+            "equipment_mode": "equipped", "opponent_strategy": "none",
+            "encounter_mode": "player_vs_arena"})
+        self.assertEqual(status, 200, initial)
+        target = next(row for row in initial["entities"] if row["category"] == "being")
+        time_before = helper.session.active_candidate.encounter.time
+        rng_before = helper.session._rng_cursor.state
+        pending_before = tuple(helper.session.active_candidate.encounter.pending_action_list)
+        selected_before = helper.session._action_target_entity_id
+        status, projected = helper.request("/api/generated/action-target-preview",
+                                           {"handle": target["handle"]})
+        self.assertEqual(status, 200, projected)
+        self.assertEqual(projected["action_target_handle"], target["handle"])
+        self.assertIsNone(helper.session._action_target_entity_id)
+        self.assertEqual(helper.session.active_candidate.encounter.time, time_before)
+        self.assertEqual(helper.session._rng_cursor.state, rng_before)
+        self.assertEqual(tuple(helper.session.active_candidate.encounter.pending_action_list),
+                         pending_before)
+        self.assertEqual(helper.session._action_target_entity_id, selected_before)
 
     def test_action_target_selection_and_observer_object_designation_round_trip(self):
         from arena_browser_session import GeneratedArenaSession
