@@ -2,7 +2,7 @@
 
 This is the current-format, time-zero Arena scenario set for the owner-led Phase 3 walkthrough. Each successfully loaded Encounter is active immediately at its saved time; loading does not advance time, consume RNG, initiate Actions, or alter pending Actions. Run is an ordinary movement Action. **No owner playtest or visual acceptance is claimed.** Phase 1's 65 bounded Action closures and Phase 2 at R78 remain accepted. The [scenario-to-Action index](scenario-action-index.md) covers every canonical ID and calls out prerequisites and unavailable starting paths.
 
-The 17 `.uarena` files were regenerated from the current working tree and each passed fresh-process current-format Load/Save/Load with identity preservation. Production HTTP Load/Save verification could not run in the Codex execution environment because it denied binding the documented server to localhost (`PermissionError: Operation not permitted`); the owner launch route below remains available for verification. Every start begins at Encounter time 0. The original seven historical projectile archives in `workspace/projectile-playtest/` are unchanged and are not part of this current-format kit.
+The 17 `.uarena` files were generated from the current working tree and passed fresh-process current-format Load/Save/Load with identity preservation. They also passed HTTP Load plus Save/Load round trips on a fresh production Arena server using the documented port-8053 launch command and the permanent delivery regression. Every start begins at Encounter time 0. The original seven historical projectile archives in `workspace/projectile-playtest/` are unchanged and are not part of this current-format kit.
 
 ## Launch and load
 

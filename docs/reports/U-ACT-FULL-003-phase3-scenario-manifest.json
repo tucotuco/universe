@@ -16,7 +16,7 @@
     "initial_actionable_count": 9,
     "starting_time_seconds": 0,
     "archive_bytes": 277880,
-    "http_generate_save_load": "NOT VERIFIED: production server localhost bind denied; native current-format fresh-process round-trip PASS"
+    "http_generate_save_load": "PASS"
   },
   {
     "file": "01-ground-kit-melee-shields-objects.uarena",
@@ -35,7 +35,7 @@
     "initial_actionable_count": 9,
     "starting_time_seconds": 0,
     "archive_bytes": 277897,
-    "http_generate_save_load": "NOT VERIFIED: production server localhost bind denied; native current-format fresh-process round-trip PASS"
+    "http_generate_save_load": "PASS"
   },
   {
     "file": "02-unarmed-contact-control.uarena",
@@ -54,7 +54,7 @@
     "initial_actionable_count": 8,
     "starting_time_seconds": 0,
     "archive_bytes": 268131,
-    "http_generate_save_load": "NOT VERIFIED: production server localhost bind denied; native current-format fresh-process round-trip PASS"
+    "http_generate_save_load": "PASS"
   },
   {
     "file": "03-dagger-draw.uarena",
@@ -73,7 +73,7 @@
     "initial_actionable_count": 8,
     "starting_time_seconds": 0,
     "archive_bytes": 249348,
-    "http_generate_save_load": "NOT VERIFIED: production server localhost bind denied; native current-format fresh-process round-trip PASS"
+    "http_generate_save_load": "PASS"
   },
   {
     "file": "04-shortbow-fixed.uarena",
@@ -92,7 +92,7 @@
     "initial_actionable_count": 10,
     "starting_time_seconds": 0,
     "archive_bytes": 278856,
-    "http_generate_save_load": "NOT VERIFIED: production server localhost bind denied; native current-format fresh-process round-trip PASS"
+    "http_generate_save_load": "PASS"
   },
   {
     "file": "05-shortbow-tracked.uarena",
@@ -111,7 +111,7 @@
     "initial_actionable_count": 10,
     "starting_time_seconds": 0,
     "archive_bytes": 278963,
-    "http_generate_save_load": "NOT VERIFIED: production server localhost bind denied; native current-format fresh-process round-trip PASS"
+    "http_generate_save_load": "PASS"
   },
   {
     "file": "06-light-crossbow.uarena",
@@ -130,7 +130,7 @@
     "initial_actionable_count": 9,
     "starting_time_seconds": 0,
     "archive_bytes": 278638,
-    "http_generate_save_load": "NOT VERIFIED: production server localhost bind denied; native current-format fresh-process round-trip PASS"
+    "http_generate_save_load": "PASS"
   },
   {
     "file": "07-repeating-crossbow.uarena",
@@ -149,7 +149,7 @@
     "initial_actionable_count": 9,
     "starting_time_seconds": 0,
     "archive_bytes": 284743,
-    "http_generate_save_load": "NOT VERIFIED: production server localhost bind denied; native current-format fresh-process round-trip PASS"
+    "http_generate_save_load": "PASS"
   },
   {
     "file": "08-deflect-success-and-dodge.uarena",
@@ -168,7 +168,7 @@
     "initial_actionable_count": 9,
     "starting_time_seconds": 0,
     "archive_bytes": 269762,
-    "http_generate_save_load": "NOT VERIFIED: production server localhost bind denied; native current-format fresh-process round-trip PASS"
+    "http_generate_save_load": "PASS"
   },
   {
     "file": "09-deflect-failure.uarena",
@@ -187,7 +187,7 @@
     "initial_actionable_count": 9,
     "starting_time_seconds": 0,
     "archive_bytes": 269656,
-    "http_generate_save_load": "NOT VERIFIED: production server localhost bind denied; native current-format fresh-process round-trip PASS"
+    "http_generate_save_load": "PASS"
   },
   {
     "file": "10-spot-search-listen.uarena",
@@ -206,7 +206,7 @@
     "initial_actionable_count": 9,
     "starting_time_seconds": 0,
     "archive_bytes": 267941,
-    "http_generate_save_load": "NOT VERIFIED: production server localhost bind denied; native current-format fresh-process round-trip PASS"
+    "http_generate_save_load": "PASS"
   },
   {
     "file": "11-free-object-pull.uarena",
@@ -225,7 +225,7 @@
     "initial_actionable_count": 8,
     "starting_time_seconds": 0,
     "archive_bytes": 270445,
-    "http_generate_save_load": "NOT VERIFIED: production server localhost bind denied; native current-format fresh-process round-trip PASS"
+    "http_generate_save_load": "PASS"
   },
   {
     "file": "12-two-participant-rope-tug.uarena",
@@ -244,7 +244,7 @@
     "initial_actionable_count": 8,
     "starting_time_seconds": 0,
     "archive_bytes": 271147,
-    "http_generate_save_load": "NOT VERIFIED: production server localhost bind denied; native current-format fresh-process round-trip PASS"
+    "http_generate_save_load": "PASS"
   },
   {
     "file": "13-light-catapult.uarena",
@@ -263,7 +263,7 @@
     "initial_actionable_count": 9,
     "starting_time_seconds": 0,
     "archive_bytes": 272767,
-    "http_generate_save_load": "NOT VERIFIED: production server localhost bind denied; native current-format fresh-process round-trip PASS"
+    "http_generate_save_load": "PASS"
   },
   {
     "file": "14-heavy-catapult-full-minimum-crew.uarena",
@@ -282,7 +282,7 @@
     "initial_actionable_count": 9,
     "starting_time_seconds": 0,
     "archive_bytes": 314510,
-    "http_generate_save_load": "NOT VERIFIED: production server localhost bind denied; native current-format fresh-process round-trip PASS"
+    "http_generate_save_load": "PASS"
   },
   {
     "file": "15-trebuchet-full-minimum-crew.uarena",
@@ -301,7 +301,7 @@
     "initial_actionable_count": 9,
     "starting_time_seconds": 0,
     "archive_bytes": 314704,
-    "http_generate_save_load": "NOT VERIFIED: production server localhost bind denied; native current-format fresh-process round-trip PASS"
+    "http_generate_save_load": "PASS"
   },
   {
     "file": "16-bull-rush-sequential-being-obstruction.uarena",
@@ -320,7 +320,7 @@
     "initial_actionable_count": 9,
     "starting_time_seconds": 0,
     "archive_bytes": 314901,
-    "http_generate_save_load": "NOT VERIFIED: production server localhost bind denied; native current-format fresh-process round-trip PASS",
+    "http_generate_save_load": "PASS",
     "fresh_process_load": "PASS"
   }
 ]
