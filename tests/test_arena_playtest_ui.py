@@ -53,6 +53,23 @@ class TestArenaPlaytestUI(unittest.TestCase):
         self.assertTrue(result["clickPreserved"])
         self.assertEqual(result["dropTarget"], "held-rock")
 
+    def test_player_apparent_action_projection_contains_only_current_action_labels(self):
+        from test_generated_arena_browser import TestGeneratedArenaBrowser
+        helper = TestGeneratedArenaBrowser()
+        helper.setUp()
+        status, generated = helper.request("/api/generated/generate", {
+            "starting_experience": "10000", "width_cells": "10",
+            "height_cells": "5", "root_seed": "20261130",
+            "equipment_mode": "equipped", "opponent_strategy": "none",
+            "encounter_mode": "player_vs_arena"})
+        self.assertEqual(status, 200, generated)
+        status, scheduled = helper.request("/api/generated/run", {})
+        self.assertEqual(status, 200, scheduled)
+        self.assertEqual(scheduled["player_apparent_activity"]["actions"], ["Run"])
+        self.assertNotIn("target", scheduled["player_apparent_activity"])
+        self.assertNotIn("seconds_remaining", scheduled["player_apparent_activity"])
+        self.assertNotIn("movement_category", scheduled["player_apparent_activity"])
+
     def test_scenario00_production_http_routes_load_inspect_and_run_catalog(self):
         from test_generated_arena_browser import TestGeneratedArenaBrowser
         helper = TestGeneratedArenaBrowser()
@@ -65,6 +82,12 @@ class TestArenaPlaytestUI(unittest.TestCase):
         self.assertTrue(view["run_available"])
         self.assertTrue(view["search_available"])
         self.assertTrue(view["listen_available"])
+        posture = next(a for a in view["action_catalog"]["entries"]
+                       if a["action_id"] == "change-posture")
+        self.assertEqual([(choice["value"], choice["label"])
+                          for choice in posture["choices"]],
+                         [("kneeling", "Kneel"), ("crouching", "Crouch"),
+                          ("lying", "Lie down")])
         self.assertEqual({a["action_id"] for a in view["action_catalog"]["entries"]
                           if a["status"] == "available"},
                          {"delay", "run", "dodge", "listen", "search", "drop", "move",
@@ -74,6 +97,10 @@ class TestArenaPlaytestUI(unittest.TestCase):
         self.assertEqual(status, 200, view)
         initial = {a["action_id"]: a for a in view["action_catalog"]["entries"]}
         self.assertEqual(sum(row["status"] == "available" for row in initial.values()), 16)
+        self.assertEqual(initial["swing-at-being"]["status"], "available")
+        self.assertNotIn("d8", initial["throw"]["reason"].lower())
+        self.assertNotIn("represented point", initial["throw"]["reason"].lower())
+        self.assertIn("physical flight", initial["throw"]["reason"].lower())
         self.assertTrue(helper.session.active_candidate.encounter.initiated)
         self.assertEqual(helper.session.active_candidate.encounter.time, 0)
         self.assertEqual(initial["drop"]["drop_options"][0]["name"], "Dagger")
@@ -91,17 +118,18 @@ class TestArenaPlaytestUI(unittest.TestCase):
         status, view = helper.request("/api/generated/run", {})
         self.assertEqual(status, 200, view)
         from activities import RunAction
-        self.assertTrue(any(type(action) is RunAction and action.actor_id ==
-            helper.session.active_candidate.participants[0].native.being.id
-            for action in helper.session.active_candidate.universe.event_history.values()))
+        actor_id = helper.session.active_candidate.participants[0].native.being.id
+        self.assertTrue(any(type(member.action) is RunAction and member.action.actor_id == actor_id
+            for record in helper.session.active_candidate.encounter._choice_book._choices.values()
+            for member in record.members))
         status, view = helper.request("/api/generated/advance", {"seconds": 1})
         self.assertEqual(status, 200, view)
         status, view = helper.request("/api/generated/inspect", {"handle": target["handle"]})
         self.assertEqual(status, 200, view)
         active = {a["action_id"]: a for a in view["action_catalog"]["entries"]}
-        self.assertEqual(active["swing-at-being"]["status"], "available")
-        self.assertEqual(active["thrust-at-being"]["status"], "available")
-        self.assertIn("reach", active["swing-at-being"]["reason"].lower())
+        self.assertEqual(active["swing-at-being"]["status"], "unavailable")
+        self.assertEqual(active["thrust-at-being"]["status"], "unavailable")
+        self.assertIn("not currently held", active["swing-at-being"]["reason"].lower())
         self.assertNotIn("HIDDEN-OBJECTIVE-SENTINEL", json.dumps(view))
 
 

@@ -1325,6 +1325,44 @@ class GeneratedArenaSession:
             movement_available=movement_available)
         action_programs = self._action_program_views(
             candidate, player.native.being, ledger)
+        # Publish only currently occurring, observer-authorized activity. Native
+        # action IDs, targets, and future program components remain private.
+        activity_fields = (action, pickup_action, ready_weapon_action,
+            ready_preparation_action, delay_action, spot_action, melee_action,
+            touch_action, grappling_action, feint_action, coup_de_grace_action,
+            object_strike_action, disarm_action, defense_action)
+        player_actions = list(dict.fromkeys(
+            row["name"] for row in activity_fields
+            if isinstance(row, dict) and row.get("status") in
+                ("executing", "committed", "preparing")
+            and row.get("seconds_remaining", 1) > 0))
+        for program in action_programs:
+            for component in program.get("components", ()):
+                if (component.get("status") == "executing"
+                        and component.get("start_seconds", candidate.encounter.time)
+                            <= candidate.encounter.time
+                        < component.get("end_seconds", candidate.encounter.time)
+                        and component.get("name") not in player_actions):
+                    player_actions.append(component["name"])
+        player_activity = {"actions": player_actions}
+        if (self._movement_plan is not None and self._movement_outcome == "progressed"
+                and movement_plan is not None and movement_plan["remaining_distance_meters"] > 0):
+            player_activity["movement_category"] = movement_plan["rate"].title()
+        opponent_actions = []
+        if (opponent_melee_action is not None
+                and opponent_melee_action.get("status") == "executing"
+                and opponent_melee_action.get("seconds_remaining", 1) > 0):
+            opponent_actions.append(opponent_melee_action["name"])
+        if (opponent_defense_action is not None
+                and opponent_defense_action.get("status") in ("preparing", "committed", "executing")
+                and opponent_defense_action.get("seconds_remaining", 1) > 0):
+            opponent_actions.append(opponent_defense_action["name"])
+        opponent_activity_view = {"actions": opponent_actions}
+        opponent_handle = self._view_handles.get(opponent.id)
+        for observed in perceived:
+            if (observed.get("currently_observable") is True
+                    and observed.get("handle") == opponent_handle and opponent_actions):
+                observed["apparent_activity"] = opponent_activity_view
         discovery_action_pending = any(row.get('status') in ('accepted', 'executing')
                                        for row in discovery_actions.values())
         owned_projectiles = []
@@ -1413,6 +1451,7 @@ class GeneratedArenaSession:
                     "origin": candidate.arena_map.origin,
                     "world_premise": candidate.world_premise.public_view(),
                     **candidate.arena_map.public_geometry()},
+            "player_apparent_activity": player_activity,
             "player": {"name": self._player_name,
                        "size_category": player.native.being.size_category,
                        "hex_facing": player.native.being.hex_facing,
@@ -5366,9 +5405,11 @@ class GeneratedArenaSession:
                             candidate, player, entity_id, evidence,
                             projectiles[0]["handle"])
                         status = "available"
-                        reason = ("Each listed projectile shows its adopted preparation time. The native Throw "
-                                  "aims at the selected Being's represented point; arrival resolves attack "
-                                  "and damage, while a miss records its d8 direction with destination unresolved.")
+                        reason = ("Each listed Object shows its required preparation time. Throw preparation "
+                                  "and release are included in this Action; no separate Ready is required. "
+                                  "The adopted physical launch profile determines flight and contact. A Being "
+                                  "target uses its currently observed position; physical flight and supported "
+                                  "contact consequences resolve natively without promising a miss landing point.")
                     except ArenaBrowserRequestError as exc:
                         reason = str(exc)
                 catalog_rows.append({"name": name, "group": "Being targets",
@@ -5706,7 +5747,9 @@ class GeneratedArenaSession:
         current_posture = player.get_posture()
         posture_choices = []
         if current_posture in ("standing", "kneeling", "crouching", "lying"):
-            posture_choices = [{"value": posture, "label": posture.title()}
+            posture_labels = {"standing": "Stand", "kneeling": "Kneel",
+                              "crouching": "Crouch", "lying": "Lie down"}
+            posture_choices = [{"value": posture, "label": posture_labels[posture]}
                 for posture in ("standing", "kneeling", "crouching", "lying")
                 if posture != current_posture
                 and not (current_posture == "lying" and posture == "standing"
