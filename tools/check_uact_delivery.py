@@ -14,6 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 REPORT_CANDIDATES = (
+    ROOT / "docs/reports/U-ACT-FULL-003-phase3-playtest-delivery-report.md",
     ROOT / "docs/reports/archive/U-ACT-FULL-003-phase2-reassessment-report.md",
     ROOT / "docs/reports/U-ACT-FULL-003-action-reconciliation-report.md",
     ROOT / "docs/reports/archive/U-ACT-FULL-003-action-reconciliation-r77-report.md",
@@ -270,6 +271,21 @@ def main() -> None:
         "AGENTS.md",
         "tools/check_uact_delivery.py",
         "workspace/projectile-playtest/README.md",
+        "docs/assignments/archive/README.md",
+        "docs/assignments/archive/U-ACT-FULL-003-ARCHERY-COMPLETION.md",
+        "docs/assignments/archive/U-ACT-FULL-003-COMPLETE-PHYSICAL-ARCHERY.md",
+        "docs/assignments/archive/U-ACT-FULL-003-CONTACT-VALIDATION.md",
+        "docs/assignments/archive/U-ACT-FULL-003-CONTINUE.md",
+        "docs/assignments/archive/U-ACT-FULL-003-GEOMETRY-AND-CONTRACTS.md",
+        "docs/assignments/archive/U-ACT-FULL-003-PHYSICAL-ARCHERY.md",
+        "docs/assignments/archive/U-ACT-FULL-003-PLAYABLE-ARCHERY-RULES.md",
+        "docs/assignments/archive/U-ACT-FULL-003.md",
+        "docs/design/U-ACT-FULL-003-arena-equipment-adoption-packet-2026-11-22.md",
+        "docs/design/U-ACT-FULL-003-coordinator-review-2026-11-19.md",
+        "docs/reports/ACTIVE-PROGRESS.md",
+        "docs/reports/README.md",
+        "docs/reports/archive/README.md",
+        "docs/reports/archive/U-ACT-FULL-003-phase2-regression-disposition-20261130.md",
     }
     for commit in tail:
         paths = subprocess.run(["git", "diff-tree", "--no-commit-id", "--name-only", "-r", commit], cwd=ROOT, check=True, capture_output=True, text=True).stdout.splitlines()

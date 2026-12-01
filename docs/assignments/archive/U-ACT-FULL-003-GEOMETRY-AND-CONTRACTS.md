@@ -1,11 +1,11 @@
 # U-ACT-FULL-003 — Approved ranged directions, physical-contact foundation and rule-ready contracts
 
-**Repository:** `~/Projects/universe` only  
-**Program:** U-ACT-FULL-003 remains the **sole ACTIVE/PARTIAL** program; **no new task ID**.  
-**Install:** `docs/assignments/U-ACT-FULL-003-GEOMETRY-AND-CONTRACTS.md`  
-**Companion approved-direction record:** `docs/design/U-ACT-FULL-003-approved-directions-2026-11-19.md`  
-**Report:** `docs/reports/U-ACT-FULL-003-geometry-and-contracts-report.md`  
-**Invocation:** `Execute docs/assignments/U-ACT-FULL-003-GEOMETRY-AND-CONTRACTS.md.`  
+**Repository:** `~/Projects/universe` only
+**Program:** U-ACT-FULL-003 remains the **sole ACTIVE/PARTIAL** program; **no new task ID**.
+**Install:** `docs/assignments/U-ACT-FULL-003-GEOMETRY-AND-CONTRACTS.md`
+**Companion approved-direction record:** `docs/design/U-ACT-FULL-003-approved-directions-2026-11-19.md`
+**Report:** `docs/reports/archive/U-ACT-FULL-003-geometry-and-contracts-report.md`
+**Invocation:** `Execute docs/assignments/U-ACT-FULL-003-GEOMETRY-AND-CONTRACTS.md.`
 **Authorization:** Scoped, internally verified local commits; **no push, history rewrite or publication**. No new numeric mechanics or otherwise unadopted consequences are approved by this assignment.
 
 ## 1. Coordinator decision and finished outcome
@@ -14,7 +14,7 @@ On 2026-11-19, the user approved **Option 1 in all three clusters** of `docs/des
 
 **Intended delivered result:** (a) preserve the approved directions precisely in the repository, (b) build and demonstrate the highest-value *rule-independent* foundation for continuous ballistic contact with **explicitly represented** Object geometry using the existing projectile trajectory and identity model, (c) give the coordinator a concise, *fully specified and example-driven* proposed mechanics supplement ready for genuine adoption, and (d) maintain the existing working native Throw, shield, observer privacy and native fresh-process persistence without regressions. Do **not** fabricate a native Shoot, Deflect or generic Object hit when mandatory rules/facts remain unspecified.
 
-Prior continuation finished the assignment-directory cleanup, preserved local Arena saves, and confirmed the Throw baseline; do not repeat the cleanup or move the saved files again. Its report is `docs/reports/U-ACT-FULL-003-continuation-report.md`. The distinct existing proposal files remain proposal material pending precise adoption.
+Prior continuation finished the assignment-directory cleanup, preserved local Arena saves, and confirmed the Throw baseline; do not repeat the cleanup or move the saved files again. Its report is `docs/reports/archive/U-ACT-FULL-003-continuation-report.md`. The distinct existing proposal files remain proposal material pending precise adoption.
 
 ## 2. Verify authority, state, and preserve current work
 
@@ -61,7 +61,7 @@ The user's approval of Options 1/1/1 is **not** approval of any values selected 
 
 Run focused affected geometry/Throw/tower/perception/evaluation/checkpoint/served Arena tests plus new pure-query and native integration tests, using a time-conscious approach; full suite only if a shared primitive change materially warrants it. Check `py_compile` and `git diff --check` on edited paths. Record exact commands, cwd, PASS/FAIL/ABORT, counts, timing and the limits of the tested routes; no manual browser claims. Test observer nonleakage, deterministic ordering, zero state/RNG mutation, moving-geometry refusal and accurate replay/persistence when relevant. Check current stage and scoped Git publication-safety before each small coherent local commit. No push.
 
-Write **`docs/reports/U-ACT-FULL-003-geometry-and-contracts-report.md`** with (1) **problems first**: source contradictions, unresolved numeric/outcome adoption decisions, implementation limits, test failures; (2) exact implemented runnable behavior vs pure geometry evidence; (3) source-linked PASS/PARTIAL/BLOCKED/VERIFY variant matrix; (4) commands, test counts and actual results, fresh-process evidence if claimed; (5) assignment archival/inbox/task-register reconciliation and Git SHAs versus remote; (6) concise **Where we stand** and a direct coordinator adoption recommendation referring to the full proposal. Keep `docs/reports/ACTIVE-PROGRESS.md` current but short. Do not call the whole U-ACT-FULL-003 program DONE or U-ACT-GATE-001 passed without real evidence.
+Write **`docs/reports/archive/U-ACT-FULL-003-geometry-and-contracts-report.md`** with (1) **problems first**: source contradictions, unresolved numeric/outcome adoption decisions, implementation limits, test failures; (2) exact implemented runnable behavior vs pure geometry evidence; (3) source-linked PASS/PARTIAL/BLOCKED/VERIFY variant matrix; (4) commands, test counts and actual results, fresh-process evidence if claimed; (5) assignment archival/inbox/task-register reconciliation and Git SHAs versus remote; (6) concise **Where we stand** and a direct coordinator adoption recommendation referring to the full proposal. Keep `docs/reports/ACTIVE-PROGRESS.md` current but short. Do not call the whole U-ACT-FULL-003 program DONE or U-ACT-GATE-001 passed without real evidence.
 
 **Codex chat reply: maximum 3–4 short lines** — status; blocker/required user adoption if any; report path; proposal/other artifact paths. **No explanations, tables, tests, reasoning or progress narrative in chat.** Complete independent work in the repository before reporting.
 

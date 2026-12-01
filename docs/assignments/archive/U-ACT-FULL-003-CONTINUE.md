@@ -1,10 +1,10 @@
 # U-ACT-FULL-003 — Ranged-combat continuation and decision-ready handoff
 
-**Project:** Universe (`~/Projects/universe` only)  
-**Program:** U-ACT-FULL-003 remains the **sole ACTIVE/PARTIAL** program; this is a continuation, **not a new task ID or new ACTIVE program**.  
-**Install:** `docs/assignments/U-ACT-FULL-003-CONTINUE.md`  
-**Report:** `docs/reports/U-ACT-FULL-003-continuation-report.md`  
-**Codex invocation:** `Execute docs/assignments/U-ACT-FULL-003-CONTINUE.md.`  
+**Project:** Universe (`~/Projects/universe` only)
+**Program:** U-ACT-FULL-003 remains the **sole ACTIVE/PARTIAL** program; this is a continuation, **not a new task ID or new ACTIVE program**.
+**Install:** `docs/assignments/U-ACT-FULL-003-CONTINUE.md`
+**Report:** `docs/reports/archive/U-ACT-FULL-003-continuation-report.md`
+**Codex invocation:** `Execute docs/assignments/U-ACT-FULL-003-CONTINUE.md.`
 **Authorization:** Scoped local commits permitted; **no push or history rewrite**. The coordinator has **not** adopted any proposed Shoot, Deflect, miss-destination, or collision mechanics.
 
 ## 1. Starting disposition and intended result
@@ -17,7 +17,7 @@ The remaining material gaps are **U-ACT-017 Shoot** (arrow/bolt speed/flight tim
 
 ## 2. Establish the live source of truth first
 
-Read the current root `TASKS.md`, applicable `docs/encounters/README.md` and adopted revisions/supplements (especially Throw/Throwing/Missing/Shoot/Deflect/cover/perception), current Action coverage matrix, actual `docs/process/DEVELOPMENT-PROCESS.md` or checked-in authoritative equivalent, previous `docs/reports/U-ACT-FULL-003-report.md`, `docs/reports/ACTIVE-PROGRESS.md`, and the existing ranged-gap proposal. Inspect source/tests, historic implementations for reuse, and `git status -sb`, HEAD, `origin/main`, staged/untracked/ignored files, and unpublished commit range. Do not treat the dated report as evidence of changes that have not landed in this checkout. Preserve the original report; this continuation has its own report path.
+Read the current root `TASKS.md`, applicable `docs/encounters/README.md` and adopted revisions/supplements (especially Throw/Throwing/Missing/Shoot/Deflect/cover/perception), current Action coverage matrix, actual `docs/process/DEVELOPMENT-PROCESS.md` or checked-in authoritative equivalent, previous `docs/reports/archive/U-ACT-FULL-003-report.md`, `docs/reports/ACTIVE-PROGRESS.md`, and the existing ranged-gap proposal. Inspect source/tests, historic implementations for reuse, and `git status -sb`, HEAD, `origin/main`, staged/untracked/ignored files, and unpublished commit range. Do not treat the dated report as evidence of changes that have not landed in this checkout. Preserve the original report; this continuation has its own report path.
 
 Keep exactly one ACTIVE program, `U-ACT-FULL-003`, unless subsequent explicit coordinator authorization changes it. Preserve stable task IDs and status distinctions: `U-SHIELD-001` DONE (bounded), `U-ACT-017` BLOCKED, `U-ACT-022` PARTIAL, `U-ACT-029` BLOCKED, `U-ACT-016` as actually verified, `U-ACT-GATE-001` FUTURE/unpassed, `U-NET-001` DEFERRED, `U-PER-003` separate manual UI VERIFY. Read `docs/ideas/inbox/*.md` at start and before the final `TASKS.md` commit, reconcile only files actually present, and record mappings/exceptions. `TASKS.md` is the **sole authoritative** tasks/ideas register; `ACTIVE-PROGRESS.md` is a compact derivative.
 
@@ -61,7 +61,7 @@ Run affected focused tests (existing Throw, shield/tower, geometry, settlement, 
 
 Maintain `TASKS.md` as a **current-state** register (not chronology), and `docs/reports/ACTIVE-PROGRESS.md` as derived verified/remaining gates; preserve one ACTIVE program. Use small audited locally verified commits. No push/history rewrite. Independent NPC generator, geology and other repositories remain untouched.
 
-Write **`docs/reports/U-ACT-FULL-003-continuation-report.md`**, *problems first*, then (i) runnable outcomes and exact limitations, (ii) source-linked PASS/PARTIAL/BLOCKED/VERIFY matrix with real action vs fixture differentiation, (iii) native/served/fresh-process/rollback/privacy evidence and test commands, (iv) assignment cleanup inventory/archival and save-file handling, (v) `TASKS.md` before→after and inbox mappings, (vi) Git SHA/local-vs-remote status, (vii) concise **Where we stand** and exact recommendations requiring coordinator adoption. Put detailed traces elsewhere and list their paths. Preserve the original `U-ACT-FULL-003-report.md`.
+Write **`docs/reports/archive/U-ACT-FULL-003-continuation-report.md`**, *problems first*, then (i) runnable outcomes and exact limitations, (ii) source-linked PASS/PARTIAL/BLOCKED/VERIFY matrix with real action vs fixture differentiation, (iii) native/served/fresh-process/rollback/privacy evidence and test commands, (iv) assignment cleanup inventory/archival and save-file handling, (v) `TASKS.md` before→after and inbox mappings, (vi) Git SHA/local-vs-remote status, (vii) concise **Where we stand** and exact recommendations requiring coordinator adoption. Put detailed traces elsewhere and list their paths. Preserve the original `U-ACT-FULL-003-report.md`.
 
 **Codex chat response — maximum four SHORT lines:** status; blockers requiring a decision; report path; other artifact paths. **No explanations, tables or engineering narrative in chat.** Complete independently feasible work before responding.
 

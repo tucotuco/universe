@@ -1,9 +1,9 @@
 # U-ACT-FULL-003 — Complete the playable physical archery system
 
-**Repository:** `~/Projects/universe` only.  
-**Program:** U-ACT-FULL-003 remains the **sole ACTIVE** program until reviewed.  
-**Predecessor:** `docs/reports/U-ACT-FULL-003-complete-physical-archery-report.md` (2026-11-20).  
-**Current design source:** `docs/design/U-ACT-FULL-003-physical-archery-implementation-policy-2026-11-20.md`, the candidate profile table in the actual checkout, and the user-approved 2026-11-19 physical-archery direction.  
+**Repository:** `~/Projects/universe` only.
+**Program:** U-ACT-FULL-003 remains the **sole ACTIVE** program until reviewed.
+**Predecessor:** `docs/reports/archive/U-ACT-FULL-003-complete-physical-archery-report.md` (2026-11-20).
+**Current design source:** `docs/design/U-ACT-FULL-003-physical-archery-implementation-policy-2026-11-20.md`, the candidate profile table in the actual checkout, and the user-approved 2026-11-19 physical-archery direction.
 **Mode:** substantial autonomous implementation; **no incremental chat explanations or micro-task check-ins**. Make small internally green commits, then return a concise report and executable demonstration.
 
 ## Objective and acceptance boundary
@@ -64,7 +64,7 @@ The design direction and authorization to complete physical archery are user-app
 
 ## Completion evidence and report structure
 
-Deliver `docs/reports/U-ACT-FULL-003-archery-completion-report.md` with **problems first**, followed by accomplishments and a **10-row truth-in-advertising capability matrix** (pair, usable operation and reload, damage/contact and terminal, Arena UI, persistence), test and demo commands/output, proposed effective rule/table delta with provenance and confidence, exact residual gates, Git/workspace preservation, and a short **Where we stand**. Prefer one shared revised table/proposed supplement under `docs/encounters/` or `docs/design/` per the repository's actual adoption process; do not create parallel task registers. Update root `TASKS.md` as sole authoritative current state and `docs/reports/ACTIVE-PROGRESS.md` as concise derived verified/remaining gates. Inspect `docs/ideas/inbox/` if present and reconcile only genuine new ideas using existing task IDs where possible.
+Deliver `docs/reports/archive/U-ACT-FULL-003-archery-completion-report.md` with **problems first**, followed by accomplishments and a **10-row truth-in-advertising capability matrix** (pair, usable operation and reload, damage/contact and terminal, Arena UI, persistence), test and demo commands/output, proposed effective rule/table delta with provenance and confidence, exact residual gates, Git/workspace preservation, and a short **Where we stand**. Prefer one shared revised table/proposed supplement under `docs/encounters/` or `docs/design/` per the repository's actual adoption process; do not create parallel task registers. Update root `TASKS.md` as sole authoritative current state and `docs/reports/ACTIVE-PROGRESS.md` as concise derived verified/remaining gates. Inspect `docs/ideas/inbox/` if present and reconcile only genuine new ideas using existing task IDs where possible.
 
 Use **small independently verified, scoped local commits** and the publication-safety checks; never indiscriminately stage, reset, clean, rebase, or rewrite history. The existing user-staged U-CAP/THROW operations, private saves, `.venv` and unrelated untracked design/process documents must be preserved unless this assignment explicitly authorizes their change. **No pushes**, even if all tests pass. If a genuine irreconcilable blocker is encountered, continue every independent component and report the exact missing adopted decision and why it prevents a concrete user-facing outcome, rather than stopping for serial clarification.
 

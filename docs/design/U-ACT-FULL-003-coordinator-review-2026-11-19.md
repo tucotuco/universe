@@ -10,7 +10,7 @@ Prepared 2026-11-19 from the current source checkout. Current adopted Encounter 
 3. A manually assembled placement record was accepted without native interval evidence. The native path now builds query placements only after checking committed Object positions on every whole-second boundary from floor(release) through ceil(impact); moving, missing and unrepresented intervals refuse. Geometry replacement is not independently persisted in native movement history, so callers must not mutate `Object.geometry` outside committed Encounter work; generic shape-history guarantees remain incomplete.
 4. Existing tower interception is a distinct operative combat consequence. The query provides geometric evidence only and is compared against that native panel path in regression coverage; it does not change the tower resolution.
 
-The previously supplied [geometry-and-contracts report](../reports/U-ACT-FULL-003-geometry-and-contracts-report.md) remains accurate as its own recorded run. Its 37-test group predates these targeted nonzero-time and fresh-process checks and did not test them. The group result was not invalidated for the routes it actually covered; the time-zero fixture simply did not expose issue 1.
+The previously supplied [geometry-and-contracts report](../reports/archive/U-ACT-FULL-003-geometry-and-contracts-report.md) remains accurate as its own recorded run. Its 37-test group predates these targeted nonzero-time and fresh-process checks and did not test them. The group result was not invalidated for the routes it actually covered; the time-zero fixture simply did not expose issue 1.
 
 ## Minimal adoption review
 

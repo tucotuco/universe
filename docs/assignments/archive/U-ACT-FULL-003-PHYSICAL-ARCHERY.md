@@ -1,7 +1,7 @@
 # U-ACT-FULL-003 — physical archery vertical slice
 
-**Program:** U-ACT-FULL-003 (continue as sole ACTIVE/PARTIAL program).  
-**Repository:** `~/Projects/universe` only.  
+**Program:** U-ACT-FULL-003 (continue as sole ACTIVE/PARTIAL program).
+**Repository:** `~/Projects/universe` only.
 **Authority:** The actual checkout's effective adopted Encounter rules and supplements control simulation outcomes. This assignment carries the user's approved *physical-archery design direction*, not approval of particular numerical weapon calibrations, loading mechanics, landing conventions, or revised combat outcomes.
 
 ## Outcome
@@ -57,7 +57,7 @@ Create `docs/design/U-ACT-FULL-003-physical-archery-calibration-and-rule-delta.m
 
 - `TASKS.md` is the **sole authoritative current-state/tasks/ideas register**. Keep U-ACT-FULL-003 the only ACTIVE program unless the project's real rules and verified results warrant a formal transition. `U-ACT-GATE-001` FUTURE/unpassed, `U-NET-001` DEFERRED, and manual `U-PER-003` VERIFY remain separate. Update `docs/reports/ACTIVE-PROGRESS.md` as the concise **derived** verified/remaining-gates view; do not make another competing task register.
 - Review `docs/ideas/inbox/` if present; reconcile without inventing task IDs or altering independent projects. Archive accepted predecessor materials at assignment start, update assignment/archive indices, and preserve user-supplied files. Keep commits small, scoped, tested and publication-safe; no `git add -A`, blanket stash/reset, unauthorized push, rebase or history rewrite.
-- Write `docs/reports/U-ACT-FULL-003-physical-archery-report.md` with **problems first**, accomplished behavior, source-linked variant matrix (NATIVE PASS / EXPERIMENTAL PASS / PARTIAL / BLOCKED), runnable demo output, exact verification, native/fresh-process/observer evidence, current Git state, missing decisions and a short **Where we stand**. Report accurately if true canonical Shoot was not supportable; do not re-label a fixture as a native Action.
+- Write `docs/reports/archive/U-ACT-FULL-003-physical-archery-report.md` with **problems first**, accomplished behavior, source-linked variant matrix (NATIVE PASS / EXPERIMENTAL PASS / PARTIAL / BLOCKED), runnable demo output, exact verification, native/fresh-process/observer evidence, current Git state, missing decisions and a short **Where we stand**. Report accurately if true canonical Shoot was not supportable; do not re-label a fixture as a native Action.
 - Keep the **Codex chat response at most four short lines**: status, remaining blocker, report path and other artifact paths. Put explanations and test logs in files.
 
 ## Acceptance boundary

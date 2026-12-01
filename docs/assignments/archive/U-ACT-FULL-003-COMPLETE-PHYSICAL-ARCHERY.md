@@ -1,8 +1,8 @@
 # U-ACT-FULL-003 — Complete physical archery system
 
-**Repository:** `~/Projects/universe` exclusively.  
-**Program:** Continue U-ACT-FULL-003 as the **sole ACTIVE** program.  
-**Instruction from user:** Deliver the **complete system** the user approved, including coherent new mechanics and updated tables for the various bows and their missiles. **Do not revert to isolated experimental slices or micro-engineering.**  
+**Repository:** `~/Projects/universe` exclusively.
+**Program:** Continue U-ACT-FULL-003 as the **sole ACTIVE** program.
+**Instruction from user:** Deliver the **complete system** the user approved, including coherent new mechanics and updated tables for the various bows and their missiles. **Do not revert to isolated experimental slices or micro-engineering.**
 **Companion:** `docs/design/U-ACT-FULL-003-physical-archery-implementation-policy-2026-11-20.md`.
 
 ## End state — what the user must be able to do
@@ -78,7 +78,7 @@ When a genuinely exotic variant cannot be fully implemented, keep unsupported be
 - Deliver the whole coherent outcome autonomously. Build on validated existing work; do not repeat prior surveys or request new standalone micro-assignments for readily solvable engineering details. Choose simple consistent conventions within the user's new authorization, implement them, and justify in files. If a high-risk integration gate fails, resolve it and continue other independent work; report only irreconcilable blockers with their precise evidence.
 - Inspect `docs/ideas/inbox/` if present; `TASKS.md` is **the sole authoritative status/tasks/ideas register**, and `docs/reports/ACTIVE-PROGRESS.md` is only a concise derived verified/remaining-gates view. Update the coverage matrix; preserve U-ACT-GATE-001 as FUTURE/unpassed, U-NET-001 DEFERRED, U-PER-003 manual UI VERIFY unless independently proven, and other established task IDs. Avoid creating competing task lists.
 - Archive accepted `U-ACT-FULL-003-PHYSICAL-ARCHERY.md` at **the beginning** under existing conventions, preserve user-authored files and links, and leave top-level `docs/assignments/` with `README.md` and the current assignment only. Protect pre-existing staged U-CAP/THROW changes, untracked docs/private saves and unrelated repositories. Small, independent, audited local commits are permitted; **no GitHub push, rebase or history rewrite** without permission.
-- Write `docs/reports/U-ACT-FULL-003-complete-physical-archery-report.md` **problems first**, followed by accomplishments, the variant matrix, actual demo transcript, exact tests/timings, rule/table provenance, migration, observer-safety, Save/Load/rollback and Git state, then a concise **Where we stand**. Put extensive evidence in additional linked files as useful.
+- Write `docs/reports/archive/U-ACT-FULL-003-complete-physical-archery-report.md` **problems first**, followed by accomplishments, the variant matrix, actual demo transcript, exact tests/timings, rule/table provenance, migration, observer-safety, Save/Load/rollback and Git state, then a concise **Where we stand**. Put extensive evidence in additional linked files as useful.
 - Keep the **Codex chat reply to at most four short lines**: status; blocker if any; report path; other artifact paths. All explanation belongs in the report or linked files. Do not interrupt the user for routine implementation choices.
 
 **Acceptance test for this assignment:** Someone who did not write the code can launch the shipped demo, use Shoot against a real target in Arena, compare multiple launcher/ammo profiles in the revised table, witness physically grounded trajectories and combat outcomes, and restore an in-flight native Save in a fresh process. This is the milestone; no more formula-only engineering reports.

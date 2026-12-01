@@ -1,11 +1,11 @@
 # U-ACT-FULL-003 — Validate and integrate ballistic contact evidence
 
-**Repository:** `~/Projects/universe` only  
-**Program:** `U-ACT-FULL-003` — sole **ACTIVE/PARTIAL** program; no new program ID  
-**Install path:** `docs/assignments/U-ACT-FULL-003-CONTACT-VALIDATION.md`  
-**Companion:** `docs/design/U-ACT-FULL-003-coordinator-review-2026-11-19.md` (review observations, **NOT adopted rules**)  
-**Report:** `docs/reports/U-ACT-FULL-003-contact-validation-report.md`  
-**Invocation:** `Execute docs/assignments/U-ACT-FULL-003-CONTACT-VALIDATION.md.`  
+**Repository:** `~/Projects/universe` only
+**Program:** `U-ACT-FULL-003` — sole **ACTIVE/PARTIAL** program; no new program ID
+**Install path:** `docs/assignments/U-ACT-FULL-003-CONTACT-VALIDATION.md`
+**Companion:** `docs/design/U-ACT-FULL-003-coordinator-review-2026-11-19.md` (review observations, **NOT adopted rules**)
+**Report:** `docs/reports/archive/U-ACT-FULL-003-contact-validation-report.md`
+**Invocation:** `Execute docs/assignments/U-ACT-FULL-003-CONTACT-VALIDATION.md.`
 **Authorization:** Scoped, internally green local commits. **No push, rebase, reset, history rewrite, or unrelated-repository changes.**
 
 ## 1. Purpose and acceptance boundary
@@ -14,7 +14,7 @@ Finish the **already assigned** rule-independent ballistic-contact foundation as
 
 The user approved **design directions 1/1/1**, but **not** the proposed 50 m/s, four-second bow Shoot preparation, Deflect displacement formula/terminal stop, or general first-contact/durability/custody rules. `docs/design/U-ACT-FULL-003-mechanics-adoption-proposal.md` is a **PROPOSAL / NOT ADOPTED**. The companion coordinator-review file is an audit aid, not an adopted supplement. **The checkout's effective adopted Encounter rules are authoritative.**
 
-**The correct geometry-and-contracts report has now been supplied:** `docs/reports/U-ACT-FULL-003-geometry-and-contracts-report.md`. It records 37 passing tests (native Throw, spatial geometry, contact queries), ordinary native Save/Load equivalence, and scoped commits. Treat those as valid reported baseline evidence; **do not discard or rerun work unnecessarily**. Our source review nevertheless identified a likely elapsed-vs-absolute time error and an Action-ID/projectile-ID ambiguity not shown to be covered by the report. Inspect the checkout report/tests first, reproduce or disprove these issues, and strengthen only the missing verification. The older uploaded `U-ACT-FULL-003-report(1).md` is the *previous* Throw report, not the source for this assignment.
+**The correct geometry-and-contracts report has now been supplied:** `docs/reports/archive/U-ACT-FULL-003-geometry-and-contracts-report.md`. It records 37 passing tests (native Throw, spatial geometry, contact queries), ordinary native Save/Load equivalence, and scoped commits. Treat those as valid reported baseline evidence; **do not discard or rerun work unnecessarily**. Our source review nevertheless identified a likely elapsed-vs-absolute time error and an Action-ID/projectile-ID ambiguity not shown to be covered by the report. Inspect the checkout report/tests first, reproduce or disprove these issues, and strengthen only the missing verification. The older uploaded `U-ACT-FULL-003-report(1).md` is the *previous* Throw report, not the source for this assignment.
 
 ## 2. Inspect and preserve actual checkout
 
@@ -54,7 +54,7 @@ The user **has not approved** these proposed rules or numbers. Do not change ope
 - Keep U-PER-SCALE-001 DONE, U-SHIELD-001 DONE (bounded), U-ACT-FULL-003 sole ACTIVE/PARTIAL, U-ACT-017 Shoot BLOCKED until adopted, U-ACT-022 Throw PARTIAL, U-ACT-029 Deflect BLOCKED, U-ACT-GATE-001 FUTURE/unpassed, U-NET-001 DEFERRED, and U-PER-003 a separate UI VERIFY unless **verified new facts** warrant narrower substatus changes.
 - Root `TASKS.md` remains sole authoritative status/tasks/ideas register. `docs/reports/ACTIVE-PROGRESS.md` stays a short derived evidence/remaining-gates view, **not** a second backlog. Inspect `docs/ideas/inbox/*.md` at the beginning **and again before the final `TASKS.md` commit**; reconcile each available pending idea to an existing or stable new `U-IDEA-*` ID and move processed items only when committed. If no inbox exists, say so.
 - Make a small number of **scoped, independently verified local commits**, preserving unrelated staged/untracked work. Run `py_compile`, relevant focused tests, and `git diff --check` on changed files. Audit scoped stage with the existing publication-safety check; **do not push**.
-- Write a **new** problems-first validation report (distinct from the accepted-as-reported geometry work) at `docs/reports/U-ACT-FULL-003-contact-validation-report.md`. It must distinguish independently tested geometry from production combat consequences; give the real proof for nonzero-time contact, native Throw integration, fresh-process equivalence, privacy, rollback where exercised, test commands/results and unsupported variants. Include task IDs before→after, idea-inbox status, assignment archive, Git SHA/upstream and exactly what remains for adoption. Cite and assess the geometry-and-contracts report without republishing its earlier tests as though newly run; do not reuse the generic Throw report.
+- Write a **new** problems-first validation report (distinct from the accepted-as-reported geometry work) at `docs/reports/archive/U-ACT-FULL-003-contact-validation-report.md`. It must distinguish independently tested geometry from production combat consequences; give the real proof for nonzero-time contact, native Throw integration, fresh-process equivalence, privacy, rollback where exercised, test commands/results and unsupported variants. Include task IDs before→after, idea-inbox status, assignment archive, Git SHA/upstream and exactly what remains for adoption. Cite and assess the geometry-and-contracts report without republishing its earlier tests as though newly run; do not reuse the generic Throw report.
 
 **Codex chat reply: maximum four short lines** — `STATUS`, `BLOCKER/ADOPTION`, `REPORT path`, `OTHER FILES paths`. All explanations, test evidence and rationale go in files. Complete independently feasible work before reporting; no interim narrative.
 

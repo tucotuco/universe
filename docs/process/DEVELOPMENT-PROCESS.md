@@ -151,7 +151,7 @@ An ordinary report is concise but source-grounded. Every report records each Cod
 8. **Commits and safety:** hashes, staged paths, worktree status, no unapproved push, notable unresolved environment or security concerns.
 9. **Remaining gaps:** exact next demonstrable outcome and genuinely unresolved rule decisions—not a broad re-inventory of already accepted work.
 
-After ChatGPT accepts the report, archive it with `git mv` to `docs/reports/archive/`, update maintained links, and include the move in the audited local documentation commit. Do not archive a report that has not been reviewed and accepted.
+After ChatGPT accepts the report, archive it with `git mv` to `docs/reports/archive/`, update maintained links, and include the move in the audited local documentation commit. Do not archive a report that has not been reviewed and accepted. For a multi-stage ACTIVE program, an explicit owner assignment may instead direct a single concise consolidated current report and archival of superseded substantive reports, including incomplete intermediate reports. Preserve their contents and historical status in the archive; this does not imply acceptance of the superseded outcome. Keep support artifacts only when they provide current reproducible evidence.
 
 A failing pre-existing test still matters; demonstrate its baseline if claiming it predates an assignment. Do not weaken checkpoint integrity merely to silence the failure.
 

@@ -1,9 +1,9 @@
 # U-ACT-FULL-003 — Ranged combat completion (Throw, Deflect, Shoot)
 
-**Project:** Universe (`~/Projects/universe` only)  
-**Install path:** `docs/assignments/U-ACT-FULL-003.md`  
-**Engineering report:** `docs/reports/U-ACT-FULL-003-report.md`  
-**Invocation:** `Execute docs/assignments/U-ACT-FULL-003.md.`  
+**Project:** Universe (`~/Projects/universe` only)
+**Install path:** `docs/assignments/U-ACT-FULL-003.md`
+**Engineering report:** `docs/reports/archive/U-ACT-FULL-003-report.md`
+**Invocation:** `Execute docs/assignments/U-ACT-FULL-003.md.`
 **Coordinator authorization:** U-SHIELD-001 is ACCEPTED/DONE **within executable shield scope** after the 2026-11-18 final report; launched-missile production is expressly *not* accepted. Start the next dependency-ordered ranged-combat program only after verifying the actual checkout and safely reconciling the shield closeout. This assignment authorizes **no GitHub push** and **no new adopted mechanics**.
 
 ## 1. Finished outcome and boundaries
@@ -76,11 +76,11 @@ Required evidence:
 - Make **small, independently green, audited local commits** at meaningful boundaries, without interrupting for per-commit approval. Run focused/new tests before each. The 21 unpublished shield-era commits reported on 2026-11-18 were **not authorized to push**; verify current history and do not assume the count remains unchanged. **No push, rebase, force, remote change or history rewrite** without explicit new user authorization.
 - Keep `docs/reports/ACTIVE-PROGRESS.md` current as a compact derived view during long runs. Complete independently feasible work before reporting; ask only for genuine adopted-rule decisions, external blockers or an irreconcilable state conflict.
 
-### Engineering report: `docs/reports/U-ACT-FULL-003-report.md`
+### Engineering report: `docs/reports/archive/U-ACT-FULL-003-report.md`
 
 **Problems first, accomplishments second.** Include (1) genuine missing rules, unsupported variants, defects/regressions and unresolved manual UI evidence, distinguishing them cleanly; (2) implemented native/served outcomes and exclusions; (3) variant-by-variant source-linked acceptance matrix; (4) reproducible Action/demo chronology, tests including exact commands/counts/timings, privacy, rollback and fresh-process results; (5) Git branch/SHA/unpublished range/preserved workspace and task-state/idea intake reconciliation; (6) concise **Where we stand** and recommendation for acceptance or the exact decision still required. Put lengthy traces or proposals in separate named files and list them in the report.
 
-**Codex chat response contract — mandatory:** At completion, reply in **no more than four short lines**: outcome/status, one blocker line if needed, report path, and any other artifact paths. **No explanations, test tables, reasoning, implementation walkthrough, or narrative in chat**; all details belong in `docs/reports/U-ACT-FULL-003-report.md` or linked supporting files. Do not create redundant chat updates during an autonomous run.
+**Codex chat response contract — mandatory:** At completion, reply in **no more than four short lines**: outcome/status, one blocker line if needed, report path, and any other artifact paths. **No explanations, test tables, reasoning, implementation walkthrough, or narrative in chat**; all details belong in `docs/reports/archive/U-ACT-FULL-003-report.md` or linked supporting files. Do not create redundant chat updates during an autonomous run.
 
 ---
 

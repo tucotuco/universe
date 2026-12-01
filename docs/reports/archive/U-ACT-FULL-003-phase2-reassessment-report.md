@@ -12,7 +12,7 @@ This is the Phase 2 comprehensive reassessment assignment, expanded only by the 
 
 ## Action closures and adopted decisions
 
-R78 is recorded in [the consistency decision](../encounters/encounters-consistency-decisions-r78.md), consolidated in the [operative rules](../encounters/operative-encounter-rules-r78.md), and linked from the [Encounter authority README](../encounters/README.md). The current assignment contains the owner's explicit R78 execution extension. The [canonical 65-Action matrix](../encounters/action-implementation-coverage.md#current-canonical-inventory-and-per-entry-status) and [source-linked reassessment](../encounters/action-reassessment-r77.md) are current through R78. Counts remain **65 DONE (bounded), 0 PARTIAL, 0 OPEN, 0 BLOCKED**; previously accepted bounded status remains intact.
+R78 is recorded in [the consistency decision](../../encounters/encounters-consistency-decisions-r78.md), consolidated in the [operative rules](../../encounters/operative-encounter-rules-r78.md), and linked from the [Encounter authority README](../../encounters/README.md). The current assignment contains the owner's explicit R78 execution extension. The [canonical 65-Action matrix](../../encounters/action-implementation-coverage.md#current-canonical-inventory-and-per-entry-status) and [source-linked reassessment](../../encounters/action-reassessment-r77.md) are current through R78. Counts remain **65 DONE (bounded), 0 PARTIAL, 0 OPEN, 0 BLOCKED**; previously accepted bounded status remains intact.
 
 - **R61 Object strikes (F-01):** the shared resolver now handles animated Being-identity Objects through the creature strike path and represented held, nonmagical Objects through the holder's defense, authored Object-size modifier, +5 DC, and attendant save. All four ordinary/two-handed Swing/Thrust IDs use the same resolver. Stationary behavior and the two-handed damage modifier remain. Where magical creator/save provenance is absent, resolution fails closed rather than fabricating it.
 - **Generalized Bull Rush (R78/F-02):** variable-membership coupling applies the adopted inelastic axial momentum equation when a successful contest meets each new Being, includes carried mass, keeps identities and full precision, and does not add a second impulse on ordinary continuation. Failure/tie/Yield ends coupling without erasing velocity. Being obstructions can be contested; map/environment obstacles clamp lawful movement and cannot be passed through. Pull and sustained compression are not reused.
@@ -25,7 +25,7 @@ The R77 readiness inventory remains the recorded complete configuration evidence
 
 ## Consolidated owner playtest delivery
 
-Phase 3 has **not** started. The coordinator subsequently accepted this Phase 2 report and the updated [canonical matrix](../encounters/action-implementation-coverage.md) at R78. F-02 is closed by owner disposition; no multi-defender resistance rule is required for the one-target Action. No playtest, browser walkthrough or visual claim is implied. Interactive review remains **OWNER VERIFY**.
+Phase 3 has **not** started. The coordinator subsequently accepted this Phase 2 report and the updated [canonical matrix](../../encounters/action-implementation-coverage.md) at R78. F-02 is closed by owner disposition; no multi-defender resistance rule is required for the one-target Action. No playtest, browser walkthrough or visual claim is implied. Interactive review remains **OWNER VERIFY**.
 
 ## Findings and remaining decision
 
@@ -58,9 +58,9 @@ No retained idea was implemented or promoted to an adopted rule here.
 
 ### Full-suite disposition
 
-The retained complete baseline log reports **2,588 tests, 59 failures and 130 errors** (189 failing/error cases). The reconciliation index lists every case ID and its common-root classification in [the baseline regression disposition](U-ACT-FULL-003-phase2-regression-disposition-20261130.md). The raw baseline remains locally available at [`U-ACT-FULL-003-phase2-closeout-20261130.log`](U-ACT-FULL-003-phase2-closeout-20261130.log).
+The retained complete baseline log reports **2,588 tests, 59 failures and 130 errors** (189 failing/error cases). The reconciliation index lists every case ID and its common-root classification in [the baseline regression disposition](U-ACT-FULL-003-phase2-regression-disposition-20261130.md). The raw failure logs were removed during the assigned 2026-12-01 report cleanup after this case-by-case disposition was preserved; the latest successful full-suite output remains retained below.
 
-After addressing shared causes and correcting justified stale expectations/fixtures, one final full integration run completed **2,619 tests in 3,908.816 seconds; OK, zero failures and zero errors**. Complete raw output is retained at [`U-ACT-FULL-003-phase2-regression-final-20261130-r2.log`](U-ACT-FULL-003-phase2-regression-final-20261130-r2.log). A prior full integration before its final corrections found 10 failures and zero errors; all ten were individually reconciled and rechecked before this final run. No Phase 3 work or browser walkthrough was performed.
+After addressing shared causes and correcting justified stale expectations/fixtures, one final full integration run completed **2,619 tests in 3,908.816 seconds; OK, zero failures and zero errors**. Complete raw output is retained at [`U-ACT-FULL-003-phase2-regression-final-20261130-r2.log`](../../reports/U-ACT-FULL-003-phase2-regression-final-20261130-r2.log). A prior full integration before its final corrections found 10 failures and zero errors; all ten were individually reconciled and rechecked before this final run. No Phase 3 work or browser walkthrough was performed.
 
 Baseline common-root counts, covering all 189 cases:
 

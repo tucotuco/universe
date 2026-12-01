@@ -1,9 +1,9 @@
 # U-ACT-FULL-003 — Finish playable physical archery and reconcile Encounter rules
 
-**Repository:** `~/Projects/universe` only  
-**Program:** U-ACT-FULL-003, sole ACTIVE/PARTIAL program; **not** a new task ID  
-**Immediate predecessor:** `docs/reports/U-ACT-FULL-003-archery-completion-report.md`  
-**Operating mode:** substantial autonomous implementation through full integration and documentation; no micro-increments returned as completed assignments  
+**Repository:** `~/Projects/universe` only
+**Program:** U-ACT-FULL-003, sole ACTIVE/PARTIAL program; **not** a new task ID
+**Immediate predecessor:** `docs/reports/archive/U-ACT-FULL-003-archery-completion-report.md`
+**Operating mode:** substantial autonomous implementation through full integration and documentation; no micro-increments returned as completed assignments
 **Git:** small, scoped, independently verified local commits allowed; **no push, history rewrite, indiscriminate staging, or modification of independent repositories**
 
 ## Outcome required
@@ -70,7 +70,7 @@ If a limited, genuine adopted-rule conflict remains, document the **specific irr
 
 ## 4. Completion/reporting and Git discipline
 
-Prepare **`docs/reports/U-ACT-FULL-003-playable-archery-rules-report.md`** in the mandatory format: **Problems first**, accomplishments, complete ten-row capability/acceptance matrix, a two-mode targeting/trajectory acceptance matrix, *Encounter rules-and-tables reconciliation* (old rule → revised wording → runtime evidence → adoption status), runnable demo and served UI commands, test evidence and timings, Save/Load and rollback, user VERIFY-only manual steps, residual blockers, exact Git/worktree state and **Where we stand**. No green status by assertion or absence of tests.
+Prepare **`docs/reports/archive/U-ACT-FULL-003-playable-archery-rules-report.md`** in the mandatory format: **Problems first**, accomplishments, complete ten-row capability/acceptance matrix, a two-mode targeting/trajectory acceptance matrix, *Encounter rules-and-tables reconciliation* (old rule → revised wording → runtime evidence → adoption status), runnable demo and served UI commands, test evidence and timings, Save/Load and rollback, user VERIFY-only manual steps, residual blockers, exact Git/worktree state and **Where we stand**. No green status by assertion or absence of tests.
 
 Keep root `TASKS.md` sole tasks/ideas register and `docs/reports/ACTIVE-PROGRESS.md` short, verified/remaining gates. Check `docs/ideas/inbox/` if present, and reconcile only genuine submissions. Do not create a second task register or new ACTIVE program. Use small scoped, internally green local commits, run repository publication-safety scans and avoid the pre-existing unrelated staging. **No GitHub push** unless separately authorized. Preserve independent repositories and private data.
 

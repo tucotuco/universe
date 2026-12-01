@@ -1,13 +1,11 @@
 # Active program progress
 
-## U-ACT-FULL-003 — ACTIVE / PARTIAL
+## U-ACT-FULL-003 — ACTIVE / Phase 3 OWNER VERIFY
 
-**VERIFIED:** R72 is the effective adopted physical-projectile supplement. Native release receipts use physical dispersion. A provisionally profile-tagged stationary Object collision can pass/rebound or embed an Arrow/Bolt; ordered contacts, unchanged identity, energy/momentum receipts, parent-following embedded motion, native Save/Load and fresh-process continuation have focused evidence.
+**Accepted milestones:** Phase 1 Action closure at R77 (65 DONE, bounded); Phase 2 comprehensive reassessment and regression reconciliation at R78 (2,619 tests, zero failures/errors).
 
-**REMAINING acceptance gates:** Native ready/intercept Deflect and the Arena 3-D direction control; moving Being/target contacts; full same-boundary shield, Block and armor reconciliation; destroyed-object custody and general impact continuation; profile contact through canonical Shoot/Throw; rollback for new profile outcomes; full served-browser shot/contact/Deflect/save flow; and manual browser acceptance.
+**Phase 3:** PT-001 is owner-confirmed. PT-002–PT-005 corrections remain preserved. PT-006–PT-010 engineering changes are implemented and focused verification passes. The 17 current-format starts were regenerated from the final source and passed fresh production-server HTTP Load plus current-format Save/Load. Owner interactive verification is the next boundary.
 
-**Current focus:** Continue from the narrow native collision integration toward playable Deflect, defense-aware chronology and working Arena controls. Collision values remain provisional and explicitly profile-selected.
+**Current implementation gap:** The existing observation contract has no observer-owned current movement-category projection for other Beings. Their currently apparent actions are shown only where existing observer-gated projections expose them. Unknown movement is omitted. No new rule decision is pending.
 
-**Genuine blockers:** None. Remaining items are engineering acceptance gates; no rule decision is pending. Human browser verification is an evidence gap, not a dependency for further engineering.
-
-See the current [physical-projectile continuation report](U-ACT-FULL-003-physical-projectile-completion-report.md), the [initial engineering report](U-ACT-FULL-003-physical-projectile-revision-report.md), [adopted R72 rules](../encounters/operative-encounter-rules-r72.md), and [`TASKS.md`](../../TASKS.md). This file is a concise derived snapshot, not a second task register.
+See the [current Phase 3 engineering report](U-ACT-FULL-003-phase3-playtest-delivery-report.md), [scenario kit](../../workspace/encounter-playtest/README.md), [canonical coverage matrix](../encounters/action-implementation-coverage.md), and [`TASKS.md`](../../TASKS.md). `TASKS.md` remains the sole status register; this is a concise derived snapshot.

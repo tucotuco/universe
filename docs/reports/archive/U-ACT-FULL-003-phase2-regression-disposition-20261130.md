@@ -209,4 +209,4 @@ This index enumerates all **59 failures and 130 errors** from the retained 2,588
 | FAIL | `test_faulted_and_unsupported_initial_graphs_reject_pre_mode (test_transactional_progression.TestTransactionalProgression.test_faulted_and_unsupported_initial_graphs_reject_pre_mode)` | Assertion/expectation or fixture |
 | FAIL | `test_unknown_future_family_prevents_any_prefix_commit (test_transactional_progression.TestTransactionalProgression.test_unknown_future_family_prevents_any_prefix_commit)` | Assertion/expectation or fixture |
 
-Baseline raw output: [`U-ACT-FULL-003-phase2-closeout-20261130.log`](U-ACT-FULL-003-phase2-closeout-20261130.log). Final green output: [`U-ACT-FULL-003-phase2-regression-final-20261130-r2.log`](U-ACT-FULL-003-phase2-regression-final-20261130-r2.log).
+The baseline raw failure log was removed during assigned 2026-12-01 report cleanup after this case-by-case disposition was preserved. Final green output: [`U-ACT-FULL-003-phase2-regression-final-20261130-r2.log`](../../reports/U-ACT-FULL-003-phase2-regression-final-20261130-r2.log).
