@@ -44,7 +44,7 @@ Archived 15 superseded substantive U-ACT-FULL-003 reports, including the previou
 Task-entry checkout was `main` at `a73f43ba351ca20637ad98f809bec6a68b49722b`, tracking `origin/main`, 336 commits ahead. The shared index and worktree already contained unrelated staged, unstaged and untracked work. This assignment preserved them and used an isolated Git index for reviewed local commits. No push occurred.
 
 - Execution disposition: **COMPLETE** for PT-006–PT-010 implementation, scenario delivery, focused verification and assigned report cleanup; return to OWNER VERIFY.
-- Start: `2026-12-01T01:59:45Z` | End: `2026-12-01T02:49:07Z` | Elapsed: `PT49M22S`.
+- Start: `2026-12-01T01:59:45Z` | End: `2026-12-01T02:50:04Z` | Elapsed: `PT50M19S`.
 - Code checkpoint at task entry: `a73f43ba351ca20637ad98f809bec6a68b49722b`.
 - Engineering closeout commits: `2b305746db18c9bc37c55adbd50af820c4cb0716`, `c136b3f3cb3fddc54855879dc32001ecd7d21387`
-- Audited local commits: `2b305746db18c9bc37c55adbd50af820c4cb0716` archived 15 superseded reports; `c136b3f3cb3fddc54855879dc32001ecd7d21387` contains the interface, tests and 17 regenerated scenario starts. The report, task register, maintained-link repairs and cleanup index are included in the separate audited documentation commit. Staged-path audit passed with zero findings across 20 files. No push occurred.
+- Audited local commits: `2b305746db18c9bc37c55adbd50af820c4cb0716` archived 15 superseded reports; `c136b3f3cb3fddc54855879dc32001ecd7d21387` contains the interface, tests and 17 regenerated scenario starts. The report, task register, maintained-link repairs and cleanup index are in audited documentation commit `dac0db7`; the final timing correction is committed separately. Staged-path audit passed with zero findings across 21 files. No push occurred.
