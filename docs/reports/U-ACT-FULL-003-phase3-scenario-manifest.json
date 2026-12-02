@@ -13,10 +13,11 @@
     "opponent_strategy": "attack_only",
     "ground_profile_id": null,
     "action_catalog_entries": 65,
-    "initial_actionable_count": 9,
+    "initial_actionable_count": 11,
     "starting_time_seconds": 0,
-    "archive_bytes": 467893,
-    "http_generate_save_load": "PASS"
+    "archive_bytes": 468015,
+    "http_generate_save_load": "PASS",
+    "opponent": "Tobe (Arena)"
   },
   {
     "file": "01-ground-kit-melee-shields-objects.uarena",
@@ -32,9 +33,9 @@
     "opponent_strategy": "attack_only",
     "ground_profile_id": "uact-phase3-ground-kit",
     "action_catalog_entries": 65,
-    "initial_actionable_count": 9,
+    "initial_actionable_count": 11,
     "starting_time_seconds": 0,
-    "archive_bytes": 493483,
+    "archive_bytes": 493471,
     "http_generate_save_load": "PASS"
   },
   {
@@ -53,7 +54,7 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 8,
     "starting_time_seconds": 0,
-    "archive_bytes": 435016,
+    "archive_bytes": 435592,
     "http_generate_save_load": "PASS"
   },
   {
@@ -72,7 +73,7 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 8,
     "starting_time_seconds": 0,
-    "archive_bytes": 437913,
+    "archive_bytes": 438085,
     "http_generate_save_load": "PASS"
   },
   {
@@ -91,7 +92,7 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 10,
     "starting_time_seconds": 0,
-    "archive_bytes": 450145,
+    "archive_bytes": 449677,
     "http_generate_save_load": "PASS"
   },
   {
@@ -110,7 +111,7 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 10,
     "starting_time_seconds": 0,
-    "archive_bytes": 449298,
+    "archive_bytes": 449950,
     "http_generate_save_load": "PASS"
   },
   {
@@ -129,7 +130,7 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 9,
     "starting_time_seconds": 0,
-    "archive_bytes": 451381,
+    "archive_bytes": 450841,
     "http_generate_save_load": "PASS"
   },
   {
@@ -148,7 +149,7 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 9,
     "starting_time_seconds": 0,
-    "archive_bytes": 455520,
+    "archive_bytes": 455624,
     "http_generate_save_load": "PASS"
   },
   {
@@ -167,7 +168,7 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 9,
     "starting_time_seconds": 0,
-    "archive_bytes": 438353,
+    "archive_bytes": 438021,
     "http_generate_save_load": "PASS"
   },
   {
@@ -186,7 +187,7 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 9,
     "starting_time_seconds": 0,
-    "archive_bytes": 436030,
+    "archive_bytes": 435778,
     "http_generate_save_load": "PASS"
   },
   {
@@ -205,7 +206,7 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 9,
     "starting_time_seconds": 0,
-    "archive_bytes": 440141,
+    "archive_bytes": 440669,
     "http_generate_save_load": "PASS"
   },
   {
@@ -224,7 +225,7 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 8,
     "starting_time_seconds": 0,
-    "archive_bytes": 443569,
+    "archive_bytes": 443873,
     "http_generate_save_load": "PASS"
   },
   {
@@ -243,7 +244,7 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 8,
     "starting_time_seconds": 0,
-    "archive_bytes": 441267,
+    "archive_bytes": 440767,
     "http_generate_save_load": "PASS"
   },
   {
@@ -262,7 +263,7 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 9,
     "starting_time_seconds": 0,
-    "archive_bytes": 443955,
+    "archive_bytes": 443595,
     "http_generate_save_load": "PASS"
   },
   {
@@ -281,7 +282,7 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 9,
     "starting_time_seconds": 0,
-    "archive_bytes": 507128,
+    "archive_bytes": 506836,
     "http_generate_save_load": "PASS"
   },
   {
@@ -300,7 +301,7 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 9,
     "starting_time_seconds": 0,
-    "archive_bytes": 509900,
+    "archive_bytes": 509708,
     "http_generate_save_load": "PASS"
   },
   {
@@ -319,7 +320,7 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 9,
     "starting_time_seconds": 0,
-    "archive_bytes": 510886,
+    "archive_bytes": 510546,
     "http_generate_save_load": "PASS",
     "fresh_process_load": "PASS"
   }

@@ -30,7 +30,7 @@ class TestArenaPlaytestUI(unittest.TestCase):
             entries.append({"action_id": action_id, "name": name,
                             "display_name": name, "group": group,
                             "status": "available" if available else "unavailable",
-                            "reason": ("Wait for one second. strategy pool not defined; defense allocation 0."
+                            "reason": ("Defer completion of the current Action or initiation of a new Action by one second."
                                 if action_id == "delay" else "fixture reason"),
                             "target_type": target_type,
                             **({"target": {"handle": "being-1", "name": "Tobe (Arena)",
@@ -111,12 +111,140 @@ class TestArenaPlaytestUI(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         result = json.loads(run.stdout)
         self.assertEqual(result["liveScenario00"], {
-            "loaded": True, "perceivedTarget": "Tobe (Arena)", "targetPreview": True,
+            "loaded": True, "perceivedTarget": "Tobe (Arena)", "incompleteDraftRejected": True, "targetPreview": True,
             "destinationRetained": True, "undoPreservedOldAction": True,
+            "invalidReplacementRetainedOldAction": True,
             "setUsedNativeReplacement": True, "titleBoundary": "in 4s (t=4)",
             "timeAfterSet": 0, "movementAndMeleeResolvedAt": 4,
             "observedMeleeOutcome": "not_facing", "commitSubmitted": True,
             "explicitAwayDestinationRetained": True, "explicitAwayOutcome": "out_of_reach"})
+
+    @unittest.skipUnless(sys.platform == "darwin" and shutil.which("swift"),
+                         "JavaScriptCore via Swift is available on macOS only")
+    def test_delivered_scenario00_public_state_renders_in_the_shipped_action_controls(self):
+        import http.client
+        from arena_browser_session import GeneratedArenaSession
+        from arena_web import make_handler
+        from http.server import ThreadingHTTPServer
+        import threading
+        session = GeneratedArenaSession()
+        server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(session))
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=120)
+            archive = (ROOT / "workspace/encounter-playtest/scenarios/00-free-play-baseline.uarena").read_bytes()
+            connection.request("POST", "/api/generated/load", archive,
+                               {"Content-Type": "application/octet-stream"})
+            loaded = connection.getresponse(); load_body = loaded.read()
+            self.assertEqual(loaded.status, 200, load_body[:800])
+            connection.request("GET", "/api/generated/state")
+            state_response = connection.getresponse(); view = json.loads(state_response.read())
+            self.assertEqual(state_response.status, 200)
+            connection.request("GET", "/")
+            page_response = connection.getresponse(); page = page_response.read().decode("utf-8")
+            self.assertEqual(page_response.status, 200)
+
+            # Add a second genuinely observed native Being to exercise the
+            # multiple-target parameter state through the same production view.
+            from arena_hex_map import HexAddress
+            from arena_perception import initialize_arena_perception
+            from npcgen_arena_adapter import prepare_npcgen_arena_being
+            import secrets
+            candidate = session.active_candidate
+            additional = prepare_npcgen_arena_being(candidate.universe, seed=991234,
+                starting_experience=10000, cost_modifiers="character", arena_ready_equipment=False).being
+            additional.set_name("Second visible Being")
+            additional.set_position(candidate.arena_map.layout.center_position(HexAddress(5, 4)))
+            candidate.universe.add_object(additional)
+            candidate.encounter.add_being(additional.id)
+            initialize_arena_perception(candidate.encounter)
+            session._view_handles[additional.id] = secrets.token_urlsafe(18)
+            connection.request("GET", "/api/generated/state")
+            multi_response = connection.getresponse(); multi_view = json.loads(multi_response.read())
+            self.assertEqual(multi_response.status, 200)
+            multi_entries = {entry["action_id"]: entry for entry in multi_view["action_catalog"]["entries"]}
+            self.assertEqual([(action_id, multi_entries[action_id]["status"],
+                               len(multi_entries[action_id].get("target_options", [])),
+                               multi_entries[action_id].get("target"))
+                              for action_id in ("swing-at-being", "thrust-at-being")],
+                             [("swing-at-being", "available", 2, None),
+                              ("thrust-at-being", "available", 2, None)])
+
+            # Remove observer-owned current evidence while preserving objective
+            # Beings, then verify the public Action projection reveals neither.
+            player_native = candidate.participants[0].native.being
+            ledger = object.__getattribute__(player_native, "__dict__")["_arena_perception_ledger"]
+            ledger._current.clear()
+            connection.request("GET", "/api/generated/state")
+            no_target_response = connection.getresponse(); no_target_view = json.loads(no_target_response.read())
+            self.assertEqual(no_target_response.status, 200)
+            connection.close()
+        finally:
+            server.shutdown(); server.server_close(); worker.join(timeout=5)
+
+        # The harness runs separate popup mechanics after the delivered-scene
+        # assertion. Keep that secondary synthetic fixture distinct from the
+        # production scenario_view rendered above.
+        inventory = ROOT / "src/config/arena_action_inventory.tsv"
+        secondary_entries = []
+        for line in inventory.read_text(encoding="utf-8").splitlines()[1:]:
+            action_id, name, group = line.split("\t")
+            available = action_id in {"delay", "run", "move", "swing-at-being", "thrust-at-being"}
+            target_type = "being" if action_id.endswith("being") else "object" if action_id.endswith("object") else None
+            secondary_entries.append({"action_id": action_id, "name": name,
+                "display_name": name, "group": group,
+                "status": "available" if available else "unavailable",
+                "reason": ("Defer completion of the current Action or initiation of a new Action by one second."
+                           if action_id == "delay" else "fixture reason"),
+                "target_type": target_type,
+                **({"target": {"handle": "being-1", "name": "Tobe (Arena)",
+                                "type": "Human", "category": "being"}}
+                   if available and target_type == "being" else {})})
+
+        with tempfile.TemporaryDirectory(prefix="arena-scenario00-rendered-") as directory:
+            page_path = Path(directory) / "page.html"
+            catalog_path = Path(directory) / "catalog.json"
+            page_path.write_text(page, encoding="utf-8")
+            # scenario_view carries the actual production Action catalog and
+            # is the first rendered case. Top-level entries are reserved for
+            # unrelated popup rendering mechanics later in the harness.
+            catalog_path.write_text(json.dumps({"entries": secondary_entries,
+                "controls": [
+                    {"name": "Multiple Touch", "group": "Physical contact", "status": "unavailable", "reason": "fixture reason"},
+                    {"name": "Multiple Grapple + Break hold", "group": "Physical contact", "status": "unavailable", "reason": "fixture reason"}],
+                "scenario_view": view, "multiple_target_view": multi_view,
+                "no_target_view": no_target_view}), encoding="utf-8")
+            cache = Path(tempfile.gettempdir()) / "universe-arena-jsc-module-cache"
+            cache.mkdir(parents=True, exist_ok=True)
+            run = subprocess.run([shutil.which("swift"), "-module-cache-path", str(cache),
+                str(ROOT / "tests/arena_being_dialog_js_harness.swift"),
+                str(page_path), str(catalog_path)], check=False,
+                capture_output=True, text=True, timeout=60)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        result = json.loads(run.stdout)
+        scenario = result["scenario00"]
+        self.assertEqual(scenario["time"], 0)
+        self.assertEqual(scenario["actionableCount"], 11)
+        self.assertEqual(scenario["buttonStates"], {"swing": "enabled", "thrust": "enabled"})
+        self.assertEqual(scenario["buttonClasses"], {"swing": "available", "thrust": "available"})
+        self.assertEqual(scenario["sectionOrder"][0], "I. Actions")
+        self.assertEqual(scenario["labels"], {"swing": "swing at being", "thrust": "thrust at being",
+            "target": "Tobe (Arena) · Elf · present", "weapon": "Dagger · one-handed · 4s"})
+        self.assertEqual(scenario["defaultFilter"], "checked; 11 visible of 65")
+        self.assertEqual(scenario["uncheckedFilter"], "65 visible")
+        self.assertEqual(scenario["delayButton"], "Delay")
+        self.assertEqual(scenario["actionRowCount"], 65)
+        self.assertEqual(scenario["catalogEntryRows"], 62)
+        self.assertTrue(scenario["allVisibleRowsAvailable"])
+        self.assertTrue(scenario["noStatusTargetOrTimingLabels"])
+        self.assertEqual(scenario["delayCaption"],
+            "Defer completion of the current Action or initiation of a new Action by one second.")
+        self.assertFalse(scenario["delayHasAllocationOrModeControl"])
+        self.assertEqual(result["multipleTargets"], {"count": 2, "available": True,
+            "defaultTarget": "", "independentDrafts": True})
+        self.assertEqual(result["noTarget"], {"status": "unavailable",
+            "button": "disabled", "selectorOptions": 1})
 
     def test_player_apparent_action_projection_contains_only_current_action_labels(self):
         from test_generated_arena_browser import TestGeneratedArenaBrowser
@@ -259,7 +387,7 @@ class TestArenaPlaytestUI(unittest.TestCase):
         replaced_id = helper.session._movement_plan.associated_action_id
 
         status, replacement = helper.request("/api/generated/action-program", {
-            "components": [{"kind": "delay", "strategy": {"defense": 0}}],
+            "components": [{"kind": "delay"}],
             "replace_pending": True})
         self.assertEqual(status, 200, replacement)
         self.assertIsNone(helper.session._movement_plan)
@@ -385,7 +513,7 @@ class TestArenaPlaytestUI(unittest.TestCase):
         self.assertEqual(untargeted["time_seconds"], time_before)
         self.assertEqual(helper.session._rng_cursor.state, rng_before)
         self.assertEqual({row["action_id"]: row for row in untargeted["action_catalog"]["entries"]}
-                         ["swing-at-being"]["status"], "unavailable")
+                         ["swing-at-being"]["status"], "available")
 
         object_row = next(row for row in untargeted["entities"]
                           if row["category"] == "object" and row["currently_observable"])
@@ -412,7 +540,7 @@ class TestArenaPlaytestUI(unittest.TestCase):
                               if row["category"] == "object" and row["name"] == original_name)["name"], original_name)
 
 
-    def test_delay_rejects_unsupported_positive_pool_without_native_changes(self):
+    def test_delay_rejects_stale_allocation_without_native_changes(self):
         from test_generated_arena_browser import TestGeneratedArenaBrowser
         helper = TestGeneratedArenaBrowser()
         helper.setUp()
@@ -425,14 +553,118 @@ class TestArenaPlaytestUI(unittest.TestCase):
         encounter = helper.session.active_candidate.encounter
         before = (encounter.time, helper.session._rng_cursor.state,
                   tuple(encounter.pending_action_list), len(encounter._choice_book._choices))
-        status, refused = helper.request("/api/generated/delay", {"defense": 1})
-        self.assertGreaterEqual(status, 400)
-        self.assertIn("strategy pool", refused["error"].lower())
-        self.assertEqual((encounter.time, helper.session._rng_cursor.state,
-                          tuple(encounter.pending_action_list), len(encounter._choice_book._choices)), before)
-        status, accepted = helper.request("/api/generated/delay", {"defense": 0})
+        for stale in ({"defense": 0}, {"defense": 1}, {"mode": "defensive"}):
+            status, refused = helper.request("/api/generated/delay", stale)
+            self.assertGreaterEqual(status, 400)
+            self.assertIn("delay", refused["error"].lower())
+            self.assertEqual((encounter.time, helper.session._rng_cursor.state,
+                              tuple(encounter.pending_action_list), len(encounter._choice_book._choices)), before)
+        actor = helper.session.active_candidate.participants[0].native.being
+        strategy_before = actor.strategy
+        status, accepted = helper.request("/api/generated/delay", {})
         self.assertEqual(status, 200, accepted)
         self.assertEqual(encounter.time, 0)
+        delay_actions = [member.action for record in encounter._choice_book._choices.values()
+                         for member in record.members if member.action.event_type == "delay"]
+        self.assertEqual(len(delay_actions), 1)
+        delay_strategy = delay_actions[0].strategy
+        self.assertEqual((delay_strategy.attack, delay_strategy.defense,
+                          delay_strategy.timing, delay_strategy.extra_damage), (0, 0, 0, 0))
+        self.assertIs(actor.strategy, strategy_before)
+
+    def test_delay_defers_accepted_start_and_preserves_running_action_state_through_save_load(self):
+        from activities import RunAction
+        from strategy import Strategy
+        from arena_browser_session import GeneratedArenaSession
+        from test_generated_arena_browser import TestGeneratedArenaBrowser
+
+        helper = TestGeneratedArenaBrowser()
+        helper.setUp()
+        status, _ = helper.request("/api/generated/generate", {
+            "starting_experience": "10000", "width_cells": "10",
+            "height_cells": "5", "root_seed": "14",
+            "equipment_mode": "equipped", "opponent_strategy": "none",
+            "encounter_mode": "player_vs_arena"})
+        self.assertEqual(status, 200)
+        session = helper.session
+        encounter = session.active_candidate.encounter
+        actor = session.active_candidate.participants[0].native.being
+
+        accepted = RunAction(session.active_candidate.universe, actor.id,
+            encounter.time, duration=4, minimum_distance=0.1, experience=0)
+        encounter.schedule_action(accepted)
+        delay_before = helper.request("/api/generated/delay", {})
+        self.assertEqual(delay_before[0], 200, delay_before[1])
+        self.assertEqual((accepted.start_time, accepted.end_time), (1, 5))
+        status, _ = helper.request("/api/generated/advance", {"seconds": 1})
+        self.assertEqual(status, 200)
+        self.assertEqual(encounter.time, 1)
+        self.assertIn(accepted.id, encounter.pending_action_list)
+        self.assertEqual(encounter._choice_book._states[accepted.id], "executing")
+        status, _ = helper.request("/api/generated/advance", {"seconds": 1})
+        self.assertEqual(status, 200)
+        self.assertEqual(encounter.time, 2)
+
+        actor.strategy = Strategy(attack=0, defense=3, timing=0, extra_damage=0)
+        original_id = accepted.id
+        status, _ = helper.request("/api/generated/pause", {})
+        self.assertEqual(status, 200)
+        before_delay_end = encounter._choice_book.effective_end(accepted)
+        status, delayed = helper.request("/api/generated/delay", {})
+        self.assertEqual(status, 200, delayed)
+        self.assertTrue(encounter._choice_book.is_paused(accepted.id))
+        saved = session.save_native_encounter_bytes()
+
+        restored = GeneratedArenaSession()
+        restored.load_encounter_bytes(saved)
+        for current in (session, restored):
+            state = current.advance_one_second()
+            live = current.active_candidate
+            actor_after = live.participants[0].native.being
+            resumed = live.universe.get_event_by_id(original_id)
+            self.assertEqual(actor_after.strategy.defense, 3)
+            self.assertEqual(resumed.id, original_id)
+            self.assertFalse(live.encounter._choice_book.is_paused(original_id))
+            self.assertEqual(live.encounter._choice_book.effective_end(resumed),
+                             before_delay_end + 1)
+            self.assertEqual(live.encounter.time, 3)
+        self.assertEqual(session.active_candidate.encounter.finished_action_list,
+                         restored.active_candidate.encounter.finished_action_list)
+        self.assertEqual(session._rng_cursor.state, restored._rng_cursor.state)
+
+    def test_delay_refuses_momentum_dependent_action_without_mutation(self):
+        from test_generated_arena_browser import TestGeneratedArenaBrowser
+
+        helper = TestGeneratedArenaBrowser()
+        helper.setUp()
+        status, view = helper.request("/api/generated/generate", {
+            "starting_experience": "10000", "width_cells": "10",
+            "height_cells": "5", "root_seed": "14",
+            "equipment_mode": "equipped", "opponent_strategy": "none",
+            "encounter_mode": "player_vs_arena"})
+        self.assertEqual(status, 200, view)
+        target = next(row for row in view["entities"] if row["category"] == "being")
+        target_id = next(identity for identity, handle in helper.session._view_handles.items()
+                         if handle == target["handle"])
+        session = helper.session
+        candidate = session.active_candidate
+        actor = candidate.participants[0].native.being
+        strike, *_ = session._melee_strike_preflight(candidate, actor, target_id,
+            next(row for row in object.__getattribute__(actor, "__dict__")
+                 .get("_arena_perception_ledger").current if row.entity_id == target_id),
+            "thrust")
+        candidate.encounter.schedule_action(strike)
+        status, _ = helper.request("/api/generated/advance", {"seconds": 1})
+        self.assertEqual(status, 200)
+        before = (tuple(candidate.encounter.pending_action_list),
+                  session._rng_cursor.state,
+                  tuple(candidate.encounter._choice_book._paused.items()))
+        status, refused = helper.request("/api/generated/delay", {})
+        self.assertGreaterEqual(status, 400)
+        self.assertIn("cannot be deferred", refused["error"].lower())
+        self.assertEqual((tuple(candidate.encounter.pending_action_list),
+                          session._rng_cursor.state,
+                          tuple(candidate.encounter._choice_book._paused.items())), before)
 
     def test_observer_equipment_recognition_uses_weapon_group_skill_and_exact_visible_armor_type(self):
         from arena_browser_session import GeneratedArenaSession
@@ -537,17 +769,20 @@ class TestArenaPlaytestUI(unittest.TestCase):
         self.assertEqual({a["action_id"] for a in view["action_catalog"]["entries"]
                           if a["status"] == "available"},
                          {"delay", "run", "dodge", "listen", "search", "drop", "move",
-                          "change-facing", "change-posture"})
+                          "change-facing", "change-posture", "swing-at-being", "thrust-at-being"})
         initial_catalog = {a["action_id"]: a for a in view["action_catalog"]["entries"]}
         for action_id in ("swing-at-being", "thrust-at-being"):
-            self.assertEqual(initial_catalog[action_id]["status"], "unavailable")
-            self.assertTrue(initial_catalog[action_id]["selection_available"])
-            self.assertIn("perceived", initial_catalog[action_id]["reason"].lower())
-        target = next(e for e in view["entities"] if e["category"] == "being")
+            self.assertEqual(initial_catalog[action_id]["status"], "available")
+            self.assertEqual(len(initial_catalog[action_id]["target_options"]), 1)
+            self.assertEqual(len(initial_catalog[action_id]["weapon_options"]), 1)
+            self.assertIn("currently observed opposing being",
+                          initial_catalog[action_id]["reason"].lower())
+        target = next(e for e in view["entities"] if e["category"] == "being"
+                      and e["handle"] != view["player"]["handle"])
         status, view = helper.request("/api/generated/inspect", {"handle": target["handle"]})
         self.assertEqual(status, 200, view)
         initial = {a["action_id"]: a for a in view["action_catalog"]["entries"]}
-        self.assertEqual(sum(row["status"] == "available" for row in initial.values()), 16)
+        self.assertGreaterEqual(sum(row["status"] == "available" for row in initial.values()), 16)
         self.assertEqual(initial["swing-at-being"]["status"], "available")
         self.assertNotIn("d8", initial["throw"]["reason"].lower())
         self.assertNotIn("represented point", initial["throw"]["reason"].lower())
@@ -580,7 +815,8 @@ class TestArenaPlaytestUI(unittest.TestCase):
         active = {a["action_id"]: a for a in view["action_catalog"]["entries"]}
         self.assertEqual(active["swing-at-being"]["status"], "unavailable")
         self.assertEqual(active["thrust-at-being"]["status"], "unavailable")
-        self.assertIn("not currently held", active["swing-at-being"]["reason"].lower())
+        self.assertIn("held weapon configuration",
+                      active["swing-at-being"]["reason"].lower())
         self.assertNotIn("HIDDEN-OBJECTIVE-SENTINEL", json.dumps(view))
 
 

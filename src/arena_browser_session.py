@@ -3224,12 +3224,22 @@ class GeneratedArenaSession:
                 elif kind == "touch":
                     action, _ = self._touch_preflight(candidate, player, entity_id,
                         evidence, allow_composition=True)
-                elif kind == "melee" and motion in ("swing", "thrust"):
+                elif kind in ("melee", "charge") and motion in ("swing", "thrust"):
+                    weapon_id = None
+                    if "weapon_handle" in component:
+                        if type(component["weapon_handle"]) is not str:
+                            raise ArenaBrowserRequestError(
+                                "Selected melee Weapon handle must be text.")
+                        weapon_id = next((key for key, value in self._view_handles.items()
+                                          if value == component["weapon_handle"]), None)
+                        if weapon_id is None:
+                            raise ArenaBrowserRequestError(
+                                "Selected melee Weapon handle is not in current observer evidence.")
                     action, _, _, _, _ = self._melee_strike_preflight(
-                        candidate, player, entity_id, evidence, motion)
-                elif kind == "charge" and motion in ("swing", "thrust"):
-                    action, _, _, _, _ = self._melee_strike_preflight(
-                        candidate, player, entity_id, evidence, motion, charge=True)
+                        candidate, player, entity_id, evidence, motion,
+                        charge=kind == "charge", weapon_id=weapon_id,
+                        two_handed=component.get("two_handed", False),
+                        shield_bash=component.get("shield_bash", False))
                 elif kind == "feint" and motion in ("swing", "thrust"):
                     action, _ = self._feint_preflight(
                         candidate, player, entity_id, evidence, motion)
@@ -3307,9 +3317,10 @@ class GeneratedArenaSession:
                         action.new_posture = component["value"]
                 elif kind == "delay":
                     from activities import DelayAction
-                    action = DelayAction(encounter, player.id,
-                        component.get("strategy", {}).get("defense", 0),
-                        encounter.time)
+                    if set(component) != {"kind"}:
+                        raise ArenaBrowserRequestError(
+                            "Delay takes no target, mode, or allocation parameters.")
+                    action = DelayAction(encounter, player.id, encounter.time)
                 elif kind == "dodge":
                     action, _, _ = self._player_dodge_preflight(candidate, player,
                         entity_id, evidence, allow_composition=True)
@@ -5118,55 +5129,53 @@ class GeneratedArenaSession:
                 continue
             if name.casefold() in ("swing at being", "thrust at being"):
                 motion = "swing" if name.casefold().startswith("swing") else "thrust"
-                reason = "Select an aware opposing Being. Native reach and path are checked at impact."
+                reason = "Choose a currently observed opposing Being and a held weapon. Native reach and path are checked at impact."
                 status = "unavailable"
                 display_name = "Dagger " + motion.title()
                 duration = None
-                target_view = (None if selected is None else {"handle": handle,
-                    "name": selected["name"], "type": selected["type"],
-                    "present_state": selected["present_state"]})
-                target_evidence = evidence
-                if target_evidence is None:
-                    target_evidence = next((row for row in ledger.current
-                        if row.category == "being" and row.entity_id != player.id
-                        and row.currently_observable and row.present_state == "present"), None)
-                weapon_options = (self._melee_weapon_options(candidate, player,
-                    None if target_evidence is None else target_evidence.entity_id,
-                    target_evidence, motion) if target_evidence is not None else [])
-                if supported_actions.get(MeleeStrike, False):
-                    try:
-                        _, weapon, prepared, distance, reach = self._melee_strike_preflight(
-                            candidate, player, entity_id, evidence, motion)
-                        status = "available"
-                        duration = prepared.end_time - prepared.start_time
-                        display_name = f"Dagger {motion.title()} ({duration:g} s)"
-                        reason = (f"Native ready Dagger selected; {distance:.2f} m center distance, "
-                                  f"{reach:.2f} m native reach. Reach and path resolve at impact.")
-                    except ArenaBrowserRequestError as exc:
-                        reason = str(exc)
+                target_options = []
+                for target_evidence in (() if ledger is None else ledger.current):
+                    if (target_evidence.category != "being"
+                            or target_evidence.entity_id == player.id
+                            or not target_evidence.currently_observable
+                            or target_evidence.present_state != "present"):
+                        continue
+                    eligible_weapons = self._melee_weapon_options(candidate, player,
+                        target_evidence.entity_id, target_evidence, motion)
+                    if eligible_weapons:
+                        target_handle = self._view_handles.get(target_evidence.entity_id)
+                        if target_handle is not None:
+                            target_options.append({"handle": target_handle,
+                                "name": self._display_names.get(
+                                    target_evidence.entity_id, target_evidence.name),
+                                "type": target_evidence.type_key,
+                                "present_state": "present",
+                                "weapon_options": eligible_weapons})
+                actionable_options = target_options if supported_actions.get(MeleeStrike, False) else []
+                if actionable_options:
+                    status = "available"
+                    target_options = actionable_options
+                    reason = ("A currently observed opposing Being and held weapon form a lawful "
+                              "declaration. Select its parameters; reach and path resolve at impact.")
                 else:
-                    reason = "The native MeleeStrike scheduler or resolver contract is unavailable."
+                    reason = ("No currently observed opposing Being has a held weapon configuration "
+                              "accepted by native Action preflight." if supported_actions.get(MeleeStrike, False)
+                              else "The native MeleeStrike scheduler or resolver contract is unavailable.")
+                target_view = target_options[0] if len(target_options) == 1 else None
+                weapon_options = (target_options[0]["weapon_options"]
+                                  if len(target_options) == 1 else [])
                 if weapon_options:
-                    first = weapon_options[0]
-                    duration = first["duration_seconds"]
-                    display_name = f"{first['type']} {motion.title()} ({duration:g} s)"
-                    if evidence is not None and evidence.category == "being":
-                        status = "available"
-                        reason = ("Choose a currently held native weapon and grip. Every choice uses its "
-                                  "native timing, reaches the target through the Action evaluator, and "
-                                  "validates explicit hand use.")
-                    else:
-                        status = "unavailable"
-                        reason = ("Choose a currently perceived opposing Being; the native weapon and "
-                                  "grip options can then be checked. Reach and path resolve at impact.")
+                    duration = weapon_options[0]["duration_seconds"]
+                    display_name = f"{weapon_options[0]['type']} {motion.title()}"
                 catalog_rows.append({
                     "name": name, "group": "Being targets", "target_type": "being",
                     "required_skill": source_row["required_skill"],
                     "is_melee": source_row["is_melee"], "status": status,
-                    "selection_available": bool(weapon_options),
+                    "selection_available": status == "available",
                     "display_name": display_name, "reason": reason,
                     "target": target_view, "motion": motion,
                     "duration_seconds": duration, "weapon_options": weapon_options,
+                    "target_options": target_options,
                 })
                 continue
             if name.casefold() in (
@@ -5795,15 +5804,12 @@ class GeneratedArenaSession:
             elif name.casefold() == "delay":
                 available = supported_actions.get(DelayAction, False)
                 catalog_rows.append({"name": name, "group": "Arena Actions",
-                    "display_name": "Delay (1 s)", "target_type": "none",
+                    "display_name": "Delay", "target_type": "none",
                     "required_skill": source_row["required_skill"],
                     "is_melee": source_row["is_melee"],
                     "status": "available" if available else "unavailable",
-                    "reason": ("Wait one committed second and choose another Action at the next boundary. "
-                               "Defense allocation is fixed at 0 because the adopted rules do not define "
-                               "Delay's action-specific strategy pool. Repeat Delay to keep waiting."),
-                    "target": None,
-                    "defense_default": player.strategy.defense})
+                    "reason": "Defer completion of the current Action or initiation of a new Action by one second.",
+                    "target": None})
                 continue
             elif name.casefold().startswith("parry"):
                 continue
@@ -8395,20 +8401,23 @@ class GeneratedArenaSession:
 
     def choose_delay(self, payload):
         from activities import DelayAction
-        if type(payload) is not dict or set(payload) != {"defense"}:
-            raise ArenaBrowserRequestError("Delay requires a selected defense allocation")
-        defense = payload["defense"]
-        if type(defense) is not int or defense != 0:
-            raise ArenaBrowserRequestError(
-                "Delay accepts defense allocation 0; adopted rules do not define its finite strategy pool")
+        if type(payload) is not dict or payload:
+            raise ArenaBrowserRequestError("Delay takes no target, mode, or allocation parameters")
         with self._lock:
             if self._active is None:
                 raise ArenaBrowserRequestError("Generate an Encounter before choosing Delay")
             if not _has_native_transactional_action_contract(DelayAction):
                 raise ArenaBrowserRequestError("The native Delay Action contract is unavailable")
             player = self._active.participants[0].native.being
-            action = DelayAction(self._active.encounter, player.id, defense,
-                                 self._active.encounter.time)
+            encounter = self._active.encounter
+            book = encounter._choice_book
+            try:
+                deferral = (book.defer_actor_one_second(player.id)
+                            if encounter.initiated else ('none', ()))
+            except Exception as exc:
+                raise ArenaBrowserRequestError(
+                    f"The current Action cannot be deferred: {exc}") from exc
+            action = DelayAction(encounter, player.id, encounter.time)
             try:
                 if not self._active.encounter.initiated:
                     self._active.encounter.activate_arena_for_player_action(
@@ -8416,6 +8425,11 @@ class GeneratedArenaSession:
                 else:
                     self._active.encounter.schedule_action(action)
             except Exception as exc:
+                try:
+                    book.restore_deferred(deferral)
+                except Exception as rollback_error:
+                    raise ArenaBrowserRequestError(
+                        "Delay was refused and deferred Action restoration failed; native recovery is required") from rollback_error
                 raise ArenaBrowserRequestError(
                     "native Delay Choice was not accepted; Arena state is unchanged") from exc
             return self._view_unlocked()
@@ -8677,6 +8691,19 @@ class GeneratedArenaSession:
                             trace_request_id, trace_client_sequence,
                             f"arena_controller={actor_index} decision=approach rate=sprint facing_policy=turn boundary={candidate.encounter.last_processed_boundary + 1}")
                 next_boundary = candidate.encounter.last_processed_boundary + 1
+                deferred_delay_ids = tuple(dict.fromkeys(
+                    [aid for aid in candidate.encounter.pending_action_list
+                        if (candidate.universe.get_event_by_id(aid) is not None
+                            and candidate.universe.get_event_by_id(aid).actor_id == player.id
+                            and candidate.universe.get_event_by_id(aid).event_type == "delay"
+                            and math.ceil(candidate.universe.get_event_by_id(aid).end_time)
+                                == next_boundary)]
+                    + [member.action.id for record in candidate.encounter._choice_book._choices.values()
+                        if record.view.state in ("accepted", "executing")
+                        for member in record.members
+                        if member.action.actor_id == player.id
+                        and member.action.event_type == "delay"
+                        and math.ceil(member.action.end_time) == next_boundary]))
                 movement_intents = []
                 movement_conditions = {}
                 plan = self._movement_plan
@@ -8765,6 +8792,15 @@ class GeneratedArenaSession:
                     step_result = candidate.encounter.step(1)
                 else:
                     step_result = candidate.encounter.step(1)
+                if any(aid in candidate.encounter.finished_action_list
+                       for aid in deferred_delay_ids):
+                    book = candidate.encounter._choice_book
+                    paused_ids = tuple(aid for aid, receipt in book._paused.items()
+                        if receipt.get("paused_at") is not None
+                        and (event := candidate.universe.get_event_by_id(aid)) is not None
+                        and event.actor_id == player.id)
+                    for aid in paused_ids:
+                        book.resume_action(aid)
                 if plan is not None:
                     if plan is self._movement_plan:
                         if (plan.associated_action_id is not None
@@ -8791,14 +8827,18 @@ class GeneratedArenaSession:
                             self._movement_outcome = "contact_reach_not_defined"
                         else:
                             self._movement_outcome = "progressed"
-                if (self._player_action_id is not None
-                        and candidate.encounter.time >= 1
+                player_action_event = (None if self._player_action_id is None else
+                    candidate.universe.get_event_by_id(self._player_action_id))
+                if (player_action_event is not None
+                        and math.ceil(player_action_event.end_time) <= candidate.encounter.time
                         and self._player_action_outcome is None):
                     result = candidate.encounter.inspect_committed(
                         int(candidate.encounter.time)).action(self._player_action_id)
                     self._player_action_outcome = result.facts.outcome
-                if (self._pickup_action_id is not None
-                        and candidate.encounter.time >= 1
+                pickup_event = (None if self._pickup_action_id is None else
+                    candidate.universe.get_event_by_id(self._pickup_action_id))
+                if (pickup_event is not None
+                        and math.ceil(pickup_event.end_time) <= candidate.encounter.time
                         and self._pickup_action_outcome is None):
                     result = candidate.encounter.inspect_committed(
                         int(candidate.encounter.time)).action(self._pickup_action_id)
