@@ -58,8 +58,8 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         result = json.loads(run.stdout)
         self.assertTrue(result["session_restore"])
         self.assertEqual(result["catalog_refresh"]["defaultChecked"], True)
-        self.assertEqual(result["catalog_refresh"]["initialCount"], "1 / 3 actionable")
-        self.assertEqual(result["catalog_refresh"]["unfilteredRows"], 3)
+        self.assertEqual(result["catalog_refresh"]["initialCount"], "1 / 4 actionable")
+        self.assertEqual(result["catalog_refresh"]["unfilteredRows"], 4)
         self.assertEqual(result["catalog_refresh"]["refreshedCount"], "3 / 5 actionable")
         self.assertEqual(result["catalog_refresh"]["refreshedVisible"], 3)
         self.assertEqual(result["catalog_refresh"]["nockSubmission"],

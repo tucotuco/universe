@@ -867,7 +867,7 @@ class GeneratedArenaSession:
         from weapon import WeaponInstance, native_repeating_crossbow_magazine
         from being import BeingInstance
         if type(native_object) is ArmorInstance:
-            return 'Armor'
+            return type_key
         if type(native_object) is not WeaponInstance:
             folded = str(type_key).casefold()
             if any(token in folded for token in ('arrow', 'bolt', 'pellet')):
@@ -1293,7 +1293,9 @@ class GeneratedArenaSession:
                 "category": evidence.category,
                 "name": self._display_names.get(evidence.entity_id, evidence.name),
                 "type": (self._visible_being_family(candidate.universe.get_object_by_id(
-                    evidence.entity_id)) if evidence.category == 'being' else evidence.type_key),
+                    evidence.entity_id)) if evidence.category == 'being' else
+                    self._visible_equipment_type(candidate, player.native.being,
+                        candidate.universe.get_object_by_id(evidence.entity_id), evidence.type_key)),
                 "present_state": evidence.present_state,
                 "position_meters": None if p is None else
                     {"x": p.x, "y": p.y, "z": p.z},
@@ -2101,11 +2103,12 @@ class GeneratedArenaSession:
             return {"name": action.event_type.title(), "status": "executing",
                     "outcome": None, "duration_seconds": duration,
                     "seconds_remaining": max(0, math.ceil(action.end_time - candidate.encounter.time)),
-                    "target_name": target_name}
+                    "end_time": action.end_time, "target_name": target_name}
         if action.id in candidate.encounter.cancelled_action_list:
             return {"name": action.event_type.title(), "status": "cancelled",
                     "outcome": None, "duration_seconds": action.end_time - action.start_time,
-                    "seconds_remaining": 0, "target_name": target_name}
+                    "seconds_remaining": 0, "end_time": action.end_time,
+                    "target_name": target_name}
         try:
             record = candidate.encounter.inspect_committed(
                 int(math.ceil(action.end_time))).action(action.id)
@@ -5122,8 +5125,14 @@ class GeneratedArenaSession:
                 target_view = (None if selected is None else {"handle": handle,
                     "name": selected["name"], "type": selected["type"],
                     "present_state": selected["present_state"]})
+                target_evidence = evidence
+                if target_evidence is None:
+                    target_evidence = next((row for row in ledger.current
+                        if row.category == "being" and row.entity_id != player.id
+                        and row.currently_observable and row.present_state == "present"), None)
                 weapon_options = (self._melee_weapon_options(candidate, player,
-                    entity_id, evidence, motion) if evidence is not None else [])
+                    None if target_evidence is None else target_evidence.entity_id,
+                    target_evidence, motion) if target_evidence is not None else [])
                 if supported_actions.get(MeleeStrike, False):
                     try:
                         _, weapon, prepared, distance, reach = self._melee_strike_preflight(
@@ -5138,17 +5147,23 @@ class GeneratedArenaSession:
                 else:
                     reason = "The native MeleeStrike scheduler or resolver contract is unavailable."
                 if weapon_options:
-                    status = "available"
                     first = weapon_options[0]
                     duration = first["duration_seconds"]
                     display_name = f"{first['type']} {motion.title()} ({duration:g} s)"
-                    reason = ("Choose a currently held native weapon and grip. Every choice uses its "
-                              "native timing, reaches the target through the Action evaluator, and "
-                              "validates explicit hand use.")
+                    if evidence is not None and evidence.category == "being":
+                        status = "available"
+                        reason = ("Choose a currently held native weapon and grip. Every choice uses its "
+                                  "native timing, reaches the target through the Action evaluator, and "
+                                  "validates explicit hand use.")
+                    else:
+                        status = "unavailable"
+                        reason = ("Choose a currently perceived opposing Being; the native weapon and "
+                                  "grip options can then be checked. Reach and path resolve at impact.")
                 catalog_rows.append({
                     "name": name, "group": "Being targets", "target_type": "being",
                     "required_skill": source_row["required_skill"],
                     "is_melee": source_row["is_melee"], "status": status,
+                    "selection_available": bool(weapon_options),
                     "display_name": display_name, "reason": reason,
                     "target": target_view, "motion": motion,
                     "duration_seconds": duration, "weapon_options": weapon_options,
@@ -5784,8 +5799,9 @@ class GeneratedArenaSession:
                     "required_skill": source_row["required_skill"],
                     "is_melee": source_row["is_melee"],
                     "status": "available" if available else "unavailable",
-                    "reason": ("Wait one committed second with the selected native defense allocation; "
-                               "choose another Action at the next boundary. Repeat Delay to keep waiting."),
+                    "reason": ("Wait one committed second and choose another Action at the next boundary. "
+                               "Defense allocation is fixed at 0 because the adopted rules do not define "
+                               "Delay's action-specific strategy pool. Repeat Delay to keep waiting."),
                     "target": None,
                     "defense_default": player.strategy.defense})
                 continue
@@ -7277,7 +7293,9 @@ class GeneratedArenaSession:
             visible_inventory.append({
                 "handle": handle,
                 "name": self._display_names.get(item_evidence.entity_id, item_evidence.name),
-                "type": item_evidence.type_key,
+                "type": self._visible_equipment_type(candidate, player,
+                    candidate.universe.get_object_by_id(item_evidence.entity_id),
+                    item_evidence.type_key),
                 "status": ("carried; equipment state not represented"
                            if item_evidence.equipment_status == "carried"
                            else item_evidence.equipment_status),
@@ -7852,8 +7870,13 @@ class GeneratedArenaSession:
             return None
         if (self._movement_plan is not None
                 and self._movement_plan.associated_action_id not in set(replacing_ids)):
+            if self._movement_plan.associated_action_id is None:
+                # An independently chosen destination owns the single physical
+                # trajectory. The attack remains scheduled and resolves at its
+                # ordinary boundary, including an out-of-reach result.
+                return None
             raise ArenaBrowserRequestError(
-                "This melee Action conflicts with the existing movement intention; stop it or replace it explicitly.")
+                "The existing attack-associated approach belongs to another unfinished Action.")
         ledger = object.__getattribute__(player, "__dict__").get("_arena_perception_ledger")
         evidence = None if ledger is None else next(
             (row for row in ledger.current if row.entity_id == action.target_id
@@ -8373,8 +8396,9 @@ class GeneratedArenaSession:
         if type(payload) is not dict or set(payload) != {"defense"}:
             raise ArenaBrowserRequestError("Delay requires a selected defense allocation")
         defense = payload["defense"]
-        if type(defense) is not int or defense < 0:
-            raise ArenaBrowserRequestError("Delay defense allocation must be a nonnegative whole number")
+        if type(defense) is not int or defense != 0:
+            raise ArenaBrowserRequestError(
+                "Delay accepts defense allocation 0; adopted rules do not define its finite strategy pool")
         with self._lock:
             if self._active is None:
                 raise ArenaBrowserRequestError("Generate an Encounter before choosing Delay")
@@ -8687,12 +8711,26 @@ class GeneratedArenaSession:
                             reach = None
                         distance = math.dist(player.get_position().as_tuple(),
                                              plan.destination.as_tuple())
-                        if reach is None:
-                            # No adopted generic Touch reach is represented.
-                            # Continue the lawful approach to an obstruction;
-                            # only exact co-location is established contact.
-                            plan_contact_reach_unknown = plan.associated_action_id is None
-                            plan_within_reach = not plan_tracking_lost and distance <= 1e-9
+                        if reach is None and plan.associated_action_id is None:
+                            # Generic Follow uses the same unarmed Touch reach
+                            # and hex/path semantics as native Touch resolution.
+                            try:
+                                from melee_combat import reference_arm_length_inches, INCHES_TO_METERS
+                                from action_calculations import melee_hex_occupancy_path_status
+                                reach = reference_arm_length_inches(
+                                    height_inches=player.current.height,
+                                    length_inches=player.current.length) * INCHES_TO_METERS
+                                path_status, _ = melee_hex_occupancy_path_status(
+                                    player.get_position(), plan.destination, reach,
+                                    candidate.encounter.physical_path(player.id, plan.target_id),
+                                    candidate.arena_map.layout)
+                            except (TypeError, ValueError, AttributeError) as exc:
+                                raise ArenaBrowserRequestError(
+                                    "Native Touch reach inputs are unavailable; Follow was not advanced.") from exc
+                            plan_within_reach = (not plan_tracking_lost
+                                and path_status == "in_reach")
+                        elif reach is None:
+                            plan_within_reach = False
                         else:
                             if (type(reach) not in (int, float) or not math.isfinite(reach)
                                     or reach < 0):

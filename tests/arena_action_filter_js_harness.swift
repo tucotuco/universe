@@ -23,12 +23,15 @@ func context(savedPreference: String? = nil) -> JSContext {
     var __elements = Object.create(null);
     function __element(tag){
       return {tagName:tag.toUpperCase(),children:[],dataset:Object.create(null),attrs:Object.create(null),listeners:Object.create(null),hidden:false,
-        appendChild(child){this.children.push(child);child.parentNode=this;return child},
+        appendChild(child){if(child.parentNode)child.parentNode.children=child.parentNode.children.filter(x=>x!==child);this.children.push(child);child.parentNode=this;return child},
+        insertBefore(child,ref){if(ref!==null&&!this.children.includes(ref))throw Error('insertBefore reference is not a child');if(child===ref)return child;let i=ref===null?this.children.length:this.children.indexOf(ref);if(child.parentNode){const oldParent=child.parentNode,old=oldParent.children.indexOf(child);if(old>=0)oldParent.children.splice(old,1);if(oldParent===this&&ref!==null&&old<i)i--;}this.children.splice(i,0,child);child.parentNode=this;return child},
         setAttribute(name,value){this.attrs[name]=String(value)},
         addEventListener(name,fn){this.listeners[name]=fn},
-        replaceChildren(){this.children=[]}};
+        querySelectorAll(selector){const out=[];const walk=node=>{for(const child of node.children||[]){if(selector==='.action-row[data-action-id]'&&child.className==='action-row'&&child.dataset.actionId)out.push(child);walk(child)}};walk(this);return out},
+        replaceChildren(){for(const child of this.children)child.parentNode=null;this.children=[]}};
     }
     var __body=__element('div');
+    var currentView={entities:[]},popupKind=null,activePopupActionDraft=null;
     var document={createElement:__element,getElementById:id=>id==='dialogBody'?__body:null};
     var __saved=__PREFERENCE__;
     var sessionStorage={values:Object.create(null),getItem(key){return Object.prototype.hasOwnProperty.call(this.values,key)?this.values[key]:__saved},setItem(key,value){this.values[key]=String(value)}};
@@ -52,6 +55,7 @@ let first = context()
 let firstTest = #"""
 const initial={entries:[
   {name:'Nock',display_name:'Nock',group:'Ready',status:'available',reason:'Native Nock is currently eligible.'},
+  {name:'Swing at Being',display_name:'Swing at Being',group:'Direct attacks',status:'unavailable',selection_available:true,reason:'Choose a perceived target.'},
   {name:'Block',display_name:'Block',group:'Defense',status:'unavailable',reason:'No equipped shield is currently available.'},
   {name:'Wrest',display_name:'Wrest',group:'Contact',status:'not_implemented',reason:'No Arena Action contract is connected.'}
 ]};
@@ -60,14 +64,14 @@ let details=__body.children[0],checkbox=__find(details,e=>e.tagName==='INPUT');
 let count=__find(details,e=>e.className==='action-count');
 let rows=__all(details,e=>e.className==='action-row');
 if(!checkbox.checked||checkbox.attrs['aria-label']!=='Show only currently actionable Actions')throw Error('filter checkbox is not checked by default or lacks its accessible label');
-if(count.textContent!=='1 / 3 actionable')throw Error('initial Action count is incorrect: '+count.textContent);
-if(rows.length!==3||rows[0].hidden||!rows[1].hidden||!rows[2].hidden)throw Error('default filter did not hide every non-actionable native catalog entry');
-let groups=__all(details,e=>e.className==='action-category');if(groups.filter(e=>!e.hidden).map(e=>e.children[0].textContent).join(',')!=='Ready')throw Error('default filter left an empty category heading');if(rows.filter(e=>!e.hidden&&e.children.find(c=>c.tagName==='BUTTON'&&!c.disabled)).length!==1)throw Error('actionable count did not equal selectable rows');
+if(count.textContent!=='1 / 4 actionable')throw Error('initial Action count is incorrect: '+count.textContent);
+if(rows.length!==4||rows[0].hidden||rows[1].hidden||!rows[1].children.find(e=>e.tagName==='BUTTON').disabled||!rows[2].hidden||!rows[3].hidden)throw Error('default filter did not hide every non-actionable native catalog entry');
+let groups=__all(details,e=>e.className==='action-category');if(groups.filter(e=>!e.hidden).map(e=>e.children[0].textContent).join(',')!=='Ready,Direct attacks')throw Error('default filter left an empty category heading');if(rows.filter(e=>!e.hidden&&e.children.find(c=>c.tagName==='BUTTON'&&!c.disabled)).length!==1)throw Error('actionable count did not equal selectable rows');
 checkbox.checked=false;checkbox.listeners.change();
 details=__body.children[0];checkbox=__find(details,e=>e.tagName==='INPUT');count=__find(details,e=>e.className==='action-count');
 rows=__all(details,e=>e.className==='action-row');
 if(checkbox.checked||sessionStorage.values['universe-arena-show-only-actionable']!=='false')throw Error('unchecked preference was not stored for this browser session');
-if(rows.some(e=>e.hidden)||rows[1].children.find(e=>e.tagName==='BUTTON').disabled!==true||rows[2].children.find(e=>e.tagName==='BUTTON').disabled!==true||!__text(rows[1]).includes('No equipped shield')||!__text(rows[2]).includes('No Arena Action contract'))throw Error('unfiltered catalog lost disabled state or native explanations');if(groups.some(e=>e.hidden))throw Error('unfiltered catalog hid a category heading');
+if(rows.some(e=>e.hidden)||rows[1].children.find(e=>e.tagName==='BUTTON').disabled!==true||rows[2].children.find(e=>e.tagName==='BUTTON').disabled!==true||!__text(rows[1]).includes('Choose a perceived target')||!__text(rows[2]).includes('No equipped shield')||!__text(rows[3]).includes('No Arena Action contract'))throw Error('unfiltered catalog lost disabled state or native explanations');if(groups.some(e=>e.hidden))throw Error('unfiltered catalog hid a category heading');
 __body.replaceChildren();
 const refreshed={entries:[
   {name:'Run',display_name:'Run',group:'Movement',status:'available',reason:'Native Run is eligible.'},
@@ -89,7 +93,7 @@ if(checkbox.checked||count.textContent!=='3 / 5 actionable'||rows.filter(e=>!e.h
 checkbox.checked=true;checkbox.listeners.change();details=__body.children[0];
 rows=__all(details,e=>e.className==='action-row');
 if(rows.filter(e=>!e.hidden).length!==3||rows.filter(e=>e.hidden).length!==2)throw Error('checking the filter did not update rows in place');groups=__all(details,e=>e.className==='action-category');if(groups.filter(e=>!e.hidden).map(e=>e.children[0].textContent).join(',')!=='Missile weapons,Equipment handling and preparation,Movement')throw Error('refreshed filter left an empty category heading: '+groups.filter(e=>!e.hidden).map(e=>e.children[0].textContent).join(','));if(rows.filter(e=>!e.hidden&&e.children.find(c=>c.tagName==='BUTTON'&&!c.disabled)).length!==3)throw Error('refreshed actionable count did not match selectable rows');
-globalThis.__result=JSON.stringify({defaultChecked:true,initialCount:'1 / 3 actionable',unfilteredRows:3,refreshedCount:count.textContent,refreshedVisible:rows.filter(e=>!e.hidden).length,nockSubmission:__nockSubmission,storedPreference:sessionStorage.values['universe-arena-show-only-actionable']});
+globalThis.__result=JSON.stringify({defaultChecked:true,initialCount:'1 / 4 actionable',unfilteredRows:4,refreshedCount:count.textContent,refreshedVisible:rows.filter(e=>!e.hidden).length,nockSubmission:__nockSubmission,storedPreference:sessionStorage.values['universe-arena-show-only-actionable']});
 """#
 first.evaluateScript(firstTest)
 if let exception = first.exception?.toString(), !exception.isEmpty {

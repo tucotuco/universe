@@ -27,7 +27,9 @@ class TestArenaPlaytestUI(unittest.TestCase):
             target_type = "being" if action_id.endswith("being") else "object" if action_id.endswith("object") else None
             entries.append({"action_id": action_id, "name": name,
                             "display_name": name, "group": group,
-                            "status": "available" if available else "unavailable", "reason": "fixture reason",
+                            "status": "available" if available else "unavailable",
+                            "reason": ("Wait for one second. strategy pool not defined; defense allocation 0."
+                                if action_id == "delay" else "fixture reason"),
                             "target_type": target_type,
                             **({"target": {"handle": "being-1", "name": "Tobe (Arena)",
                                             "type": "Human", "category": "being"}}
@@ -79,7 +81,7 @@ class TestArenaPlaytestUI(unittest.TestCase):
                                   "emptyCommitNoAction": True,
                                   "setKeepOpen": True, "setUndoBaseline": True,
                                   "failedSetRetainsDraft": True,
-                                  "duplicateSuppressed": True, "fetchCalls": 5})
+                                  "duplicateSuppressed": True, "implicitReplacementSet": True, "fetchCalls": 6})
 
     def test_player_apparent_action_projection_contains_only_current_action_labels(self):
         from test_generated_arena_browser import TestGeneratedArenaBrowser
@@ -374,6 +376,111 @@ class TestArenaPlaytestUI(unittest.TestCase):
         self.assertEqual(next(row for row in reloaded["entities"]
                               if row["category"] == "object" and row["name"] == original_name)["name"], original_name)
 
+
+    def test_delay_rejects_unsupported_positive_pool_without_native_changes(self):
+        from test_generated_arena_browser import TestGeneratedArenaBrowser
+        helper = TestGeneratedArenaBrowser()
+        helper.setUp()
+        status, view = helper.request("/api/generated/generate", {
+            "starting_experience": "10000", "width_cells": "10",
+            "height_cells": "5", "root_seed": "14",
+            "equipment_mode": "equipped", "opponent_strategy": "none",
+            "encounter_mode": "player_vs_arena"})
+        self.assertEqual(status, 200, view)
+        encounter = helper.session.active_candidate.encounter
+        before = (encounter.time, helper.session._rng_cursor.state,
+                  tuple(encounter.pending_action_list), len(encounter._choice_book._choices))
+        status, refused = helper.request("/api/generated/delay", {"defense": 1})
+        self.assertGreaterEqual(status, 400)
+        self.assertIn("strategy pool", refused["error"].lower())
+        self.assertEqual((encounter.time, helper.session._rng_cursor.state,
+                          tuple(encounter.pending_action_list), len(encounter._choice_book._choices)), before)
+        status, accepted = helper.request("/api/generated/delay", {"defense": 0})
+        self.assertEqual(status, 200, accepted)
+        self.assertEqual(encounter.time, 0)
+
+    def test_observer_equipment_recognition_uses_weapon_group_skill_and_exact_visible_armor_type(self):
+        from arena_browser_session import GeneratedArenaSession
+        from test_generated_arena_browser import TestGeneratedArenaBrowser
+        helper = TestGeneratedArenaBrowser()
+        helper.setUp()
+        status, generated = helper.request("/api/generated/generate", {
+            "starting_experience": "10000", "width_cells": "10",
+            "height_cells": "5", "root_seed": "14",
+            "equipment_mode": "equipped", "opponent_strategy": "none",
+            "encounter_mode": "player_vs_arena"})
+        self.assertEqual(status, 200, generated)
+        candidate = helper.session.active_candidate
+        observer = candidate.participants[0].native.being
+        dictionary = candidate.universe.library.weapon_dictionary
+        group = next(name for name, members in dictionary.object_categories.items() if "Dagger" in members)
+        weapon_id = candidate.universe.make_weapon("Dagger", "test visible Dagger")
+        weapon = candidate.universe.get_object_by_id(weapon_id)
+        skills = observer.current.skills.weapon_skills
+        before = dict(skills)
+        skills.clear()
+        self.assertEqual(GeneratedArenaSession._visible_equipment_type(candidate, observer, weapon, "Dagger"), group + " weapon")
+        skills[group] = 1
+        self.assertEqual(GeneratedArenaSession._visible_equipment_type(candidate, observer, weapon, "Dagger"), "Dagger")
+        armor_id = candidate.universe.make_armor("Leather armor", "test visible armor")
+        armor = candidate.universe.get_object_by_id(armor_id)
+        self.assertEqual(GeneratedArenaSession._visible_equipment_type(candidate, observer, armor, "Leather armor"), "Leather armor")
+        skills.clear(); skills.update(before)
+
+    def test_scenario00_attack_selection_and_explicit_movement_coexist(self):
+        from test_generated_arena_browser import TestGeneratedArenaBrowser
+        helper = TestGeneratedArenaBrowser()
+        helper.setUp()
+        status, generated = helper.request("/api/generated/generate", {
+            "starting_experience": "10000", "width_cells": "12",
+            "height_cells": "10", "root_seed": "14",
+            "equipment_mode": "equipped", "opponent_strategy": "none",
+            "encounter_mode": "player_vs_arena"})
+        self.assertEqual(status, 200, generated)
+        catalog = {row["action_id"]: row for row in generated["action_catalog"]["entries"]}
+        self.assertTrue(catalog["swing-at-being"]["selection_available"])
+        target = next(row for row in generated["entities"]
+                      if row["category"] == "being" and row["handle"] != generated["player"]["handle"])
+        self.assertNotEqual(generated["player"]["position_meters"], target["position_meters"])
+        before = (generated["time_seconds"], helper.session._rng_cursor.state,
+                  tuple(helper.session.active_candidate.encounter.pending_action_list))
+        status, preview = helper.request("/api/generated/action-target-preview",
+                                         {"handle": target["handle"]})
+        self.assertEqual(status, 200, preview)
+        swing = next(row for row in preview["action_catalog"]["entries"]
+                     if row["action_id"] == "swing-at-being")
+        self.assertEqual(swing["status"], "available", swing)
+        dagger = next(row for row in swing["weapon_options"] if row["type"] == "Dagger")
+        self.assertEqual((helper.session.active_candidate.encounter.time,
+                          helper.session._rng_cursor.state,
+                          tuple(helper.session.active_candidate.encounter.pending_action_list)), before)
+        player_cell = generated["player"]["cell"]
+        status, moved = helper.request("/api/generated/destination", {
+            "column": player_cell["column"] + 1, "row": player_cell["row"],
+            "rate": "walk", "facing_policy": "turn"})
+        self.assertEqual(status, 200, moved)
+        explicit_plan = helper.session._movement_plan
+        self.assertIsNone(explicit_plan.associated_action_id)
+        status, scheduled = helper.request("/api/generated/action-program", {
+            "components": [{"kind": "melee", "motion": "swing",
+                "handle": target["handle"], "weapon_handle": dagger["handle"]}]})
+        self.assertEqual(status, 200, scheduled)
+        self.assertIs(helper.session._movement_plan, explicit_plan)
+        self.assertIsNone(helper.session._movement_plan.associated_action_id)
+        self.assertIsNotNone(scheduled.get("melee_action"))
+        self.assertEqual(scheduled["melee_action"]["end_time"], 4)
+        self.assertIn(f"Swing → {target['name']} in 4s (t=4)",
+                      scheduled["player_apparent_activity"]["actions"])
+        self.assertEqual(scheduled["time_seconds"], 0)
+        self.assertEqual(helper.session._rng_cursor.state, before[1])
+        status, advanced = helper.request("/api/generated/advance", {"seconds": 1})
+        self.assertEqual(status, 200, advanced)
+        status, advanced = helper.request("/api/generated/advance", {"seconds": 1})
+        self.assertEqual(status, 200, advanced)
+        self.assertEqual(advanced["time_seconds"], 2)
+        self.assertIn(f"Swing → {target['name']} in 2s (t=4)",
+                      advanced["player_apparent_activity"]["actions"])
+
     def test_scenario00_production_http_routes_load_inspect_and_run_catalog(self):
         from test_generated_arena_browser import TestGeneratedArenaBrowser
         helper = TestGeneratedArenaBrowser()
@@ -396,6 +503,11 @@ class TestArenaPlaytestUI(unittest.TestCase):
                           if a["status"] == "available"},
                          {"delay", "run", "dodge", "listen", "search", "drop", "move",
                           "change-facing", "change-posture"})
+        initial_catalog = {a["action_id"]: a for a in view["action_catalog"]["entries"]}
+        for action_id in ("swing-at-being", "thrust-at-being"):
+            self.assertEqual(initial_catalog[action_id]["status"], "unavailable")
+            self.assertTrue(initial_catalog[action_id]["selection_available"])
+            self.assertIn("perceived", initial_catalog[action_id]["reason"].lower())
         target = next(e for e in view["entities"] if e["category"] == "being")
         status, view = helper.request("/api/generated/inspect", {"handle": target["handle"]})
         self.assertEqual(status, 200, view)

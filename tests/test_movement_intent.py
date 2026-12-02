@@ -131,6 +131,25 @@ class TestNativeMovementIntent(unittest.TestCase):
                          self.layout.center_position(item_cell))
         self.assertEqual(self.encounter.time, 1)
 
+    def test_ground_dagger_reference_hex_does_not_block_walking_without_geometry(self):
+        self.activate_run_observer()
+        origin, obstruction, destination = (HexAddress(1, 2), HexAddress(2, 2),
+                                            HexAddress(3, 2))
+        self.player.set_position(self.layout.center_position(origin))
+        self.opponent.set_position(self.layout.center_position(HexAddress(4, 4)))
+        dagger_id = self.candidate.universe.make_weapon("Dagger", "ground Dagger")
+        dagger = self.candidate.universe.get_object_by_id(dagger_id)
+        dagger.set_position(self.layout.center_position(obstruction))
+        self.encounter.add_object(dagger_id)
+        intent = MovementIntent(self.player.id, self.layout.center_position(destination),
+                                "walk", "ground-dagger-route", 1)
+        self.encounter.step(1, movement_intent=intent,
+            movement_conditions=MovementRateConditions(
+                terrain_multiplier=1.0, hampered_multiplier=1.0,
+                direction="forward", concurrent_demanding_action=False))
+        self.assertEqual(self.encounter.time, 1)
+        self.assertNotEqual(self.player.get_position(), self.layout.center_position(origin))
+
     def test_movement_refuses_intersection_with_modeled_ground_object(self):
         from spatial.geometry import Sphere
         self.activate_run_observer()

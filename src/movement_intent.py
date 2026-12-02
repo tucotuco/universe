@@ -236,11 +236,12 @@ def _validate_arena_routes(routes, snapshot, *, terminal_object_cells=None,
             for object_id in ground_objects.get(cell, ()):
                 obstacle = snapshot.entity(object_id)
                 if obstacle.geometry is None:
-                    # The current Arena Pick up contract intentionally permits
-                    # ending in the ground Object's reference cell. This is a
-                    # terminal interaction convention, not evidence that the
-                    # geometryless Object is passable along an intermediate
-                    # route cell.
+                    # A native Dagger has no represented footprint or height.
+                    # Its reference hex alone is not evidence that ordinary
+                    # walking is blocked; retain fail-closed behavior for
+                    # other geometryless Objects whose clearance is unknown.
+                    if obstacle.data.get("original_type") == "Dagger":
+                        continue
                     if (terminal_object_cells.get(actor_id) == cell
                             and layout.cell_at_position(trajectories[actor_id][1]) == cell):
                         continue

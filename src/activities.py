@@ -688,8 +688,8 @@ class DelayAction(Action):
     DURATION_SECONDS = 1
 
     def __init__(self, encounter, actor_id, defense=0, start_time=None, *, id=None):
-        if type(defense) not in (int, float) or not math.isfinite(defense) or defense < 0:
-            raise ValueError('Delay defense allocation must be finite and nonnegative')
+        if type(defense) is not int or defense != 0:
+            raise ValueError('Delay accepts defense allocation 0 until the adopted rules define its strategy pool')
         start = encounter.time if start_time is None else start_time
         if (type(start) not in (int, float) or not math.isfinite(start)
                 or start < 0 or not float(start).is_integer()):
