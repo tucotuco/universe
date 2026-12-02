@@ -138,5 +138,73 @@ function check(value, message) { if (!value) throw Error(message); }
   await elements.get('dialogSet').listeners.click();
   check(lastFetchPath === '/api/generated/action-program' && lastFetchBody.replace_pending === true && lastFetchBody.components[0].kind === 'melee', 'ordinary Swing Set did not use implicit atomic replacement');
   check(elements.get('entityDialog').open === true && sandbox.currentView.time_seconds === 0, 'successful Set closed the popup or advanced time');
-  process.stdout.write(JSON.stringify({ draftNoSend: true, undo: true, commitSuccess: true, refusalRetainsDraft: true, discardNoSend: true, escapeDiscards: true, backdropDiscards: true, replacementDiscards: true, emptyCommitNoAction: true, setKeepOpen: true, setUndoBaseline: true, failedSetRetainsDraft: true, duplicateSuppressed: true, implicitReplacementSet: true, fetchCalls }));
+  const result = { draftNoSend: true, undo: true, commitSuccess: true, refusalRetainsDraft: true, discardNoSend: true, escapeDiscards: true, backdropDiscards: true, replacementDiscards: true, emptyCommitNoAction: true, setKeepOpen: true, setUndoBaseline: true, failedSetRetainsDraft: true, duplicateSuppressed: true, implicitReplacementSet: true, fetchCalls };
+
+  if (process.argv[3] && process.argv[4]) {
+    const base = process.argv[3], archive = fs.readFileSync(process.argv[4]);
+    const actualRequests = [];
+    sandbox.fetch = async (path, options = {}) => {
+      const response = await fetch(new URL(path, base), options);
+      const record = { path: new URL(path, base).pathname, method: options.method || 'GET' };
+      if (record.path === '/api/generated/action-program') {
+        record.body = options.body ? JSON.parse(options.body) : null;
+        const copy = response.clone();
+        record.status = response.status;
+        record.response = await copy.json();
+      }
+      actualRequests.push(record);
+      return response;
+    };
+    const loadedResponse = await sandbox.fetch('/api/generated/load', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: archive });
+    const loaded = await loadedResponse.json();
+    check(loadedResponse.ok && loaded.time_seconds === 0 && loaded.action_catalog.entries.length === 65, 'live scenario load did not produce an active time-zero 65-Action view');
+    sandbox.currentView = loaded; sandbox.__view = loaded;
+    const target = loaded.entities.find(row => row.category === 'being' && row.handle !== loaded.player.handle);
+    check(!!target && target.currently_observable === true, 'scenario 00 did not expose its perceived opponent');
+    sandbox.liveTarget = target;
+    const preview = await vm.runInContext('nativeReq("/api/generated/action-target-preview", {handle: globalThis.liveTarget.handle})', context);
+    const swing = preview.action_catalog.entries.find(row => row.action_id === 'swing-at-being');
+    const dagger = swing.weapon_options.find(row => row.type === 'Dagger');
+    check(swing.status === 'available' && !!dagger, 'native target preview did not offer a lawful Dagger Swing');
+    sandbox.liveWeapon = dagger;
+    const destination = await vm.runInContext('nativeReq("/api/generated/destination", {column: globalThis.liveTarget.cell.column, row: globalThis.liveTarget.cell.row, rate: "walk", facing_policy: "turn"})', context);
+    check(destination.time_seconds === 0 && destination.movement_plan.destination_cell.column === target.cell.column, 'explicit destination to the opponent starting hex was not retained at t=0');
+    await vm.runInContext('nativeReq("/api/generated/delay", {defense: 0})', context);
+    const pendingBefore = await vm.runInContext('nativeReq("/api/generated/state")', context);
+    check(pendingBefore.time_seconds === 0 && pendingBefore.action_catalog.replacement_available, 'live setup did not establish an unfinished Action for replacement');
+    sandbox.currentView = pendingBefore; sandbox.__view = pendingBefore;
+    vm.runInContext('popupKind = "character"; ensurePopupActionDraft(globalThis.__view)', context);
+    vm.runInContext('activeDraftActionName = "Swing"; activeDraftActionId = "swing-at-being"; req("/api/generated/melee-strike", {handle: globalThis.liveTarget.handle, motion: "swing", weapon_handle: globalThis.liveWeapon.handle})', context);
+    const stagedCount = actualRequests.length;
+    vm.runInContext('undoActionDraft()', context);
+    check(actualRequests.length === stagedCount && vm.runInContext('activePopupActionDraft.requests.length === 0', context), 'live Undo sent a request or retained the staged Swing');
+    const afterUndo = await vm.runInContext('nativeReq("/api/generated/state")', context);
+    check(afterUndo.time_seconds === 0 && afterUndo.action_catalog.replacement_available, 'Undo changed the old committed Action');
+    vm.runInContext('activeDraftActionName = "Swing"; activeDraftActionId = "swing-at-being"; req("/api/generated/melee-strike", {handle: globalThis.liveTarget.handle, motion: "swing", weapon_handle: globalThis.liveWeapon.handle})', context);
+    elements.get('entityDialog').open = true;
+    const setResponseCount = actualRequests.filter(row => row.path === '/api/generated/action-program').length;
+    await elements.get('dialogSet').listeners.click();
+    const setRoute = actualRequests.filter(row => row.path === '/api/generated/action-program').slice(setResponseCount)[0];
+    check(setRoute?.status === 200 && setRoute.body.replace_pending === true, 'shipped Set did not replace through the live native Action-program route');
+    const setView = setRoute.response;
+    check(setView.time_seconds === 0 && setView.movement_plan.destination_cell.column === target.cell.column, 'Set advanced time or discarded the independent movement intention');
+    check(setView.melee_action?.target_name === target.name && setView.melee_action.end_time === 4, 'Set response did not expose the committed target and native boundary');
+    check(setView.player_apparent_activity.actions.some(text => text.includes('in 4s (t=4)')), 'live Set response did not refresh the exact Action title');
+    let boundaryActionResult = null;
+    for (let second = 1; second <= 4; second++) {
+      const advanced = await vm.runInContext('nativeReq("/api/generated/advance", {seconds: 1})', context);
+      check(advanced.time_seconds === second, 'live Advance did not commit exactly one ordinary second');
+      if (second < 4) check(advanced.player_apparent_activity.actions.some(text => text.includes(`in ${4 - second}s (t=4)`)), 'live Action title did not count down from the scheduled boundary');
+      if (second === 4) { boundaryActionResult = advanced.melee_action; check(boundaryActionResult?.status === 'completed' && typeof boundaryActionResult.outcome === 'string', 'scenario 00 melee did not resolve at its scheduled boundary'); }
+    }
+    sandbox.currentView = await vm.runInContext('nativeReq("/api/generated/state")', context);
+    sandbox.__view = sandbox.currentView;
+    vm.runInContext('activePopupActionDraft = null; popupKind = "character"; ensurePopupActionDraft(globalThis.__view); activeDraftActionName = "Delay"; activeDraftActionId = "delay"; req("/api/generated/delay", {defense: 0})', context);
+    elements.get('entityDialog').open = true;
+    await elements.get('dialogCommit').listeners.click();
+    const commitView = actualRequests.filter(row => row.path === '/api/generated/action-program').at(-1)?.response;
+    check(commitView?.time_seconds === 4 && vm.runInContext('activePopupActionDraft === null', context), 'live Commit did not submit and close after success');
+    result.liveScenario00 = { loaded: true, perceivedTarget: target.name, targetPreview: true, destinationRetained: true, undoPreservedOldAction: true, setUsedNativeReplacement: true, titleBoundary: 'in 4s (t=4)', timeAfterSet: 0, movementAndMeleeResolvedAt: 4, observedMeleeOutcome: boundaryActionResult.outcome, commitSubmitted: true };
+  }
+  process.stdout.write(JSON.stringify(result));
 })().catch(error => { console.error(error.stack || error); process.exitCode = 1; });

@@ -426,7 +426,7 @@
       "display_name": "Dagger Swing (4 s)",
       "reason": "Choose a currently held native weapon and grip. Every choice uses its native timing, reaches the target through the Action evaluator, and validates explicit hand use.",
       "target": {
-        "handle": "dRJSfrRMVVNjdvC22TjOnSTH",
+        "handle": "sDQfjEPb2Px71rFklY7gasK9",
         "name": "Tobe (Arena)",
         "type": "Elf",
         "present_state": "present"
@@ -435,7 +435,7 @@
       "duration_seconds": 4,
       "weapon_options": [
         {
-          "handle": "tXc21NMQckTHtKWdWyu3K2yY",
+          "handle": "kaPZhPdfKMznJg-Xijk_PSTG",
           "name": "Dagger",
           "type": "Dagger",
           "hand": "right hand",
@@ -456,7 +456,7 @@
       "display_name": "Dagger Thrust (4 s)",
       "reason": "Choose a currently held native weapon and grip. Every choice uses its native timing, reaches the target through the Action evaluator, and validates explicit hand use.",
       "target": {
-        "handle": "dRJSfrRMVVNjdvC22TjOnSTH",
+        "handle": "sDQfjEPb2Px71rFklY7gasK9",
         "name": "Tobe (Arena)",
         "type": "Elf",
         "present_state": "present"
@@ -465,7 +465,7 @@
       "duration_seconds": 4,
       "weapon_options": [
         {
-          "handle": "tXc21NMQckTHtKWdWyu3K2yY",
+          "handle": "kaPZhPdfKMznJg-Xijk_PSTG",
           "name": "Dagger",
           "type": "Dagger",
           "hand": "right hand",

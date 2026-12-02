@@ -5,7 +5,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+from http.server import ThreadingHTTPServer
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "examples"), str(ROOT / "tests")]
@@ -82,6 +84,38 @@ class TestArenaPlaytestUI(unittest.TestCase):
                                   "setKeepOpen": True, "setUndoBaseline": True,
                                   "failedSetRetainsDraft": True,
                                   "duplicateSuppressed": True, "implicitReplacementSet": True, "fetchCalls": 6})
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is available for the shipped-interface/native-route integration")
+    def test_scenario00_shipped_set_undo_commit_against_live_production_routes(self):
+        from arena_web import make_handler
+        from test_generated_arena_browser import TestGeneratedArenaBrowser
+        helper = TestGeneratedArenaBrowser()
+        helper.setUp()
+        server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(helper.session))
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            _, page = helper.request("/")
+            with tempfile.TemporaryDirectory(prefix="arena-live-workflow-") as directory:
+                page_path = Path(directory) / "arena.html"
+                page_path.write_text(page, encoding="utf-8")
+                run = subprocess.run(
+                    [shutil.which("node"), str(ROOT / "tests/arena_action_draft_node_harness.js"),
+                     str(page_path), f"http://127.0.0.1:{server.server_port}/",
+                     str(ROOT / "workspace/encounter-playtest/scenarios/00-free-play-baseline.uarena")],
+                    check=False, capture_output=True, text=True, timeout=45)
+        finally:
+            server.shutdown()
+            server.server_close()
+            worker.join(timeout=5)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        result = json.loads(run.stdout)
+        self.assertEqual(result["liveScenario00"], {
+            "loaded": True, "perceivedTarget": "Tobe (Arena)", "targetPreview": True,
+            "destinationRetained": True, "undoPreservedOldAction": True,
+            "setUsedNativeReplacement": True, "titleBoundary": "in 4s (t=4)",
+            "timeAfterSet": 0, "movementAndMeleeResolvedAt": 4,
+            "observedMeleeOutcome": "not_facing", "commitSubmitted": True})
 
     def test_player_apparent_action_projection_contains_only_current_action_labels(self):
         from test_generated_arena_browser import TestGeneratedArenaBrowser

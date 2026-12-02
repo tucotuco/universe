@@ -6697,9 +6697,11 @@ class GeneratedArenaSession:
                 "controls": list(controls.values()),
                 "program_resources": resources,
                 "replacement_available": any(
-                    (event := candidate.universe.get_event_by_id(identity)) is not None
-                    and event.actor_id == player.id and event.end_time > candidate.encounter.time
-                    for identity in candidate.encounter.pending_action_list)}
+                    member.action.actor_id == player.id
+                    and member.action.end_time > candidate.encounter.time
+                    for record in candidate.encounter._choice_book._choices.values()
+                    if record.view.state in ("accepted", "executing")
+                    for member in record.members)}
 
     def _throw_projectile_options(self, candidate, player, target_id):
         """Return only direct player possessions with observer-owned opaque handles."""
