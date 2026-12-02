@@ -59,8 +59,8 @@ All 17 current-format starts were regenerated through production HTTP Generate/S
 
 Termination status: **COMPLETE** for the assigned implementation, scenario delivery, focused acceptance verification, and reporting. Owner review remains pending at **OWNER VERIFY**. No push or Phase 2/Phase 3 scope change occurred.
 
-Earlier execution starts recorded in the continuation checkpoint were `2026-12-02T06:47:09-03:00` and `2026-12-02T07:34:39-03:00`; the corresponding end timestamps were not preserved, so their elapsed durations and the assignment-wide active-time sum cannot be established. This closeout interval: Start: `2026-12-02T11:04:47-03:00` | End: `2026-12-02T11:35:06-03:00` | Elapsed: `PT30M19S`.
+Earlier execution starts recorded in the continuation checkpoint were `2026-12-02T06:47:09-03:00` and `2026-12-02T07:34:39-03:00`; the corresponding end timestamps were not preserved, so their elapsed durations and the assignment-wide active-time sum cannot be established. This closeout interval: Start: `2026-12-02T11:04:47-03:00` | End: `2026-12-02T11:37:40-03:00` | Elapsed: `PT32M53S`.
 
 Code checkpoint at task entry: `9a50ea2218ce68e2e2bf5e8770582e51924e4b97`.
 
-Entry branch: `main`, upstream `origin/main`, ahead 362 at inspection. The worktree had pre-existing staged, unstaged, and untracked changes; unrelated paths were preserved. No push was attempted. Engineering closeout commits: pending the final scoped audited local commit.
+Entry branch: `main`, upstream `origin/main`, ahead 362 at inspection; the scoped engineering commit is local and no push occurred. The worktree had pre-existing staged, unstaged, and untracked changes; unrelated paths were preserved. No push was attempted. Engineering closeout commits: `646e44bcdcd75261e81f41ee9331755019f75066`
