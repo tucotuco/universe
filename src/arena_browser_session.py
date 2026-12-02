@@ -1155,17 +1155,25 @@ class GeneratedArenaSession:
             if target_evidence is not None:
                 target_handle = self._view_handles.setdefault(
                     target_evidence.entity_id, secrets.token_urlsafe(18))
-            target = self._movement_plan.destination
+            target = (target_evidence.position if target_evidence is not None
+                      and target_evidence.position is not None
+                      else self._movement_plan.destination)
+            target_cell = (candidate.arena_map.layout.cell_at_position(target)
+                           if target_evidence is not None and target_evidence.position is not None
+                           else self._movement_plan.address)
             remaining = math.dist(position.as_tuple(), target.as_tuple())
             movement_plan = {
-                "destination_cell": {"column": self._movement_plan.address.column,
-                                     "row": self._movement_plan.address.row},
+                "destination_cell": {"column": target_cell.column,
+                                     "row": target_cell.row},
                 "destination_position_meters": {"x": target.x, "y": target.y, "z": target.z},
                 "rate": self._movement_plan.rate,
                 "facing_policy": self._movement_plan.facing_policy,
                 "remaining_distance_meters": remaining,
                 "target_handle": target_handle,
                 "tracking_lost": self._movement_plan.tracking_lost,
+                "target_name": (None if target_evidence is None else
+                    self._display_names.get(target_evidence.entity_id, target_evidence.name)),
+                "destination_kind": "target" if self._movement_plan.target_id is not None else "location",
             }
         supported_actions = {
             action_type: _has_native_transactional_action_contract(action_type)
@@ -1273,6 +1281,10 @@ class GeneratedArenaSession:
                     else list(evidence.motion_interval)),
                 "currently_observable": evidence.currently_observable,
                 "visibility_boundary": evidence.visibility_boundary,
+                "hex_facing": evidence.hex_facing if evidence.category == "being" else None,
+                "posture": evidence.posture if evidence.category == "being" else None,
+                "injury_category": evidence.injury_category if evidence.category == "being" else None,
+                "evidence_time_seconds": evidence.time,
                 "cell": None if address is None else {"column": address.column, "row": address.row},
                 "pickup_available": pickup_available,
                 "pickup_unavailable_reason": pickup_unavailable_reason,
@@ -1303,9 +1315,87 @@ class GeneratedArenaSession:
                     else list(evidence.motion_interval)),
                 "currently_observable": evidence.currently_observable,
                 "visibility_boundary": evidence.visibility_boundary,
+                "hex_facing": evidence.hex_facing if evidence.category == "being" else None,
+                "posture": evidence.posture if evidence.category == "being" else None,
+                "injury_category": evidence.injury_category if evidence.category == "being" else None,
+                "evidence_time_seconds": evidence.time,
                 "boundary": evidence.boundary,
                 "time_seconds": evidence.time,
             })
+        # Derive the readable Action record from native committed receipts.
+        # Entity names and the occurrence itself are included only when this
+        # observer had current evidence for the participants at that boundary.
+        if getattr(candidate.encounter, "_atomic_interval_history", ()):
+            from encounter_inspection import inspect_encounter
+            native_history = inspect_encounter(candidate.encounter)
+            def evidence_at(identity, boundary):
+                if identity == player.native.being.id:
+                    from arena_perception import _injury_category
+                    return {"name": self._player_name, "currently_observable": True,
+                            "category": "being", "injury_category":
+                                _injury_category(player.native.being,
+                                    player.native.being.get_hit_points())}
+                player_native = player.native.being
+                owned_ids = set(player_native.possessions) | set(player_native.weapons)
+                owned_ids.update(value for value in player_native.current.body_parts.values()
+                                 if value is not None)
+                if player_native.current.armor_id is not None:
+                    owned_ids.add(player_native.current.armor_id)
+                if identity in owned_ids:
+                    owned = candidate.universe.get_object_by_id(identity)
+                    if owned is not None:
+                        return {"name": owned.name or owned.current.obj_type,
+                                "currently_observable": True, "category": "object",
+                                "injury_category": None}
+                rows = [row for row in ledger.history if row.entity_id == identity
+                        and row.visibility_boundary <= boundary]
+                return max(rows, key=lambda row: row.visibility_boundary) if rows else None
+            for action_id, receipt in native_history.actions.items():
+                committed_action = candidate.universe.get_event_by_id(action_id)
+                if committed_action is None or committed_action.end_time > candidate.encounter.time:
+                    continue
+                actor_evidence = evidence_at(committed_action.actor_id, receipt.resolved_boundary)
+                target_ids = tuple(receipt.facts.target_ids)
+                target_id = committed_action.target_id or (target_ids[0] if target_ids else None)
+                target_evidence = None if target_id is None else evidence_at(
+                    target_id, receipt.resolved_boundary)
+                def evidence_value(row, field):
+                    return row.get(field) if isinstance(row, dict) else getattr(row, field, None)
+                def evidence_name(row, identity):
+                    name = evidence_value(row, "name")
+                    return self._display_names.get(identity, name)
+                if (actor_evidence is None or not evidence_value(actor_evidence, "currently_observable")
+                        or target_evidence is None or not evidence_value(target_evidence, "currently_observable")):
+                    continue
+                instrument_evidence = (None if committed_action.instrument_id is None else
+                    evidence_at(committed_action.instrument_id, receipt.resolved_boundary))
+                if (committed_action.instrument_id is not None and
+                        (instrument_evidence is None
+                         or not evidence_value(instrument_evidence, "currently_observable"))):
+                    instrument_name = None
+                else:
+                    instrument_name = (None if instrument_evidence is None else
+                        evidence_name(instrument_evidence, committed_action.instrument_id))
+                actor_name = evidence_name(actor_evidence, committed_action.actor_id)
+                target_name = evidence_name(target_evidence, target_id)
+                damage_rows = []
+                for damaged_id, components in receipt.damage_by_target.items():
+                    damaged_evidence = evidence_at(damaged_id, receipt.resolved_boundary)
+                    if damaged_evidence is None or not evidence_value(damaged_evidence, "currently_observable"):
+                        continue
+                    damaged_name = evidence_name(damaged_evidence, damaged_id)
+                    damage_rows.append({"target": damaged_name,
+                        "components": dict(components)})
+                injury = evidence_value(target_evidence, "injury_category")
+                outcome = ("hit" if receipt.facts.outcome in ("normal", "critical", "fatal")
+                           else receipt.facts.outcome)
+                observation_history.append({"kind": "action_outcome",
+                    "time_seconds": float(receipt.resolved_boundary),
+                    "actor": actor_name,
+                    "action": committed_action.event_type.replace("_", " ").title(),
+                    "target": target_name, "instrument": instrument_name,
+                    "outcome": outcome,
+                    "damage": damage_rows, "injury_category": injury})
         search_ledger = player.native.being.__dict__.get('_arena_search_object_ledger')
         if search_ledger is not None:
             for observation in search_ledger.observations:
@@ -1435,6 +1525,9 @@ class GeneratedArenaSession:
                     and type(target.get("name")) is str):
                 target_name = target["name"]
             label = name + (" → " + target_name if target_name else "")
+            instrument_name = row.get("instrument_name") or row.get("weapon_name")
+            if instrument_name:
+                label += " using " + instrument_name
             remaining = row.get("seconds_remaining")
             resolves = row.get("end_time", row.get("end_seconds"))
             if type(remaining) is int and type(resolves) in (int, float):
@@ -1457,9 +1550,16 @@ class GeneratedArenaSession:
                     if label is not None:
                         player_actions.append(label)
         player_activity = {"actions": player_actions}
-        if (self._movement_plan is not None and self._movement_outcome == "progressed"
-                and movement_plan is not None and movement_plan["remaining_distance_meters"] > 0):
+        if selected_being is not None and selected is not None:
+            targeted = [label for label in player_actions
+                        if f" → {selected.get('name')}" in label]
+            selected_being["committed_actions_targeting"] = [
+                f"{self._player_name}: {label}" for label in targeted]
+        if (self._movement_plan is not None and movement_plan is not None
+                and movement_plan["remaining_distance_meters"] > 0):
             player_activity["movement_category"] = movement_plan["rate"].title()
+            player_activity["movement_target"] = (movement_plan.get("target_name")
+                or f"hex ({movement_plan['destination_cell']['column']}, {movement_plan['destination_cell']['row']})")
         opponent_actions = []
         if (opponent_melee_action is not None
                 and opponent_melee_action.get("status") == "executing"
@@ -7203,6 +7303,7 @@ class GeneratedArenaSession:
             inventory["carried_weight_pounds"] = truncate_measurement(
                 inventory["carried_weight_pounds"])
             anatomy = self._native_hand_projection(being, inventory)
+            from arena_perception import _injury_category
             movement = {
                 "position_meters": {"x": position.x, "y": position.y, "z": position.z},
                 "cell": cell,
@@ -7216,6 +7317,7 @@ class GeneratedArenaSession:
                 movement["selected_plan"] = {
                     "rate": movement_plan["rate"],
                     "facing_policy": movement_plan["facing_policy"],
+                    "target_name": movement_plan.get("target_name"),
                     "destination_cell": dict(movement_plan["destination_cell"]),
                     "remaining_distance_meters": movement_plan["remaining_distance_meters"],
                 }
@@ -7249,8 +7351,9 @@ class GeneratedArenaSession:
                 "skills": skill_groups,
                 "condition": {
                     "hit_points_current": hit_points,
-                    "hit_points_maximum": None,
-                    "hit_points_maximum_status": "A maximum HP value is not modeled by the native Arena import.",
+                    "hit_points_maximum": being.original.hit_points,
+                    "hit_points_maximum_status": None,
+                    "observed_injury": _injury_category(being, hit_points),
                     "legacy_fatigue_level": being.get_fatigue_level(),
                     "physical_fatigue_reserves": {"q": fatigue.q, "b": fatigue.b,
                                                   "profile_status": "resolved" if being.physiology_id else "unresolved"},
@@ -7308,6 +7411,14 @@ class GeneratedArenaSession:
                            if item_evidence.equipment_status == "carried"
                            else item_evidence.equipment_status),
             })
+        hands = []
+        for hand in ("left hand", "right hand"):
+            item = next((row for row in visible_inventory
+                         if row["status"] == f"held in {hand}"), None)
+            hands.append({"name": hand, "functional": None,
+                "occupancy": "occupied" if item else "unknown",
+                "object": None if item is None else {
+                    "name": item["name"], "type": item["type"]}})
         return {
             "identity": {"display_name": evidence["name"],
                 "native_type": evidence["type"], "race": None,
@@ -7324,10 +7435,16 @@ class GeneratedArenaSession:
             "condition": {"hit_points_current": None, "hit_points_maximum": None,
                 "hit_points_maximum_status": unknown, "legacy_fatigue_level": None,
                 "physical_fatigue_reserves": None, "posture": None,
+                "observed_injury": evidence.get("injury_category"),
                 "conditions": None, "status": unknown},
-            "anatomy": {"status": "unknown", "hands": []},
+            "anatomy": {"status": "available", "hands": hands},
             "movement": {"position_meters": position, "cell": evidence.get("cell"),
-                "hex_facing": None, "posture": None, "selected_plan": None,
+                "hex_facing": evidence.get("hex_facing"),
+                "posture": evidence.get("posture"), "selected_plan": None,
+                "observed_motion_interval": evidence.get("observed_motion_interval"),
+                "observation_status": ("current" if evidence.get("currently_observable")
+                                       else "last known"),
+                "observation_time_seconds": evidence.get("evidence_time_seconds"),
                 "speed": None, "speed_status": unknown},
             "inventory": {"status": "available", "items": visible_inventory,
                 "carried_weight_pounds": None,

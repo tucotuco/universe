@@ -14,6 +14,78 @@ sys.path[:0] = [str(ROOT / "src"), str(ROOT / "examples"), str(ROOT / "tests")]
 
 
 class TestArenaPlaytestUI(unittest.TestCase):
+    def test_adopted_injury_categories_use_unrounded_boundaries_and_positive_maximum(self):
+        from types import SimpleNamespace
+        from arena_perception import _injury_category
+        being = SimpleNamespace(original=SimpleNamespace(hit_points=100))
+        for hp, category in ((100, "essentially unaffected"), (96, "essentially unaffected"),
+            (95, "slightly wounded"), (81, "slightly wounded"), (80, "wounded"),
+            (31, "wounded"), (30, "heavily wounded"), (0, "heavily wounded"),
+            (-10, "heavily wounded")):
+            with self.subTest(hit_points=hp):
+                self.assertEqual(_injury_category(being, hp), category)
+        self.assertIsNone(_injury_category(
+            SimpleNamespace(original=SimpleNamespace(hit_points=0)), -1))
+
+    def test_native_observer_projection_tracks_hands_and_committed_melee_history(self):
+        from test_generated_arena_browser import TestGeneratedArenaBrowser
+        from arena_perception import initialize_arena_perception
+        from spatial.state import CartesianPosition
+        from hex_facing import nearest_facing
+
+        helper = TestGeneratedArenaBrowser(); helper.setUp()
+        helper.session.generate({"starting_experience": "10000", "width_cells": "10",
+            "height_cells": "5", "equipment_mode": "equipped", "opponent_strategy": "none"})
+        session = helper.session; candidate = session.active_candidate
+        player, opponent = (row.native.being for row in candidate.participants)
+        player.set_position(CartesianPosition(1.0, 1.0, 0.0))
+        opponent.set_position(CartesianPosition(2.1, 1.0, 0.0))
+        player.set_hex_facing(nearest_facing((1.1, 0.0, 0.0)))
+        opponent.set_hex_facing(nearest_facing((-1.1, 0.0, 0.0)))
+        initialize_arena_perception(candidate.encounter)
+
+        initial = session.public_view()
+        observed = next(row for row in initial["entities"] if row["category"] == "being")
+        self.assertEqual(observed["hex_facing"], opponent.hex_facing)
+        self.assertEqual(observed["posture"], opponent.posture)
+        inspected = session.inspect_entity({"handle": observed["handle"]})
+        sheet = inspected["selected_being"]
+        right = next(row for row in sheet["anatomy"]["hands"] if row["name"] == "right hand")
+        self.assertEqual(right["occupancy"], "occupied")
+        self.assertEqual(right["object"]["name"], "Dagger")
+        self.assertEqual(sheet["condition"]["hit_points_current"], None)
+        self.assertEqual(sheet["committed_actions_targeting"], [])
+
+        status, accepted = helper.request("/api/generated/melee-strike", {
+            "handle": observed["handle"], "motion": "thrust"})
+        self.assertEqual(status, 200, accepted)
+        target_inspection = session.inspect_entity({"handle": observed["handle"]})["selected_being"]
+        self.assertTrue(target_inspection["committed_actions_targeting"])
+        self.assertIn("Tobe", target_inspection["committed_actions_targeting"][0])
+        for _ in range(4):
+            result = session.advance_one_second()
+        self.assertEqual(result["melee_action"]["result_label"], "hit")
+        history = [row for row in result["observation_history"]
+                   if row.get("kind") == "action_outcome"]
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0]["action"], "Thrust")
+        self.assertEqual(history[0]["target"], "Tobe (Arena)")
+        self.assertEqual(history[0]["instrument"], "Dagger")
+        self.assertEqual(history[0]["outcome"], "hit")
+        self.assertTrue(history[0]["damage"])
+        target_after = next(row for row in result["entities"]
+                            if row["handle"] == observed["handle"])
+        self.assertEqual(history[0]["injury_category"], target_after["injury_category"])
+        self.assertEqual(session.public_view()["observation_history"].count(history[0]), 1)
+        wire = session.save_encounter_bytes()
+        from arena_browser_session import GeneratedArenaSession
+        restored = GeneratedArenaSession(root_seed_factory=lambda: 909)
+        restored_view = restored.load_encounter_bytes(wire)
+        self.assertEqual(restored_view["time_seconds"], result["time_seconds"])
+        self.assertEqual(restored_view["observation_history"].count(history[0]), 1)
+        self.assertEqual([row for row in restored_view["observation_history"]
+                          if row.get("kind") == "action_outcome"], history)
+
     @unittest.skipUnless(sys.platform == "darwin" and shutil.which("swift"),
                          "JavaScriptCore via Swift is available on macOS only")
     def test_shipped_being_dialog_sections_hover_precision_and_catalog_groups(self):
@@ -308,6 +380,153 @@ class TestArenaPlaytestUI(unittest.TestCase):
         restored_player = restored.active_candidate.participants[0].native.being
         self.assertEqual(original_player.get_position(), restored_player.get_position())
         self.assertEqual(original._rng_cursor.state, restored._rng_cursor.state)
+
+    def test_follow_nonbeing_object_uses_persistent_observed_identity(self):
+        from test_generated_arena_browser import TestGeneratedArenaBrowser
+
+        helper = TestGeneratedArenaBrowser()
+        helper.setUp()
+        archive = (ROOT / "workspace/encounter-playtest/scenarios/01-ground-kit-melee-shields-objects.uarena").read_bytes()
+        status, initial = helper.request("/api/generated/load", raw_body=archive)
+        self.assertEqual(status, 200, initial)
+        obj = next(row for row in initial["entities"]
+                   if row["category"] == "object" and row["currently_observable"]
+                   and row.get("position_meters") is not None)
+        candidate = helper.session.active_candidate
+        identity = next(identity for identity, handle in helper.session._view_handles.items()
+                        if handle == obj["handle"])
+        status, followed = helper.request("/api/generated/follow", {
+            "handle": obj["handle"], "rate": "walk", "facing_policy": "turn"})
+        self.assertEqual(status, 200, followed)
+        self.assertEqual(helper.session._movement_plan.target_id, identity)
+        self.assertEqual(followed["movement_plan"]["target_handle"], obj["handle"])
+
+        status, archive = helper.request("/api/generated/save")
+        self.assertEqual(status, 200)
+        from arena_browser_session import GeneratedArenaSession
+        restored = GeneratedArenaSession(root_seed_factory=lambda: 1202)
+        loaded = restored.load_encounter_bytes(archive)
+        self.assertEqual(restored._movement_plan.target_id, identity)
+        self.assertEqual(loaded["movement_plan"]["target_handle"],
+                         restored._view_handles[identity])
+
+    def test_generic_follow_uses_following_beings_touch_reach(self):
+        from spatial.state import CartesianPosition
+        from arena_perception import initialize_arena_perception
+        from test_generated_arena_browser import TestGeneratedArenaBrowser
+
+        helper = TestGeneratedArenaBrowser()
+        helper.setUp()
+        status, generated = helper.request("/api/generated/generate", {
+            "starting_experience": "10000", "width_cells": "10",
+            "height_cells": "5", "root_seed": "20261203",
+            "equipment_mode": "equipped", "opponent_strategy": "none",
+            "encounter_mode": "player_vs_arena"})
+        self.assertEqual(status, 200, generated)
+        candidate = helper.session.active_candidate
+        player, target_native = (row.native.being for row in candidate.participants)
+        player.current.height = player.current.length = 36.0
+        target_native.current.height = target_native.current.length = 120.0
+        player.set_position(CartesianPosition(1.0, 1.0, 0.0))
+        target_native.set_position(CartesianPosition(2.1, 1.0, 0.0))
+        initialize_arena_perception(candidate.encounter)
+        view = helper.session.public_view()
+        target = next(row for row in view["entities"]
+                      if row["category"] == "being"
+                      and row["handle"] != view["player"]["handle"])
+        start = player.get_position()
+
+        status, accepted = helper.request("/api/generated/follow", {
+            "handle": target["handle"], "rate": "walk", "facing_policy": "turn"})
+        self.assertEqual(status, 200, accepted)
+        status, advanced = helper.request("/api/generated/advance", {"seconds": 1})
+        self.assertEqual(status, 200, advanced)
+        self.assertNotEqual(player.get_position(), start)
+        self.assertEqual(advanced["movement_plan"]["target_handle"], target["handle"])
+
+    def test_follow_retargets_from_committed_moving_being_evidence(self):
+        from test_generated_arena_browser import TestGeneratedArenaBrowser
+
+        helper = TestGeneratedArenaBrowser()
+        helper.setUp()
+        status, initial = helper.request("/api/generated/generate", {
+            "starting_experience": "10000", "width_cells": "10",
+            "height_cells": "5", "root_seed": "20261201",
+            "equipment_mode": "equipped", "opponent_strategy": "none",
+            "encounter_mode": "player_vs_arena"})
+        self.assertEqual(status, 200, initial)
+        candidate = helper.session.active_candidate
+        player, target_native = (row.native.being for row in candidate.participants)
+        target = next(row for row in initial["entities"]
+                      if row["category"] == "being"
+                      and row["handle"] != initial["player"]["handle"])
+        status, followed = helper.request("/api/generated/follow", {
+            "handle": target["handle"], "rate": "walk", "facing_policy": "turn"})
+        self.assertEqual(status, 200, followed)
+        old_target_position = target_native.get_position()
+
+        # A committed native motion interval refreshes this observer's evidence.
+        candidate.encounter.step(1, velocities={target_native.id: (3.0, 0.0, 0.0)})
+        target_position = target_native.get_position()
+        self.assertNotEqual(target_position, old_target_position)
+        projected = helper.session.public_view()
+        observed_target = next(row for row in projected["entities"]
+                               if row["handle"] == target["handle"])
+        plan = projected["movement_plan"]
+        self.assertEqual(observed_target["position_meters"], {
+            "x": target_position.x, "y": target_position.y, "z": target_position.z})
+        self.assertEqual(plan["destination_position_meters"], observed_target["position_meters"])
+        self.assertEqual(plan["target_handle"], target["handle"])
+        before_player = player.get_position()
+
+        status, advanced = helper.request("/api/generated/advance", {"seconds": 1})
+        self.assertEqual(status, 200, advanced)
+        self.assertNotEqual(player.get_position(), before_player)
+        self.assertEqual(advanced["movement_plan"]["target_handle"], target["handle"])
+        self.assertEqual(advanced["movement_plan"]["destination_position_meters"],
+                         advanced["entities"][next(i for i, row in enumerate(advanced["entities"])
+                             if row["handle"] == target["handle"])]["position_meters"])
+
+    def test_follow_lost_current_evidence_uses_last_observed_location_for_interval(self):
+        from dataclasses import replace
+        from test_generated_arena_browser import TestGeneratedArenaBrowser
+
+        helper = TestGeneratedArenaBrowser()
+        helper.setUp()
+        status, view = helper.request("/api/generated/generate", {
+            "starting_experience": "10000", "width_cells": "10",
+            "height_cells": "5", "root_seed": "20261202",
+            "equipment_mode": "equipped", "opponent_strategy": "none",
+            "encounter_mode": "player_vs_arena"})
+        self.assertEqual(status, 200, view)
+        candidate = helper.session.active_candidate
+        observer, target_native = (row.native.being for row in candidate.participants)
+        target = next(row for row in view["entities"]
+                      if row["category"] == "being"
+                      and row["handle"] != view["player"]["handle"])
+        status, followed = helper.request("/api/generated/follow", {
+            "handle": target["handle"], "rate": "walk", "facing_policy": "turn"})
+        self.assertEqual(status, 200, followed)
+        last_observed = target_native.get_position()
+
+        # Advance the target through native committed movement, then make the
+        # observer's last evidence deliberately stale for the next interval.
+        velocity = (-0.5 if last_observed.x > 4.5 else 0.5, 0.0, 0.0)
+        for _ in range(4):
+            candidate.encounter.step(1, velocities={target_native.id: velocity})
+        self.assertNotEqual(target_native.get_position(), last_observed)
+        ledger = object.__getattribute__(observer, "__dict__")["_arena_perception_ledger"]
+        current = ledger._current[target_native.id]
+        stale = replace(current, position=last_observed, currently_observable=False)
+        ledger._current[target_native.id] = stale
+        ledger._history = [stale if row.entity_id == target_native.id else row
+                           for row in ledger._history]
+
+        status, advanced = helper.request("/api/generated/advance", {"seconds": 1})
+        self.assertEqual(status, 200, advanced)
+        self.assertTrue(advanced["movement_plan"]["tracking_lost"])
+        self.assertEqual(advanced["movement_outcome"], "tracking_lost")
+        self.assertNotEqual(target_native.get_position(), last_observed)
 
     def test_committed_melee_approach_stops_at_reach_resolves_and_clears(self):
         from arena_browser_session import GeneratedArenaSession

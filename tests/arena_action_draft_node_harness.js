@@ -29,6 +29,7 @@ const sandbox = {
   console, Promise, Set, Map, Object, JSON, Error, String, Number, Array, Math,
   traceUI() { return 7; }, clearMapBeingHover() {}, show() {}, refresh: async () => {}, mutationQueue: Promise.resolve(),
   currentView: null,
+  refreshGroundProfiles: async () => ({ profiles: [], selected_profile_id: 'none' }),
   fetch(path, options) {
     fetchCalls++; lastFetchPath = path; lastFetchBody = options?.body ? JSON.parse(options.body) : null;
     if (fetchMode === 'pending') return new Promise(resolve => { pendingFetchResolve = () => resolve({ ok: true, json: async () => ({ time_seconds: 0, state: 'active' }) }); });

@@ -32,6 +32,9 @@ class ArenaPerceptionEvidence:
     motion_interval: tuple | None = None
     currently_observable: bool = True
     visibility_boundary: int | None = None
+    hex_facing: int | None = None
+    posture: str | None = None
+    injury_category: str | None = None
 
     def __post_init__(self):
         if any(type(value) is not str or not value for value in
@@ -52,6 +55,17 @@ class ArenaPerceptionEvidence:
             raise ValueError("Arena Object owner/container evidence must be a native identity or None")
         if self.category == "being" and (self.owner_id is not None or self.equipment_status is not None):
             raise ValueError("Being evidence cannot contain Object equipment state")
+        if self.category != "being" and any(value is not None for value in
+                (self.hex_facing, self.posture, self.injury_category)):
+            raise ValueError("Object evidence cannot contain Being state")
+        if self.hex_facing is not None and (type(self.hex_facing) is not int
+                or not 0 <= self.hex_facing < 12):
+            raise ValueError("observed Being facing must be a hex sector")
+        if self.posture is not None and (type(self.posture) is not str or not self.posture):
+            raise ValueError("observed Being posture must be nonempty text")
+        if self.injury_category not in (None, "essentially unaffected", "slightly wounded",
+                                        "wounded", "heavily wounded"):
+            raise ValueError("unsupported observed injury category")
         if self.equipment_status is not None and self.equipment_status not in (
                 "carried", "worn", "held in left hand", "held in right hand", "loaded"):
             raise ValueError("unsupported visible Arena equipment status")
@@ -177,10 +191,29 @@ def _initial_evidence(encounter, observer_id, entity_id, *, boundary=0):
             else:
                 slots = [slot for slot, held in owner.current.body_parts.items() if held == entity_id]
                 equipment_status = f"held in {slots[0]}" if slots else "carried"
+    facing = getattr(obj, "hex_facing", None) if category == "being" else None
+    posture = getattr(obj, "posture", None) if category == "being" else None
+    injury = _injury_category(obj, obj.get_hit_points()) if category == "being" else None
     return ArenaPerceptionEvidence(observer_id, entity_id, category,
         obj.name or type_key, type_key, position, state,
         boundary, float(encounter.time), owner_id=owner_id,
-        equipment_status=equipment_status)
+        equipment_status=equipment_status, hex_facing=facing, posture=posture,
+        injury_category=injury)
+
+
+def _injury_category(being, current_hp):
+    """Categorize only a positive authored maximum; never expose raw HP here."""
+    maximum = getattr(getattr(being, "original", None), "hit_points", None)
+    if type(maximum) not in (int, float) or maximum <= 0:
+        return None
+    loss = 100.0 * max(0.0, maximum - current_hp) / maximum
+    if loss < 5:
+        return "essentially unaffected"
+    if loss < 20:
+        return "slightly wounded"
+    if loss < 70:
+        return "wounded"
+    return "heavily wounded"
 
 
 def initialize_arena_perception(encounter):
@@ -277,7 +310,9 @@ def refresh_candidate_names(encounter):
                 owner_id=previous.owner_id, equipment_status=previous.equipment_status,
                 motion_interval=previous.motion_interval,
                 currently_observable=previous.currently_observable,
-                visibility_boundary=previous.visibility_boundary)
+                visibility_boundary=previous.visibility_boundary,
+                hex_facing=previous.hex_facing, posture=previous.posture,
+                injury_category=previous.injury_category)
             ledger._current[entity_id] = updated
             for index, row in enumerate(ledger._history):
                 if row.entity_id == entity_id:
