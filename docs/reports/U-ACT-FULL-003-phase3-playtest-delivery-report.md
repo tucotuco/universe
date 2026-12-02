@@ -1,6 +1,6 @@
 # U-ACT-FULL-003 — consolidated Phase 3 engineering report
 
-**Execution status: COMPLETE for PT-038–PT-048 engineering and delivery; OWNER VERIFY.** This does not constitute owner acceptance or close the ACTIVE U-ACT-FULL-003 program. Phase 1 remains accepted at R77 and Phase 2 at R78; all 65 canonical Action scopes remain DONE (bounded).
+**Execution status: COMPLETE for PT-038–PT-048 engineering and delivery; OWNER VERIFY. U-ACT-FULL-003 remains NOT YET ACCEPTED and ACTIVE.** Phase 1 remains accepted at R77 and Phase 2 at R78; all 65 canonical Action scopes remain DONE (bounded).
 
 ## Assignment and current state
 
@@ -50,12 +50,12 @@ Focused verification (no full suite):
 
 No owner rule decision remains for this increment. The actual map-pointer interaction, exact-baseline successful-hit walkthrough, and visual assessment remain **OWNER VERIFY**. Engineering evidence uses a real production browser for loading and opponent inspection, plus native, production-route and actual shipped-JavaScript harnesses for interactions; these are not represented as a complete owner playtest.
 
-## Execution and repository record
+## Execution record
 
 Termination status: **COMPLETE** for the assigned engineering, verification and delivery work. Return to **OWNER VERIFY**. No push occurred.
 
-Prior interval start recorded for this continuation: `2026-12-02T15:11:54-03:00`; its end was not preserved. This closeout interval: Start: `2026-12-02T15:44:02-03:00` | End: `2026-12-02T20:00:34-03:00` | Elapsed: `PT4H16M32S`. Earlier Phase 3 execution records remain as previously documented where their end timestamps were preserved. A reliable assignment-wide active-time sum cannot be established because the prior interval end is missing.
+Prior interval start recorded for this continuation: `2026-12-02T15:11:54-03:00`; its end was not preserved. This closeout interval: Start: `2026-12-02T15:44:02-03:00` | End: `2026-12-02T20:04:31-03:00` | Elapsed: `PT4H20M29S`. Earlier Phase 3 execution records remain as previously documented where their end timestamps were preserved. A reliable assignment-wide active-time sum cannot be established because the prior interval end is missing.
 
 Code checkpoint at task entry: `24acf2b7d7dfca7e2c375eafd034878f76c21dfa`.
 
-Entry branch `main`, upstream `origin/main`, 365 commits ahead; pre-existing staged, unstaged and untracked repository work was present. The real index and unrelated files were present; no push was attempted. Engineering closeout commits: `4dff4ae8c24ad821be2fca77fecfd38b91940d1e`.
+Entry branch `main`, upstream `origin/main`, 365 commits ahead; pre-existing staged, unstaged and untracked repository work was present. The real index and unrelated files were preserved; no push was attempted. Engineering closeout commits: `4dff4aee46e7878b4bb1d8bf01078bd7ccabfaf7`, `8d0f9fbf4355390b073474582b592e963607430b`
