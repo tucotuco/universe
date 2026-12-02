@@ -115,7 +115,8 @@ class TestArenaPlaytestUI(unittest.TestCase):
             "destinationRetained": True, "undoPreservedOldAction": True,
             "setUsedNativeReplacement": True, "titleBoundary": "in 4s (t=4)",
             "timeAfterSet": 0, "movementAndMeleeResolvedAt": 4,
-            "observedMeleeOutcome": "not_facing", "commitSubmitted": True})
+            "observedMeleeOutcome": "not_facing", "commitSubmitted": True,
+            "explicitAwayDestinationRetained": True, "explicitAwayOutcome": "out_of_reach"})
 
     def test_player_apparent_action_projection_contains_only_current_action_labels(self):
         from test_generated_arena_browser import TestGeneratedArenaBrowser
