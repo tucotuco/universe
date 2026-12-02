@@ -1,66 +1,61 @@
 # U-ACT-FULL-003 — consolidated Phase 3 engineering report
 
-**Disposition: COMPLETE for this assigned engineering increment; return to OWNER VERIFY.** The U-ACT-FULL-003 program remains ACTIVE and NOT YET ACCEPTED, with **65 DONE (bounded), 0 PARTIAL, 0 OPEN, 0 BLOCKED**. Owner review remains pending.
+**Execution status: COMPLETE for PT-038–PT-048 engineering and delivery; OWNER VERIFY.** This does not constitute owner acceptance or close the ACTIVE U-ACT-FULL-003 program. Phase 1 remains accepted at R77 and Phase 2 at R78; all 65 canonical Action scopes remain DONE (bounded).
 
 ## Assignment and current state
 
-Phase 1 remains accepted at R77, Phase 2 at R78, and all 65 canonical Actions remain DONE within their accepted bounded scopes. This increment restores native-backed scenario 00 Action availability and implements adopted R79 Delay behavior. Owner visual/gameplay verification remains pending.
+The current authorized assignment is PT-038–PT-048. The canonical inventory remains **65 DONE (bounded), 0 PARTIAL, 0 OPEN, 0 BLOCKED**. The owner adopted all PT-038–PT-048 recommendations in Revision 80. Native observation remains separate from Reality; presentation uses observer evidence and committed native receipts. Existing availability, R79 Delay, independent draft selections, atomic replacement, movement chronology, precision and current-format deterministic persistence are preserved.
 
 ## Action closures and adopted decisions
 
-The owner’s original scenario 00 failure was reproduced before correction: Swing at Being and Thrust at Being rendered disabled and gray with an Unavailable label while a held Dagger and a perceived opposing Being existed. The action-only filter also failed to represent that a lawful target/weapon combination was available. The catalog treated an empty current target selection as if no lawful configuration existed, instead of preflighting the observer’s currently observed opposing Beings and their held weapon configurations. This conflated Action availability with completion of one declaration.
+The R80 decision and dated adoption record control this increment; the consolidated operative rules were rebuilt. The accepted mean-corrected lognormal siege launch-energy distribution with 2% relative standard deviation remains part of the operative rules. PT-038–PT-048 introduces no additional owner decision. No bounded Action status was reopened.
 
-Native availability now enumerates current observer evidence, checks each opposing Being’s held weapon options through the existing native preflight, and marks each attack available when a lawful combination exists. It preserves resolution-time reach and path checks. Exactly one target/weapon configuration is selected independently for Swing and Thrust. With multiple candidates, the Action remains available and the fresh popup leaves each target selector blank until the owner chooses. No target or weapon is fabricated when none is lawfully available.
-
-The integrated Set failure case exposed a second defect in the shared native Action-program path: it accepted `weapon_handle` as a selector but ignored it during melee preflight, silently substituting the default weapon. The native composition now resolves an explicitly selected weapon only through its current observer-owned handle and validates it with the same melee preflight as the direct route. The shipped Set test now submits an invalid weapon handle and confirms the request is refused, the popup draft remains open, and the previous committed Action and time remain unchanged. A valid Dagger replacement then succeeds atomically.
-
-The earlier incomplete Swing draft could reach Set/Commit without both required selectors. The shipped composer now stops an incomplete melee/Object-strike draft before submission and leaves it available for correction. This check is limited to declaration completeness; native preflight remains authoritative for legality.
+The owner’s stale opponent-inspector controls were reproduced in the shipped page: an opponent Being inspection inherited the player’s previous Action draft, so Set, Undo and stale draft guidance remained visible. The inspector now clears the player draft before rendering the read-only Being summary. No opponent Action catalog, resource allocation, draft, or editable composer is shown. The strict JavaScript harness asserts this state transition and DOM integrity. A real-browser check on the fresh production page confirmed that inspecting Tobe shows the read-only summary and observer evidence, with Close/X but no Set/Undo.
 
 ## Consolidated owner playtest delivery
 
-The evidence below comes from loading the actual delivered `00-free-play-baseline.uarena` through a production HTTP handler and running the shipped page JavaScript in JavaScriptCore with a strict parent/child DOM harness. This is automated rendered-interface evidence, not a final real-browser or visual walkthrough.
-
-| Acceptance criterion | Observed result |
+| Criterion | Result and evidence |
 |---|---|
-| Load final scenario 00 | Active Encounter at `t=0`; `action_programs` is empty; no action is initiated by Load. |
-| Open player Being | First section is `I. Actions`; default “Show only currently actionable Actions” checkbox is checked. |
-| Swing at Being | DOM button text `swing at being`; enabled, class `available`; no duration suffix or standalone status/Target label. |
-| Thrust at Being | DOM button text `thrust at being`; enabled, class `available`; no duration suffix or standalone status/Target label. |
-| Unique target and weapon | Each attack has a distinct target selector with `Tobe (Arena) · Elf · present` selected, plus a distinct weapon/grip selector with `Dagger · one-handed · 4s` selected. |
-| Available-only filter | `11 / 65 actionable`; all 11 shown controls have native available status. Unchecking shows 65; checking again returns to 11. The actionable IDs are `delay`, `run`, `dodge`, `swing-at-being`, `thrust-at-being`, `listen`, `search`, `drop`, `move`, `change-facing`, and `change-posture`. The 54 others remain unavailable for their recorded current reasons in the [observer-projected 65-entry snapshot](scenario-00-action-availability-current.json). |
-| All Action controls | The DOM assertion checks all 65 controls, including the three relocated controls, for visible Available/Unavailable/Target labels and button timing suffixes; none are present. CSS source sets Action buttons to weight `700`, available green `#176438`, and unavailable gray `#737b86`. Computed browser styles were not measured. |
-| Delay | Exact button text `Delay`; exact caption `Defer completion of the current Action or initiation of a new Action by one second.` No allocation/mode selector, numeric control, or timing suffix. |
-| Set Swing | Shipped Set calls the live native Action-program route and is accepted. The committed projection identifies target Tobe (Arena), shows `in 4s (t=4)`, and leaves Encounter time at 0. The separately selected lawful movement destination remains. |
-| Undo | Undo after staging another draft sends no request and preserves the committed Action. |
-| Advance | Four ordinary one-second advances resolve the scheduled melee at `t=4`; movement does not overlap the occupied target hex. The observed outcome was `not_facing`, not a forced hit. A separate explicit movement-away case resolved `out_of_reach` at the same boundary. |
-| Replacement | There is no Replace toggle. A malformed selected weapon is rejected by native preflight; the old Delay Action, time, and replacement availability remain. A valid Dagger Swing replaces it in one native transaction. |
-| Parameter and target negatives | A fresh multiple-target view has two candidates, leaves both attack targets unselected, keeps both buttons available, and stores different Swing and Thrust target choices independently. With no current observed target evidence, Swing is disabled with one empty selector option and no hidden target identity. A separate Drop route removes the held Dagger; subsequent Swing is unavailable because no held weapon configuration is lawful. An incomplete Swing draft is not submitted and remains open. |
-| Repeated rendering | Repeated popup renders and successive observed-state projections pass strict parent/child assertions; all selectors, row placement, filter counts, and current Being content are rebuilt without stale target or identity content. |
-| Delay and Save/Load | Focused scheduler verification covers no-current-Action waiting, rejection of stale allocation/mode payloads without mutation, repeated deferral, retention of a prior `defense=3` Being allocation and the same running Action identity, and deterministic current-format Save/Load continuation. Momentum-dependent and spellcasting restrictions remain. |
+| PT-038 — inspected Being’s targeted Actions | **PASS.** Native committed-action projection, empty state, read-only inspector rendering, and player-to-opponent draft clearing verified in focused tests, strict shipped-JavaScript harness, and a real-browser inspection. |
+| PT-039 — observer-facing movement state | **PASS.** Facing, travel direction, movement category, posture, position, current/stale labels and privacy are exercised by native projection and shipped-JavaScript fixtures. Fixtures demonstrate different facing and travel sectors, stationary current evidence, and stale evidence without current activity disclosure. Real-browser inspection showed current stationary travel and facing. |
+| PT-040 — equipment and hand evidence | **PASS.** The inspector’s Dagger/right-hand occupancy agrees with the observer projection; unknown opposite-hand laterality and private raw HP remain unknown. Focused native and rendered-inspector checks pass. |
+| PT-041 — Object Follow | **PASS.** A committed target movement updates the observer projection and Follow destination together; the next native interval uses it. Added focused cases cover stale evidence using the last observed point for that interval, distinct unarmed Touch reaches, a non-Being Object target, and persistent native target identity through current-format Save/Load. |
+| PT-042 — fixed Location and identity target movement | **PASS.** Fixed hex movement and identity-targeted Follow remain distinct in the projection and title; native continuation tests cover occupied-hex stops, reach pauses, replacement/cancellation, target tracking and persistence. No opponent destination or plan is exposed. |
+| PT-043 — display precision | **PASS.** Shipped JavaScript presents metric values at one decimal place (including no negative zero in formatting fixtures) while native R63 coordinates remain exact. Rendered inspector and history fixtures pass. |
+| PT-044 — Observation History | **PASS.** Native committed effects and observer evidence produce Action, actor, target, instrument, hit outcome, attributable damage and injury in the adjacent-hit fixture; current-format Save/Load preserves one deduplicated row. JavaScript does not reconstruct damage or inspect unrestricted Reality. The exact delivered scenario 00 route resolves its scheduled melee as `not_facing`; that is reported as its actual outcome, not as a hit. |
+| PT-045 — categorical injury | **PASS.** Exact adopted unrounded boundaries at 5%, 20% and 70%, cumulative/negative HP cases, positive maximum and unknown zero-maximum handling pass focused fixtures. Opponent raw HP remains private. |
+| PT-046 — map hover | **Harness PASS; browser pointer OWNER VERIFY.** Actual shipped JavaScript fixtures exercise player/opponent pointer-enter and pointer-leave, redraw, stale evidence, current action/movement, condition and privacy. The production browser was used to load scenario 00 and inspect the Being, but the available browser controls provide no pointer-move-only interaction; actual map-pointer hover was therefore not browser-verified. |
+| PT-047 — player title | **PASS.** Idle, committed Action boundary and movement destination presentation are exercised in the shipped-interface/native-route test; drafts do not claim commitment, and R79 Delay remains intact. |
+| PT-048 — canonical Action controls | **PASS.** The actual shipped JavaScript harness validates all 65 canonical IDs, display labels and grouping/filter behavior, independent parameters, Available/Unavailable style, and absence of duplicate status/target/timing labels. |
 
-The initial browser failure was reproduced in the owner’s earlier Chrome workflow before the correction. No final interactive browser session or visual assessment was performed for this increment; those remain **OWNER VERIFY**.
+### Integrated scenario 00 evidence
 
-## Adopted rules and delivery
+The delivered `workspace/encounter-playtest/scenarios/00-free-play-baseline.uarena` loaded at `t=0` into a freshly launched production server at `http://127.0.0.1:8058/`. The real in-app browser showed the active Encounter, player and opponent; opening the opponent inspector showed observer-limited facts and the read-only targeted-Action section. The live shipped-JavaScript route test covers target selection, draft/Undo/Commit, native scheduling, replacement, movement and resolution. The delivered scenario’s scheduled melee ended `not_facing`; the focused native adjacent-hit fixture establishes successful melee and its resulting History entry. The real-browser interaction did not exercise map pointer hover or a successful hit in the exact baseline start; both distinctions are preserved for owner playtesting.
 
-R79 is recorded in [the adopted decision](../encounters/encounters-consistency-decisions-r79.md), linked from the Encounter authority, and regenerated into the consolidated operative rules. The accepted mean-corrected lognormal siege launch-energy distribution with 2% relative standard deviation remains in the operative package. Delay now defers a current completion or new initiation by one ordinary second; it creates no defensive allocation, bonus, pool, mode, or additional Action. Existing allocations and deferred Action identity, duration, reservations and resources are preserved. The prior Delay pool question is closed. Existing unpausable activity restrictions remain.
-
-All 17 current-format starts were regenerated through production HTTP Generate/Save after the final source change. The final package was checked on a newly launched production server by the permanent HTTP Load/Save/Load regression. Scenario 00 has 11 actionable controls; scenario 01 retains its ground-equipment profile. The seven original historical projectile archives are unchanged.
+Moving-target Follow, stale-evidence handling, one-interval retargeting, unequal Touch reach, and non-Being Object identity were tested through native session and current-format persistence paths. Browser inspection was not used to drive Follow or the melee hit fixture.
 
 ## Verification record
 
-- Focused shipped-interface/production-route bundle: **9 tests passed**. It covers scenario 00 rendered controls, unique/multiple/no-target cases, target-free availability, filter behavior, incomplete drafts, invalid and successful replacement, Set/Undo/Commit, movement plus melee progression, Drop, and Delay refusal/deferral/persistence.
-- Permanent scenario-delivery regression: **1 test passed; 17/17 scenarios loaded and round-tripped through a fresh production HTTP server** at `t=0`, with all 65 Action entries retained.
-- `python tools/check_uact_delivery.py --report`: **PASS**; 65 Action IDs match, 65 DONE / 0 PARTIAL / 0 OPEN / 0 BLOCKED, accepted bounded-scope guards, report timing, sole active program, R63/history invariants, and all seven original archive hashes.
-- Python compilation, shipped Node harness syntax, and `git diff --check`: **PASS**.
-- No full suite was run. The change was confined to Arena availability/composition and R79 Delay; the affected production-route, shipped-JavaScript, scheduler/persistence, and fresh-package checks were run.
-- No owner rule decision remains for this increment. Previously recorded Phase 3 findings and the known Follow-reach/geometry limits remain unchanged.
+The final source was tested against the existing 17-file current-format package. `tests.test_playtest_scenario_delivery` started a fresh production HTTP handler and loaded, saved and reloaded all 17 scenarios; all remained active at `t=0` with the 65-Action catalog. The real-browser scenario 00 check used this same final-source production service. The seven original historical projectile archives remain unchanged.
 
-## Execution record
+Focused verification (no full suite):
 
-Termination status: **COMPLETE** for the assigned implementation, scenario delivery, focused acceptance verification, and reporting. Owner review remains pending at **OWNER VERIFY**. No push or Phase 2/Phase 3 scope change occurred.
+- `PYTHONPATH=src:examples:tests .venv/bin/python -m unittest` with the 14 named PT-038–PT-048 tests in `tests/test_arena_playtest_ui.py`: all **14 passed** across the initial sandboxed run and the two localhost-binding tests rerun through the authorized local execution path. The first sandboxed attempt was denied `127.0.0.1` ephemeral-port binds for those two tests; both passed on rerun. This was an execution restriction, not an application failure.
+- `PYTHONPATH=src:examples:tests .venv/bin/python -m unittest tests.test_playtest_scenario_delivery -v`: **1 passed; 17/17 scenarios** production HTTP Load/Save/Load.
+- `python tools/check_uact_delivery.py --report`: **PASS** — 65 canonical IDs/statuses, bounded DONE safeguards, execution timing, persistence/R63/history invariants, and all seven original archive hashes.
+- `python -m py_compile examples/arena_web.py`; `node --check tests/arena_action_draft_node_harness.js`; `git diff --check`: **PASS**.
+- No full regression suite was run.
 
-Earlier execution starts recorded in the continuation checkpoint were `2026-12-02T06:47:09-03:00` and `2026-12-02T07:34:39-03:00`; the corresponding end timestamps were not preserved, so their elapsed durations and the assignment-wide active-time sum cannot be established. This closeout interval: Start: `2026-12-02T11:04:47-03:00` | End: `2026-12-02T11:39:37-03:00` | Elapsed: `PT0H34M50S`.
+## Remaining review
 
-Code checkpoint at task entry: `9a50ea2218ce68e2e2bf5e8770582e51924e4b97`.
+No owner rule decision remains for this increment. The actual map-pointer interaction, exact-baseline successful-hit walkthrough, and visual assessment remain **OWNER VERIFY**. Engineering evidence uses a real production browser for loading and opponent inspection, plus native, production-route and actual shipped-JavaScript harnesses for interactions; these are not represented as a complete owner playtest.
 
-Entry branch: `main`, upstream `origin/main`, ahead 362 at inspection; the scoped engineering commit is local and no push occurred. The worktree had pre-existing staged, unstaged, and untracked changes; unrelated paths were preserved. No push was attempted. Engineering closeout commits: `646e44bcdcd75261e81f41ee9331755019f75066`
+## Execution and repository record
+
+Termination status: **COMPLETE** for the assigned engineering, verification and delivery work. Return to **OWNER VERIFY**. No push occurred.
+
+Prior interval start recorded for this continuation: `2026-12-02T15:11:54-03:00`; its end was not preserved. This closeout interval: Start: `2026-12-02T15:44:02-03:00` | End: `2026-12-02T20:00:34-03:00` | Elapsed: `PT4H16M32S`. Earlier Phase 3 execution records remain as previously documented where their end timestamps were preserved. A reliable assignment-wide active-time sum cannot be established because the prior interval end is missing.
+
+Code checkpoint at task entry: `24acf2b7d7dfca7e2c375eafd034878f76c21dfa`.
+
+Entry branch `main`, upstream `origin/main`, 365 commits ahead; pre-existing staged, unstaged and untracked repository work was present. The real index and unrelated files were present; no push was attempted. Engineering closeout commits: `4dff4ae8c24ad821be2fca77fecfd38b91940d1e`.
