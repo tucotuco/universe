@@ -15,9 +15,10 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 11,
     "starting_time_seconds": 0,
-    "archive_bytes": 467537,
+    "archive_bytes": 257673,
     "http_generate_save_load": "PASS",
-    "opponent": "Tobe (Arena)"
+    "opponent": "Tobe (Arena)",
+    "fresh_process_load": "PASS"
   },
   {
     "file": "01-ground-kit-melee-shields-objects.uarena",
@@ -35,8 +36,9 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 11,
     "starting_time_seconds": 0,
-    "archive_bytes": 494495,
-    "http_generate_save_load": "PASS"
+    "archive_bytes": 278146,
+    "http_generate_save_load": "PASS",
+    "fresh_process_load": "PASS"
   },
   {
     "file": "02-unarmed-contact-control.uarena",
@@ -54,8 +56,9 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 8,
     "starting_time_seconds": 0,
-    "archive_bytes": 436168,
-    "http_generate_save_load": "PASS"
+    "archive_bytes": 247803,
+    "http_generate_save_load": "PASS",
+    "fresh_process_load": "PASS"
   },
   {
     "file": "03-dagger-draw.uarena",
@@ -73,8 +76,9 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 8,
     "starting_time_seconds": 0,
-    "archive_bytes": 438229,
-    "http_generate_save_load": "PASS"
+    "archive_bytes": 249383,
+    "http_generate_save_load": "PASS",
+    "fresh_process_load": "PASS"
   },
   {
     "file": "04-shortbow-fixed.uarena",
@@ -92,8 +96,9 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 10,
     "starting_time_seconds": 0,
-    "archive_bytes": 450101,
-    "http_generate_save_load": "PASS"
+    "archive_bytes": 258502,
+    "http_generate_save_load": "PASS",
+    "fresh_process_load": "PASS"
   },
   {
     "file": "05-shortbow-tracked.uarena",
@@ -111,8 +116,9 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 10,
     "starting_time_seconds": 0,
-    "archive_bytes": 450242,
-    "http_generate_save_load": "PASS"
+    "archive_bytes": 258676,
+    "http_generate_save_load": "PASS",
+    "fresh_process_load": "PASS"
   },
   {
     "file": "06-light-crossbow.uarena",
@@ -130,8 +136,9 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 9,
     "starting_time_seconds": 0,
-    "archive_bytes": 450869,
-    "http_generate_save_load": "PASS"
+    "archive_bytes": 258324,
+    "http_generate_save_load": "PASS",
+    "fresh_process_load": "PASS"
   },
   {
     "file": "07-repeating-crossbow.uarena",
@@ -149,8 +156,9 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 9,
     "starting_time_seconds": 0,
-    "archive_bytes": 456240,
-    "http_generate_save_load": "PASS"
+    "archive_bytes": 264814,
+    "http_generate_save_load": "PASS",
+    "fresh_process_load": "PASS"
   },
   {
     "file": "08-deflect-success-and-dodge.uarena",
@@ -168,8 +176,9 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 9,
     "starting_time_seconds": 0,
-    "archive_bytes": 439021,
-    "http_generate_save_load": "PASS"
+    "archive_bytes": 249600,
+    "http_generate_save_load": "PASS",
+    "fresh_process_load": "PASS"
   },
   {
     "file": "09-deflect-failure.uarena",
@@ -187,8 +196,9 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 9,
     "starting_time_seconds": 0,
-    "archive_bytes": 436130,
-    "http_generate_save_load": "PASS"
+    "archive_bytes": 249433,
+    "http_generate_save_load": "PASS",
+    "fresh_process_load": "PASS"
   },
   {
     "file": "10-spot-search-listen.uarena",
@@ -206,8 +216,9 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 9,
     "starting_time_seconds": 0,
-    "archive_bytes": 440125,
-    "http_generate_save_load": "PASS"
+    "archive_bytes": 248801,
+    "http_generate_save_load": "PASS",
+    "fresh_process_load": "PASS"
   },
   {
     "file": "11-free-object-pull.uarena",
@@ -225,8 +236,9 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 8,
     "starting_time_seconds": 0,
-    "archive_bytes": 444201,
-    "http_generate_save_load": "PASS"
+    "archive_bytes": 250488,
+    "http_generate_save_load": "PASS",
+    "fresh_process_load": "PASS"
   },
   {
     "file": "12-two-participant-rope-tug.uarena",
@@ -244,8 +256,9 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 8,
     "starting_time_seconds": 0,
-    "archive_bytes": 441227,
-    "http_generate_save_load": "PASS"
+    "archive_bytes": 251066,
+    "http_generate_save_load": "PASS",
+    "fresh_process_load": "PASS"
   },
   {
     "file": "13-light-catapult.uarena",
@@ -263,8 +276,9 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 9,
     "starting_time_seconds": 0,
-    "archive_bytes": 444047,
-    "http_generate_save_load": "PASS"
+    "archive_bytes": 252869,
+    "http_generate_save_load": "PASS",
+    "fresh_process_load": "PASS"
   },
   {
     "file": "14-heavy-catapult-full-minimum-crew.uarena",
@@ -282,8 +296,9 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 9,
     "starting_time_seconds": 0,
-    "archive_bytes": 506732,
-    "http_generate_save_load": "PASS"
+    "archive_bytes": 286473,
+    "http_generate_save_load": "PASS",
+    "fresh_process_load": "PASS"
   },
   {
     "file": "15-trebuchet-full-minimum-crew.uarena",
@@ -301,8 +316,9 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 9,
     "starting_time_seconds": 0,
-    "archive_bytes": 510088,
-    "http_generate_save_load": "PASS"
+    "archive_bytes": 286544,
+    "http_generate_save_load": "PASS",
+    "fresh_process_load": "PASS"
   },
   {
     "file": "16-bull-rush-sequential-being-obstruction.uarena",
@@ -320,7 +336,7 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 9,
     "starting_time_seconds": 0,
-    "archive_bytes": 511782,
+    "archive_bytes": 286663,
     "http_generate_save_load": "PASS",
     "fresh_process_load": "PASS"
   }

@@ -18,7 +18,7 @@ Action target selectors keep accessible names without visible duplicate “Targe
 
 Generic Follow uses the followed Being's ordinary unarmed Touch reach and the same native spatial/path evaluator used by Touch. It stops within reach, resumes if the observed target leaves that reach, and uses only current observer evidence; tracking loss retains last-known location without omniscient updates.
 
-R69 says a defense level is chosen for Delay and R61 says each Action receives strategy points from its action-relevant skill and ability contributions. Neither rule identifies Delay's relevant skills or a finite Delay-specific strategy pool. Until that missing rule is adopted, the Arena accepts only allocation 0; no positive allocation range or pool is inferred. The exact owner decision is: **which skill and ability contributions constitute the finite Combat Strategy pool for target-free Delay?**
+At the time of this PT-031–PT-037 adoption, the applicable R69/R61 Strategy pool for Delay had not been resolved. **Superseded by Revision 79:** Delay has no defense level, Strategy allocation, or pool; the owner decision question in this paragraph is closed. The native Delay Action takes no allocation parameters, and prior allocations on a deferred Action remain unchanged.
 
 ## Bounded obstruction handling
 
