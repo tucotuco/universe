@@ -45,7 +45,7 @@ Moving-target Follow, stale-evidence handling, one-interval retargeting, unequal
 
 ## Verification record
 
-Final source validation: Python compilation, `node --check` for both shipped-JavaScript Node harnesses, and `git diff --check` passed. Operative rules were regenerated from 30 adopted sources.
+Final source validation: Python compilation and `node --check` for both shipped-JavaScript Node harnesses passed; the implementation checkpoint passes `git show --check`. A repository-wide `git diff --check` reports trailing whitespace in pre-existing modified archived assignment files outside this increment; those archives were left untouched. Operative rules were regenerated from 30 adopted sources.
 
 Focused final command (`PYTHONPATH=src:examples:tests:../npc-generator python -m unittest ... -v`) ran 28 selected tests in **80.726 s**, all passed: no-op History boundaries; autonomous native facing and current-format continuation; native Strategy allocation validation; observer outcome History and Save/Load; shipped hex hover and valid destination options; shipped Action grouping, capitalization, availability count and Strategy inputs; integrated scenario 00 Set/Undo/Commit; and the scenario package delivery test. No full regression suite was run.
 
@@ -60,7 +60,7 @@ No Encounter rule decision was reopened. The exact delivered scenario 00 melee r
 
 Termination status: **BLOCKED** for U-NPC-003 only. All independently executable Universe Arena acceptance work for this assignment is complete; return the Arena increment to **OWNER VERIFY**. The conditional NPC Generator precision and birth-time work cannot be completed safely from this workspace: the sibling repository is read-only under the current authorization, and this checkout does not contain the precise adopted public-field contract. No sibling files were changed. U-ACT-FULL-003 remains ACTIVE and **NOT YET ACCEPTED** by the coordinator. No push occurred.
 
-Execution interval: Start: `2026-12-02T22:47:13-03:00` | End: `2026-12-02T23:47:18-03:00` | Elapsed: `PT1H5S`. The prior execution’s timing records remain historical; a reliable assignment-wide active-time total cannot be reconstructed because at least one earlier interval end was not preserved.
+Execution interval: Start: `2026-12-02T22:47:13-03:00` | End: `2026-12-02T23:49:32-03:00` | Elapsed: `PT1H2M19S`. The prior execution’s timing records remain historical; a reliable assignment-wide active-time total cannot be reconstructed because at least one earlier interval end was not preserved.
 
 Code checkpoint at task entry: `a527caf9f3a7d8f7a0048464e19a8d490332a491`.
 
