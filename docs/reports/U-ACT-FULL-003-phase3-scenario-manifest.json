@@ -15,7 +15,7 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 11,
     "starting_time_seconds": 0,
-    "archive_bytes": 468015,
+    "archive_bytes": 467537,
     "http_generate_save_load": "PASS",
     "opponent": "Tobe (Arena)"
   },
@@ -35,7 +35,7 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 11,
     "starting_time_seconds": 0,
-    "archive_bytes": 493471,
+    "archive_bytes": 494495,
     "http_generate_save_load": "PASS"
   },
   {
@@ -54,7 +54,7 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 8,
     "starting_time_seconds": 0,
-    "archive_bytes": 435592,
+    "archive_bytes": 436168,
     "http_generate_save_load": "PASS"
   },
   {
@@ -73,7 +73,7 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 8,
     "starting_time_seconds": 0,
-    "archive_bytes": 438085,
+    "archive_bytes": 438229,
     "http_generate_save_load": "PASS"
   },
   {
@@ -92,7 +92,7 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 10,
     "starting_time_seconds": 0,
-    "archive_bytes": 449677,
+    "archive_bytes": 450101,
     "http_generate_save_load": "PASS"
   },
   {
@@ -111,7 +111,7 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 10,
     "starting_time_seconds": 0,
-    "archive_bytes": 449950,
+    "archive_bytes": 450242,
     "http_generate_save_load": "PASS"
   },
   {
@@ -130,7 +130,7 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 9,
     "starting_time_seconds": 0,
-    "archive_bytes": 450841,
+    "archive_bytes": 450869,
     "http_generate_save_load": "PASS"
   },
   {
@@ -149,7 +149,7 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 9,
     "starting_time_seconds": 0,
-    "archive_bytes": 455624,
+    "archive_bytes": 456240,
     "http_generate_save_load": "PASS"
   },
   {
@@ -168,7 +168,7 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 9,
     "starting_time_seconds": 0,
-    "archive_bytes": 438021,
+    "archive_bytes": 439021,
     "http_generate_save_load": "PASS"
   },
   {
@@ -187,7 +187,7 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 9,
     "starting_time_seconds": 0,
-    "archive_bytes": 435778,
+    "archive_bytes": 436130,
     "http_generate_save_load": "PASS"
   },
   {
@@ -206,7 +206,7 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 9,
     "starting_time_seconds": 0,
-    "archive_bytes": 440669,
+    "archive_bytes": 440125,
     "http_generate_save_load": "PASS"
   },
   {
@@ -225,7 +225,7 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 8,
     "starting_time_seconds": 0,
-    "archive_bytes": 443873,
+    "archive_bytes": 444201,
     "http_generate_save_load": "PASS"
   },
   {
@@ -244,7 +244,7 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 8,
     "starting_time_seconds": 0,
-    "archive_bytes": 440767,
+    "archive_bytes": 441227,
     "http_generate_save_load": "PASS"
   },
   {
@@ -263,7 +263,7 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 9,
     "starting_time_seconds": 0,
-    "archive_bytes": 443595,
+    "archive_bytes": 444047,
     "http_generate_save_load": "PASS"
   },
   {
@@ -282,7 +282,7 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 9,
     "starting_time_seconds": 0,
-    "archive_bytes": 506836,
+    "archive_bytes": 506732,
     "http_generate_save_load": "PASS"
   },
   {
@@ -301,7 +301,7 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 9,
     "starting_time_seconds": 0,
-    "archive_bytes": 509708,
+    "archive_bytes": 510088,
     "http_generate_save_load": "PASS"
   },
   {
@@ -320,7 +320,7 @@
     "action_catalog_entries": 65,
     "initial_actionable_count": 9,
     "starting_time_seconds": 0,
-    "archive_bytes": 510546,
+    "archive_bytes": 511782,
     "http_generate_save_load": "PASS",
     "fresh_process_load": "PASS"
   }

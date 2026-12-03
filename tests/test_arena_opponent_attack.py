@@ -78,7 +78,8 @@ def subprocess_advance_checkpoint(wire, seconds):
     script = r'''
 import sys
 import npcgen.api
-from tests.test_arena_opponent_attack import native_continuation_state, continuation_digest
+import os
+from test_arena_opponent_attack import native_continuation_state, continuation_digest
 from arena_browser_session import GeneratedArenaSession
 npcgen.api.arena_ready_being = lambda *args, **kwargs: (_ for _ in ()).throw(
     AssertionError("checkpoint load must not regenerate Beings"))
@@ -91,7 +92,12 @@ sys.stdout.write(continuation_digest(native_continuation_state(session)))
     completed = subprocess.run(
         [sys.executable, "-c", script, str(seconds)],
         input=wire, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        check=True, env=os.environ.copy())
+        check=False, env={**os.environ, "PYTHONPATH": os.pathsep.join(
+            part for part in (str(ROOT / "src"), str(ROOT / "tests"),
+                              str(ROOT), os.environ.get("PYTHONPATH", "")) if part)})
+    if completed.returncode:
+        raise AssertionError("fresh-process continuation failed: " +
+                             completed.stderr.decode("utf-8", "replace"))
     return completed.stdout.decode("ascii")
 
 
@@ -431,7 +437,11 @@ class TestArenaOpponentAttack(unittest.TestCase):
         player_ledger = object.__getattribute__(player, "__dict__")["_arena_perception_ledger"]
         opponent_evidence = player_ledger._current.pop(opponent.id)
         candidate.encounter.awareness[player.id].discard(opponent.id)
-        self.assertIsNone(source.public_view()["opponent_melee_action"])
+        # This is an intentionally detached privacy fixture. Do not call the
+        # full public-view inspector while mutating Awareness outside native
+        # publication; inspect only the evidence-gated projection under test.
+        self.assertIsNone(source._opponent_melee_action_view(
+            candidate, opponent, player))
         player_ledger._current[opponent.id] = opponent_evidence
         candidate.encounter.awareness[player.id].add(opponent.id)
         self.assertEqual(source.public_view()["opponent_melee_action"]["status"], "executing")

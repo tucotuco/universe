@@ -41,7 +41,7 @@ const sandbox = {
 sandbox.$ = id => document.getElementById(id);
 const context = vm.createContext(sandbox);
 vm.runInContext(between('async function nativeReq(path,body,sequence=null){', 'function draw(s){'), context);
-vm.runInContext(between('let popupKind=null,popupTrigger=null;', 'function renderEntities(s){'), context);
+vm.runInContext(between('let popupKind=null,popupTrigger=null;', 'function show(s){'), context);
 vm.runInContext(between('function serializeMutation(operation){', 'function renderDisarmLanding(s){'), context);
 vm.runInContext('renderPopup = () => {}', context);
 async function tick() { await new Promise(resolve => setImmediate(resolve)); }

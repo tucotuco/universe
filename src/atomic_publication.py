@@ -1281,20 +1281,6 @@ def _make_plan(encounter,candidate,rng_owner):
         readiness_tag_updates[identity] = (obj, tags)
     for obj, updated_tags in readiness_tag_updates.values():
         plan.contents('targets', obj.current.tags, updated_tags)
-    delay_effects=[row.effect for row in supported.boundary.effects.values()
-                   if type(row.effect) is DelayDefenseEffect]
-    if len({effect.target_id for effect in delay_effects})!=len(delay_effects):
-        raise PublicationRejected('one Being cannot publish conflicting same-boundary Delay defenses')
-    from strategy import Strategy
-    for effect in delay_effects:
-        source=events.get(effect.source_action_id)
-        actor=objects.get(effect.target_id)
-        if (source is None or source.event_type!='delay' or source.actor_id!=effect.target_id
-                or source.target_id is not None or type(actor) is not BeingInstance):
-            raise PublicationRejected('Delay defense does not belong to an exact native waiting Action')
-        prior=actor.strategy
-        plan.attr('targets',actor,'strategy',Strategy(prior.attack,effect.defense,
-            prior.timing,prior.extra_damage))
     from action import Action
     pending_disarms=[row.effect for row in supported.boundary.effects.values()
                      if type(row.effect) is DisarmLandingPendingEffect]
@@ -1707,11 +1693,13 @@ def _make_plan(encounter,candidate,rng_owner):
     # after movement and custody writes have been prepared and before readers
     # can observe the committed boundary.
     from arena_perception import (ArenaPerceptionEvidence, ArenaPerceptionLedger,
-        BASIS, modeled_sightline_blocked)
+        BASIS, modeled_sightline_blocked, _injury_category)
     from action_evaluation import AwarenessEffect
-    pickup_owners = {row.effect.object_id: row.effect.target_id
-                     for row in supported.boundary.effects.values()
-                     if type(row.effect) is PickupEffect}
+    pickup_effects = {row.effect.object_id: row.effect
+                      for row in supported.boundary.effects.values()
+                      if type(row.effect) is PickupEffect}
+    pickup_owners = {entity_id: effect.target_id
+                     for entity_id, effect in pickup_effects.items()}
     voluntary_drop_positions = {row.effect.target_id: CartesianPosition(*row.effect.position)
         for row in supported.boundary.effects.values()
         if type(row.effect) is DropObjectEffect
@@ -1838,6 +1826,9 @@ def _make_plan(encounter,candidate,rng_owner):
                     equipment_status = 'worn'
                 else:
                     slots=dict(owner_native.current.body_parts)
+                    if entity_id in pickup_effects:
+                        for hand in pickup_effects[entity_id].hands:
+                            slots[hand] = entity_id
                     if owner_id in object_transfers.get(entity_id,{}):
                         slots[object_transfers[entity_id][owner_id]]=entity_id
                     if entity_id in weapon_draws:
@@ -1864,14 +1855,23 @@ def _make_plan(encounter,candidate,rng_owner):
                 prior.type_key if prior.category == 'being' else view.obj_type,
                 None if carried else position, state, candidate.boundary,
                 float(candidate.boundary), BASIS, owner_id, equipment_status,
-                motion_interval, True, candidate.boundary)
+                motion_interval, True, candidate.boundary,
+                hex_facing=(changes['facings'].get(entity_id,
+                    view.data.get('hex_facing')) if prior.category == 'being' else None),
+                posture=(view.data.get('posture') if prior.category == 'being' else None),
+                injury_category=(_injury_category(objects[entity_id],
+                    supported.boundary.targets[entity_id].projected_hp
+                    if entity_id in supported.boundary.targets else view.hp)
+                    if prior.category == 'being' else None))
             current[entity_id] = updated
             if (updated.name, updated.type_key, updated.position, updated.present_state,
                     updated.owner_id, updated.equipment_status, updated.motion_interval,
-                    updated.currently_observable) != (
+                    updated.currently_observable, updated.hex_facing, updated.posture,
+                    updated.injury_category) != (
                     prior.name, prior.type_key, prior.position, prior.present_state,
                     prior.owner_id, prior.equipment_status, prior.motion_interval,
-                    prior.currently_observable):
+                    prior.currently_observable, prior.hex_facing, prior.posture,
+                    prior.injury_category):
                 history.append(updated)
         # A projectile that was already visible as a held Object becomes a
         # visible flight at its committed release boundary. Publish this fact
@@ -1924,7 +1924,10 @@ def _make_plan(encounter,candidate,rng_owner):
             updated = ArenaPerceptionEvidence(observer_id, entity_id, 'being',
                 view.data.get('name') or view.obj_type, 'Being', position,
                 'present', candidate.boundary, float(candidate.boundary), BASIS,
-                currently_observable=True, visibility_boundary=candidate.boundary)
+                currently_observable=True, visibility_boundary=candidate.boundary,
+                hex_facing=changes['facings'].get(entity_id, view.data.get('hex_facing')),
+                posture=view.data.get('posture'),
+                injury_category=_injury_category(objects[entity_id], view.hp))
             current[entity_id] = updated
             history.append(updated)
         # In the initial Arena, unobstructed Beings are passively observable.
@@ -1946,7 +1949,10 @@ def _make_plan(encounter,candidate,rng_owner):
                 updated = ArenaPerceptionEvidence(observer_id, entity_id, 'being',
                     view.data.get('name') or view.obj_type, 'Being', position,
                     'present', candidate.boundary, float(candidate.boundary), BASIS,
-                    currently_observable=True, visibility_boundary=candidate.boundary)
+                    currently_observable=True, visibility_boundary=candidate.boundary,
+                    hex_facing=changes['facings'].get(entity_id, view.data.get('hex_facing')),
+                    posture=view.data.get('posture'),
+                    injury_category=_injury_category(objects[entity_id], view.hp))
                 current[entity_id] = updated
                 history.append(updated)
                 awareness_updates.setdefault(observer_id, set()).add(entity_id)
@@ -2208,10 +2214,6 @@ def _committed_consistency(encounter,candidate,plan):
             from weapon import native_ready_preparation
             if native_ready_preparation(objects[effect.object_id]) is not None:
                 raise PublicationRejected('Ready consumption post-write consistency failed')
-        elif type(effect) is DelayDefenseEffect:
-            actor=objects[effect.target_id]
-            if actor.strategy.defense!=effect.defense:
-                raise PublicationRejected('Delay defense post-write consistency failed')
     if candidate.adult_member_candidate is not None:
         operation,group,being,member,slot=plan.adult_realization
         objects=encounter.universe.object_registry.object_instances

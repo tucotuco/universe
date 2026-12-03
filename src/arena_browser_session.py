@@ -157,6 +157,54 @@ def _native_spot_action_pending(candidate, actor_id, sense):
         for action in _native_spot_actions(candidate, actor_id, sense))
 
 
+def _ability_modifier(score):
+    if type(score) is not int or not 1 <= score <= 25:
+        raise ValueError("Combat Strategy requires a represented ability score from 1 through 25")
+    return -5 if score == 1 else (score - 10) // 2
+
+
+def _armed_combat_strategy_limits(actor, weapon):
+    """Derive the adopted R61 pool and caps for one armed melee Action."""
+    combat = actor.get_skill_level("armed combat") or 0
+    weapon_skill = actor.get_weapon_skill_level(weapon.original.obj_type) or 0
+    if any(type(value) is not int or value < 0 for value in (combat, weapon_skill)):
+        raise ValueError("armed Combat Strategy ranks must be nonnegative native integers")
+    strength = _ability_modifier(actor.STR())
+    dexterity = _ability_modifier(actor.DEX())
+    magic_bonus = weapon.current.magic_bonus
+    if type(magic_bonus) is not int or magic_bonus < 0:
+        if weapon.current.is_magical:
+            return {"pool": None, "attack": None, "defense": None,
+                    "timing": None, "extra_damage": None}
+        magic_bonus = 0
+    pool = max(0, combat + weapon_skill + magic_bonus + strength + dexterity)
+    return {"pool": pool, "attack": pool, "defense": pool,
+            "timing": max(0, combat + dexterity),
+            "extra_damage": max(0, combat + strength)}
+
+
+def _validated_armed_combat_strategy(actor, weapon, values):
+    from strategy import Strategy
+    if (type(values) is not dict
+            or set(values) - {"attack", "defense", "timing", "extra_damage"}
+            or any(type(value) is not int or value < 0 for value in values.values())):
+        raise ArenaBrowserRequestError("Combat Strategy allocations must be nonnegative whole numbers.")
+    limits = _armed_combat_strategy_limits(actor, weapon)
+    if limits["pool"] is None:
+        raise ArenaBrowserRequestError(
+            "The magical weapon's adopted Strategy bonus is unknown; allocation cannot be verified.")
+    allocation = {key: values.get(key, 0)
+                  for key in ("attack", "defense", "timing", "extra_damage")}
+    if sum(allocation.values()) > limits["pool"]:
+        raise ArenaBrowserRequestError(
+            f"Combat Strategy spends {sum(allocation.values())} points but the current pool is {limits['pool']}.")
+    for key, value in allocation.items():
+        if value > limits[key]:
+            raise ArenaBrowserRequestError(
+                f"Combat Strategy {key.replace('_', ' ')} allocation exceeds its current limit of {limits[key]}.")
+    return Strategy(**allocation)
+
+
 @dataclass(frozen=True)
 class _MovementPlan:
     decision_id: str
@@ -1139,7 +1187,18 @@ class GeneratedArenaSession:
         opponent_defense_action = self._opponent_defense_action_view(
             candidate, opponent, player.native.being)
         opponent_decision = self._opponent_decision(candidate)
-        opponent_can_act = (opponent_decision["kind"] in ("attack", "move", "defend", "prepare")
+        opponent_facing_pending = any(
+            (pending_facing_action := candidate.universe.get_event_by_id(action_id)) is not None
+            and pending_facing_action.actor_id == opponent.id
+            and pending_facing_action.event_type == "change facing"
+            for action_id in candidate.encounter.pending_action_list) or any(
+            record.view.state in ("accepted", "executing")
+            and any(member.action.actor_id == opponent.id
+                    and member.action.event_type == "change facing"
+                    for member in record.members)
+            for record in candidate.encounter._choice_book._choices.values())
+        opponent_can_act = (opponent_decision["kind"] in ("attack", "move", "defend", "prepare", "face")
+            or opponent_facing_pending
             or (self._authored_scenario_id == "physical-projectile-deflect-demo"
                 and opponent_decision["reason"] == "opponent_action_already_pending"))
         self._opponent_attack_refusal = opponent_decision["reason"]
@@ -1294,7 +1353,39 @@ class GeneratedArenaSession:
         # projection. The records come only from this Being's native ledger;
         # native Entity IDs are replaced with the session's opaque handles.
         observation_history = []
+        prior_evidence_by_id = {}
         for evidence in ledger.history:
+            prior_evidence = prior_evidence_by_id.get(evidence.entity_id)
+            changes = []
+            if prior_evidence is None:
+                changes.append("first_observed")
+            else:
+                if evidence.present_state != prior_evidence.present_state:
+                    changes.append("presence")
+                if evidence.position != prior_evidence.position:
+                    changes.append("position")
+                if (evidence.owner_id, evidence.equipment_status) != (
+                        prior_evidence.owner_id, prior_evidence.equipment_status):
+                    changes.append("custody")
+                if evidence.motion_interval != prior_evidence.motion_interval:
+                    changes.append("movement")
+                if evidence.hex_facing != prior_evidence.hex_facing:
+                    changes.append("facing")
+                if evidence.posture != prior_evidence.posture:
+                    changes.append("posture")
+                if evidence.injury_category != prior_evidence.injury_category:
+                    changes.append("condition")
+                if evidence.currently_observable != prior_evidence.currently_observable:
+                    changes.append("visibility")
+                if (evidence.name, evidence.type_key) != (
+                        prior_evidence.name, prior_evidence.type_key):
+                    changes.append("identification")
+                if not changes:
+                    # A restored older ledger can contain redundant snapshots.
+                    # Keep the immutable evidence intact and suppress only its
+                    # no-change presentation row.
+                    prior_evidence_by_id[evidence.entity_id] = evidence
+                    continue
             handle = self._view_handles.get(evidence.entity_id)
             if handle is None:
                 handle = secrets.token_urlsafe(18)
@@ -1321,7 +1412,9 @@ class GeneratedArenaSession:
                 "evidence_time_seconds": evidence.time,
                 "boundary": evidence.boundary,
                 "time_seconds": evidence.time,
+                "changes": changes,
             })
+            prior_evidence_by_id[evidence.entity_id] = evidence
         # Derive the readable Action record from native committed receipts.
         # Entity names and the occurrence itself are included only when this
         # observer had current evidence for the participants at that boundary.
@@ -1741,6 +1834,8 @@ class GeneratedArenaSession:
             "opponent_activity": ("Dodge resolving" if opponent_defense_action is not None
                                   and opponent_defense_action["status"] in ("preparing", "committed") else
                                   "Thrust resolving" if opponent_melee_pending else
+                                  "turning to face" if opponent_decision["kind"] == "face"
+                                  or opponent_facing_pending else
                                   "approaching" if opponent_decision["kind"] == "move" else
                                   "attack opportunity" if opponent_decision["kind"] == "attack" else
                                   "waiting" if self._opponent_strategy in ("attack_only", "defense_only") else "inactive"),
@@ -2109,7 +2204,8 @@ class GeneratedArenaSession:
                 options.append({"handle": handle, "name": weapon.name or weapon.current.obj_type,
                     "type": weapon.current.obj_type, "hand": hand,
                     "grip": "two-handed" if two_handed else "one-handed",
-                    "duration_seconds": prepared.end_time - prepared.start_time})
+                    "duration_seconds": prepared.end_time - prepared.start_time,
+                    "strategy_limits": _armed_combat_strategy_limits(player, weapon)})
         return options
 
     def _shield_bash_options(self, candidate, player, target_id, evidence):
@@ -2824,12 +2920,27 @@ class GeneratedArenaSession:
         weapon_id = self._initial_ready_dagger_id(candidate, opponent)
         weapon = candidate.universe.get_object_by_id(weapon_id)
         reach = effective_melee_reach_meters(opponent.current, weapon.current)
+        ledger = object.__getattribute__(opponent, "__dict__").get("_arena_perception_ledger")
+        evidence = None if ledger is None else next(
+            (row for row in ledger.current if row.entity_id == player.id), None)
+        if (evidence is None or evidence.time != encounter.time
+                or evidence.present_state != "present" or evidence.position is None):
+            return {"kind": "none", "reason": "opponent_has_no_current_awareness_evidence"}
         strike = MeleeStrike(encounter, opponent.id, player.id, weapon.id,
                              motion="thrust", reach=reach)
         status, _ = strike._status(encounter)
         if status == "in_reach":
             return {"kind": "attack", "reason": "native_thrust_in_reach"}
-        if status not in ("not_facing", "out_of_reach"):
+        if status == "not_facing":
+            from hex_facing import nearest_facing
+            origin = opponent.get_position()
+            target_position = evidence.position
+            heading = nearest_facing((target_position.x - origin.x,
+                                      target_position.y - origin.y,
+                                      target_position.z - origin.z))
+            return {"kind": "face", "reason": "native_change_facing_to_observed_target",
+                    "facing": heading}
+        if status != "out_of_reach":
             return {"kind": "none", "reason": "native_thrust_" + str(status)}
         # Ground placements are immutable provenance for the published Arena,
         # not a live inventory. Do not strand attack-only pursuit after the
@@ -2844,12 +2955,6 @@ class GeneratedArenaSession:
         ):
             return {"kind": "none", "reason": "unmodeled_ground_objects"}
         layout = candidate.arena_map.layout
-        ledger = object.__getattribute__(opponent, "__dict__").get("_arena_perception_ledger")
-        evidence = None if ledger is None else next(
-            (row for row in ledger.current if row.entity_id == player.id), None)
-        if (evidence is None or evidence.time != encounter.time
-                or evidence.present_state != "present" or evidence.position is None):
-            return {"kind": "none", "reason": "opponent_has_no_current_awareness_evidence"}
         observed_cell = layout.cell_at_position(evidence.position)
         start = opponent.get_position()
         if observed_cell is None or start is None or layout.cell_at_position(start) is None:
@@ -2978,6 +3083,33 @@ class GeneratedArenaSession:
         self._opponent_attack_refusal = "scheduled"
         self._trace.native_advance(None, None,
             f"action=opponent_melee_strike motion=thrust duration={action.end_time-action.start_time:g}s")
+        return action
+
+    def _schedule_opponent_facing(self, candidate, actor_index, decision):
+        """Use the native in-situ Action to turn toward currently observed prey."""
+        if decision.get("kind") != "face":
+            return None
+        encounter = candidate.encounter
+        actor = candidate.participants[actor_index].native.being
+        action = Action(candidate.universe, encounter.time, encounter.time + 1,
+                        "change facing", actor.id, None, None)
+        action.new_facing = decision["facing"]
+        sequence = 1 + sum(getattr(event, "actor_id", None) == actor.id
+            and getattr(event, "event_type", None) == "change facing"
+            and type(getattr(event, "id", None)) is str
+            and event.id.startswith(f"{encounter.id}/arena-controller-{actor_index}-face/")
+            for event in candidate.universe.event_history.values())
+        action.id = f"{encounter.id}/arena-controller-{actor_index}-face/{sequence}"
+        try:
+            encounter.prepare_action(action)
+            encounter.schedule_action(action)
+        except Exception as exc:
+            self._opponent_attack_refusal = "native_facing_action_refused"
+            raise ArenaBrowserRequestError(
+                "native autonomous Change facing was not accepted; Arena state is unchanged") from exc
+        self._trace.native_advance(None, None,
+            f"action=opponent_change_facing heading={decision['facing']} duration=1s")
+        self._opponent_attack_refusal = "facing"
         return action
 
 
@@ -3472,8 +3604,13 @@ class GeneratedArenaSession:
                 action.start_time += offset
                 action.end_time += offset
                 effort = component.get("strategy", {})
-                action.strategy = Strategy(*(effort.get(key, 0) for key in
-                    ("attack", "defense", "timing", "extra_damage")))
+                if type(action) is MeleeStrike and effort:
+                    weapon = candidate.universe.get_object_by_id(action.instrument_id)
+                    action.strategy = _validated_armed_combat_strategy(
+                        player.native.being, weapon, effort)
+                else:
+                    action.strategy = Strategy(*(effort.get(key, 0) for key in
+                        ("attack", "defense", "timing", "extra_damage")))
                 if effort.get("timing", 0) and action.event_type not in ("ready object", "delay"):
                     # Apply the same native timing reduction as the corresponding
                     # single Action preflight, with a one-second floor.
@@ -3966,7 +4103,8 @@ class GeneratedArenaSession:
 
     def _melee_strike_preflight(self, candidate, player, entity_id, evidence, motion,
                                 supported=True, charge=False, weapon_id=None,
-                                two_handed=False, shield_bash=False):
+                                two_handed=False, shield_bash=False,
+                                strategy_values=None):
         if motion not in ("swing", "thrust"):
             raise ArenaBrowserRequestError("Choose the native weapon Swing or Thrust motion.")
         if not supported or not _has_native_transactional_action_contract(MeleeStrike):
@@ -4005,10 +4143,13 @@ class GeneratedArenaSession:
             raise ArenaBrowserRequestError(f"The native {weapon.current.obj_type} does not support {motion}.")
         reach = effective_melee_reach_meters(player.current, weapon.current)
         feint_source = self._available_feint_source(candidate, player, target.id)
+        strategy = (None if strategy_values is None else
+                    _validated_armed_combat_strategy(player, weapon, strategy_values))
         action = MeleeStrike(encounter, player.id, target.id, weapon.id,
                              motion=motion, reach=reach,
                              feint_source_action_id=feint_source, charge=charge,
-                             two_handed=two_handed, shield_bash=shield_bash)
+                             two_handed=two_handed, shield_bash=shield_bash,
+                             strategy=strategy)
         try:
             prepared = encounter.prepare_action(action)
         except Exception as exc:
@@ -4559,17 +4700,14 @@ class GeneratedArenaSession:
             return self._view_unlocked()
 
     def choose_melee_strike(self, payload):
-        if (type(payload) is not dict or set(payload) not in
-                (frozenset(("handle", "motion")), frozenset(("handle", "motion", "charge")),
-                 frozenset(("handle", "motion", "weapon_handle")),
-                 frozenset(("handle", "motion", "two_handed")),
-                 frozenset(("handle", "motion", "weapon_handle", "two_handed")),
-                 frozenset(("handle", "motion", "weapon_handle", "shield_bash")),
-                 frozenset(("handle", "motion", "weapon_handle", "shield_bash", "two_handed")),
-                 frozenset(("handle", "motion", "charge", "weapon_handle")))
+        allowed = {"handle", "motion", "charge", "weapon_handle", "two_handed",
+                   "shield_bash", "strategy"}
+        if (type(payload) is not dict or not {"handle", "motion"} <= set(payload)
+                or set(payload) - allowed
                 or ("charge" in payload and type(payload["charge"]) is not bool)
                 or ("two_handed" in payload and type(payload["two_handed"]) is not bool)
-                or ("shield_bash" in payload and type(payload["shield_bash"]) is not bool)):
+                or ("shield_bash" in payload and type(payload["shield_bash"]) is not bool)
+                or ("strategy" in payload and type(payload["strategy"]) is not dict)):
             raise ArenaBrowserRequestError("melee attack requires a perceived target, motion, and supported weapon/grip options")
         handle, motion = payload["handle"], payload["motion"]
         if type(handle) is not str or type(motion) is not str:
@@ -4595,7 +4733,8 @@ class GeneratedArenaSession:
                 candidate, player, entity_id, evidence, motion,
                 charge=payload.get("charge", False), weapon_id=weapon_id,
                 two_handed=payload.get("two_handed", False),
-                shield_bash=payload.get("shield_bash", False))
+                shield_bash=payload.get("shield_bash", False),
+                strategy_values=payload.get("strategy"))
             approach_plan = (None if payload.get("charge", False) else
                 self._melee_approach_plan(candidate, player, action))
             try:
@@ -8717,10 +8856,21 @@ class GeneratedArenaSession:
             opponent_decision = controller_decisions.get(1, {"kind": "none", "reason": "strategy_disabled"})
             if self._encounter_mode == "arena_vs_arena":
                 opponent_decision = controller_decisions.get(1, {"kind": "none", "reason": "strategy_disabled"})
-            opponent_can_act = any(row["kind"] in ("attack", "move", "defend", "prepare")
+            opponent_facing_pending = any(
+                (pending_facing_action := candidate.universe.get_event_by_id(action_id)) is not None
+                and pending_facing_action.actor_id == opponent.id
+                and pending_facing_action.event_type == "change facing"
+                for action_id in candidate.encounter.pending_action_list)
+            opponent_facing_pending = opponent_facing_pending or any(
+                record.view.state in ("accepted", "executing")
+                and any(member.action.actor_id == opponent.id
+                        and member.action.event_type == "change facing"
+                        for member in record.members)
+                for record in candidate.encounter._choice_book._choices.values())
+            opponent_can_act = any(row["kind"] in ("attack", "move", "defend", "prepare", "face")
                 or (self._authored_scenario_id == "physical-projectile-deflect-demo"
                     and row["reason"] == "opponent_action_already_pending")
-                for row in controller_decisions.values())
+                for row in controller_decisions.values()) or opponent_facing_pending
             self._opponent_attack_refusal = opponent_decision["reason"]
             if (self._player_action_id is None and self._pickup_action_id is None
                     and self._ready_weapon_action_id is None and not melee_pending
@@ -8801,6 +8951,8 @@ class GeneratedArenaSession:
                 for actor_index, decision in controller_decisions.items():
                     if decision["kind"] == "attack":
                         self._schedule_opponent_attack(candidate, actor_index, decision)
+                    elif decision["kind"] == "face":
+                        self._schedule_opponent_facing(candidate, actor_index, decision)
                     elif decision["kind"] in ("defend", "prepare"):
                         self._schedule_opponent_defense(candidate, decision)
                     elif decision["kind"] == "move":

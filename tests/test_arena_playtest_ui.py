@@ -14,6 +14,77 @@ sys.path[:0] = [str(ROOT / "src"), str(ROOT / "examples"), str(ROOT / "tests")]
 
 
 class TestArenaPlaytestUI(unittest.TestCase):
+    def test_unchanged_boundaries_do_not_create_observation_history_rows(self):
+        from arena_browser_session import GeneratedArenaSession
+        session = GeneratedArenaSession(root_seed_factory=lambda: 20261202)
+        session.generate({"starting_experience": "10000", "width_cells": "10",
+                          "height_cells": "5", "opponent_strategy": "none"})
+        candidate = session.active_candidate
+        ledgers = [participant.native.being._arena_perception_ledger
+                   for participant in candidate.participants]
+        before = [tuple(ledger.history) for ledger in ledgers]
+        session.choose_run()
+        view = session.advance_one_second()
+        self.assertEqual([tuple(ledger.history) for ledger in ledgers], before)
+        projected = [row for row in view["observation_history"]
+                     if row.get("kind") != "action_outcome"]
+        self.assertEqual(len(projected), len(before[0]))
+
+    def test_attack_only_controller_faces_in_reach_with_a_native_action(self):
+        from hex_facing import nearest_facing
+        from test_arena_opponent_attack import create_session
+        session, candidate, player, opponent, _ = create_session()
+        session.advance_one_second()
+        position = opponent.get_position()
+        target = player.get_position()
+        desired = nearest_facing((target.x-position.x, target.y-position.y,
+                                  target.z-position.z))
+        opponent.set_hex_facing((desired + 6) % 12)
+        decision = session._opponent_decision(candidate)
+        self.assertEqual(decision["kind"], "face")
+        before_position = opponent.get_position()
+        facing_action = session._schedule_opponent_facing(candidate, 1, decision)
+        self.assertEqual(facing_action.event_type, "change facing")
+        from arena_browser_session import GeneratedArenaSession
+        restored = GeneratedArenaSession(root_seed_factory=lambda: 909)
+        loaded = restored.load_encounter_bytes(session.save_encounter_bytes())
+        self.assertEqual(loaded["time_seconds"], 1)
+        self.assertEqual(loaded["opponent_melee_action"], session.public_view()["opponent_melee_action"])
+        view = restored.advance_one_second()
+        source_view = session.advance_one_second()
+        self.assertEqual(opponent.get_position(), before_position)
+        self.assertEqual(opponent.hex_facing, desired)
+        self.assertEqual(view["time_seconds"], 2)
+        self.assertEqual(view["opponent_activity"], "attack opportunity")
+        self.assertEqual(view["opponent_melee_action"], source_view["opponent_melee_action"])
+        restored_opponent = restored.active_candidate.participants[1].native.being
+        self.assertEqual(restored_opponent.get_position(), opponent.get_position())
+        self.assertEqual(restored_opponent.hex_facing, opponent.hex_facing)
+
+    def test_ordinary_melee_combat_strategy_is_shown_and_native_validated(self):
+        from test_arena_opponent_attack import create_session
+        session, candidate, _player, _opponent, _ = create_session()
+        view = session.public_view()
+        entry = next(row for row in view["action_catalog"]["entries"]
+                     if row["action_id"] == "swing-at-being")
+        target = entry["target_options"][0]
+        weapon = target["weapon_options"][0]
+        limits = weapon["strategy_limits"]
+        self.assertGreaterEqual(limits["pool"], 1)
+        handle, weapon_handle = target["handle"], weapon["handle"]
+        base = {"handle": handle, "motion": "swing", "weapon_handle": weapon_handle}
+        with self.assertRaisesRegex(ValueError, "current pool"):
+            session.choose_melee_strike({**base, "strategy": {
+                "attack": limits["pool"] + 1}})
+        self.assertEqual(candidate.encounter.time, 0)
+        accepted = session.choose_melee_strike({**base, "strategy": {
+            "attack": 1, "defense": limits["pool"] - 1}})
+        action = session._player_melee_action(candidate,
+            candidate.participants[0].native.being)
+        self.assertEqual(action.strategy.attack, 1)
+        self.assertEqual(action.strategy.defense, limits["pool"] - 1)
+        self.assertEqual(accepted["time_seconds"], 0)
+
     def test_adopted_injury_categories_use_unrounded_boundaries_and_positive_maximum(self):
         from types import SimpleNamespace
         from arena_perception import _injury_category
@@ -133,6 +204,31 @@ class TestArenaPlaytestUI(unittest.TestCase):
         self.assertTrue(result["tooltipRemoved"])
         self.assertTrue(result["clickPreserved"])
         self.assertTrue(result["dropStaged"])
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is available for shipped map-hover checks")
+    def test_shipped_map_hex_hover_lists_current_observer_evidence_and_associations(self):
+        from test_generated_arena_browser import TestGeneratedArenaBrowser
+        helper = TestGeneratedArenaBrowser()
+        helper.setUp()
+        _, page = helper.request("/")
+        self.assertNotIn('id="entities"', page)
+        self.assertNotIn('id="entitiesHeading"', page)
+        self.assertNotIn("Visible entities", page)
+        self.assertIn("Hover a hex to list currently perceived Beings and Objects", page)
+        with tempfile.TemporaryDirectory(prefix="arena-hex-hover-") as directory:
+            page_path = Path(directory) / "arena.html"
+            page_path.write_text(page, encoding="utf-8")
+            run = subprocess.run(
+                [shutil.which("node"), str(ROOT / "tests/arena_hex_hover_node_harness.js"),
+                 str(page_path)], check=False, capture_output=True, text=True, timeout=15)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(json.loads(run.stdout), {
+            "visibleEntities": 4, "knownAssociation": True,
+            "hiddenEvidenceWithheld": True, "sameHexRefresh": True,
+            "pointerMove": True, "pointerLeave": True,
+            "strictDomParenting": True, "validDestinationColumns": True,
+            "validDestinationRows": True,
+        })
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is available for shipped draft lifecycle checks")
     def test_shipped_popup_draft_undo_commit_refusal_discard_and_duplicate_guard(self):
@@ -301,7 +397,7 @@ class TestArenaPlaytestUI(unittest.TestCase):
         self.assertEqual(scenario["buttonStates"], {"swing": "enabled", "thrust": "enabled"})
         self.assertEqual(scenario["buttonClasses"], {"swing": "available", "thrust": "available"})
         self.assertEqual(scenario["sectionOrder"][0], "I. Actions")
-        self.assertEqual(scenario["labels"], {"swing": "swing at being", "thrust": "thrust at being",
+        self.assertEqual(scenario["labels"], {"swing": "Swing at being", "thrust": "Thrust at being",
             "target": "Tobe (Arena) · Elf · present", "weapon": "Dagger · one-handed · 4s"})
         self.assertEqual(scenario["defaultFilter"], "checked; 11 visible of 65")
         self.assertEqual(scenario["uncheckedFilter"], "65 visible")
