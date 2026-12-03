@@ -1,10 +1,19 @@
 # U-ACT-FULL-003 — consolidated Phase 3 engineering report
 
-**Execution status: COMPLETE for PT-038–PT-048 engineering and delivery; OWNER VERIFY. U-ACT-FULL-003 remains NOT YET ACCEPTED and ACTIVE.** Phase 1 remains accepted at R77 and Phase 2 at R78; all 65 canonical Action scopes remain DONE (bounded).
+**Execution status: BLOCKED only for the conditional NPC Generator precision/birth-time sub-scope, which requires an unavailable sibling-repository write grant and an exact adopted representation. The Universe Arena implementation and verification criteria in the current assignment are complete; return to OWNER VERIFY. U-ACT-FULL-003 remains ACTIVE and **NOT YET ACCEPTED** by the coordinator. Phase 1 remains accepted at R77 and Phase 2 at R78; all 65 canonical Action scopes remain DONE (bounded).
 
 ## Assignment and current state
 
-The current authorized assignment is PT-038–PT-048. The canonical inventory remains **65 DONE (bounded), 0 PARTIAL, 0 OPEN, 0 BLOCKED**. The owner adopted all PT-038–PT-048 recommendations in Revision 80. Native observation remains separate from Reality; presentation uses observer evidence and committed native receipts. Existing availability, R79 Delay, independent draft selections, atomic replacement, movement chronology, precision and current-format deterministic persistence are preserved.
+The current assignment is [Phase 3 tactical controls and observation](../assignments/U-ACT-FULL-003-phase3-tactical-controls-and-observation.md), reconstructed from the owner’s complete request because the named file was absent at entry. The canonical inventory remains **65 DONE (bounded), 0 PARTIAL, 0 OPEN, 0 BLOCKED**. The owner-adopted controls use existing R61/R74 Combat Strategy and Change Facing rules and preserve Revision 80 observer evidence, R63 precision, R79 Delay, independent draft selection, atomic replacement, chronology, current-format persistence and deterministic continuation. The exact external NPC Generator precision/time representation is not present in the checkout and is tracked as U-NPC-003 BLOCKED; no sibling repository files were written.
+
+## Tactical controls and observation increment
+
+- **Autonomous facing:** attack-only controller now schedules a native one-second in-place `Change Facing` Action when observed melee is otherwise eligible but fails only for facing. No translation or hidden destination is introduced. Focused test Save/Loads the pending facing Action, advances both uninterrupted and restored Encounters, and compares time, action result, position and facing.
+- **Combat Strategy:** ordinary one-handed and two-handed melee selectors render attack, defense, timing and extra-damage allocation fields, with pool/category limits sourced from the selected native weapon/target. A capitalization-sensitive name check had omitted the editor; the UI comparison is now case-insensitive. Native validation rejects an over-budget allocation without time or state mutation.
+- **Hex hover:** the separate Visible entities panel and its stale render reference are removed. Shipped map hover lists current perceived Beings and Objects at that cell, including known held/worn owner-cell associations, and refreshes the same tooltip after state redraw. The strict DOM test verifies repeated update, pointer movement/leave and no stale or hidden identities. Actual interactive pointer behavior remains OWNER VERIFY.
+- **Observation History:** presentation describes only categories in the native evidence delta. A native comparator with mismatched tuple widths had generated redundant unchanged samples; the projections now compare the same observed state fields, and a no-op boundary test asserts no added rows. Native committed Action outcome/damage evidence remains authoritative and deduplicates through current-format Save/Load.
+- **Catalog and map controls:** canonical labels capitalize consistently; catalog count uses actionable canonical entries and excludes supplemental controls; destination options use the map’s authored column/row ranges and update rows on column change. Scenario 00 remains 11/65 actionable.
+- **NPC Generator:** read-only inspection confirms the sibling v2 source has numeric age/height/weight and calendar month/day, but no birth-time-of-day field. Current sibling access is read-only, and no precise adopted field/representation is available in this Universe checkout. U-NPC-003 remains blocked; no values were invented and the independent project was not changed.
 
 ## Action closures and adopted decisions
 
@@ -30,32 +39,31 @@ The owner’s stale opponent-inspector controls were reproduced in the shipped p
 
 ### Integrated scenario 00 evidence
 
-The delivered `workspace/encounter-playtest/scenarios/00-free-play-baseline.uarena` loaded at `t=0` into a freshly launched production server at `http://127.0.0.1:8058/`. The real in-app browser showed the active Encounter, player and opponent; opening the opponent inspector showed observer-limited facts and the read-only targeted-Action section. The live shipped-JavaScript route test covers target selection, draft/Undo/Commit, native scheduling, replacement, movement and resolution. The delivered scenario’s scheduled melee ended `not_facing`; the focused native adjacent-hit fixture establishes successful melee and its resulting History entry. The real-browser interaction did not exercise map pointer hover or a successful hit in the exact baseline start; both distinctions are preserved for owner playtesting.
+The final `00-free-play-baseline.uarena` was regenerated through production Generate/Save. The integrated shipped-JavaScript test loaded that exact file through the production HTTP Load route; at `t=0` it selected the observed Tobe target, previewed eligibility, exercised draft Undo and invalid replacement retention, committed via Set, preserved movement, and resolved the native melee at `t=4`. Its actual outcome remained `not_facing`, so the report does not claim a successful hit in this exact start. The separate native evidence test completes a successful adjacent Thrust, shows the attributed outcome/damage/injury in History and proves no duplicate row after Save/Load. A separate attack-only scenario places an eligible opponent in reach, schedules the native facing Action and proves pending Save/Load continuation. The automated hover harness executes the shipped map code; Codex did not perform interactive browser pointer testing.
 
 Moving-target Follow, stale-evidence handling, one-interval retargeting, unequal Touch reach, and non-Being Object identity were tested through native session and current-format persistence paths. Browser inspection was not used to drive Follow or the melee hit fixture.
 
 ## Verification record
 
-The final source was tested against the existing 17-file current-format package. `tests.test_playtest_scenario_delivery` started a fresh production HTTP handler and loaded, saved and reloaded all 17 scenarios; all remained active at `t=0` with the 65-Action catalog. The real-browser scenario 00 check used this same final-source production service. The seven original historical projectile archives remain unchanged.
+Final source validation: Python compilation, `node --check` for both shipped-JavaScript Node harnesses, and `git diff --check` passed. Operative rules were regenerated from 30 adopted sources.
 
-Focused verification (no full suite):
+Focused final command (`PYTHONPATH=src:examples:tests:../npc-generator python -m unittest ... -v`) ran 28 selected tests in **80.726 s**, all passed: no-op History boundaries; autonomous native facing and current-format continuation; native Strategy allocation validation; observer outcome History and Save/Load; shipped hex hover and valid destination options; shipped Action grouping, capitalization, availability count and Strategy inputs; integrated scenario 00 Set/Undo/Commit; and the scenario package delivery test. No full regression suite was run.
 
-- `PYTHONPATH=src:examples:tests .venv/bin/python -m unittest` with the 14 named PT-038–PT-048 tests in `tests/test_arena_playtest_ui.py`: all **14 passed** across the initial sandboxed run and the two localhost-binding tests rerun through the authorized local execution path. The first sandboxed attempt was denied `127.0.0.1` ephemeral-port binds for those two tests; both passed on rerun. This was an execution restriction, not an application failure.
-- `PYTHONPATH=src:examples:tests .venv/bin/python -m unittest tests.test_playtest_scenario_delivery -v`: **1 passed; 17/17 scenarios** production HTTP Load/Save/Load.
-- `python tools/check_uact_delivery.py --report`: **PASS** — 65 canonical IDs/statuses, bounded DONE safeguards, execution timing, persistence/R63/history invariants, and all seven original archive hashes.
-- `python -m py_compile examples/arena_web.py`; `node --check tests/arena_action_draft_node_harness.js`; `git diff --check`: **PASS**.
-- No full regression suite was run.
+All 17 scenario starts were regenerated from the manifest using the documented production launcher, server-side ground profile, production HTTP Generate and Save routes, and current-format archives. The final fresh-production-server regression passed: each of 17 files returned HTTP 200 on Load, Save, and a second Load; each restored at `t=0` with all 65 canonical Actions. Scenario 00 reports 11 actionable entries. `python tools/check_uact_delivery.py --report` and its archive/persistence/R63 invariants are recorded below after closeout. The seven original historical projectile archives remain byte-identical.
 
+No real-browser pointer/visual assessment was performed in this increment; automated shipped-JavaScript execution is distinguished from OWNER VERIFY. No full suite was run.
 ## Remaining review
 
-No owner rule decision remains for this increment. The actual map-pointer interaction, exact-baseline successful-hit walkthrough, and visual assessment remain **OWNER VERIFY**. Engineering evidence uses a real production browser for loading and opponent inspection, plus native, production-route and actual shipped-JavaScript harnesses for interactions; these are not represented as a complete owner playtest.
+No Encounter rule decision was reopened. The exact delivered scenario 00 melee resolves `not_facing`; a successful native adjacent-hit path and History evidence are verified separately. Actual interactive map-pointer/visual review remains **OWNER VERIFY**. The sibling NPC Generator requirements remain the sole engineering blocker; their precise adopted representation and actual sibling write authorization are unavailable. Earlier real-browser evidence for PT-038–PT-048 remains historical; no new live browser interaction is claimed here.
 
 ## Execution record
 
-Termination status: **COMPLETE** for the assigned engineering, verification and delivery work. Return to **OWNER VERIFY**. No push occurred.
+Termination status: **BLOCKED** for U-NPC-003 only. All independently executable Universe Arena acceptance work for this assignment is complete; return the Arena increment to **OWNER VERIFY**. The conditional NPC Generator precision and birth-time work cannot be completed safely from this workspace: the sibling repository is read-only under the current authorization, and this checkout does not contain the precise adopted public-field contract. No sibling files were changed. U-ACT-FULL-003 remains ACTIVE and **NOT YET ACCEPTED** by the coordinator. No push occurred.
 
-Prior interval start recorded for this continuation: `2026-12-02T15:11:54-03:00`; its end was not preserved. This closeout interval: Start: `2026-12-02T15:44:02-03:00` | End: `2026-12-02T20:04:31-03:00` | Elapsed: `PT4H20M29S`. Earlier Phase 3 execution records remain as previously documented where their end timestamps were preserved. A reliable assignment-wide active-time sum cannot be established because the prior interval end is missing.
+Execution interval: Start: `2026-12-02T22:47:13-03:00` | End: `2026-12-02T23:46:03-03:00` | Elapsed: `PT58M50S`. The prior execution’s timing records remain historical; a reliable assignment-wide active-time total cannot be reconstructed because at least one earlier interval end was not preserved.
 
-Code checkpoint at task entry: `24acf2b7d7dfca7e2c375eafd034878f76c21dfa`.
+Code checkpoint at task entry: `a527caf9f3a7d8f7a0048464e19a8d490332a491`.
 
-Entry branch `main`, upstream `origin/main`, 365 commits ahead; pre-existing staged, unstaged and untracked repository work was present. The real index and unrelated files were preserved; no push was attempted. Engineering closeout commits: `4dff4aee46e7878b4bb1d8bf01078bd7ccabfaf7`, `8d0f9fbf4355390b073474582b592e963607430b`
+Entry branch `main`, upstream `origin/main`, ahead by 368 commits. Staged, unstaged and untracked changes were already present at entry. They were preserved; this closeout uses an isolated Git index and stages only reviewed files for this assignment. No push was attempted.
+
+Engineering closeout commits: `e4bb9010e0b8d55fac2abc61e0b46b945079ff95`
