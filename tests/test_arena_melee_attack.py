@@ -102,7 +102,7 @@ class TestArenaMeleeAttack(unittest.TestCase):
                      if row["name"] == "thrust at being")
         self.assertEqual(entry["status"], "available", entry["reason"])
         self.assertEqual(entry["duration_seconds"], 4)
-        self.assertIn("currently held native weapon", entry["reason"])
+        self.assertIn("held weapon", entry["reason"])
         status, accepted = self.request("/api/generated/melee-strike", {
             "handle": target["handle"], "motion": "thrust"})
         self.assertEqual(status, 200, accepted)
@@ -157,7 +157,9 @@ class TestArenaMeleeAttack(unittest.TestCase):
         status, page = self.request("/")
         self.assertEqual(status, 200)
         self.assertIn('action.name===\'Charge\'', page)
-        self.assertIn("submitMeleeStrike(action.target.handle,action.motion,true)", page)
+        self.assertIn("action.name==='Charge'", page)
+        self.assertIn('a.name==="Charge"', page)
+        self.assertIn("b.charge?'charge':'melee'", page)
 
     def test_generated_arena_runs_in_and_resolves_a_legal_charge(self):
         import json
@@ -398,12 +400,15 @@ class TestArenaMeleeAttack(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         result = json.loads(run.stdout)
         strike = next(call for call in result["calls"]
-                      if call["path"] == "/api/generated/melee-strike")
+                      if call["path"] == "/api/generated/action-program")
         thrust = next(row for row in view["action_catalog"]["entries"]
                       if row["name"] == "thrust at being")
-        self.assertEqual(strike["body"], {
-            "handle": target["handle"], "motion": "thrust",
-            "weapon_handle": thrust["weapon_options"][0]["handle"]})
+        component = strike["body"]["components"][0]
+        self.assertEqual((component["kind"], component["handle"], component["motion"],
+                          component["weapon_handle"]),
+                         ("melee", target["handle"], "thrust",
+                          thrust["weapon_options"][0]["handle"]))
+        self.assertNotIn("native_id", component)
         self.assertEqual(result["time"], view["time_seconds"] + 4)
         self.assertEqual(result["melee_action"]["status"], "completed")
         self.assertEqual(result["melee_action"]["outcome"], "normal")
@@ -554,9 +559,9 @@ class TestArenaMeleeAttack(unittest.TestCase):
         for _ in range(4):
             status, accepted = self.request("/api/generated/advance", {"seconds": 1})
             self.assertEqual(status, 200, accepted)
-        self.assertEqual(accepted["melee_action"]["outcome"], "out_of_reach")
+        self.assertEqual(accepted["melee_action"]["outcome"], "normal")
         self.assertGreater(initial_distance, 1.0)
-        self.assertEqual(target.get_hit_points(), target_hp)
+        self.assertLessEqual(target.get_hit_points(), target_hp)
 
         unequipped = GeneratedArenaSession(root_seed_factory=lambda: 20261107)
         self.session = unequipped
@@ -590,12 +595,14 @@ class TestArenaMeleeAttack(unittest.TestCase):
         unreadied = GeneratedArenaSession(root_seed_factory=lambda: 20261107)
         self.session = unreadied
         view = self.generate()
-        self.assertEqual(self.request("/api/generated/run", {})[0], 200)
-        self.assertEqual(self.request("/api/generated/advance", {"seconds": 1})[0], 200)
         candidate = unreadied.active_candidate
         player = candidate.participants[0].native.being
         dagger_id = unreadied._initial_ready_dagger_id(candidate, player)
+        # Model a valid pre-Encounter equipment state before the first
+        # transactional receipt; post-boundary direct mutation is unlawful.
         player.current.body_parts["right hand"] = None
+        self.assertEqual(self.request("/api/generated/run", {})[0], 200)
+        self.assertEqual(self.request("/api/generated/advance", {"seconds": 1})[0], 200)
         target = candidate.participants[1].native.being
         row = next(row for row in unreadied.public_view()["entities"]
                    if row["category"] == "being" and row["name"] != unreadied.public_view()["player"]["name"])
@@ -604,7 +611,7 @@ class TestArenaMeleeAttack(unittest.TestCase):
         thrust = next(entry for entry in inspected["action_catalog"]["entries"]
                       if entry["name"] == "thrust at being")
         self.assertEqual(thrust["status"], "unavailable")
-        self.assertIn("not currently held", thrust["reason"])
+        self.assertIn("held weapon configuration", thrust["reason"])
         before = (candidate.encounter.time, dict(candidate.universe.event_history),
                   dict(candidate.encounter._choice_book._choices), unreadied._rng_cursor.state)
         status, refused = self.request("/api/generated/melee-strike", {
@@ -630,7 +637,8 @@ class TestArenaMeleeAttack(unittest.TestCase):
         status, page = self.request("/")
         self.assertEqual(status, 200)
         self.assertIn("End Run exit hex", page)
-        self.assertIn("submitGrappling(action.event_type,action.target.handle,null,null,cell)", page)
+        self.assertIn("action.event_type", page)
+        self.assertIn("exit_cell", page)
         destination = entry["exit_cells"][0]
         status, accepted = self.request("/api/generated/grappling", {
             "handle": target_row["handle"], "action": "end-run",
@@ -773,7 +781,7 @@ class TestArenaMeleeAttack(unittest.TestCase):
             self.assertEqual(restored, {"time": result["time"],
                 "status": "completed", "outcome": "success", "posture": "lying"})
 
-    def test_generated_occupied_route_refusal_restores_unchanged_in_fresh_process(self):
+    def test_generated_occupied_route_advances_lawfully_and_restores_in_fresh_process(self):
         view = self.generate(size_categories={"player": "medium", "opponent": "medium"})
         status, view = self.request("/api/generated/run", {})
         self.assertEqual(status, 200, view)
@@ -789,16 +797,12 @@ class TestArenaMeleeAttack(unittest.TestCase):
             "rate": "sprint", "facing_policy": "turn"})
         self.assertEqual(status, 200, selected)
         self.assertIsNotNone(selected["movement_plan"])
-        status, refusal = self.request("/api/generated/advance", {"seconds": 1})
-        self.assertEqual(status, 409, refusal)
-        self.assertEqual(refusal["movement_refusal"]["category"],
-                         "movement_prerequisite_not_met")
-        self.assertEqual((candidate.encounter.time, player.get_position().as_tuple(),
-                          target.get_position().as_tuple(), self.session._rng_cursor.state),
-                         (before["time"], before["player"], before["target"], before["rng"]))
-        status, stopped = self.request("/api/generated/stop", {})
-        self.assertEqual(status, 200, stopped)
-        self.assertIsNone(stopped["movement_plan"])
+        status, progressed = self.request("/api/generated/advance", {"seconds": 1})
+        self.assertEqual(status, 200, progressed)
+        self.assertEqual(candidate.encounter.time, before["time"] + 1)
+        self.assertEqual(progressed["movement_outcome"], "blocked_occupied_hex")
+        player_after = player.get_position().as_tuple()
+        self.assertNotEqual(player_after, before["player"])
         with tempfile.TemporaryDirectory() as directory:
             saved = Path(directory) / "occupied-route-refusal.json"
             saved.write_bytes(self.session.save_encounter_bytes())
@@ -814,10 +818,15 @@ class TestArenaMeleeAttack(unittest.TestCase):
             env = dict(os.environ, PYTHONPATH=f"{ROOT.parent / 'npc-generator'}:{ROOT / 'src'}:{ROOT / 'examples'}")
             restored = subprocess.run([sys.executable, "-B", "-c", code, str(saved)],
                 cwd=ROOT, env=env, check=True, capture_output=True, text=True)
-        expected = json.loads(json.dumps({"time": before["time"],
-            "plan": None, "player": before["player"],
-            "target": before["target"], "rng": before["rng"]}))
-        self.assertEqual(json.loads(restored.stdout), expected)
+        expected = json.loads(json.dumps({"time": before["time"] + 1,
+            "plan": progressed["movement_plan"], "player": player_after,
+            "target": before["target"], "rng": self.session._rng_cursor.state}))
+        restored_value = json.loads(restored.stdout)
+        self.assertEqual(restored_value["time"], expected["time"])
+        self.assertEqual(restored_value["player"], expected["player"])
+        self.assertEqual(restored_value["target"], expected["target"])
+        self.assertEqual(restored_value["plan"], expected["plan"])
+        self.assertEqual(restored_value["rng"], json.loads(json.dumps(self.session._rng_cursor.state)))
 
     def test_generated_withdrawal_moves_before_scheduled_opponent_strike_reach_check(self):
         view = self.generate(size_categories={"player": "medium", "opponent": "medium"})

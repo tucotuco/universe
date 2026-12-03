@@ -215,6 +215,8 @@ def main() -> None:
         "docs/reports/U-ACT-FULL-003-phase2-reassessment-report.md",
         "docs/reports/archive/U-ACT-FULL-003-phase2-reassessment-report.md",
         "docs/reports/U-ACT-FULL-003-phase3-playtest-delivery-report.md",
+        "docs/reports/U-ACT-FULL-003-phase3-requirements-closure-matrix.md",
+        "docs/assignments/U-ACT-FULL-003-phase3-requirements-closure.md",
         "docs/reports/U-ACT-FULL-003-phase3-scenario-manifest.json",
         "docs/reports/PT-004-scenario-00-action-availability.json",
         "examples/arena_profiles/action-playtest-ground-kit.json",

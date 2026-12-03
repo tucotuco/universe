@@ -320,7 +320,7 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         helper.set_position(player.get_position())
         candidate.encounter.mark_aware(player.id, helper.id)
         initialize_arena_perception(candidate.encounter)
-        status, waiting = self.request('/api/generated/delay', {'defense': 0})
+        status, waiting = self.request('/api/generated/delay', {})
         self.assertEqual(status, 200, waiting)
         status, advanced = self.request('/api/generated/advance', {'seconds': 1})
         self.assertEqual(status, 200, advanced)
@@ -382,7 +382,7 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
                 profile = siege_engine_profile_for(engine_type)
                 self.assertEqual(len(candidate.encounter.being_list), 5)
                 self.assertEqual(len(candidate.participants), 5)
-                status, waiting = self.request('/api/generated/delay', {'defense': 0})
+                status, waiting = self.request('/api/generated/delay', {})
                 self.assertEqual(status, 200, waiting)
                 status, started = self.request('/api/generated/advance', {'seconds': 1})
                 self.assertEqual(status, 200, started)
@@ -473,7 +473,7 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         self.assertEqual(restored_view['time_seconds'], 0)
         self.assertEqual({row.native.being.id for row in restored.active_candidate.participants},
             {row.native.being.id for row in candidate.participants})
-        status, waiting = self.request('/api/generated/delay', {'defense': 0})
+        status, waiting = self.request('/api/generated/delay', {})
         self.assertEqual(status, 200, waiting)
         status, active = self.request('/api/generated/advance', {'seconds': 1})
         self.assertEqual(status, 200, active)
@@ -508,7 +508,7 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         candidate.encounter.mark_aware(player.id, target.id)
         candidate.encounter.mark_aware(target.id, player.id)
         initialize_arena_perception(candidate.encounter)
-        self.assertEqual(self.request('/api/generated/delay', {'defense': 0})[0], 200)
+        self.assertEqual(self.request('/api/generated/delay', {})[0], 200)
         self.assertEqual(self.request('/api/generated/advance', {'seconds': 1})[0], 200)
 
         touch = Action(candidate.universe, candidate.encounter.time,
@@ -802,6 +802,11 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         self.assertEqual(ready["status"], "unavailable", ready["reason"])
         self.assertEqual(nock["nock_options"][0]["duration_seconds"], 2)
         self.assertEqual(nock["nock_options"][0]["ammunition_name"], "Arena archery · Arrow (war) 1")
+        nock_limits = nock["nock_options"][0]["strategy_limits"]
+        self.assertIsNotNone(nock_limits["pool"])
+        self.assertEqual(nock_limits["attack"], 0)
+        self.assertEqual(nock_limits["defense"], 0)
+        self.assertLessEqual(nock_limits["timing"], nock_limits["pool"])
         self.assertEqual(sum(row["status"] == "available" for row in entries),
             sum(row["status"] == "available" for row in inspected["action_catalog"]["entries"]))
 
@@ -1410,6 +1415,9 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
         candidate = self.session.active_candidate
         player, target = (row.native.being for row in candidate.participants)
         encounter, universe = candidate.encounter, candidate.universe
+        player.current.abilities.set_ability("STR", 14)
+        player.current.abilities.set_ability("DEX", 14)
+        player.set_skill_level(universe.library.skill_dictionary, "throw", 1)
         projectile_id = universe.make_object_for_being(player.id, "Rock", "Scenario Rock")
         encounter.add_object(projectile_id)
         universe.get_object_by_id(projectile_id).current.weight = 5.0
@@ -1426,16 +1434,35 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
         self.assertEqual(throw_row["status"], "available")
         self.assertEqual(throw_row["target"]["handle"], target_row["handle"])
         self.assertEqual(throw_row["projectiles"][0]["handle"], projectile_row["handle"])
-        self.assertEqual(throw_row["projectiles"][0]["preparation_seconds"], 5)
-        self.assertEqual(throw_row["duration_seconds"], 5)
-        self.assertEqual(throw_row["display_name"], "Throw (5 s)")
+        self.assertEqual(throw_row["projectiles"][0]["preparation_seconds"], 4)
+        limits = throw_row["projectiles"][0]["strategy_limits"]
+        self.assertGreaterEqual(limits["pool"], 2)
+        self.assertGreaterEqual(limits["timing"], 1)
+        self.assertEqual(limits["attack_base_level"], 1)
+        self.assertEqual(limits["base_duration_seconds"], 4)
+        self.assertEqual(limits["adjusted_duration_by_timing"]["1"], 3)
+        self.assertEqual(throw_row["duration_seconds"], 4)
+        self.assertEqual(throw_row["display_name"], "Throw (4 s)")
         _, page = self.request("/")
         self.assertIn("delete item.projectile_name", page)
         self.assertIn("delete item.weapon_name", page)
         self.assertIn("delete item.ammunition_name", page)
+        self.assertIn("strategy_limits:projectile.strategy_limits", page)
+        self.assertIn("c.strategy_limits.pool", page)
+        self.assertIn("Attack level ${c.strategy_limits.attack_base_level+values.attack}", page)
+        self.assertIn("Duration ${duration}s", page)
+        state_before = encounter.time, tuple(encounter.pending_action_list)
+        status, refused = self.request("/api/generated/action-program", {"components": [{
+            "kind": "throw", "handle": target_row["handle"],
+            "projectile_handle": projectile_row["handle"],
+            "strategy": {"attack": limits["pool"] + 1}}]})
+        self.assertIn(status, (400, 409), refused)
+        self.assertIn("pool", json.dumps(refused).casefold(), refused)
+        self.assertEqual((encounter.time, tuple(encounter.pending_action_list)), state_before)
         status, result = self.request("/api/generated/action-program", {"components": [{
             "kind": "throw", "handle": target_row["handle"],
-            "projectile_handle": projectile_row["handle"]}]})
+            "projectile_handle": projectile_row["handle"],
+            "strategy": {"attack": 1, "timing": 1}}]})
         self.assertEqual(status, 200, result)
         action = next(member.action for record in encounter._choice_book._choices.values()
                       for member in record.members if type(member.action) is ThrowAction)
@@ -1444,11 +1471,14 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
         self.assertEqual(action.instrument_id, projectile_id)
         self.assertNotIn(target.id, json.dumps(result))
         self.assertNotIn(projectile_id, json.dumps(result))
-        encounter.step(4)
+        self.assertEqual(action.end_time - action.start_time, 3)
+        self.assertEqual(action.strategy.attack, 1)
+        self.assertEqual(action.strategy.timing, 1)
+        encounter.step(2)
         self.assertIsNone(action.resolution)
         encounter.step(1)
         flight = universe.get_object_by_id(projectile_id).__dict__["_projectile_flight"]
-        self.assertEqual(flight.release_time, 5)
+        self.assertEqual(flight.release_time, 3)
         self.assertEqual(action.resolution.outcome, "released")
         self.assertEqual(flight.target_id, target.id)
         self.assertGreater(math.dist(flight.landing_position.as_tuple(),
@@ -1466,7 +1496,11 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
         else:
             self.assertEqual(target.current.hit_points, hp_before_impact)
             state = universe.get_object_by_id(projectile_id).__dict__["_atomic_projectile_history"][-1]
-            self.assertIn(state.miss_direction, range(1, 9))
+            if flight.impact_outcome == "miss":
+                self.assertIn(state.miss_direction, range(1, 9))
+            else:
+                self.assertEqual(flight.impact_outcome, "accurate_no_contact")
+                self.assertIsNone(state.miss_direction)
         impact_view = self.session.public_view()
         observed_projectile = next(row for row in impact_view["projectiles"]
             if row["handle"] == projectile_row["handle"])
@@ -1678,7 +1712,9 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
                 "s=GeneratedArenaSession(root_seed_factory=lambda:3); s.load_encounter_bytes(open(sys.argv[1],'rb').read()); "
                 "e=s.active_candidate.encounter; r=next(r for r in e._choice_book._choices.values() if len(r.members)==2); "
                 "print(json.dumps({'state':r.view.state,'members':[(m.action.start_time,m.action.end_time,m.priority_penalty) for m in r.members]}))")
-            env = dict(os.environ, PYTHONPATH=f"{ROOT / 'src'}:{ROOT / 'examples'}")
+            env = dict(os.environ, PYTHONPATH=os.pathsep.join((
+                str(ROOT.parent / "npc-generator"), str(ROOT / "src"),
+                str(ROOT / "examples"))))
             restored = subprocess.run([sys.executable, "-B", "-c", code, str(path)],
                 cwd=ROOT, env=env, check=True, capture_output=True, text=True)
         restored_program = json.loads(restored.stdout)
@@ -1953,6 +1989,10 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
                      if row["name"] == "Dodge")
         self.assertEqual(dodge["status"], "available")
         self.assertNotIn("target_action_id", json.dumps(dodge))
+        self.assertEqual(dodge["strategy_limits"]["pool"], dodge["strategy_pool"])
+        self.assertEqual(dodge["strategy_limits"]["attack"], 0)
+        self.assertEqual(dodge["strategy_limits"]["defense_base_level"], 0)
+        self.assertEqual(dodge["strategy_limits"]["adjusted_duration_by_timing"]["0"], 2)
         block = next(row for row in selected["action_catalog"]["entries"]
                      if row["name"] == "Block")
         self.assertEqual(block["status"], "unavailable")
@@ -3011,7 +3051,9 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
         from action import Action
         status,page=self.request("/")
         self.assertEqual(status,200)
-        self.assertIn("function submitObjectStrike(handle,motion,weaponHandle=null,twoHanded=false)",page)
+        self.assertIn("function submitObjectStrike(handle,motion,weaponHandle=null,twoHanded=false,strategy=null)",page)
+        self.assertIn("Combat Strategy allocation",page)
+        self.assertIn("allocation.values())",page)
         self.assertIn("/api/generated/object-strike",page)
         self.assertIn("function submitCoupDeGrace(handle,motion)",page)
         self.assertIn("/api/generated/coup-de-grace",page)
@@ -3077,9 +3119,10 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
         strike=next(row for row in inspected[1]["action_catalog"]["entries"]
                     if row["name"]=="two-handed swing at object")
         self.assertEqual(strike["status"],"available",strike["reason"])
+        self.assertIsNotNone(strike["weapon_options"][0]["strategy_limits"]["pool"])
         status,accepted=self.request("/api/generated/object-strike",{
             "handle":handle,"motion":"swing","weapon_handle":self.session._view_handles[weapon_id],
-            "two_handed":True})
+            "two_handed":True,"strategy":{"attack":1}})
         self.assertEqual(status,200,accepted)
         hp_before = ground.hit_points()
         rng_before = self.session._rng_cursor.state
@@ -3089,6 +3132,7 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
         self.assertEqual(action.event_type,"strike object")
         self.assertEqual(action.target_id,ground_id)
         self.assertTrue(action.two_handed)
+        self.assertEqual((action.strategy.attack,action.strategy.timing),(1,0))
         # The other generated Being has no modeled physical geometry. The
         # server accepts the native declaration, then conservatively resolves
         # the path as uncertain without consuming combat RNG or damaging the
@@ -3123,6 +3167,7 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
             self.assertEqual(entries[name]["status"],"available",entries[name]["reason"])
             self.assertEqual(entries[name]["target"]["handle"],handle)
             self.assertTrue(entries[name]["weapon_options"])
+            self.assertIsNotNone(entries[name]["weapon_options"][0]["strategy_limits"]["pool"])
         weapon_handle=entries[names[0]]["weapon_options"][0]["handle"]
         for name,motion,two_handed in ((names[0],"swing",False),(names[1],"thrust",False),
                                        (names[2],"swing",True),(names[3],"thrust",True)):
@@ -3750,13 +3795,23 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
         feint = next(row for row in selected["action_catalog"]["entries"]
                      if row["name"] == "feint (unarmed)")
         self.assertEqual(feint["status"], "available", feint["reason"])
-        self.assertIn({"motion": "thrust", "body_region": "Arm",
-                      "duration_seconds": 2}, feint["motions"])
-        status, accepted = self.request("/api/generated/feint", {
-            "handle": target_row["handle"], "motion": "thrust",
-            "unarmed": True, "body_region": "Arm"})
+        self.assertTrue(any(row.get("motion") == "thrust"
+            and row.get("body_region") == "Arm"
+            and row.get("duration_seconds") == 2
+            and row.get("strategy_limits", {}).get("pool") is not None
+            for row in feint["motions"]))
+        status, accepted = self.request("/api/generated/action-program", {
+            "components": [{"kind": "feint", "handle": target_row["handle"],
+                "motion": "thrust", "unarmed": True, "body_region": "Arm",
+                "strategy": {"attack": 1}}]})
         self.assertEqual(status, 200, accepted)
-        self.assertEqual(accepted["feint_action"]["status"], "executing")
+        feint_action = next(member.action
+            for record in candidate.encounter._choice_book._choices.values()
+            for member in record.members if member.action.event_type == "feint")
+        self.assertEqual(feint_action.feint_motion, "thrust")
+        self.assertEqual(feint_action.body_region, "Arm")
+        self.assertEqual(feint_action.strategy.attack, 1)
+        self.assertEqual(feint_action.end_time, 3)
         with tempfile.TemporaryDirectory() as directory:
             save_path = Path(directory) / "pending-unarmed-feint.arena"
             save_path.write_bytes(self.session.save_encounter_bytes())
@@ -5196,6 +5251,9 @@ print(json.dumps({'encounter_id':e.id,
         encounter = candidate.encounter
         player, hidden = candidate.participants
         being = player.native.being
+        self.assertTrue(encounter.initiated)
+        initial_activation = encounter.arena_activation
+        self.assertEqual(initial_activation.activation_kind, "generated_session_state")
         start = being.get_position()
         layout = candidate.arena_map.layout
         from movement_intent import _movement_hexes
@@ -5262,10 +5320,10 @@ print(json.dumps({'encounter_id':e.id,
         self.assertNotIn(hidden.native.being.id, stream.getvalue())
         self.assertNotIn("seed=", stream.getvalue())
 
-    def test_geometryless_ground_object_intermediate_passage_fails_closed_without_state_leak(self):
+    def test_geometryless_rock_intermediate_passage_fails_closed_without_state_leak(self):
         self.session = GeneratedArenaSession(root_seed_factory=lambda: 1,
-            ground_item_descriptions=[{"source_item_id": "path-test-dagger",
-                "category": "weapon", "native_type_key": "Dagger", "quantity": 1,
+            ground_item_descriptions=[{"source_item_id": "path-test-rock",
+                "category": "object", "native_type_key": "Rock", "quantity": 1,
                 "ordinary": True, "magical": False, "mechanics": None,
                 "origin": "movement-test.v1"}])
         state = self.session.generate({"starting_experience": "10000",
@@ -5273,7 +5331,7 @@ print(json.dumps({'encounter_id':e.id,
         candidate = self.session.active_candidate
         player = candidate.participants[0].native.being
         placement = next(row for row in candidate.ground_objects
-                         if row.native_type_key == "Dagger")
+                         if row.native_type_key == "Rock")
         target = next(row for row in state["entities"]
                       if row["handle"] == self.session._view_handles[placement.native_object_id])
         self.assertNotEqual(candidate.arena_map.layout.cell_at_position(player.get_position()),
@@ -5304,6 +5362,33 @@ print(json.dumps({'encounter_id':e.id,
         self.assertIsNone(candidate.universe.get_object_by_id(
             placement.native_object_id).parent_container_id)
         self.assertNotIn(candidate.participants[0].native.being.id, json.dumps(target))
+
+    def test_geometryless_dagger_reference_cell_does_not_block_intermediate_passage(self):
+        self.session = GeneratedArenaSession(root_seed_factory=lambda: 1,
+            ground_item_descriptions=[{"source_item_id": "path-test-dagger",
+                "category": "weapon", "native_type_key": "Dagger", "quantity": 1,
+                "ordinary": True, "magical": False, "mechanics": None,
+                "origin": "movement-test.v1"}])
+        self.session.generate({"starting_experience": "10000",
+            "width_cells": "10", "height_cells": "5"})
+        candidate = self.session.active_candidate
+        player = candidate.participants[0].native.being
+        placement = next(row for row in candidate.ground_objects
+                         if row.native_type_key == "Dagger")
+        origin = player.get_position()
+        destination = HexAddress(4, 2)
+        from movement_intent import _movement_hexes
+        route = _movement_hexes(origin,
+            candidate.arena_map.layout.center_position(destination, z=origin.z),
+            candidate.arena_map.layout)
+        self.assertIn(HexAddress(placement.column, placement.row), route)
+        self.session.choose_destination({"column": destination.column,
+            "row": destination.row, "rate": "sprint", "facing_policy": "turn"})
+        state = self.session.advance_one_second()
+        self.assertEqual(state["time_seconds"], 1)
+        self.assertNotEqual(player.get_position(), origin)
+        obj = candidate.universe.get_object_by_id(placement.native_object_id)
+        self.assertIsNone(obj.parent_container_id)
 
     def test_sprint_before_destination_and_rapid_policy_rate_edits_use_latest_plan(self):
         stream = self.enable_trace()
@@ -5844,7 +5929,7 @@ print(json.dumps({'encounter_id':e.id,
         self.assertEqual((status, committed["ready_preparation_action"]["outcome"]),
                          (200, "success"))
         self.assertEqual(native_ready_preparation(weapon)["motion"], "swing")
-        status, waiting = self.request("/api/generated/delay", {"defense": 0})
+        status, waiting = self.request("/api/generated/delay", {})
         self.assertEqual((status, waiting["delay_action"]["status"]), (200, "executing"))
         status, waited = self.request("/api/generated/advance", {"seconds": 1})
         self.assertEqual((status, waited["delay_action"]["outcome"]), (200, "success"))
@@ -6277,6 +6362,7 @@ print(json.dumps({'encounter_id':e.id,
                         if row["name"] == "Load crossbow")
                     self.assertEqual(span["status"], "available", span["reason"])
                     self.assertEqual(span["display_name"], "Span crossbow (4 s)")
+                    self.assertIsNotNone(span["span_options"][0]["strategy_limits"]["pool"])
                     self.assertEqual(load["status"], "unavailable", load["reason"])
                     status, accepted = self.request("/api/generated/ready-preparation", {
                         "handle":launcher_handle,"motion":"span"})
@@ -6289,6 +6375,7 @@ print(json.dumps({'encounter_id':e.id,
                         if row["name"] == "Load crossbow")
                     self.assertEqual(load["status"], "available", load["reason"])
                     self.assertEqual(load["display_name"], "Load crossbow (2 s)")
+                    self.assertIsNotNone(load["load_options"][0]["strategy_limits"]["pool"])
                     status, accepted = self.request("/api/generated/ready-preparation", {
                         "handle":launcher_handle,"motion":"load",
                         "ammunition_handle":self.session._view_handles[missiles[0].id]})
@@ -6420,8 +6507,8 @@ print(json.dumps({'scenario':s._authored_scenario_id,'time':candidate.encounter.
                     replay = subprocess.run([sys.executable, "-B", "-c", child,
                         str(path), missile_id], cwd=ROOT,
                         env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1",
-                            PYTHONPATH=os.pathsep.join((str(ROOT / "src"),
-                                str(ROOT / "examples")))), capture_output=True,
+                            PYTHONPATH=os.pathsep.join((str(ROOT.parent / "npc-generator"),
+                                str(ROOT / "src"), str(ROOT / "examples")))), capture_output=True,
                         text=True, timeout=45, check=False)
                 self.assertEqual(replay.returncode, 0, replay.stderr)
                 replayed = json.loads(replay.stdout)
@@ -6457,8 +6544,8 @@ print(json.dumps({'scenario':s._authored_scenario_id,'items':len(items),
                     result = subprocess.run([sys.executable, "-B", "-c", child,
                         str(path)], cwd=ROOT,
                         env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1",
-                            PYTHONPATH=os.pathsep.join((str(ROOT / "src"),
-                                str(ROOT / "examples")))), capture_output=True,
+                            PYTHONPATH=os.pathsep.join((str(ROOT.parent / "npc-generator"),
+                                str(ROOT / "src"), str(ROOT / "examples")))), capture_output=True,
                         text=True, timeout=45, check=False)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 restored = json.loads(result.stdout)
@@ -6796,106 +6883,63 @@ print(json.dumps({'missile_id':missile.id,'status':flight.status,
             self.assertNotEqual(status, 200)
             self.assertEqual(self.session.public_view(), before)
 
-    def test_native_invalid_first_choice_leaves_unstarted_arena_unchanged(self):
+    def test_generated_arena_is_active_and_legacy_activation_is_rejected_without_mutation(self):
         from activities import RunAction
-        from action_choice import ChoiceRejected
 
         self.session.generate({"starting_experience": "0", "width_cells": "5", "height_cells": "5"})
         candidate = self.session.active_candidate
         encounter = candidate.encounter
         player = candidate.participants[0].native.being
-        # The declaration is otherwise a valid Run Choice but collides with the
-        # already-registered Encounter Event identity during native preflight.
+        before_history = dict(candidate.universe.event_history)
+        before_view = self.session.public_view()
+        before_revision = encounter._choice_book.revision
+        before_counter = encounter._choice_book._counter
+        rng_state = self.session._rng_cursor.state
+        self.assertTrue(encounter.initiated)
+        self.assertEqual(encounter.arena_activation.activation_kind, "generated_session_state")
         action = RunAction(candidate.universe, player.id, 0, 1, 0.1,
                           experience=0, id=encounter.id)
-        before_history = dict(candidate.universe.event_history)
-        before_view = self.session.public_view()
-        before_revision = encounter._choice_book.revision
-        before_counter = encounter._choice_book._counter
-        rng_state = self.session._rng_cursor.state
-        with self.assertRaises(ChoiceRejected):
+        with self.assertRaisesRegex(RuntimeError, "already activated"):
             encounter.activate_arena_for_player_action(
                 player.id, action, rng_owner=self.session._rng_cursor)
-        self.assertFalse(encounter.initiated)
-        self.assertIsNone(encounter.arena_activation)
         self.assertEqual(encounter.time, 0)
         self.assertEqual(candidate.universe.event_history, before_history)
         self.assertEqual(encounter.pending_action_list, [])
         self.assertEqual(encounter._choice_book._choices, {})
         self.assertEqual(encounter._choice_book._counter, before_counter)
-        self.assertEqual(encounter._choice_book._drafts, {})
-        self.assertEqual(encounter._choice_book._tokens, {})
         self.assertEqual(encounter._choice_book.revision, before_revision)
         self.assertEqual(self.session._rng_cursor.state, rng_state)
         self.assertEqual(self.session.public_view(), before_view)
 
-    def test_activation_rolls_back_if_native_mode_selection_aborts_after_publication(self):
-        from activities import RunAction
-        from unittest.mock import patch
-
+    def test_generated_movement_plan_does_not_reactivate_or_schedule_an_action(self):
         self.session.generate({"starting_experience": "0", "width_cells": "5", "height_cells": "5"})
         candidate = self.session.active_candidate
         encounter = candidate.encounter
-        player = candidate.participants[0].native.being
-        action = RunAction(candidate.universe, player.id, 0, 1, 0.1, experience=0)
-        before_history = dict(candidate.universe.event_history)
-        before_view = self.session.public_view()
-        before_revision = encounter._choice_book.revision
-        before_counter = encounter._choice_book._counter
-        rng_state = self.session._rng_cursor.state
-        with patch("transactional_progression._enable_transactional_progression_owned",
-                   side_effect=RuntimeError("injected pre-commit abort")):
-            with self.assertRaises(RuntimeError):
-                encounter.activate_arena_for_player_action(
-                    player.id, action, rng_owner=self.session._rng_cursor)
-        self.assertFalse(encounter.initiated)
-        self.assertIsNone(encounter.arena_activation)
-        self.assertEqual(encounter.time, 0)
-        self.assertEqual(candidate.universe.event_history, before_history)
-        self.assertEqual(encounter.pending_action_list, [])
-        self.assertEqual(encounter._choice_book._choices, {})
-        self.assertEqual(encounter._choice_book._registered, {})
-        self.assertEqual(encounter._choice_book._counter, before_counter)
-        self.assertEqual(encounter._choice_book._drafts, {})
-        self.assertEqual(encounter._choice_book._tokens, {})
-        self.assertEqual(encounter._choice_book.revision, before_revision)
-        self.assertEqual(self.session._rng_cursor.state, rng_state)
-        self.assertEqual(self.session.public_view(), before_view)
-
-    def test_movement_activation_rolls_back_without_choice_or_rng_changes(self):
-        from unittest.mock import patch
-
-        self.session.generate({"starting_experience": "0", "width_cells": "5", "height_cells": "5"})
-        candidate = self.session.active_candidate
-        encounter = candidate.encounter
-        player = candidate.participants[0].native.being
-        before_view = self.session.public_view()
-        before_history = dict(candidate.universe.event_history)
         before_choices = dict(encounter._choice_book._choices)
-        before_revision = encounter._choice_book.revision
         rng_state = self.session._rng_cursor.state
-        with patch("transactional_progression._enable_transactional_progression_owned",
-                   side_effect=RuntimeError("injected pre-commit abort")):
-            with self.assertRaises(ArenaBrowserRequestError):
-                self.session.choose_destination({"column": 4, "row": 4,
-                    "rate": "walk", "facing_policy": "turn"})
-        self.assertFalse(encounter.initiated)
+        response = self.session.choose_destination({"column": 4, "row": 4,
+            "rate": "walk", "facing_policy": "turn"})
+        self.assertTrue(encounter.initiated)
+        self.assertEqual(encounter.arena_activation.activation_kind, "generated_session_state")
         self.assertIsNone(encounter.arena_movement_activation)
-        self.assertIsNone(encounter.arena_activation)
         self.assertIsNone(encounter.initiation)
         self.assertEqual(encounter.time, 0)
-        self.assertEqual(candidate.universe.event_history, before_history)
+        self.assertEqual(encounter.pending_action_list, [])
         self.assertEqual(encounter._choice_book._choices, before_choices)
-        self.assertEqual(encounter._choice_book.revision, before_revision)
         self.assertEqual(self.session._rng_cursor.state, rng_state)
-        self.assertEqual(self.session.public_view(), before_view)
+        self.assertEqual(response["time_seconds"], 0)
+        self.assertEqual(response["movement_plan"]["destination_cell"], {"column": 4, "row": 4})
 
-    def test_generated_run_choice_activates_then_commits_one_native_second(self):
+    def test_generated_run_is_an_ordinary_action_after_time_zero_activation(self):
         self.session.generate({"starting_experience": "0", "width_cells": "5", "height_cells": "5"})
         candidate = self.session.active_candidate
         encounter = candidate.encounter
         player, hidden = candidate.participants
         start = player.native.being.get_position()
+        activation = encounter.arena_activation
+        self.assertEqual(activation.activation_kind, "generated_session_state")
+        self.assertEqual(encounter.time, 0)
+        self.assertEqual(encounter.pending_action_list, [])
 
         status, accepted = self.request("/api/generated/run", {})
         self.assertEqual(status, 200)
@@ -6903,28 +6947,21 @@ print(json.dumps({'missile_id':missile.id,'status':flight.status,
         self.assertTrue(accepted["advance_available"])
         self.assertEqual(encounter.progression_mode, "transactional")
         self.assertTrue(encounter.initiated)
-        activation = encounter.arena_activation
-        self.assertEqual(activation.actor_id, player.native.being.id)
-        self.assertEqual(activation.time, 0)
-        self.assertEqual(activation.activation_kind, "first_player_choice")
-        self.assertFalse(hasattr(activation, "target_id"))
+        self.assertIs(encounter.arena_activation, activation)
+        self.assertEqual(activation.activation_kind, "generated_session_state")
         self.assertIsNone(encounter.initiation)
         self.assertEqual(encounter.aware_beings(player.native.being.id), [hidden.native.being.id])
         encoded = json.dumps(accepted).lower()
-        for forbidden in (hidden.native.being.id.lower(), "target_id", "activation", "source_record"):
+        for forbidden in (hidden.native.being.id.lower(), "target_id", "source_record"):
             self.assertNotIn(forbidden, encoded)
 
         status, advanced = self.request("/api/generated/advance", {"seconds": 1})
         self.assertEqual(status, 200)
         self.assertEqual(advanced["time_seconds"], 1)
-        self.assertEqual(advanced["player"]["cell"], accepted["player"]["cell"])
-        self.assertEqual(advanced["player_action"],
-                         {"name": "Run", "status": "completed", "outcome": "no_movement"})
         self.assertEqual(advanced["player"]["position_meters"],
                          {"x": start.x, "y": start.y, "z": start.z})
-        action_id = encounter._choice_book._choices[activation.choice_id].view.action_ids[0]
-        native_result = encounter.inspect_committed(1).action(action_id)
-        self.assertEqual(native_result.facts.outcome, "no_movement")
+        self.assertEqual(advanced["player_action"],
+                         {"name": "Run", "status": "completed", "outcome": "no_movement"})
         self.assertEqual(encounter.time, 1)
         self.assertEqual(encounter.aware_beings(player.native.being.id), [hidden.native.being.id])
         self.assertNotIn(hidden.native.being.id, json.dumps(advanced))
@@ -6939,6 +6976,9 @@ print(json.dumps({'missile_id':missile.id,'status':flight.status,
         encounter = candidate.encounter
         player, hidden = candidate.participants
         being = player.native.being
+        self.assertTrue(encounter.initiated)
+        initial_activation = encounter.arena_activation
+        self.assertEqual(initial_activation.activation_kind, "generated_session_state")
         start = being.get_position()
         layout = candidate.arena_map.layout
         addresses = [HexAddress(column, row)
@@ -6979,11 +7019,8 @@ print(json.dumps({'missile_id':missile.id,'status':flight.status,
         self.assertEqual(encounter.time, 0)
         self.assertTrue(encounter.initiated)
         self.assertEqual(encounter.progression_mode, "transactional")
-        activation = encounter.arena_movement_activation
-        self.assertEqual(activation.actor_id, being.id)
-        self.assertEqual(activation.movement_decision_id, "arena-movement-1")
-        self.assertEqual(activation.time, 0)
-        self.assertIsNone(encounter.arena_activation)
+        self.assertIs(encounter.arena_activation, initial_activation)
+        self.assertIsNone(encounter.arena_movement_activation)
         self.assertIsNone(encounter.initiation)
         self.assertEqual(candidate.universe.event_history, before_history)
         self.assertEqual(encounter._choice_book._choices, before_choices)
@@ -7057,22 +7094,27 @@ print(json.dumps({'missile_id':missile.id,'status':flight.status,
         self.assertNotEqual(self.request("/api/generated/advance", {"seconds": 1})[0], 200)
         self.assertEqual(self.session.public_view(), before)
 
-    def test_unknown_posture_rejects_destination_without_activation_or_publication(self):
+    def test_unknown_posture_movement_intent_is_accepted_but_advancement_fails_closed(self):
         self.request("/api/generated/generate", {
             "starting_experience": "0", "width_cells": "5", "height_cells": "5"})
         candidate = self.session.active_candidate
         encounter = candidate.encounter
         being = candidate.participants[0].native.being
         being.set_posture(None)
-        before = self.session.public_view()
+        before_time = encounter.time
+        before_rng = self.session._rng_cursor.state
+        before_choices = dict(encounter._choice_book._choices)
+        selected = self.session.choose_destination({"column": 4, "row": 4,
+                                                     "rate": "walk", "facing_policy": "turn"})
+        self.assertTrue(encounter.initiated)
+        self.assertEqual(selected["time_seconds"], before_time)
+        self.assertIsNotNone(selected["movement_plan"])
         with self.assertRaises(ArenaBrowserRequestError):
-            self.session.choose_destination({"column": 4, "row": 4,
-                                             "rate": "walk", "facing_policy": "turn"})
-        self.assertEqual(self.session.public_view(), before)
-        self.assertFalse(encounter.initiated)
+            self.session.advance_one_second()
         self.assertIsNone(encounter.arena_movement_activation)
-        self.assertEqual(encounter.time, 0)
-        self.assertEqual(encounter._choice_book._choices, {})
+        self.assertEqual(encounter.time, before_time)
+        self.assertEqual(encounter._choice_book._choices, before_choices)
+        self.assertEqual(self.session._rng_cursor.state, before_rng)
 
     def test_initial_passive_awareness_makes_spot_intent_unnecessary_without_geometry(self):
         self.session.generate({"starting_experience": "0", "width_cells": "5", "height_cells": "5"})
@@ -7081,11 +7123,9 @@ print(json.dumps({'missile_id':missile.id,'status':flight.status,
         player, hidden = candidate.participants
         self.assertIsNone(player.native.being.geometry)
         self.assertIsNone(hidden.native.being.geometry)
-        # This explicit flag isolates the geometry gate in this test. It is
-        # not a generated-Arena activation path or an initiation proof.
-        encounter.initiated = True
-        cursor = RNGCursor(random.Random(17).getstate())
-        encounter.enable_transactional_progression(quiescent=True, rng_owner=cursor)
+        # Generated Arenas now begin natively active at time zero.
+        self.assertTrue(encounter.initiated)
+        self.assertEqual(encounter.progression_mode, "transactional")
         intent = accept_spot_attention(encounter, player.native.being.id)
         self.assertFalse(intent.accepted)
         self.assertEqual(intent.status, "not_accepted")
@@ -7220,9 +7260,10 @@ print(json.dumps({'missile_id':missile.id,'status':flight.status,
         subdue_row = next(row for row in inspected[1]["action_catalog"]["entries"]
                           if row["name"] == "Subdue")
         self.assertEqual(subdue_row["status"], "available", subdue_row["reason"])
+        self.assertIsNotNone(subdue_row["weapon_options"][0]["strategy_limits"]["pool"])
         status, accepted = self.request("/api/generated/action-program", {"components": [{
             "kind": "subdue", "handle": target_handle, "weapon_handle": weapon_handle,
-            "motion": "swing"}]})
+            "motion": "swing", "strategy": {"attack": 1}}]})
         self.assertEqual(status, 200, accepted)
         action_id = next(member.action.id
             for record in encounter._choice_book._choices.values()
@@ -7235,6 +7276,7 @@ print(json.dumps({'missile_id':missile.id,'status':flight.status,
             if any(member.action.id == action_id for member in record.members))
         self.assertEqual(record.view.state, "accepted")
         subdue = next(member.action for member in record.members if member.action.id == action_id)
+        self.assertEqual(subdue.strategy.attack, 1)
         values = iter((10, 1))
         def roll(context, dice):
             value = next(values) if dice == "1d20" or dice.startswith("1d") else 1
@@ -7344,7 +7386,7 @@ print(json.dumps({'missile_id':missile.id,'status':flight.status,
         for velocity in ((.5, 0.0, 0.0), (.25, 0.0, 0.0)):
             candidate.encounter.step(1, velocities={target.id: velocity})
 
-        self.session.choose_delay({"defense": 0})
+        self.session.choose_delay({})
         observed_advance = served("/api/generated/advance", {"seconds": 1})
         self.assertEqual(observed_advance[0], 200, observed_advance[1])
 

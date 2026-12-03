@@ -96,8 +96,6 @@ class TestArenaGroundPickup(unittest.TestCase):
         item.current.tags["universe.native_hands_required"] = 2
         address = HexAddress(placement.column, placement.row)
         player.set_position(candidate.arena_map.layout.center_position(address))
-        candidate.encounter.activate_arena_for_player_movement(
-            player.id, "pickup-two-hand-test", rng_owner=session._rng_cursor)
         action = PickUpAction(candidate.encounter, player.id, item.id,
             candidate.encounter.time, map_width_cells=10, map_height_cells=5)
         self.assertEqual(set(action.hands), {"left hand", "right hand"})
@@ -115,8 +113,6 @@ class TestArenaGroundPickup(unittest.TestCase):
         item.current.tags["universe.native_hands_required"] = 2
         address = HexAddress(placement.column, placement.row)
         player.set_position(candidate.arena_map.layout.center_position(address))
-        candidate.encounter.activate_arena_for_player_movement(
-            player.id, "pickup-disabled-hand-test", rng_owner=session._rng_cursor)
         action = PickUpAction(candidate.encounter, player.id, item.id,
             candidate.encounter.time, map_width_cells=10, map_height_cells=5)
         candidate.encounter.schedule_action(action)
@@ -225,8 +221,6 @@ class TestArenaGroundPickup(unittest.TestCase):
         session, _, candidate, player, placement, item = fixture(seed=20261113)
         address = HexAddress(placement.column, placement.row)
         player.set_position(candidate.arena_map.layout.center_position(address))
-        candidate.encounter.activate_arena_for_player_movement(
-            player.id, "pickup-malformed-test", rng_owner=session._rng_cursor)
         action = PickUpAction(candidate.encounter, player.id, item.id, 0,
                               map_width_cells=10, map_height_cells=5)
         candidate.encounter.schedule_action(action)
@@ -257,8 +251,6 @@ class TestArenaGroundPickup(unittest.TestCase):
         player.set_position(center)
         other.set_position(center)
         other.current.body_parts.update({"left hand": None, "right hand": None})
-        candidate.encounter.activate_arena_for_player_movement(
-            player.id, "pickup-contention-test", rng_owner=session._rng_cursor)
         first = PickUpAction(candidate.encounter, player.id, item.id,
                              candidate.encounter.time, map_width_cells=10,
                              map_height_cells=5)
@@ -283,8 +275,6 @@ class TestArenaGroundPickup(unittest.TestCase):
         center = candidate.arena_map.layout.center_position(address)
         player.set_position(center)
         # The opponent remains in its authored distinct hex.
-        candidate.encounter.activate_arena_for_player_movement(
-            player.id, "pickup-eligibility-test", rng_owner=session._rng_cursor)
         first = PickUpAction(candidate.encounter, player.id, item.id,
                              candidate.encounter.time, map_width_cells=10,
                              map_height_cells=5)
@@ -303,8 +293,6 @@ class TestArenaGroundPickup(unittest.TestCase):
         session, _, candidate, player, placement, item = fixture(seed=20261110)
         address = HexAddress(placement.column, placement.row)
         player.set_position(candidate.arena_map.layout.center_position(address))
-        candidate.encounter.activate_arena_for_player_movement(
-            player.id, "pickup-cancel-test", rng_owner=session._rng_cursor)
         cancelled = PickUpAction(candidate.encounter, player.id, item.id,
                                  candidate.encounter.time + 1, map_width_cells=10,
                                  map_height_cells=5)
@@ -340,8 +328,6 @@ class TestArenaGroundPickup(unittest.TestCase):
         session, _, candidate, player, placement, item = fixture(seed=20261111)
         address = HexAddress(placement.column, placement.row)
         player.set_position(candidate.arena_map.layout.center_position(address))
-        candidate.encounter.activate_arena_for_player_movement(
-            player.id, "pickup-capacity-test", rng_owner=session._rng_cursor)
         item.current.weight = 10000
         too_heavy = PickUpAction(candidate.encounter, player.id, item.id, 0,
                                   map_width_cells=10, map_height_cells=5)
@@ -377,8 +363,6 @@ class TestArenaGroundPickup(unittest.TestCase):
         player.current.body_parts.update({"left hand": None, "right hand": None})
         address = HexAddress(placement.column, placement.row)
         player.set_position(candidate.arena_map.layout.center_position(address))
-        candidate.encounter.activate_arena_for_player_movement(
-            player.id, "pickup-rollback-test", rng_owner=session._rng_cursor)
         action = PickUpAction(candidate.encounter, player.id, item.id, 0,
                               map_width_cells=10, map_height_cells=5)
         candidate.encounter.schedule_action(action)

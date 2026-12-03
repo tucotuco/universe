@@ -50,7 +50,8 @@ class TestArenaVsArena(unittest.TestCase):
             checkpoint.write_bytes(saved)
             code = """import json,sys; from pathlib import Path; from arena_browser_session import GeneratedArenaSession; s=GeneratedArenaSession(); v=s.load_encounter_bytes(Path(sys.argv[1]).read_bytes()); assert v['encounter_mode']=='arena_vs_arena' and v['arena_strategies']==['attack_only','defense_only']; [s.advance_one_second() for _ in range(3)]; c=s.active_candidate; print(json.dumps({'time':c.encounter.time,'strategies':s._arena_strategies,'hp':[p.native.being.get_hit_points() for p in c.participants],'actions':[(a.actor_id,a.start_time,a.end_time) for a in s._all_melee_actions(c)],'defenses':[(a.actor_id,a.start_time,a.end_time) for a in s._all_melee_defenses(c)]},sort_keys=True))"""
             environment = dict(os.environ, PYTHONPATH=os.pathsep.join(
-                (str(ROOT / "src"), str(ROOT / "examples"))))
+                (str(ROOT.parent / "npc-generator"), str(ROOT / "src"),
+                 str(ROOT / "examples"))))
             child = subprocess.run([sys.executable, "-B", "-c", code, str(checkpoint)],
                                    cwd=ROOT, env=environment, text=True,
                                    capture_output=True, check=True)

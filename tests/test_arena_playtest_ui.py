@@ -1,5 +1,6 @@
 """Focused shipped-JavaScript and production-route checks for PT-002–PT-005."""
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -10,7 +11,9 @@ import unittest
 from http.server import ThreadingHTTPServer
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "src"), str(ROOT / "examples"), str(ROOT / "tests")]
+NPCGEN_ROOT = Path(os.environ.get("NPCGEN_PATH", ROOT.parent / "npc-generator"))
+sys.path[:0] = [str(ROOT), str(ROOT / "src"), str(ROOT / "examples"),
+                str(ROOT / "tests"), str(NPCGEN_ROOT)]
 
 
 class TestArenaPlaytestUI(unittest.TestCase):
@@ -71,6 +74,10 @@ class TestArenaPlaytestUI(unittest.TestCase):
         weapon = target["weapon_options"][0]
         limits = weapon["strategy_limits"]
         self.assertGreaterEqual(limits["pool"], 1)
+        self.assertIsInstance(limits["attack_base_level"], int)
+        self.assertIn("0", limits["adjusted_duration_by_timing"])
+        self.assertEqual(limits["adjusted_duration_by_timing"]["0"],
+                         limits["base_duration_seconds"])
         handle, weapon_handle = target["handle"], weapon["handle"]
         base = {"handle": handle, "motion": "swing", "weapon_handle": weapon_handle}
         with self.assertRaisesRegex(ValueError, "current pool"):
@@ -84,6 +91,19 @@ class TestArenaPlaytestUI(unittest.TestCase):
         self.assertEqual(action.strategy.attack, 1)
         self.assertEqual(action.strategy.defense, limits["pool"] - 1)
         self.assertEqual(accepted["time_seconds"], 0)
+
+    def test_missing_melee_strategy_ability_is_an_unknown_preview_not_a_catalog_error(self):
+        from types import SimpleNamespace
+        from arena_browser_session import _armed_combat_strategy_limits
+        actor = SimpleNamespace(get_skill_level=lambda _name: 1,
+            get_weapon_skill_level=lambda _name: 1,
+            STR=lambda: None, DEX=lambda: 12)
+        weapon = SimpleNamespace(original=SimpleNamespace(obj_type="Dagger"),
+            current=SimpleNamespace(magic_bonus=0, is_magical=False))
+        self.assertEqual(_armed_combat_strategy_limits(actor, weapon), {
+            "pool": None, "attack": None, "defense": None,
+            "timing": None, "extra_damage": None,
+            "attack_base_level": None, "defense_base_level": None})
 
     def test_adopted_injury_categories_use_unrounded_boundaries_and_positive_maximum(self):
         from types import SimpleNamespace
@@ -215,6 +235,12 @@ class TestArenaPlaytestUI(unittest.TestCase):
         self.assertNotIn('id="entitiesHeading"', page)
         self.assertNotIn("Visible entities", page)
         self.assertIn("Hover a hex to list currently perceived Beings and Objects", page)
+        self.assertIn("drawFacingMarker(ctx,ex,ey,e.hex_facing,e.currently_observable!==true)", page)
+        self.assertIn("drawFacingMarker(ctx,px,py,s.player.hex_facing,false)", page)
+        self.assertIn("Heading 0 points east (+x)", page)
+        self.assertIn("drawFacingMarker(ctx,ex,ey,e.hex_facing,e.currently_observable!==true)", page)
+        self.assertIn("drawFacingMarker(ctx,px,py,s.player.hex_facing,false)", page)
+        self.assertIn("Heading 0 points east (+x)", page)
         with tempfile.TemporaryDirectory(prefix="arena-hex-hover-") as directory:
             page_path = Path(directory) / "arena.html"
             page_path.write_text(page, encoding="utf-8")
@@ -278,14 +304,26 @@ class TestArenaPlaytestUI(unittest.TestCase):
             worker.join(timeout=5)
         self.assertEqual(run.returncode, 0, run.stderr)
         result = json.loads(run.stdout)
-        self.assertEqual(result["liveScenario00"], {
-            "loaded": True, "perceivedTarget": "Tobe (Arena)", "incompleteDraftRejected": True, "targetPreview": True,
-            "destinationRetained": True, "undoPreservedOldAction": True,
-            "invalidReplacementRetainedOldAction": True,
-            "setUsedNativeReplacement": True, "titleBoundary": "in 4s (t=4)",
-            "timeAfterSet": 0, "movementAndMeleeResolvedAt": 4,
-            "observedMeleeOutcome": "not_facing", "commitSubmitted": True,
-            "explicitAwayDestinationRetained": True, "explicitAwayOutcome": "out_of_reach"})
+        live = result["liveScenario00"]
+        self.assertEqual(live["loaded"], True)
+        self.assertEqual(live["perceivedTarget"], "Tobe (Arena)")
+        self.assertEqual(live["incompleteDraftRejected"], True)
+        self.assertEqual(live["targetPreview"], True)
+        self.assertEqual(live["destinationRetained"], True)
+        self.assertEqual(live["undoPreservedOldAction"], True)
+        self.assertEqual(live["invalidReplacementRetainedOldAction"], True)
+        self.assertEqual(live["setUsedNativeReplacement"], True)
+        self.assertEqual(live["titleBoundary"], "in 4s (t=4)")
+        self.assertEqual(live["timeAfterSet"], 0)
+        self.assertEqual(live["fixedRouteOutcome"], "not_facing")
+        self.assertEqual(live["explicitAwayDestinationRetained"], True)
+        self.assertEqual(live["explicitAwayTime"], 4)
+        self.assertEqual(live["attackApproachTrackedTarget"], True)
+        self.assertEqual(live["approachFacingChanged"], True)
+        self.assertEqual(live["attackOutcome"], "normal")
+        self.assertEqual(live["damageCommitted"], True)
+        self.assertEqual(live["attackResolutionTime"], 4)
+        self.assertEqual(live["observerHistoryPublished"], True)
 
     @unittest.skipUnless(sys.platform == "darwin" and shutil.which("swift"),
                          "JavaScriptCore via Swift is available on macOS only")
@@ -312,25 +350,35 @@ class TestArenaPlaytestUI(unittest.TestCase):
             connection.request("GET", "/")
             page_response = connection.getresponse(); page = page_response.read().decode("utf-8")
             self.assertEqual(page_response.status, 200)
+            actual_target = next(row for row in view["entities"]
+                                 if row["category"] == "being"
+                                 and row["handle"] != view["player"]["handle"])
+            connection.request("POST", "/api/generated/action-target-preview",
+                               json.dumps({"handle": actual_target["handle"]}),
+                               {"Content-Type": "application/json"})
+            target_preview_response = connection.getresponse()
+            target_preview_view = json.loads(target_preview_response.read())
+            self.assertEqual(target_preview_response.status, 200)
+            self.assertEqual(sum(row["status"] == "available"
+                                 for row in target_preview_view["action_catalog"]["entries"]), 16)
 
-            # Add a second genuinely observed native Being to exercise the
-            # multiple-target parameter state through the same production view.
-            from arena_hex_map import HexAddress
-            from arena_perception import initialize_arena_perception
-            from npcgen_arena_adapter import prepare_npcgen_arena_being
-            import secrets
-            candidate = session.active_candidate
-            additional = prepare_npcgen_arena_being(candidate.universe, seed=991234,
-                starting_experience=10000, cost_modifiers="character", arena_ready_equipment=False).being
-            additional.set_name("Second visible Being")
-            additional.set_position(candidate.arena_map.layout.center_position(HexAddress(5, 4)))
-            candidate.universe.add_object(additional)
-            candidate.encounter.add_being(additional.id)
-            initialize_arena_perception(candidate.encounter)
-            session._view_handles[additional.id] = secrets.token_urlsafe(18)
-            connection.request("GET", "/api/generated/state")
-            multi_response = connection.getresponse(); multi_view = json.loads(multi_response.read())
-            self.assertEqual(multi_response.status, 200)
+            # A second-target UI case is synthetic and separate from the
+            # delivered scenario evidence. Do not generate or insert a new
+            # native Being just to exercise selector rendering.
+            import copy
+            multi_view = copy.deepcopy(view)
+            second_handle = "synthetic-second-being-handle"
+            second = copy.deepcopy(actual_target)
+            second.update(handle=second_handle, name="Second visible Being",
+                          cell={"column": 5, "row": 4})
+            multi_view["entities"].append(second)
+            for entry in multi_view["action_catalog"]["entries"]:
+                if entry.get("action_id") not in ("swing-at-being", "thrust-at-being"):
+                    continue
+                option = copy.deepcopy(entry["target_options"][0])
+                option.update(handle=second_handle, name="Second visible Being")
+                entry["target_options"].append(option)
+                entry["target"] = None
             multi_entries = {entry["action_id"]: entry for entry in multi_view["action_catalog"]["entries"]}
             self.assertEqual([(action_id, multi_entries[action_id]["status"],
                                len(multi_entries[action_id].get("target_options", [])),
@@ -341,6 +389,7 @@ class TestArenaPlaytestUI(unittest.TestCase):
 
             # Remove observer-owned current evidence while preserving objective
             # Beings, then verify the public Action projection reveals neither.
+            candidate = session.active_candidate
             player_native = candidate.participants[0].native.being
             ledger = object.__getattribute__(player_native, "__dict__")["_arena_perception_ledger"]
             ledger._current.clear()
@@ -381,8 +430,8 @@ class TestArenaPlaytestUI(unittest.TestCase):
                 "controls": [
                     {"name": "Multiple Touch", "group": "Physical contact", "status": "unavailable", "reason": "fixture reason"},
                     {"name": "Multiple Grapple + Break hold", "group": "Physical contact", "status": "unavailable", "reason": "fixture reason"}],
-                "scenario_view": view, "multiple_target_view": multi_view,
-                "no_target_view": no_target_view}), encoding="utf-8")
+                "scenario_view": view, "scenario_target_preview": target_preview_view,
+                "multiple_target_view": multi_view, "no_target_view": no_target_view}), encoding="utf-8")
             cache = Path(tempfile.gettempdir()) / "universe-arena-jsc-module-cache"
             cache.mkdir(parents=True, exist_ok=True)
             run = subprocess.run([shutil.which("swift"), "-module-cache-path", str(cache),
@@ -401,6 +450,13 @@ class TestArenaPlaytestUI(unittest.TestCase):
             "target": "Tobe (Arena) · Elf · present", "weapon": "Dagger · one-handed · 4s"})
         self.assertEqual(scenario["defaultFilter"], "checked; 11 visible of 65")
         self.assertEqual(scenario["uncheckedFilter"], "65 visible")
+        self.assertEqual(scenario["targetPreviewCount"], "16 / 65 actionable")
+        self.assertEqual(scenario["targetPreviewVisible"], 16)
+        self.assertEqual(set(scenario["targetPreviewAvailableIds"]), {
+            "delay", "run", "dodge", "charge", "swing-at-being", "throw",
+            "thrust-at-being", "touch", "listen", "search", "drop",
+            "swing-at-object", "thrust-at-object", "move", "change-facing",
+            "change-posture"})
         self.assertEqual(scenario["delayButton"], "Delay")
         self.assertEqual(scenario["actionRowCount"], 65)
         self.assertEqual(scenario["catalogEntryRows"], 62)
@@ -642,7 +698,7 @@ class TestArenaPlaytestUI(unittest.TestCase):
                       if row["category"] == "being")
         status, accepted = helper.request("/api/generated/action-program", {
             "components": [{"kind": "melee", "motion": "thrust",
-                "handle": target["handle"], "strategy": {"attack": 0}}]})
+                "handle": target["handle"], "strategy": {"attack": 1}}]})
         self.assertEqual(status, 200, accepted)
         plan = helper.session._movement_plan
         self.assertEqual(plan.target_id, target_native.id)
@@ -651,6 +707,7 @@ class TestArenaPlaytestUI(unittest.TestCase):
             for record in candidate.encounter._choice_book._choices.values()
             for member in record.members if member.action.id == plan.associated_action_id)
         self.assertEqual(plan.rate, "walk")
+        self.assertEqual(action.strategy.attack, 1)
 
         status, first = helper.request("/api/generated/advance", {"seconds": 1})
         self.assertEqual(status, 200, first)

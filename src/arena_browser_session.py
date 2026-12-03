@@ -159,7 +159,7 @@ def _native_spot_action_pending(candidate, actor_id, sense):
 
 def _ability_modifier(score):
     if type(score) is not int or not 1 <= score <= 25:
-        raise ValueError("Combat Strategy requires a represented ability score from 1 through 25")
+        return None
     return -5 if score == 1 else (score - 10) // 2
 
 
@@ -168,19 +168,82 @@ def _armed_combat_strategy_limits(actor, weapon):
     combat = actor.get_skill_level("armed combat") or 0
     weapon_skill = actor.get_weapon_skill_level(weapon.original.obj_type) or 0
     if any(type(value) is not int or value < 0 for value in (combat, weapon_skill)):
-        raise ValueError("armed Combat Strategy ranks must be nonnegative native integers")
+        return {key: None for key in ("pool", "attack", "defense", "timing",
+            "extra_damage", "attack_base_level", "defense_base_level")}
     strength = _ability_modifier(actor.STR())
     dexterity = _ability_modifier(actor.DEX())
+    if strength is None or dexterity is None:
+        return {key: None for key in ("pool", "attack", "defense", "timing",
+            "extra_damage", "attack_base_level", "defense_base_level")}
     magic_bonus = weapon.current.magic_bonus
     if type(magic_bonus) is not int or magic_bonus < 0:
         if weapon.current.is_magical:
             return {"pool": None, "attack": None, "defense": None,
-                    "timing": None, "extra_damage": None}
+                    "timing": None, "extra_damage": None,
+                    "attack_base_level": None, "defense_base_level": None}
         magic_bonus = 0
     pool = max(0, combat + weapon_skill + magic_bonus + strength + dexterity)
     return {"pool": pool, "attack": pool, "defense": pool,
             "timing": max(0, combat + dexterity),
-            "extra_damage": max(0, combat + strength)}
+            "extra_damage": max(0, combat + strength),
+            "attack_base_level": max(0, weapon_skill),
+            "defense_base_level": 0}
+
+
+def _unarmed_combat_strategy_limits(actor, armor_check_penalty=0):
+    """R61 pool and caps for an Action that uses the Being's body as weapon."""
+    skill = actor.get_skill_level("unarmed combat") or 0
+    strength = _ability_modifier(actor.STR())
+    dexterity = _ability_modifier(actor.DEX())
+    if (type(skill) is not int or skill < 0 or type(strength) is not int
+            or type(dexterity) is not int or type(armor_check_penalty) is not int):
+        return {key: None for key in ("pool", "attack", "defense", "timing",
+            "extra_damage", "attack_base_level", "defense_base_level")}
+    pool = max(0, 2 * skill + strength + dexterity - armor_check_penalty)
+    return {"pool": pool, "attack": pool, "defense": pool,
+        "timing": max(0, skill + dexterity),
+        "extra_damage": max(0, skill + strength),
+        "attack_base_level": skill, "defense_base_level": 0}
+
+
+def _unarmed_armor_check_penalty(actor, universe):
+    armor_id = actor.current.armor_id
+    if armor_id is None:
+        return 0
+    armor = universe.get_object_by_id(armor_id)
+    penalty = None if armor is None else armor.current.armor_check_penalty
+    if type(penalty) is not int:
+        raise ArenaBrowserRequestError(
+            "The current armor check penalty is not represented; unarmed Strategy cannot be verified.")
+    return penalty
+
+
+def _strategy_preview_limits(limits, base_duration_seconds):
+    """Attach preview values derived with the native Strategy timing rule."""
+    if (type(limits) is not dict or type(limits.get("pool")) is not int
+            or type(base_duration_seconds) is not int or base_duration_seconds < 1):
+        return limits
+    from strategy import Strategy
+    timing_cap = limits.get("timing")
+    if type(timing_cap) is not int or timing_cap < 0:
+        return limits
+    return {**limits,
+        "base_duration_seconds": base_duration_seconds,
+        "adjusted_duration_by_timing": {
+            str(points): max(1, base_duration_seconds -
+                Strategy(timing=points).timing_adjustment())
+            for points in range(timing_cap + 1)}}
+
+
+def _action_strategy_limits(actor, universe, action, *, unarmed=False):
+    if unarmed:
+        return _unarmed_combat_strategy_limits(
+            actor, _unarmed_armor_check_penalty(actor, universe))
+    weapon = universe.get_object_by_id(action.instrument_id)
+    if weapon is None:
+        return {key: None for key in ("pool", "attack", "defense", "timing",
+            "extra_damage", "attack_base_level", "defense_base_level")}
+    return _armed_combat_strategy_limits(actor, weapon)
 
 
 def _validated_armed_combat_strategy(actor, weapon, values):
@@ -203,6 +266,72 @@ def _validated_armed_combat_strategy(actor, weapon, values):
             raise ArenaBrowserRequestError(
                 f"Combat Strategy {key.replace('_', ' ')} allocation exceeds its current limit of {limits[key]}.")
     return Strategy(**allocation)
+
+
+def _validated_unarmed_combat_strategy(actor, universe, values):
+    from strategy import Strategy
+    if (type(values) is not dict
+            or set(values) - {"attack", "defense", "timing", "extra_damage"}
+            or any(type(value) is not int or value < 0 for value in values.values())):
+        raise ArenaBrowserRequestError("Combat Strategy allocations must be nonnegative whole numbers.")
+    limits = _unarmed_combat_strategy_limits(
+        actor, _unarmed_armor_check_penalty(actor, universe))
+    if limits["pool"] is None:
+        raise ArenaBrowserRequestError("The current unarmed Strategy pool cannot be established from native skills and abilities.")
+    allocation = {key: values.get(key, 0)
+                  for key in ("attack", "defense", "timing", "extra_damage")}
+    if sum(allocation.values()) > limits["pool"]:
+        raise ArenaBrowserRequestError(
+            f"Combat Strategy spends {sum(allocation.values())} points but the current pool is {limits['pool']}.")
+    for key, value in allocation.items():
+        if value > limits[key]:
+            raise ArenaBrowserRequestError(
+                f"Combat Strategy {key.replace('_', ' ')} allocation exceeds its current limit of {limits[key]}.")
+    return Strategy(**allocation)
+
+
+def _validated_throw_strategy(actor, projectile, values):
+    from strategy import Strategy
+    if (type(values) is not dict
+            or set(values) - {"attack", "defense", "timing", "extra_damage"}
+            or any(type(value) is not int or value < 0 for value in values.values())):
+        raise ArenaBrowserRequestError("Throw Strategy allocations must be nonnegative whole numbers.")
+    from activities import throw_strategy_limits
+    limits = throw_strategy_limits(actor, projectile)
+    if limits["pool"] is None:
+        raise ArenaBrowserRequestError("The current Throw Strategy pool cannot be established from native skills and abilities.")
+    allocation = {key: values.get(key, 0)
+                  for key in ("attack", "defense", "timing", "extra_damage")}
+    if sum(allocation.values()) > limits["pool"]:
+        raise ArenaBrowserRequestError(
+            f"Throw Strategy spends {sum(allocation.values())} points but the current pool is {limits['pool']}.")
+    for key, value in allocation.items():
+        if value > limits[key]:
+            raise ArenaBrowserRequestError(
+                f"Throw Strategy {key.replace('_', ' ')} exceeds its current limit of {limits[key]}.")
+    return Strategy(**allocation)
+
+
+def _native_arena_action_by_id(universe, encounter, action_id):
+    """Resolve a declared Action from committed history or an accepted Choice.
+
+    Accepted Actions live in the native ChoiceBook until their first committed
+    boundary, so Universe.event_history alone cannot validate a pending Action
+    associated with a tracked movement plan after Save/Load.
+    """
+    action = universe.get_event_by_id(action_id)
+    if action is not None:
+        return action
+    book = getattr(encounter, "_choice_book", None)
+    choices = getattr(book, "_choices", {})
+    for choice in choices.values():
+        if getattr(getattr(choice, "view", None), "state", None) != "accepted":
+            continue
+        for member in getattr(choice, "members", ()):
+            candidate = getattr(member, "action", None)
+            if getattr(candidate, "id", None) == action_id:
+                return candidate
+    return None
 
 
 @dataclass(frozen=True)
@@ -766,7 +895,8 @@ class GeneratedArenaSession:
                         raise ArenaBrowserRequestError(
                             "Saved tracked movement target lacks the player's own retained observation evidence")
                 if plan_data.associated_action_id is not None:
-                    associated = universe.get_event_by_id(plan_data.associated_action_id)
+                    associated = _native_arena_action_by_id(
+                        universe, encounter, plan_data.associated_action_id)
                     if (associated is None or associated.actor_id != meta['player_id']
                             or associated.target_id != plan_data.target_id):
                         raise ArenaBrowserRequestError(
@@ -1744,7 +1874,12 @@ class GeneratedArenaSession:
         spectator_projection = None
         if self._encounter_mode == "arena_vs_arena":
             chronology = []
-            if candidate.encounter.progression_mode == "transactional":
+            # A pristine t=0 Encounter has no completed interval receipt yet.
+            # Its public spectator chronology is correctly empty until the
+            # first boundary commits; do not ask the receipt-backed inspector
+            # to manufacture a historical record for the active start state.
+            if (candidate.encounter.progression_mode == "transactional"
+                    and candidate.encounter.__dict__.get("_atomic_interval_history")):
                 from encounter_inspection import inspect_encounter
                 from action_evaluation import DamageEffect
                 inspection = inspect_encounter(candidate.encounter)
@@ -2078,7 +2213,13 @@ class GeneratedArenaSession:
                             held_ammunition.append({"handle": ammo_handle,
                                 "name": ammunition.name or ammunition.current.obj_type})
                     if held_ammunition:
+                        from archery_catalog import archery_strategy_limits
+                        limits = archery_strategy_limits(player, weapon)
+                        prep_limits = {"pool": limits["pool"], "attack": 0,
+                            "defense": 0, "timing": limits["timing"],
+                            "extra_damage": 0}
                         return (({"motion": "load", "duration_seconds": 2,
+                                  "strategy_limits": _strategy_preview_limits(prep_limits, 2),
                                   "ammunition": held_ammunition},),
                             "Load the spanned crossbow with one compatible bolt; the native Action preserves bolt identity.")
             return (), "This Weapon already has completed preparation; use it or wait without re-readying."
@@ -2101,8 +2242,9 @@ class GeneratedArenaSession:
         archery = profile_for(weapon.current.obj_type)
         if archery is not None and archery.mechanism == 'hand-drawn':
             from object import ObjectInstance
-            from archery_catalog import archery_strategy_pool
-            timing_pool = archery_strategy_pool(player, weapon)
+            from archery_catalog import archery_strategy_limits
+            strategy_limits = archery_strategy_limits(player, weapon)
+            timing_pool = strategy_limits["pool"]
             held_ammunition = []
             for object_id in player.current.body_parts.values():
                 ammunition = candidate.universe.get_object_by_id(object_id)
@@ -2121,6 +2263,10 @@ class GeneratedArenaSession:
             if held_ammunition:
                 options.append({"motion": "nock", "duration_seconds": 2,
                                 "timing_strategy_pool": max(0, timing_pool or 0),
+                                "strategy_limits": _strategy_preview_limits({
+                                    "pool": strategy_limits["pool"], "attack": 0,
+                                    "defense": 0, "timing": strategy_limits["timing"],
+                                    "extra_damage": 0}, 2),
                                 "ammunition": held_ammunition})
         if archery is not None and archery.mechanism in (
                 'manual-spanning', 'mechanical-spanning', 'six-bolt-magazine'):
@@ -2136,8 +2282,15 @@ class GeneratedArenaSession:
             if len(hands) >= 2 and repeating_can_span:
                 span_seconds = (weapon.current.ready_profiles or {}).get('span')
                 if span_seconds is not None:
-                    options.append({"motion": "span", "duration_seconds": span_seconds,
-                        "timing_fixed": archery.mechanism == 'six-bolt-magazine'})
+                    option = {"motion": "span", "duration_seconds": span_seconds,
+                        "timing_fixed": archery.mechanism == 'six-bolt-magazine'}
+                    if not option["timing_fixed"]:
+                        from archery_catalog import archery_strategy_limits
+                        limits = archery_strategy_limits(player, weapon)
+                        option["strategy_limits"] = _strategy_preview_limits({
+                            "pool": limits["pool"], "attack": 0, "defense": 0,
+                            "timing": limits["timing"], "extra_damage": 0}, span_seconds)
+                    options.append(option)
         if archery is not None and archery.mechanism == 'six-bolt-magazine':
             from object import ObjectInstance
             from weapon import native_repeating_crossbow_magazine
@@ -2205,7 +2358,9 @@ class GeneratedArenaSession:
                     "type": weapon.current.obj_type, "hand": hand,
                     "grip": "two-handed" if two_handed else "one-handed",
                     "duration_seconds": prepared.end_time - prepared.start_time,
-                    "strategy_limits": _armed_combat_strategy_limits(player, weapon)})
+                    "strategy_limits": _strategy_preview_limits(
+                        _armed_combat_strategy_limits(player, weapon),
+                        prepared.end_time - prepared.start_time)})
         return options
 
     def _shield_bash_options(self, candidate, player, target_id, evidence):
@@ -2224,7 +2379,10 @@ class GeneratedArenaSession:
                     continue
                 options.append({"handle": handle, "name": shield.name or shield.current.obj_type,
                     "type": shield.current.obj_type, "hand": hand, "motion": motion,
-                    "duration_seconds": prepared.end_time - prepared.start_time})
+                    "duration_seconds": prepared.end_time - prepared.start_time,
+                    "strategy_limits": _strategy_preview_limits(
+                        _armed_combat_strategy_limits(player, shield),
+                        prepared.end_time - prepared.start_time)})
         return options
 
     def _object_strike_weapon_options(self, candidate, player, object_id, evidence, motion,
@@ -2249,7 +2407,10 @@ class GeneratedArenaSession:
                 continue
             options.append({"handle": handle, "name": weapon.name or weapon.current.obj_type,
                 "type": weapon.current.obj_type, "hand": hand,
-                "duration_seconds": prepared.end_time - prepared.start_time})
+                "duration_seconds": prepared.end_time - prepared.start_time,
+                "strategy_limits": _strategy_preview_limits(
+                    _armed_combat_strategy_limits(player, weapon),
+                    prepared.end_time - prepared.start_time)})
         return options
 
     @staticmethod
@@ -3474,7 +3635,9 @@ class GeneratedArenaSession:
                         shield_bash=component.get("shield_bash", False))
                 elif kind == "feint" and motion in ("swing", "thrust"):
                     action, _ = self._feint_preflight(
-                        candidate, player, entity_id, evidence, motion)
+                        candidate, player, entity_id, evidence, motion,
+                        unarmed=component.get("unarmed", False),
+                        body_region=component.get("body_region"))
                 elif kind == "disarm" and motion in ("swing", "thrust"):
                     action, _, _ = self._disarm_preflight(candidate, player,
                         entity_id, evidence, motion, component.get("unarmed", False))
@@ -3498,7 +3661,8 @@ class GeneratedArenaSession:
                     action, _prepared, _projectile_id = self._throw_preflight(
                         candidate, player, entity_id, evidence,
                         component["projectile_handle"],
-                        coup_de_grace=component.get("coup_de_grace", False))
+                        coup_de_grace=component.get("coup_de_grace", False),
+                        strategy_values=component.get("strategy", {}))
                 elif kind == "deflect":
                     from melee_defense import MeleeDefense
                     action = MeleeDefense(encounter, player.id, kind="deflect",
@@ -3604,13 +3768,37 @@ class GeneratedArenaSession:
                 action.start_time += offset
                 action.end_time += offset
                 effort = component.get("strategy", {})
-                if type(action) is MeleeStrike and effort:
+                if type(action) is MeleeStrike:
                     weapon = candidate.universe.get_object_by_id(action.instrument_id)
                     action.strategy = _validated_armed_combat_strategy(
-                        player.native.being, weapon, effort)
+                        player, weapon, effort)
+                elif action.event_type in ("stun", "subdue", "feint", "disarm",
+                        "coup de grace", "strike object", "break weapon"):
+                    unarmed_strategy = (action.event_type == "stun"
+                        or action.event_type in ("feint", "disarm")
+                            and action.instrument_id is None
+                        or action.event_type == "break weapon"
+                            and getattr(action, "break_unarmed", False))
+                    if unarmed_strategy:
+                        action.strategy = _validated_unarmed_combat_strategy(
+                            player, candidate.universe, effort)
+                    else:
+                        weapon = candidate.universe.get_object_by_id(action.instrument_id)
+                        action.strategy = _validated_armed_combat_strategy(
+                            player, weapon, effort)
                 else:
                     action.strategy = Strategy(*(effort.get(key, 0) for key in
                         ("attack", "defense", "timing", "extra_damage")))
+                if type(action) is ShootAction:
+                    from archery_catalog import (profile_for,
+                        validate_archery_strategy)
+                    launcher = candidate.universe.get_object_by_id(action.launcher_id)
+                    profile = profile_for(launcher.current.obj_type)
+                    if profile is not None and profile.mechanism == "hand-drawn":
+                        try:
+                            validate_archery_strategy(player, launcher, action.strategy)
+                        except (TypeError, ValueError) as exc:
+                            raise ArenaBrowserRequestError(str(exc)) from exc
                 if effort.get("timing", 0) and action.event_type not in ("ready object", "delay"):
                     # Apply the same native timing reduction as the corresponding
                     # single Action preflight, with a one-second floor.
@@ -3624,10 +3812,14 @@ class GeneratedArenaSession:
                         native = weapon.St() if action.feint_motion == "swing" else weapon.Tt()
                         action.end_time = action.start_time + max(1, math.ceil(native / 2) - adjustment)
                     elif event_type in ("swing", "thrust", "strike object", "disarm",
-                                        "coup de grace", "break weapon"):
+                                        "coup de grace", "break weapon", "subdue", "stun"):
                         instrument = candidate.universe.get_object_by_id(action.instrument_id)
                         if event_type == "disarm" and action.instrument_id is None:
                             base = 4 if action.disarm_motion == "swing" else 3
+                        elif event_type == "stun":
+                            body = candidate.universe.library.weapon_dictionary.objects[
+                                action.body_region]
+                            base = body.St() if action.motion == "swing" else body.Tt()
                         else:
                             motion_name = (getattr(action, "object_motion", None)
                                 or getattr(action, "disarm_motion", None)
@@ -4159,7 +4351,8 @@ class GeneratedArenaSession:
         return action, weapon, prepared, distance, reach
 
     def _object_strike_preflight(self, candidate, player, entity_id, evidence, motion,
-                                 supported=True, weapon_id=None, two_handed=False):
+                                 supported=True, weapon_id=None, two_handed=False,
+                                 strategy_values=None):
         if motion not in ('swing', 'thrust'):
             raise ArenaBrowserRequestError('Choose the native Swing or Thrust motion.')
         if not supported or not _has_native_transactional_action_contract(Action):
@@ -4250,7 +4443,9 @@ class GeneratedArenaSession:
         from melee_combat import effective_melee_reach_meters
         reach = effective_melee_reach_meters(player.current, weapon.current)
         action = Action(candidate.universe, encounter.time, encounter.time + 1,
-                        'strike object', player.id, target.id, weapon.id)
+                        'strike object', player.id, target.id, weapon.id,
+                        strategy=(None if strategy_values is None else
+                            _validated_armed_combat_strategy(player, weapon, strategy_values)))
         action.object_motion = motion
         action.reach = reach
         action.two_handed = two_handed
@@ -4271,8 +4466,13 @@ class GeneratedArenaSession:
         if (type(payload) is not dict or set(payload) not in
                 (frozenset({'handle','motion'}), frozenset({'handle','motion','weapon_handle'}),
                  frozenset({'handle','motion','two_handed'}),
-                 frozenset({'handle','motion','weapon_handle','two_handed'}))
-                or ('two_handed' in payload and type(payload['two_handed']) is not bool)):
+                 frozenset({'handle','motion','weapon_handle','two_handed'}),
+                 frozenset({'handle','motion','strategy'}),
+                 frozenset({'handle','motion','weapon_handle','strategy'}),
+                 frozenset({'handle','motion','two_handed','strategy'}),
+                 frozenset({'handle','motion','weapon_handle','two_handed','strategy'}))
+                or ('two_handed' in payload and type(payload['two_handed']) is not bool)
+                or ('strategy' in payload and type(payload['strategy']) is not dict)):
             raise ArenaBrowserRequestError('Strike an object requires a perceived target handle, motion, and optional held Weapon handle.')
         handle, motion = payload['handle'], payload['motion']
         with self._lock:
@@ -4292,7 +4492,8 @@ class GeneratedArenaSession:
                 raise ArenaBrowserRequestError('Selected Weapon handle is not in current observer evidence.')
             action, prepared, distance, reach = self._object_strike_preflight(
                 candidate,player,entity_id,evidence,motion,weapon_id=weapon_id,
-                two_handed=payload.get('two_handed', False))
+                two_handed=payload.get('two_handed', False),
+                strategy_values=payload.get('strategy'))
             try:
                 candidate.encounter.schedule_action(action)
             except Exception as exc:
@@ -5310,8 +5511,11 @@ class GeneratedArenaSession:
                 if supported_actions.get(Action,False):
                     for motion in ('swing','thrust'):
                         try:
-                            _,prepared=self._coup_de_grace_preflight(candidate,player,entity_id,evidence,motion)
-                            motions.append({"motion":motion,"duration_seconds":prepared.end_time-prepared.start_time})
+                            action,prepared=self._coup_de_grace_preflight(candidate,player,entity_id,evidence,motion)
+                            duration=prepared.end_time-prepared.start_time
+                            motions.append({"motion":motion,"duration_seconds":duration,
+                                "strategy_limits":_strategy_preview_limits(
+                                    _action_strategy_limits(player,candidate.universe,action),duration)})
                         except ArenaBrowserRequestError as exc:reason=str(exc)
                     if motions:status="available";reason="Native helpless-target Coup de grace; automatic critical, ordinary weapon timing and damage, then Fortitude save at DC 10 + damage."
                 catalog_rows.append({"name":name,"group":"Being targets","target_type":"being",
@@ -5334,11 +5538,14 @@ class GeneratedArenaSession:
                     for region in profiles:
                         for motion in ("swing", "thrust"):
                             try:
-                                _, prepared = self._feint_preflight(
+                                action, prepared = self._feint_preflight(
                                     candidate, player, entity_id, evidence, motion,
                                     unarmed=unarmed, body_region=region)
                                 motion_duration = prepared.end_time - prepared.start_time
-                                row = {"motion": motion, "duration_seconds": motion_duration}
+                                row = {"motion": motion, "duration_seconds": motion_duration,
+                                    "strategy_limits": _strategy_preview_limits(
+                                        _action_strategy_limits(player,candidate.universe,
+                                            action,unarmed=unarmed),motion_duration)}
                                 if region is not None:
                                     row["body_region"] = region
                                 motions.append(row)
@@ -5499,8 +5706,11 @@ class GeneratedArenaSession:
                 if supported_actions.get(Action,False):
                     for motion in ('swing','thrust'):
                         try:
-                            _,prepared,_=self._disarm_preflight(candidate,player,entity_id,evidence,motion)
-                            motions.append({"motion":motion,"duration_seconds":prepared.end_time-prepared.start_time})
+                            action,prepared,_=self._disarm_preflight(candidate,player,entity_id,evidence,motion)
+                            duration=prepared.end_time-prepared.start_time
+                            motions.append({"motion":motion,"duration_seconds":duration,
+                                "strategy_limits":_strategy_preview_limits(
+                                    _action_strategy_limits(player,candidate.universe,action),duration)})
                         except ArenaBrowserRequestError as exc:reason=str(exc)
                     if motions:
                         status="available"
@@ -5519,8 +5729,11 @@ class GeneratedArenaSession:
                 if supported_actions.get(Action,False):
                     for motion in ('swing','thrust'):
                         try:
-                            _,prepared,_=self._disarm_preflight(candidate,player,entity_id,evidence,motion,True)
-                            motions.append({"motion":motion,"duration_seconds":prepared.end_time-prepared.start_time})
+                            action,prepared,_=self._disarm_preflight(candidate,player,entity_id,evidence,motion,True)
+                            duration=prepared.end_time-prepared.start_time
+                            motions.append({"motion":motion,"duration_seconds":duration,
+                                "strategy_limits":_strategy_preview_limits(
+                                    _action_strategy_limits(player,candidate.universe,action,unarmed=True),duration)})
                         except ArenaBrowserRequestError as exc:reason=str(exc)
                     if motions:
                         status="available"
@@ -5540,16 +5753,20 @@ class GeneratedArenaSession:
                     "type":selected["type"],"present_state":selected["present_state"]})
                 if supported_actions.get(Action,False):
                     try:
-                        _,prepared,_=self._break_weapon_preflight(candidate,player,entity_id,evidence)
+                        action,prepared,_=self._break_weapon_preflight(candidate,player,entity_id,evidence)
                         status='available';duration=prepared.end_time-prepared.start_time
+                        strategy_limits=_strategy_preview_limits(
+                            _action_strategy_limits(player,candidate.universe,action),duration)
                         reason=('Native Break weapon Swing is evaluated before the already scheduled attack; '
                                 'a broken weapon is unavailable only to later-boundary Actions.')
-                    except ArenaBrowserRequestError as exc:reason=str(exc)
+                    except ArenaBrowserRequestError as exc:reason=str(exc);strategy_limits=None
+                else: strategy_limits=None
                 catalog_rows.append({"name":name,"group":"Held Object actions","target_type":"being",
                     "required_skill":source_row["required_skill"],"is_melee":source_row["is_melee"],
                     "status":status,"display_name":"Break weapon"+
                     (f" ({duration:g} s)" if duration is not None else ""),"reason":reason,
-                    "target":target_view,"duration_seconds":duration})
+                    "target":target_view,"duration_seconds":duration,
+                    "strategy_limits":strategy_limits})
                 continue
             elif name.casefold()=="break weapon (unarmed)":
                 status,reason,duration='unavailable','Select an aware opponent with a currently perceived pending attack; a free functional arm and positive Unarmed combat skill are required.',None
@@ -5557,16 +5774,20 @@ class GeneratedArenaSession:
                     "type":selected["type"],"present_state":selected["present_state"]})
                 if supported_actions.get(Action,False):
                     try:
-                        _,prepared,_=self._unarmed_break_weapon_preflight(candidate,player,entity_id,evidence)
+                        action,prepared,_=self._unarmed_break_weapon_preflight(candidate,player,entity_id,evidence)
                         status='available';duration=prepared.end_time-prepared.start_time
+                        strategy_limits=_strategy_preview_limits(
+                            _action_strategy_limits(player,candidate.universe,action,unarmed=True),duration)
                         reason=('Native unarmed Arm Swing Break uses the designated free functional arm; '
                                 'the pending attack remains scheduled and later-boundary weapon use observes destruction.')
-                    except ArenaBrowserRequestError as exc:reason=str(exc)
+                    except ArenaBrowserRequestError as exc:reason=str(exc);strategy_limits=None
+                else: strategy_limits=None
                 catalog_rows.append({"name":name,"group":"Held Object actions","target_type":"being",
                     "required_skill":source_row["required_skill"],"is_melee":source_row["is_melee"],
                     "status":status,"display_name":"Break weapon unarmed"+
                     (f" ({duration:g} s)" if duration is not None else ""),"reason":reason,
-                    "target":target_view,"duration_seconds":duration})
+                    "target":target_view,"duration_seconds":duration,
+                    "strategy_limits":strategy_limits})
                 continue
             elif name.casefold() == "pull":
                 status, reason = "unavailable", "Select a perceived Being you currently hold by an established physical Grip."
@@ -5881,7 +6102,7 @@ class GeneratedArenaSession:
                 continue
             elif name.casefold() == "shoot at location":
                 from archery_catalog import (PROFILES, SIEGE_ENGINE_PROFILES,
-                    archery_strategy_pool, siege_prior_aim_position)
+                    archery_strategy_limits, archery_strategy_pool, siege_prior_aim_position)
                 from itertools import combinations
                 launchers, ammunition = self._shoot_equipment_options(candidate, player)
                 shoot_options = []
@@ -5958,6 +6179,10 @@ class GeneratedArenaSession:
                                 "ammunition_handle": ammo["handle"],
                                 "ammunition_name": ammo["name"],
                                 "duration_seconds": prepared.end_time-prepared.start_time,
+                                "strategy_limits": _strategy_preview_limits(
+                                    archery_strategy_limits(player,
+                                        candidate.universe.get_object_by_id(_action.launcher_id)),
+                                    prepared.end_time - prepared.start_time),
                                 "timing_strategy_pool": archery_strategy_pool(player,
                                     candidate.universe.get_object_by_id(_action.launcher_id))})
                 available = bool(shoot_options and supported_actions.get(ShootAction, False))
@@ -5970,6 +6195,7 @@ class GeneratedArenaSession:
                     "target": None, "shoot_options": shoot_options})
                 continue
             elif name.casefold() == "shoot at object":
+                from archery_catalog import archery_strategy_limits
                 target_view = (None if selected is None or selected.get("category") not in ("being", "object")
                     else {"handle": handle, "name": selected["name"],
                           "type": selected["type"], "present_state": selected["present_state"]})
@@ -6014,6 +6240,10 @@ class GeneratedArenaSession:
                                     "ammunition_handle": ammo["handle"],
                                     "ammunition_name": ammo["name"],
                                     "duration_seconds": duration,
+                                    "strategy_limits": _strategy_preview_limits(
+                                        archery_strategy_limits(player,
+                                            candidate.universe.get_object_by_id(_action.launcher_id)),
+                                        duration),
                                     "coup_de_grace": coup_available}
                                 if feature_id is not None:
                                     row["aim_feature_id"] = feature_id
@@ -6107,8 +6337,11 @@ class GeneratedArenaSession:
                     action = declare_stun(candidate.universe,candidate.encounter,player.id,
                         entity_id,region=region,motion=motion)
                     prepared = candidate.encounter.prepare_action(action)
+                    duration=prepared.end_time-prepared.start_time
                     stun_options.append({"body_region":region,"motion":motion,
-                        "duration_seconds":prepared.end_time-prepared.start_time})
+                        "duration_seconds":duration,
+                        "strategy_limits":_strategy_preview_limits(
+                            _action_strategy_limits(player,candidate.universe,action,unarmed=True),duration)})
                 except (ArenaBrowserRequestError,TypeError,ValueError,RuntimeError) as exc:
                     stun_reason = str(exc)
         catalog_rows.append({"name":"Stun","group":"Being targets","target_type":"being",
@@ -6135,9 +6368,12 @@ class GeneratedArenaSession:
                         action=declare_subdue(candidate.universe,candidate.encounter,
                             player.id,entity_id,weapon_id,motion=motion)
                         prepared=candidate.encounter.prepare_action(action)
+                        duration=prepared.end_time-prepared.start_time
                         subdue_options.append({"weapon_handle":weapon_handle,
                             "weapon_name":weapon.name or weapon.current.obj_type,
-                            "motion":motion,"duration_seconds":prepared.end_time-prepared.start_time})
+                            "motion":motion,"duration_seconds":duration,
+                            "strategy_limits":_strategy_preview_limits(
+                                _action_strategy_limits(player,candidate.universe,action),duration)})
                     except (ArenaBrowserRequestError,TypeError,ValueError,RuntimeError) as exc:
                         subdue_reason=str(exc)
         catalog_rows.append({"name":"Subdue","group":"Being targets","target_type":"being",
@@ -6289,6 +6525,7 @@ class GeneratedArenaSession:
         dodge_target = None
         dodge_mode = "prepare"
         dodge_timing = []
+        dodge_strategy_limits = None
         if selected is not None:
             dodge_target = {"handle": handle, "name": selected["name"],
                             "type": selected["type"],
@@ -6317,6 +6554,10 @@ class GeneratedArenaSession:
                 try:
                     pool = MeleeDefense.dodge_strategy_pool(player, candidate.universe)
                     dodge_timing = list(range(pool + 1))
+                    dodge_strategy_limits = _strategy_preview_limits({
+                        "pool": pool, "attack": 0, "defense": pool,
+                        "timing": pool, "extra_damage": 0,
+                        "defense_base_level": 0}, 2)
                     dodge_status = "available"
                     dodge_reason = (f"Native Dodge: {pool} strategy points from Dexterity, Tumble ranks, and armor; "
                                     "allocate them between defense and timing before preparation.")
@@ -6326,7 +6567,8 @@ class GeneratedArenaSession:
                            "status": dodge_status, "reason": dodge_reason,
                            "target": dodge_target if dodge_mode == "use" else None,
                            "dodge_mode": dodge_mode, "dodge_timing": dodge_timing,
-                           "strategy_pool": (len(dodge_timing) - 1 if dodge_timing else None)})
+                           "strategy_pool": (len(dodge_timing) - 1 if dodge_timing else None),
+                           "strategy_limits": dodge_strategy_limits})
         parry_status, parry_reason = "unavailable", "Parry requires an actually held weapon with advanced weapon skill."
         parry_mode = "prepare"
         parry_options = []
@@ -6686,6 +6928,7 @@ class GeneratedArenaSession:
                             "ammunition_name": ammunition["name"],
                             "duration_seconds": option["duration_seconds"],
                             "timing_strategy_pool": option.get("timing_strategy_pool", 0),
+                            "strategy_limits": option.get("strategy_limits"),
                         })
         if ready_object is not None:
             ready_motions = list(ready_object.get("motions", ()))
@@ -6992,16 +7235,20 @@ class GeneratedArenaSession:
             except (TypeError, ValueError):
                 duration = None
             if duration is not None:
+                from activities import throw_strategy_limits
                 rows.append({"handle": handle, "name": obj.name or obj.current.obj_type,
                     "type": obj.current.obj_type, "weight_pounds": float(weight),
                     "weapon": is_eligible_weapon,
                     "preparation_seconds": duration,
+                    "strategy_limits": _strategy_preview_limits(
+                        throw_strategy_limits(player, obj), duration),
                     "coup_de_grace": bool(is_eligible_weapon and coup_eligible)})
         return tuple(rows), ("Select an eligible held Object with a native weight and a currently authorized handle."
             if not rows else "")
 
     def _throw_preflight(self, candidate, player, target_id, evidence,
-                         projectile_handle, *, coup_de_grace=False):
+                         projectile_handle, *, coup_de_grace=False,
+                         strategy_values=None):
         from object import ObjectInstance
         from weapon import WeaponInstance
         from being import BeingInstance
@@ -7048,10 +7295,13 @@ class GeneratedArenaSession:
         reference = _HEAVY_LOAD_UPPER_LB.get(strength)
         if type(reference) not in (int, float) or not math.isfinite(reference) or reference <= 0:
             raise ArenaBrowserRequestError("The adopted heavy-load reference for this Strength is unavailable.")
+        allocation = (None if strategy_values is None else
+                      _validated_throw_strategy(player, obj, strategy_values))
         action = ThrowAction(candidate.universe, player.id, projectile_id,
             candidate.encounter.time, heavy_load_reference_lb=reference,
             elevation_degrees=45.0, target_id=target_id,
-            landing_elevation_m=0.0, coup_de_grace=coup_de_grace)
+            landing_elevation_m=0.0, coup_de_grace=coup_de_grace,
+            strategy=allocation)
         try:
             prepared = action.prepare_schedule(candidate.encounter)
         except (TypeError, ValueError) as exc:
@@ -9003,7 +9253,9 @@ class GeneratedArenaSession:
                             plan = replace(plan, tracking_lost=True)
                             self._movement_plan = plan
                         if plan.associated_action_id is not None:
-                            associated = candidate.universe.get_event_by_id(plan.associated_action_id)
+                            associated = _native_arena_action_by_id(
+                                candidate.universe, candidate.encounter,
+                                plan.associated_action_id)
                             reach = None if associated is None else getattr(associated, "reach", None)
                         else:
                             reach = None

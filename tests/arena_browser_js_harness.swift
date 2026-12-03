@@ -32,11 +32,17 @@ context.exceptionHandler = { _, exception in
 let prelude = #"""
 var __elements = Object.create(null);
 var __canvasContext = new Proxy({}, {get:(o,k)=>o[k]||(o[k]=function(){})});
+function __detach(node){if(node&&node.parentNode){const siblings=node.parentNode.children;const index=siblings.indexOf(node);if(index>=0)siblings.splice(index,1);node.parentNode=null}}
+function __append(parent,node){if(!node)return node;__detach(node);parent.children.push(node);node.parentNode=parent;return node}
+function __insertBefore(parent,node,reference){if(reference===null||reference===undefined)return __append(parent,node);const index=parent.children.indexOf(reference);if(index<0)throw new Error("insertBefore reference is not a child of this node");__detach(node);const adjusted=parent.children.indexOf(reference);parent.children.splice(adjusted,0,node);node.parentNode=parent;return node}
+function __matches(node,selector){if(selector[0]==='#')return node.id===selector.slice(1);if(selector[0]==='.')return (node.className||'').split(/\s+/).includes(selector.slice(1));return (node.tagName||'').toLowerCase()===selector.toLowerCase()}
+function __queryAll(root,selector){const found=[];for(const child of root.children||[]){if(__matches(child,selector))found.push(child);found.push(...__queryAll(child,selector))}return found}
+function __node(tag='div'){const n={tagName:tag,id:'',value:'',maxLength:0,type:'',className:'',textContent:'',style:{},dataset:Object.create(null),listeners:Object.create(null),children:[],parentNode:null,get lastChild(){return this.children.at(-1)||null},classList:{add(){},remove(){},toggle(){}},appendChild(e){return __append(this,e)},append(...items){items.forEach(e=>__append(this,e))},insertBefore(e,before){return __insertBefore(this,e,before)},remove(){__detach(this)},querySelector(s){return __queryAll(this,s)[0]||null},querySelectorAll(s){return __queryAll(this,s)},replaceChildren(...items){for(const child of [...this.children])__detach(child);items.forEach(e=>__append(this,e))},addEventListener(name,fn){this.listeners[name]=fn},setAttribute(name,value){this[name]=value},focus(){this.focused=true}};return n}
 function __element(id){
   if(!__elements[id]){
     const e={id,value:id==='xp'?'10000':id==='width'?'12':id==='height'?'10':id==='rate'?'walk':'turn',
       disabled:false,textContent:'',listeners:Object.create(null),clientWidth:800,clientHeight:520,
-      children:[],files:[],clickCount:0,pickerCount:0,dataset:Object.create(null),replaceChildren(){this.children=[]},appendChild(e){this.children.push(e)},append(...items){this.children.push(...items)},
+      children:[],parentNode:null,style:{},get lastChild(){return this.children.at(-1)||null},files:[],clickCount:0,pickerCount:0,dataset:Object.create(null),replaceChildren(...items){for(const child of [...this.children])__detach(child);items.forEach(e=>__append(this,e))},appendChild(e){return __append(this,e)},append(...items){items.forEach(e=>__append(this,e))},insertBefore(e,before){return __insertBefore(this,e,before)},remove(){__detach(this)},querySelector(s){return __queryAll(this,s)[0]||null},querySelectorAll(s){return __queryAll(this,s)},
       addEventListener(name,fn){this.listeners[name]=fn},showModal(){this.open=true},close(){this.open=false;if(this.listeners.close)this.listeners.close()},focus(){this.focused=true},getContext(){return __canvasContext},
       click(){this.clickCount++;if(this.onclick)return this.onclick()},showPicker(){this.pickerCount++},
       getBoundingClientRect(){return {left:0,top:0}}};
@@ -44,7 +50,7 @@ function __element(id){
   }
   return __elements[id];
 }
-var document={getElementById:__element,createElementNS:function(namespace,tag){return this.createElement(tag)},createElement:function(tag){return {tagName:tag,id:'',value:'',maxLength:0,type:'',className:'',textContent:'',dataset:Object.create(null),listeners:Object.create(null),children:[],classList:{add(){},remove(){},toggle(){}},appendChild(e){this.children.push(e);if(this.tagName==='select'&&this.children.length===1)this.value=e.value},append(...items){this.children.push(...items)},replaceChildren(){this.children=[]},addEventListener(name,fn){this.listeners[name]=fn},setAttribute(name,value){this[name]=value},focus(){this.focused=true}}}};
+var document={getElementById:__element,createElementNS:function(namespace,tag){return this.createElement(tag)},createElement:function(tag){const node=__node(tag);const append=node.appendChild;node.appendChild=function(e){const result=append.call(this,e);if(this.tagName==='select'&&this.children.length===1)this.value=e.value;return result};return node}};
 function __find(root,id){if(root.id===id)return root;for(const child of root.children||[]){const found=__find(child,id);if(found)return found}return null}
 function __findHandle(root,handle){if(root.dataset&&root.dataset.handle===handle)return root;for(const child of root.children||[]){const found=__findHandle(child,handle);if(found)return found}return null}
 function __text(root){return [root.textContent||'',...(root.children||[]).map(__text)].join(' ')}
@@ -152,6 +158,11 @@ function fetch(path,options={}){
     if(!__enableMelee)throw Error('melee test scenario is not enabled');
     __serverState.melee_action={name:body.motion==='thrust'?'Thrust':'Swing',status:'executing',outcome:null,duration_seconds:4,seconds_remaining:4,target_name:__serverState.selected_entity.name};
     __serverState.advance_available=true;
+  } else if(path==='/api/generated/action-program'){
+    const component=body.components&&body.components[0];
+    if(!component||!['melee','charge'].includes(component.kind))throw Error('unexpected committed Action program component');
+    __serverState.melee_action={name:component.motion==='thrust'?'Thrust':'Swing',status:'executing',outcome:null,duration_seconds:4,seconds_remaining:4,target_name:__serverState.entities.find(e=>e.handle===component.handle)?.name};
+    __serverState.advance_available=true;
   } else if(path==='/api/generated/rename-entity'){
     const e=__serverState.entities.find(row=>row.handle===body.handle);
     if(e){e.name=body.name;__serverState.selected_entity=e;}
@@ -218,13 +229,16 @@ globalThis.__done=false;globalThis.__failure='';globalThis.__result='';
   if(!opponent||currentView.selected_entity.handle!==opponent.handle)throw Error('native perceived target was not selected for the player');
   const startTime=currentView.time_seconds;
   await __clickPlayer();
-  const selector=__find(__element('dialogBody'),'actionSelector');if(!selector)throw Error('player popup omitted native Action selector');selector.open=true;selector.listeners.toggle();
+  const catalog=__queryAll(__element('dialogBody'),'.action-catalog')[0];if(!catalog)throw Error('player popup omitted native Action catalog');
   const button=__find(__element('dialogBody'),'actionMeleeThrust');
-  if(!button||button.disabled||button.textContent!=='Dagger Thrust (4 s)')throw Error('native Dagger Thrust was not available in the player popup');
+  if(!button||button.disabled||button.textContent!=='Thrust at being')throw Error('native Thrust was not available in the player popup: '+JSON.stringify(button&&{text:button.textContent,disabled:button.disabled,className:button.className}));
   await button.listeners.click();
+  if(__calls.some(call=>call.path==='/api/generated/melee-strike'))throw Error('selecting an Action submitted it before explicit Commit');
+  await __element('dialogCommit').listeners.click();
   await refresh();
-  const request=__calls.find(call=>call.path==='/api/generated/melee-strike');
-  if(!request||request.body.handle!==opponent.handle||request.body.motion!=='thrust'||'native_id' in request.body)throw Error('browser did not submit only the visible target handle and native motion');
+  const request=__calls.find(call=>call.path==='/api/generated/action-program');
+  const component=request&&request.body.components&&request.body.components[0];
+  if(!component||component.kind!=='melee'||component.handle!==opponent.handle||component.motion!=='thrust'||'native_id' in component)throw Error('browser Commit did not submit the visible native target and motion: '+JSON.stringify({request,opponent,calls:__calls.map(c=>({path:c.path,body:c.body}))}));
   if(!currentView.melee_action||currentView.melee_action.status!=='executing'||!currentView.advance_available)throw Error('browser did not expose pending native strike progression: '+JSON.stringify({melee:__serverState.melee_action,advance:__serverState.advance_available,calls:__calls}));
   for(let i=0;i<4;i++)await __element('advance').onclick();
   if(currentView.melee_action.status!=='completed'||currentView.melee_action.outcome!=='normal'||currentView.time_seconds!==startTime+4)throw Error('browser did not display the four-second resolution result: '+JSON.stringify({action:currentView.melee_action,time:currentView.time_seconds,advance:currentView.advance_available}));
