@@ -49,7 +49,7 @@ Final source validation: Python compilation, `node --check` for both shipped-Jav
 
 Focused final command (`PYTHONPATH=src:examples:tests:../npc-generator python -m unittest ... -v`) ran 28 selected tests in **80.726 s**, all passed: no-op History boundaries; autonomous native facing and current-format continuation; native Strategy allocation validation; observer outcome History and Save/Load; shipped hex hover and valid destination options; shipped Action grouping, capitalization, availability count and Strategy inputs; integrated scenario 00 Set/Undo/Commit; and the scenario package delivery test. No full regression suite was run.
 
-All 17 scenario starts were regenerated from the manifest using the documented production launcher, server-side ground profile, production HTTP Generate and Save routes, and current-format archives. The final fresh-production-server regression passed: each of 17 files returned HTTP 200 on Load, Save, and a second Load; each restored at `t=0` with all 65 canonical Actions. Scenario 00 reports 11 actionable entries. `python tools/check_uact_delivery.py --report` and its archive/persistence/R63 invariants are recorded below after closeout. The seven original historical projectile archives remain byte-identical.
+All 17 scenario starts were regenerated from the manifest using the documented production launcher, server-side ground profile, production HTTP Generate and Save routes, and current-format archives. The final fresh-production-server regression passed: each of 17 files returned HTTP 200 on Load, Save, and a second Load; each restored at `t=0` with all 65 canonical Actions. Scenario 00 reports 11 actionable entries. `python tools/check_uact_delivery.py --report` passed its archive, persistence and R63 invariants. The seven original historical projectile archives remain byte-identical.
 
 No real-browser pointer/visual assessment was performed in this increment; automated shipped-JavaScript execution is distinguished from OWNER VERIFY. No full suite was run.
 ## Remaining review
@@ -60,7 +60,7 @@ No Encounter rule decision was reopened. The exact delivered scenario 00 melee r
 
 Termination status: **BLOCKED** for U-NPC-003 only. All independently executable Universe Arena acceptance work for this assignment is complete; return the Arena increment to **OWNER VERIFY**. The conditional NPC Generator precision and birth-time work cannot be completed safely from this workspace: the sibling repository is read-only under the current authorization, and this checkout does not contain the precise adopted public-field contract. No sibling files were changed. U-ACT-FULL-003 remains ACTIVE and **NOT YET ACCEPTED** by the coordinator. No push occurred.
 
-Execution interval: Start: `2026-12-02T22:47:13-03:00` | End: `2026-12-02T23:46:03-03:00` | Elapsed: `PT58M50S`. The prior execution’s timing records remain historical; a reliable assignment-wide active-time total cannot be reconstructed because at least one earlier interval end was not preserved.
+Execution interval: Start: `2026-12-02T22:47:13-03:00` | End: `2026-12-02T23:47:18-03:00` | Elapsed: `PT1H5S`. The prior execution’s timing records remain historical; a reliable assignment-wide active-time total cannot be reconstructed because at least one earlier interval end was not preserved.
 
 Code checkpoint at task entry: `a527caf9f3a7d8f7a0048464e19a8d490332a491`.
 
