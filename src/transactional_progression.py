@@ -624,10 +624,11 @@ def validate_action_contract(encounter,action,*,_force=False):
     if type(action) is DelayAction:
         if (action.event_type != 'delay' or action.target_id is not None
                 or action.instrument_id is not None
-                or action.end_time-action.start_time != DelayAction.DURATION_SECONDS
-                or type(action.strategy.defense) not in (int,float)
-                or not math.isfinite(action.strategy.defense) or action.strategy.defense < 0):
-            raise TransactionalProgressionError('Delay must retain its one-second wait and selected defense allocation')
+                or type(action.strategy).__name__ != 'Strategy'
+                or any(getattr(action.strategy, name, None) != 0
+                       for name in ('attack', 'defense', 'timing', 'extra_damage'))
+                or action.end_time-action.start_time != DelayAction.DURATION_SECONDS):
+            raise TransactionalProgressionError('Delay must remain a target-free one-second deferral without allocation')
     if not _force and mode_of(encounter)!='transactional':return
     from interval_staging import _guard_methods
     _guard_methods()
@@ -709,12 +710,18 @@ def validate_action_contract(encounter,action,*,_force=False):
                 if type(projectile) is WeaponInstance else
                 object_throw_preparation_seconds(actor.current.abilities.STR(),
                                                   projectile.current.weight))
+        expected_duration = None
+        from strategy import Strategy
+        strategy = getattr(action, 'strategy', None)
+        if type(strategy) is Strategy and type(duration) is int:
+            expected_duration = max(1, duration - strategy.timing_adjustment())
         if (data.get('event_type') != 'throw'
                 or (data.get('target_id') is not None
                     and (type(data.get('target_id')) is not str or not data['target_id']))
                 or type(data.get('instrument_id')) is not str
-                or type(duration) is not int or duration < 4
-                or data.get('end_time') - data.get('start_time') != duration
+                or type(duration) is not int or duration < 1
+                or type(expected_duration) is not int
+                or data.get('end_time') - data.get('start_time') != expected_duration
                 or any(type(data.get(key)) not in (int,float) or not math.isfinite(data[key])
                        for key in ('heavy_load_reference_lb','elevation_degrees','azimuth_degrees','landing_elevation_m'))):
             raise TransactionalProgressionError('invalid reviewed Throw declaration')

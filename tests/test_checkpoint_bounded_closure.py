@@ -48,8 +48,10 @@ class TestBoundedClosureBlockers(unittest.TestCase):
         profile=json.loads((ROOT/'tests/fixtures/arena/test_ground_loadout_profile.json').read_text())
         session=GeneratedArenaSession(root_seed_factory=lambda: 20261109,
                                       ground_loadout_profile=profile)
-        session.generate({'starting_experience':'10000','width_cells':'5','height_cells':'5',
-                          'opponent_strategy':'none'})
+        from arena_checkpoint_fixtures import generate_unstarted_checkpoint_arena
+        generate_unstarted_checkpoint_arena(session, {
+            'starting_experience':'10000','width_cells':'5','height_cells':'5',
+            'opponent_strategy':'none'})
         candidate=session.active_candidate
         layout=candidate.arena_map.layout
         player=candidate.participants[0].native.being

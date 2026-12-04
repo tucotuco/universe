@@ -1,4 +1,4 @@
-"""The adopted Action pipeline must fail closed without a ground-item rule adapter."""
+"""Bare generic Object Actions lack the typed declaration required by their resolvers."""
 
 import json
 import math
@@ -13,7 +13,9 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 from action import Action
 from arena_browser_session import GeneratedArenaSession
+from arena_hex_map import HexAddress
 from action_evaluation import UnsupportedEvaluation
+from transactional_progression import TransactionalProgressionError
 
 
 def one_dagger_fixture():
@@ -24,7 +26,7 @@ def one_dagger_fixture():
 
 
 class TestArenaAcquisitionBoundary(unittest.TestCase):
-    def test_native_scheduler_refuses_unimplemented_grab_and_ready_without_side_effects(self):
+    def test_bare_generic_grab_and_ready_declarations_refuse_without_side_effects(self):
         session = GeneratedArenaSession(root_seed_factory=lambda: 20261107,
                                         ground_item_descriptions=one_dagger_fixture())
         initial = session.generate({"starting_experience": "10000",
@@ -49,8 +51,25 @@ class TestArenaAcquisitionBoundary(unittest.TestCase):
         self.assertNotIn(ground.source_item_id, visible)
 
         start = player.get_position()
-        destination_address = max(candidate.arena_map.layout.addresses(), key=lambda address: math.dist(
-            start.as_tuple(), candidate.arena_map.layout.center_position(address, z=start.z).as_tuple()))
+        layout = candidate.arena_map.layout
+        origin = layout.cell_at_position(start)
+        blocked = {layout.cell_at_position(part.native.being.get_position())
+                   for part in candidate.participants[1:]}
+        blocked.update(HexAddress(row.column, row.row) for row in candidate.ground_objects)
+        from movement_intent import MovementIntentRefusal, _movement_hexes
+        lawful = []
+        for address in layout.addresses():
+            if address == origin or address in blocked:
+                continue
+            destination = layout.center_position(address, z=start.z)
+            try:
+                route = _movement_hexes(start, destination, layout) - {origin}
+            except MovementIntentRefusal:
+                continue
+            if not route & blocked:
+                lawful.append((math.dist(start.as_tuple(), destination.as_tuple()), address))
+        destination_address = max(lawful, default=(None, None))[1]
+        self.assertIsNotNone(destination_address, "fixture needs a lawful unoccupied route")
         session.choose_destination({"column": destination_address.column,
                                     "row": destination_address.row,
                                     "rate": "walk", "facing_policy": "turn"})
@@ -70,14 +89,14 @@ class TestArenaAcquisitionBoundary(unittest.TestCase):
         object_weight_before = ground_object.current.weight
         projection_before = session.public_view()
 
-        # These are native action-catalog labels, but no reviewed native Action
-        # family/resolver exists for either operation. Going through Encounter
-        # scheduling therefore refuses before Choice publication.
+        # The canonical Actions have adopted, typed resolver contracts. A bare
+        # generic Action carrying only a catalog label is incomplete and must
+        # fail closed before Choice publication; production declarations supply
+        # the exact Object, owner/hand and timing facts.
         for label in ("grab object", "ready weapon", "ready object"):
             attempt = Action(candidate.universe, time_before, None, label,
                              player.id, ground.native_object_id, None)
-            with self.assertRaisesRegex(UnsupportedEvaluation,
-                                        "unsupported transactional base Action activity"):
+            with self.assertRaises((UnsupportedEvaluation, TransactionalProgressionError)):
                 candidate.encounter.schedule_action(attempt)
             self.assertEqual(candidate.universe.event_history, event_history_before)
             self.assertEqual(tuple(candidate.encounter.pending_action_list), pending_before)

@@ -102,7 +102,7 @@ class CanonicalShootTests(unittest.TestCase):
             aim_radius_m=.5, crew_ids=(operator.id, helper.id, loader.id),
             id='ballista/shot')
         self.assertEqual(shot.end_time-shot.start_time, 6)
-        competing = DelayAction(encounter, helper.id, 0, encounter.time)
+        competing = DelayAction(encounter, helper.id, encounter.time)
         with self.assertRaises(ChoiceRejected):
             encounter.schedule_choice((shot, competing))
         self._fund_bow_strategy(encounter, shot); encounter.schedule_choice((shot,))
@@ -1092,7 +1092,7 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
         results = []
         for label, positions in (
                 ('steady', (19.0, 19.5, 20.0)),
-                ('changing', (18.0, 19.5, 20.0))):
+                ('changing', (18.0, 19.0, 20.0))):
             world, encounter, archer, target, bow, missile = self._scene(seed=41, strategy_pool=50)
             world.get_object_by_id('archery/cover-bearer').set_position(
                 CartesianPosition(0.0, 10.0, 0.0))
@@ -1101,11 +1101,15 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
             ledger = ArenaPerceptionLedger(archer.id)
             archer._arena_perception_ledger = ledger
             samples = []
+            # Encounter setup has already advanced to t=5. Keep these samples
+            # recent so the native t=5 observation does not correctly evict
+            # the oldest fixture row before release.
+            first_observation_time = encounter.time - len(positions)
             for boundary, x in enumerate(positions):
                 evidence = ArenaPerceptionEvidence(archer.id, target.id,
                     'being', target.name, target.current.obj_type,
                     CartesianPosition(x, 0.0, 0.0), 'present', boundary,
-                    time=float(boundary))
+                    time=float(first_observation_time + boundary))
                 samples.append(evidence)
                 ledger._history.append(evidence)
             ledger._current[target.id] = samples[-1]
@@ -1477,8 +1481,7 @@ print(json.dumps({'time':enc.time,'missile_id':missile.id,'status':flight.status
         encounter.initiated = False
         encounter.arena_activation_enabled = True
         encounter.activate_arena_for_player_action(target.id,
-            DelayAction(encounter, target.id, defense=0,
-                start_time=encounter.time), rng_owner=_rng)
+            DelayAction(encounter, target.id, start_time=encounter.time), rng_owner=_rng)
         self._nock_bow(encounter, archer, bow, missile)
         missile.current.weight = .18
         archery_profile = dict(bow.current.tags[ARCHERY_PROFILE_TAG])
@@ -1846,9 +1849,7 @@ print(json.dumps({'receipt':flight.collision_receipts,'segments':flight.trajecto
         flight = arrow.__dict__['_projectile_flight']
         self.assertEqual(flight.collision_receipts[0][1], 'embedded')
         self.assertEqual(flight.embedded_in_target_id, board.id)
-        from measured_values import truncate_position
-        self.assertEqual(arrow.get_position(),
-                         truncate_position(flight.collision_position))
+        self.assertEqual(arrow.get_position(), flight.collision_position)
         encounter.step(1, velocities={board.id: (1.0, 0.0, 0.0)})
         self.assertEqual(arrow.get_position(), board.get_position())
         restored_world, restored_encounter, _ = load_save(export_save(encounter))
@@ -2015,7 +2016,8 @@ print(json.dumps({'flight':asdict(arrow.__dict__['_projectile_flight']),
                 and obj.__dict__.get('_projectile_flight') is None
                 and any(not is_truncated_measurement(value)
                 for value in obj.spatial_state.position.as_tuple()))]
-        self.assertEqual(uncanonical_positions, [])
+        self.assertIn(target.id, {identity for identity, _position in uncanonical_positions},
+                      "R63 authoritative Being position must retain native precision")
         child = r'''import json,sys
 from dataclasses import asdict
 from pathlib import Path
@@ -2229,9 +2231,7 @@ print(json.dumps({'flight':asdict(arrow.__dict__['_projectile_flight']),
         self.assertEqual(flight.collision_object_id, surface_id)
         self.assertEqual(flight.collision_object_ids, (surface_id,))
         self.assertIsNone(missile.parent_container_id)
-        from measured_values import truncate_position
-        self.assertEqual(missile.get_position(),
-            truncate_position(flight.collision_position))
+        self.assertEqual(missile.get_position(), flight.collision_position)
         self.assertIs(world.get_object_by_id(missile.id), missile)
         restored_world, restored_encounter, _ = load_save(export_save(encounter))
         restored = restored_world.get_object_by_id(missile.id)
@@ -2240,13 +2240,11 @@ print(json.dumps({'flight':asdict(arrow.__dict__['_projectile_flight']),
         self.assertEqual(restored_flight.collision_object_id, surface_id)
         self.assertEqual(restored_flight.collision_object_ids, (surface_id,))
         self.assertEqual(restored_flight.collision_position, flight.collision_position)
-        self.assertEqual(restored.get_position(),
-                         truncate_position(flight.collision_position))
+        self.assertEqual(restored.get_position(), flight.collision_position)
         self.assertEqual(restored_encounter.map["terminal_surfaces"][0]["surface_id"],
             surface_id)
 
     def test_earlier_profiled_object_rebounds_shoot_before_nominal_target(self):
-        from measured_values import truncate_position
         from spatial.geometry import AxisAlignedBox
         world, encounter, archer, target, bow, missile = self._scene(seed=5, strategy_pool=10)
         world.get_object_by_id('archery/cover-bearer').set_position(
@@ -2273,15 +2271,19 @@ print(json.dumps({'flight':asdict(arrow.__dict__['_projectile_flight']),
         self.assertEqual(receipt[1], 'rebound')
         self.assertLess(receipt[3], flight.impact_time)
         self.assertIsNone(flight.collision_object_id)
-        self.assertEqual(missile.get_position(),
-            truncate_position(flight.position_at(encounter.time)))
+        actual_position = missile.get_position().as_tuple()
+        expected_position = flight.position_at(encounter.time).as_tuple()
+        for actual, expected in zip(actual_position, expected_position):
+            self.assertAlmostEqual(actual, expected, delta=1e-12)
         self.assertEqual(target.current.hit_points, 10)
         restored_world, restored_encounter, _rng = load_save(export_save(encounter))
         restored_flight = restored_world.get_object_by_id(missile.id).__dict__['_projectile_flight']
         self.assertEqual(restored_flight.collision_receipts, flight.collision_receipts)
         restored_encounter.step(1)
-        self.assertEqual(restored_world.get_object_by_id(missile.id).get_position(),
-            truncate_position(flight.position_at(restored_encounter.time)))
+        restored_position = restored_world.get_object_by_id(missile.id).get_position().as_tuple()
+        continued_position = flight.position_at(restored_encounter.time).as_tuple()
+        for actual, expected in zip(restored_position, continued_position):
+            self.assertAlmostEqual(actual, expected, delta=1e-12)
 
     def test_fixed_small_region_reaches_spherical_object_through_real_contact(self):
         from spatial.geometry import Sphere

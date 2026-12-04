@@ -111,8 +111,8 @@ class TestArenaOpponentAttack(unittest.TestCase):
         source, candidate, player, opponent, _ = create_session(seed=20261108, strategy="none")
         player.set_position(CartesianPosition(2, 2, 0))
         opponent.set_position(CartesianPosition(2.5, 2, 0))
-        player.set_hex_facing(0)
-        opponent.set_hex_facing(6)
+        player.set_hex_facing(3)
+        opponent.set_hex_facing(9)
         weapon_id = next(iter(player.armed_with(candidate.universe).values()))
         weapon = candidate.universe.get_object_by_id(weapon_id)
         player.set_weapon_skill_level(candidate.universe.get_weapon_dictionary(),

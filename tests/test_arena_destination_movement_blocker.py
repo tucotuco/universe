@@ -26,7 +26,8 @@ class TestArenaDestinationMovementBlocker(unittest.TestCase):
         candidate = initialize_two_being_arena(0, 5, 5, 20261107)
         encounter = candidate.encounter
         player = candidate.participants[0].native.being
-        self.assertEqual(SpatialState.__annotations__, {"position": "CartesianPosition"})
+        self.assertEqual(SpatialState.__annotations__, {
+            "position": "CartesianPosition", "velocity_m_s": "Vec3"})
         self.assertIn("velocities", inspect.signature(encounter.step).parameters)
         self.assertNotIn("destination", inspect.signature(encounter.step).parameters)
         self.assertIn("movement_intent", inspect.signature(encounter.step).parameters)

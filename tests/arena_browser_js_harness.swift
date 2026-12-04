@@ -51,7 +51,7 @@ function __element(id){
   return __elements[id];
 }
 var document={getElementById:__element,createElementNS:function(namespace,tag){return this.createElement(tag)},createElement:function(tag){const node=__node(tag);const append=node.appendChild;node.appendChild=function(e){const result=append.call(this,e);if(this.tagName==='select'&&this.children.length===1)this.value=e.value;return result};return node}};
-function __find(root,id){if(root.id===id)return root;for(const child of root.children||[]){const found=__find(child,id);if(found)return found}return null}
+function __find(root,id){if(root.id===id||root.className===id)return root;for(const child of root.children||[]){const found=__find(child,id);if(found)return found}return null}
 function __findHandle(root,handle){if(root.dataset&&root.dataset.handle===handle)return root;for(const child of root.children||[]){const found=__findHandle(child,handle);if(found)return found}return null}
 function __text(root){return [root.textContent||'',...(root.children||[]).map(__text)].join(' ')}
 var window={devicePixelRatio:1,listeners:Object.create(null),addEventListener:function(name,fn){this.listeners[name]=fn}};
@@ -70,8 +70,8 @@ function __refreshActionCatalog(){
   const entries=__serverState.action_catalog&&__serverState.action_catalog.entries||[];
   const controls=__serverState.action_catalog&&__serverState.action_catalog.controls||[];
   const allActions=[...entries,...controls];
-  const run=entries.find(e=>e.name==='Run');
-  if(run&&run.status!=='not_implemented'){run.status=__serverState.run_available?'available':'unavailable';run.reason=__serverState.run_available?'The native target-free Run Choice can activate this Arena.':'Run is only accepted as the first player Action; this Encounter is already activated.'}
+  const run=allActions.find(e=>e.action_id==='run'||e.name.toLowerCase()==='run');
+  if(run&&run.status!=='not_implemented'){run.status=__serverState.run_available?'available':'unavailable';run.reason=__serverState.run_available?'Ordinary target-free Run is available at the current Encounter time.':'Run requires an active Encounter and no pending Run Action.'}
   const pickup=entries.find(e=>e.name==='Pick up');
   if(pickup){const target=__serverState.selected_entity;pickup.target=target?{handle:target.handle,name:target.name,type:target.type,present_state:target.present_state}:null;if(__serverState.pickup_action&&__serverState.pickup_action.status==='executing'){pickup.status='unavailable';pickup.reason='A native Pick up Action is already resolving.'}else if(!target||target.category!=='object'||target.present_state!=='ground'){pickup.status='unavailable';pickup.reason='Select a currently perceived ground Object first.'}else if(!__serverState.run_available&&target.pickup_available){pickup.status='available';pickup.reason='Native one-second Pick up is currently available for this Object.'}else{pickup.status='unavailable';pickup.reason=target.pickup_unavailable_reason||'Move into the same hex as this Object before choosing Pick up.'}}
   const ready=allActions.find(e=>e.action_id==='draw'||['draw','ready weapon'].includes(e.name.toLowerCase()));if(ready){const target=__serverState.selected_entity;ready.target=target?{handle:target.handle,name:target.name,type:target.type,present_state:target.present_state}:null;if(__enableDrawableDraw&&target&&target.present_state==='carried'){ready.hands=['right hand'];ready.status='available';ready.display_name='Draw (2 s)';ready.reason='Test-authored worn sheath and free right hand; native ordinary drawing takes 2 seconds.'}else{ready.hands=[];ready.status='unavailable';ready.reason=target&&/held in (left|right) hand/.test(target.equipment_status||'')?'This Weapon is already held/readied.':target&&target.present_state==='carried'?'The carried Dagger has no authored drawable source location. Ground Pick up does not designate a sheath or hand; retrieval time is undetermined. Ordinary drawing is 2 seconds; post-strike re-readying is separate.':'Select a currently perceived, carried Weapon first.'}}
@@ -84,6 +84,8 @@ function __clickMap(clientX,clientY){
   return Promise.resolve(listener({clientX,clientY})).then(()=>true);
 }
 function __clickPlayer(){const p=currentView.player.position_meters;return __clickMap(mapView.toX(p.x),mapView.toY(p.y))}
+var __hoverLabels=[];
+async function __inspectMapEntity(entity){openHexPopup(entity.cell,__element('map'));const button=__findHandle(__element('dialogBody'),entity.handle);if(!button)throw Error('perceived Object was not listed in its hex popup: '+entity.name);__hoverLabels.push(__text(button));await button.listeners.click()}
 function fetch(path,options={}){
   const body=options.body===undefined?null:(typeof options.body==='string'?JSON.parse(options.body):{size:options.body.size});
   __calls.push({path,method:options.method||'GET',body,headers:options.headers||{}});
@@ -151,6 +153,22 @@ function fetch(path,options={}){
   } else if(path==='/api/generated/pickup'){
     __serverState.pickup_action={name:'Pick up',status:'executing',outcome:null};
     __refreshActionCatalog();
+  } else if(path==='/api/generated/action-program'){
+    const component=body.components&&body.components[0];
+    if(component&&component.kind==='run'){
+      __serverState.run_available=false;__serverState.advance_available=true;
+      __serverState.player_action={name:'Run',status:'executing',outcome:null};
+      __refreshActionCatalog();
+    }else if(component&&component.kind==='ready-weapon'){
+      __serverState.ready_weapon_action={name:'Draw',status:'executing',outcome:null,duration_seconds:2,seconds_remaining:2};
+      __serverState.advance_available=true;__refreshActionCatalog();
+    }else if(component&&component.kind==='pickup'){
+      __serverState.pickup_action={name:'Pick up',status:'executing',outcome:null};
+      __serverState.advance_available=true;__refreshActionCatalog();
+    }else if(component&&['melee','charge'].includes(component.kind)){
+      __serverState.melee_action={name:component.motion==='thrust'?'Thrust':'Swing',status:'executing',outcome:null,duration_seconds:4,seconds_remaining:4,target_name:__serverState.entities.find(e=>e.handle===component.handle)?.name};
+      __serverState.advance_available=true;
+    }else throw Error('unexpected Action program component '+JSON.stringify(component));
   } else if(path==='/api/generated/ready-weapon'){
     __serverState.ready_weapon_action={name:'Draw',status:'executing',outcome:null,duration_seconds:2,seconds_remaining:2};
     __serverState.advance_available=true;__refreshActionCatalog();
@@ -251,28 +269,28 @@ globalThis.__done=false;globalThis.__failure='';globalThis.__result='';
   await __element('generate').onclick();
   const dagger=currentView.entities.find(e=>e.category==='object'&&e.type==='Dagger'&&e.present_state==='carried');
   if(!dagger)throw Error('fresh authored scenario did not project its carried Dagger');
-  const row=__element('entities').children.find(e=>e.dataset.handle===dagger.handle);
-  await row.listeners.click();
-  if(!__element('entityDialog').open||currentView.selected_entity.handle!==dagger.handle)throw Error('carried Dagger could not be inspected in its Entity popup');
+  const clickDaggerInventory=async()=>{await __clickPlayer();const item=__findHandle(__element('dialogBody'),dagger.handle);if(!item)throw Error('carried Dagger is missing from the native character inventory');await item.listeners.click();};
+  await clickDaggerInventory();
+  if(!__element('entityDialog').open||currentView.selected_entity.handle!==dagger.handle)throw Error('carried Dagger could not be inspected from the native inventory');
   if(!__find(__element('dialogBody'),'pickup').disabled)throw Error('carried scenario Dagger incorrectly exposed ground Pick up');
-  await __element('dialogClose').listeners.click();
-  await row.listeners.click();
-  await __element('dialogClose').listeners.click();
+  await __element('dialogDiscard').listeners.click();
   await __clickPlayer();
-  const actions=__find(__element('dialogBody'),'actionSelector');
-  if(!actions)throw Error('Character popup omitted native Actions');actions.open=true;actions.listeners.toggle();
+  const actions=__find(__element('dialogBody'),'action-catalog');
+  if(!actions)throw Error('Character popup omitted native Actions');
   const button=__find(__element('dialogBody'),'actionReadyWeapon'),hand=__find(__element('dialogBody'),'readyWeaponHand');
-  if(!button||button.disabled||button.textContent!=='Draw (2 s)'||!hand||hand.value!=='right hand')throw Error('eligible native Draw or authored free hand was not available: '+JSON.stringify({button:button&&{disabled:button.disabled,text:button.textContent},hand:hand&&hand.value,draw:[...(currentView.action_catalog.entries||[]),...(currentView.action_catalog.controls||[])].find(x=>x.action_id==='draw'),selected:currentView.selected_entity}));
-  await button.listeners.click();
-  if(currentView.time_seconds!==0||currentView.ready_weapon_action.status!=='executing'||currentView.ready_weapon_action.seconds_remaining!==2)throw Error('Draw did not submit as the first player Choice at native time zero');
-  if(!__element('actionResult').textContent.includes('awaiting two seconds'))throw Error('browser did not explain the pending Draw boundary');
+  if(!button||button.disabled||button.textContent!=='Draw'||!hand||hand.value!=='right hand')throw Error('eligible native Draw or authored free hand was not available: '+JSON.stringify({button:button&&{disabled:button.disabled,text:button.textContent},hand:hand&&hand.value,draw:[...(currentView.action_catalog.entries||[]),...(currentView.action_catalog.controls||[])].find(x=>x.action_id==='draw'),selected:currentView.selected_entity}));
+  const callsBeforeDraw=__calls.length;await button.listeners.click();
+  if(__calls.length!==callsBeforeDraw||!__element('dialogBody').children.some(e=>e.id==='actionDraftPanel'))throw Error('Draw selection submitted before explicit Commit');
+  await __element('dialogCommit').listeners.click();
+  if(currentView.time_seconds!==0||currentView.ready_weapon_action.status!=='executing'||currentView.ready_weapon_action.seconds_remaining!==2)throw Error('committed Draw did not schedule as a player Choice at native time zero');
+  if(currentView.ready_weapon_action.status!=='executing'||currentView.ready_weapon_action.seconds_remaining!==2)throw Error('browser did not retain the native two-second Draw boundary');
   await __element('advance').onclick();
   if(currentView.time_seconds!==1||currentView.ready_weapon_action.status!=='executing'||currentView.ready_weapon_action.seconds_remaining!==1||currentView.character.inventory.items[0].status!=='carried; not readied')throw Error('browser displayed readiness at the first boundary');
   await __element('advance').onclick();
   if(currentView.time_seconds!==2||currentView.ready_weapon_action.status!=='completed'||currentView.ready_weapon_action.outcome!=='success'||currentView.character.inventory.items[0].status!=='readied in right hand')throw Error('browser did not display readiness after the second boundary');
   globalThis.__result=JSON.stringify({calls:__calls,time:currentView.time_seconds,inventory:currentView.character.inventory.items,
     activationRunCalls:__calls.filter(call=>call.path==='/api/generated/run').length,
-    drawCall:__calls.find(call=>call.path==='/api/generated/ready-weapon'),
+    drawCall:__calls.find(call=>call.path==='/api/generated/action-program'),
     characterText:__text(__element('dialogBody')),actionResult:__element('actionResult').textContent});
 })().then(()=>globalThis.__done=true).catch(e=>{globalThis.__failure=String(e);globalThis.__done=true});
 """# : #"""
@@ -283,19 +301,21 @@ globalThis.__done=false;globalThis.__failure='';globalThis.__result='';
   const c=__element('map'),dialog=__element('entityDialog');
   if(__element('characterPanel').children.length)throw Error('expanded character sheet remains in page');
   await __clickPlayer();
-  if(!dialog.open||__element('dialogTitle').textContent!==currentView.player.name)throw Error('player marker did not open the player popup');
+  if(!dialog.open||!__element('dialogTitle').textContent.startsWith(currentView.player.name))throw Error('player marker did not open the player popup');
   let body=__text(__element('dialogBody'));
-  if(!body.includes('Identity and experience')||!body.includes('Initially acquired ordinary skills')||!body.includes('No items carried'))throw Error('native character projection missing from player popup');
+  if(!body.includes('Identity, Experience, Hands and Condition')||!body.includes('Initially acquired ordinary skills')||!body.includes('No items carried'))throw Error('native character projection missing from player popup: '+body);
   if(!body.includes('Age:')||!body.includes('Class XP'))throw Error('unsupported native fields are not labeled');
-  const actionDisclosure=__find(__element('dialogBody'),'actionSelector');
+  const actionDisclosure=__find(__element('dialogBody'),'action-catalog');
   if(!actionDisclosure||!__text(actionDisclosure).includes(` / ${currentView.action_catalog.entries.length} actionable`))throw Error('native Action catalog is not displayed in the player popup');
-  actionDisclosure.open=true;actionDisclosure.listeners.toggle();
+  if(!actionDisclosure)throw Error('native Action catalog is not attached to the player popup');
   if(!__find(__element('dialogBody'),'actionReadyWeapon').disabled)throw Error('unsupported Ready weapon was enabled');
   if(!__find(__element('dialogBody'),'actionPickup').disabled)throw Error('Pick up was enabled without an authorized target');
   if(__find(__element('dialogBody'),'actionRun').disabled)throw Error('native first-choice Run was unavailable');
+  const beforeRunSelection=__calls.length;
   await __find(__element('dialogBody'),'actionRun').listeners.click();
-  if(!__find(__element('dialogBody'),'actionRun').disabled)throw Error('Run remained available after native activation');
-  await __element('dialogClose').listeners.click();
+  if(__calls.filter(call=>call.path==='/api/generated/action-program').length!==0||!__find(__element('dialogBody'),'actionDraftPanel'))throw Error('selecting Run submitted before explicit Commit: '+JSON.stringify({calls:__calls.slice(beforeRunSelection),draft:!!__find(__element('dialogBody'),'actionDraftPanel')}));
+  await __element('dialogCommit').listeners.click();
+  if(!__calls.some(call=>call.path==='/api/generated/action-program'&&call.body.components[0].kind==='run')||currentView.player_action?.name!=='Run'||currentView.player_action?.outcome!==null)throw Error('Run was not committed through the native Action program: '+JSON.stringify({calls:__calls.slice(beforeRunSelection),run:currentView.action_catalog.entries.find(e=>e.action_id==='run'),player_action:currentView.player_action,error:__element('error').textContent,draft:!!activePopupActionDraft}));
   await __element('advance').onclick();
   if(currentView.time_seconds!==1||!currentView.player_action||currentView.player_action.status!=='completed')throw Error('Run did not resolve through native one-second advancement');
   __element('rate').value='sprint';await __element('rate').listeners.change();
@@ -306,35 +326,33 @@ globalThis.__done=false;globalThis.__failure='';globalThis.__result='';
   const clickTraceCount=()=>__calls.filter(call=>call.path==='/api/generated/trace'&&call.body.event==='canvas_click_received').length;
   const clickTracesBefore=clickTraceCount();
   if(movementCount()!==before||clickTraceCount()!==clickTracesBefore)throw Error('modal-blocked click reached the canvas handler');
-  await __element('dialogClose').listeners.click();
+  await __element('dialogDiscard').listeners.click();
   await __clickMap(mapView.toX(p.x),mapView.toY(p.y));
-  if(movementCount()!==before||__element('dialogTitle').textContent!==currentView.player.name)throw Error('player marker changed destination or missed popup');
-  await __element('dialogClose').listeners.click();
+  if(movementCount()!==before||!__element('dialogTitle').textContent.startsWith(currentView.player.name))throw Error('player marker changed destination or missed popup');
+  await __element('dialogDiscard').listeners.click();
   const opponent=currentView.entities.find(e=>e.category==='being');
   if(!opponent)throw Error('opponent evidence missing');
   before=movementCount();await __clickMap(mapView.toX(opponent.position_meters.x),mapView.toY(opponent.position_meters.y));
   body=__text(__element('dialogBody'));
   if(movementCount()!==before||!body.includes(opponent.type)||!body.includes(opponent.present_state)||body.includes('Total native XP')||body.includes('inventory'))throw Error('opponent popup exceeded observer projection or changed movement');
-  const targetActions=__find(__element('dialogBody'),'actionSelector');if(!targetActions||!__text(targetActions).includes(`Your Actions targeting ${opponent.name}`)||!__text(targetActions).includes(` / ${currentView.action_catalog.entries.length} actionable`))throw Error('opponent inspection did not expose the player-authorized Action catalog for that target: '+JSON.stringify({target:opponent&&opponent.name,summary:targetActions&&targetActions.children[0]&&targetActions.children[0].textContent,text:targetActions&&__text(targetActions).slice(0,500),selectedBeing:currentView.selected_being&&currentView.selected_being.identity&&currentView.selected_being.identity.display_name,catalog:currentView.action_catalog,calls:__calls.map(c=>c.path)}));
-  await __element('dialogClose').listeners.click();
+  const targetActions=__find(__element('dialogBody'),'player-target-actions');if(!targetActions||!__text(targetActions).includes(`Your Actions targeting ${opponent.name}`)||__find(targetActions,'actionRun'))throw Error('opponent inspection exposed an editable player Action catalog or omitted the read-only target summary');
+  await __element('dialogDiscard').listeners.click();
   const shield=currentView.entities.find(e=>e.category==='object'&&e.type.toLowerCase()==='shield');
   if(!shield)throw Error('Shield evidence missing');
-  const shieldRow=__element('entities').children.find(e=>e.dataset.handle===shield.handle);
-  if(!shieldRow||__text(shieldRow).includes('Shield · Shield'))throw Error('default duplicate name/type label remains');
-  before=movementCount();await __clickMap(mapView.toX(shield.position_meters.x),mapView.toY(shield.position_meters.y));
-  if(movementCount()!==before||!__text(__element('dialogBody')).includes('Weight: Unavailable from observer evidence'))throw Error('Object popup did not preserve movement/authority boundary');
-  await __element('dialogClose').listeners.click();
+  before=movementCount();await __inspectMapEntity(shield);
+  if(movementCount()!==before||!__text(__element('dialogBody')).includes('Weight: Unavailable from observer evidence')||__element('dialogTitle').textContent!==shield.name)throw Error('Object popup did not preserve movement, concise identity, or authority boundary');
+  await __element('dialogDiscard').listeners.click();
   const daggers=currentView.entities.filter(e=>e.category==='object'&&e.type==='Dagger');
   if(daggers.length<2||daggers[0].handle===daggers[1].handle)throw Error('duplicate-type Objects lost separate handles');
-  before=movementCount();await __element('entities').children.find(e=>e.dataset.handle===daggers[0].handle).listeners.click();
-  if(movementCount()!==before)throw Error('Entity list inspection changed destination');
-  await __element('dialogClose').listeners.click();
-  await __element('entities').children.find(e=>e.dataset.handle===daggers[1].handle).listeners.click();
-  if(currentView.selected_entity.handle!==daggers[1].handle)throw Error('second same-type Object was not independently selectable');
-  await __element('dialogClose').listeners.click();
+  before=movementCount();await __inspectMapEntity(daggers[0]);
+  if(movementCount()!==before||currentView.selected_entity?.handle!==daggers[0].handle)throw Error('map inspection did not preserve the first distinct Dagger identity');
+  await __element('dialogDiscard').listeners.click();
+  await __inspectMapEntity(daggers[1]);
+  if(currentView.selected_entity?.handle!==daggers[1].handle)throw Error('second same-type Object was not independently selectable through map inspection');
+  await __element('dialogDiscard').listeners.click();
   const initialObject=daggers[0];
   if(!initialObject)throw Error('generated object was not visible on the map');
-  before=movementCount();await __clickMap(mapView.toX(initialObject.position_meters.x),mapView.toY(initialObject.position_meters.y));
+  before=movementCount();await __inspectMapEntity(initialObject);
   if(movementCount()!==before)throw Error('Object inspection changed destination');
   let pickupEntry=currentView.action_catalog.entries.find(e=>e.name==='Pick up');
   if(pickupEntry.status!=='unavailable'||!pickupEntry.reason.includes('same hex'))throw Error('remote Object incorrectly enabled Pick up');
@@ -344,7 +362,7 @@ globalThis.__done=false;globalThis.__failure='';globalThis.__result='';
   const renamedEvidence=currentView.entities.find(e=>e.name==='Renamed Dagger');
   if(!renamedEvidence)throw Error('renamed Object evidence missing before movement');
   before=movementCount();
-  await __element('dialogClose').listeners.click();
+  await __element('dialogDiscard').listeners.click();
   before=movementCount();openHexPopup(renamedEvidence.cell,$('map'));
   const moveToHex=__find(__element('dialogBody'),'moveToSelectedHex');
   if(!moveToHex||moveToHex.disabled)throw Error('hex inspector did not offer an actionable destination');
@@ -353,21 +371,23 @@ globalThis.__done=false;globalThis.__failure='';globalThis.__result='';
   __element('rate').value='walk';await __element('rate').listeners.change();
   __element('rate').value='sprint';const optionRequest=__element('rate').listeners.change();
   const advanceRequest=__element('advance').onclick();await Promise.all([optionRequest,advanceRequest]);
-  const visibleObject=renamedEvidence&&__findHandle(__element('entities'),renamedEvidence.handle);
-  if(!visibleObject)throw Error('renamed object disappeared after movement');
-  await visibleObject.listeners.click();
+  if(!renamedEvidence||!currentView.entities.some(e=>e.handle===renamedEvidence.handle))throw Error('renamed object disappeared after movement');
+  await __inspectMapEntity(renamedEvidence);
   if(__find(__element('dialogBody'),'pickup').disabled)throw Error('same-hex object was not pickup-eligible after arrival: player='+JSON.stringify(currentView.player.cell)+' object='+JSON.stringify(renamedEvidence.cell)+' destination='+JSON.stringify(__calls.filter(call=>call.path==='/api/generated/destination').slice(-1)[0]?.body));
-  await __element('dialogClose').listeners.click();
+  await __element('dialogDiscard').listeners.click();
   await __clickPlayer();
   if(__find(__element('dialogBody'),'actionPickup').disabled)throw Error('selector disagrees with same-hex Object popup eligibility');
+  const beforePickupSelection=__calls.length;
   await __find(__element('dialogBody'),'actionPickup').listeners.click();
-  if(!__find(__element('dialogBody'),'actionPickup').disabled)throw Error('pending native Pick up was not disabled');
-  await __element('dialogClose').listeners.click();
+  if(__calls.slice(beforePickupSelection).some(call=>call.path==='/api/generated/action-program')||!__find(__element('dialogBody'),'actionDraftPanel'))throw Error('selecting Pick up submitted before explicit Commit');
+  await __element('dialogCommit').listeners.click();
+  if(!__calls.slice(beforePickupSelection).some(call=>call.path==='/api/generated/action-program'&&call.body.components[0].kind==='pickup')||__element('entityDialog').open||__serverState.pickup_action?.status!=='executing')throw Error('committed native Pick up was not accepted: '+JSON.stringify({calls:__calls.slice(beforePickupSelection),pickup:__serverState.pickup_action,error:__element('error').textContent}));
+  await __element('dialogDiscard').listeners.click();
   await __element('advance').onclick();
-  if(!__find(__element('dialogBody'),'actionPickup').disabled)throw Error('Pick up stayed available after acquisition');
-  const carried=__findHandle(__element('entities'),renamedEvidence.handle);
-  if(!carried)throw Error('carried display name was not retained');
   await __clickPlayer();
+  if(!__find(__element('dialogBody'),'actionPickup').disabled)throw Error('Pick up stayed available after acquisition');
+  const carried=currentView.character.inventory.items.find(item=>item.handle===renamedEvidence.handle);
+  if(!carried||carried.name!=='Renamed Dagger')throw Error('carried display name was not retained in observer-authorized inventory');
   body=__text(__element('dialogBody'));
   if(!body.includes('Renamed Dagger')||!body.includes('readied in left hand')||!body.includes('Represented carried weight'))throw Error('committed inventory did not refresh in character popup');
   const readyButton=__find(__element('dialogBody'),'actionReadyWeapon'),readyHand=__find(__element('dialogBody'),'readyWeaponHand');
@@ -387,10 +407,12 @@ globalThis.__done=false;globalThis.__failure='';globalThis.__result='';
   __refreshActionCatalog();show(__serverState);
   const drawEntry=[...(currentView.action_catalog.entries||[]),...(currentView.action_catalog.controls||[])].find(e=>e.action_id==='draw'||e.name.toLowerCase()==='ready weapon');
   const drawButton=__find(__element('dialogBody'),'actionReadyWeapon'),drawHand=__find(__element('dialogBody'),'readyWeaponHand');
-  if(drawEntry.status!=='available'||drawEntry.display_name!=='Draw (2 s)'||!drawButton||drawButton.disabled||!drawHand||drawHand.value!=='right hand')throw Error('explicit native Draw prerequisites did not reach the browser selector');
-  await drawButton.listeners.click();
-  if(!currentView.ready_weapon_action||currentView.ready_weapon_action.status!=='executing'||currentView.ready_weapon_action.seconds_remaining!==2)throw Error('browser Draw Choice did not show a pending two-second Action');
-  if(!__calls.some(call=>call.path==='/api/generated/ready-weapon'&&call.body.handle===initialObject.handle&&call.body.hand==='right hand'))throw Error('browser did not submit the selected handle and free native hand');
+  if(drawEntry.status!=='available'||drawEntry.display_name!=='Draw (2 s)'||!drawButton||drawButton.disabled||drawButton.textContent!=='Draw'||!drawHand||drawHand.value!=='right hand')throw Error('explicit native Draw prerequisites did not reach the browser selector');
+  const callsBeforeDraw=__calls.length;await drawButton.listeners.click();
+  if(__calls.slice(callsBeforeDraw).some(call=>call.path==='/api/generated/action-program'||call.path==='/api/generated/ready-weapon')||!__find(__element('dialogBody'),'actionDraftPanel'))throw Error('selecting Draw submitted before Commit');
+  await __element('dialogCommit').listeners.click();
+  if(!currentView.ready_weapon_action||currentView.ready_weapon_action.status!=='executing'||currentView.ready_weapon_action.seconds_remaining!==2)throw Error('committed browser Draw did not show a pending two-second Action');
+  if(!__calls.some(call=>call.path==='/api/generated/action-program'&&call.body.components[0].kind==='ready-weapon'&&call.body.components[0].handle===initialObject.handle&&call.body.components[0].hand==='right hand'))throw Error('browser did not Commit the selected handle and free native hand');
   await __element('advance').onclick();
   if(currentView.ready_weapon_action.status!=='executing'||currentView.ready_weapon_action.seconds_remaining!==1||currentView.character.inventory.items[0].status!=='carried; not readied')throw Error('browser exposed Draw readiness before its second boundary');
   await __element('advance').onclick();
@@ -401,7 +423,7 @@ globalThis.__done=false;globalThis.__failure='';globalThis.__result='';
   await inventoryButton.listeners.click();
   body=__text(__element('dialogBody'));
   if(!body.includes('State: carried')||!body.includes('Renamed Dagger'))throw Error('carried Object popup did not reflect committed state');
-  await __element('dialogClose').listeners.click();
+  await __element('dialogDiscard').listeners.click();
   if(dialog.open||!__element('map').focused)throw Error('popup close or focus restoration failed');
   const carriedEntity=currentView.selected_entity;
   const runCountBeforeMovement=__calls.filter(call=>call.path==='/api/generated/run').length;
@@ -409,10 +431,10 @@ globalThis.__done=false;globalThis.__failure='';globalThis.__result='';
   const freshPosition=currentView.player.position_meters;
   const destination=__targetCell;
   await __clickPlayer();
-  const freshActions=__find(__element('dialogBody'),'actionSelector');
+  const freshActions=__find(__element('dialogBody'),'action-catalog');
   if(!freshActions)throw Error('Player marker Actions did not reopen after fresh Generate');
-  freshActions.open=true;freshActions.listeners.toggle();
-  await __element('dialogClose').listeners.click();
+  if(!freshActions)throw Error('refreshed native Action catalog is missing');
+  await __element('dialogDiscard').listeners.click();
   const freshBefore=movementCount();
   __element('rate').value='walk';
   openHexPopup(destination,$('map'));
@@ -446,7 +468,7 @@ globalThis.__done=false;globalThis.__failure='';globalThis.__result='';
     refusalCategory:__element('error').dataset.refusalCategory||'',
     entityDetails:body,pickupStatus:'Pick up accepted',renameStatus:'renamed',finalEntity:carriedEntity,
     characterSummary:playerSummary,characterInventory:carriedInventory,
-    entityLabels:__element('entities').children.map(__text),actionCatalog:currentView.action_catalog});
+    entityLabels:__hoverLabels,actionCatalog:currentView.action_catalog});
 })().then(()=>globalThis.__done=true).catch(e=>{globalThis.__failure=String(e);globalThis.__done=true});
 """#
 

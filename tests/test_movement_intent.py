@@ -48,7 +48,7 @@ class TestNativeMovementIntent(unittest.TestCase):
         destination = HexAddress(3, 2)
         self.player.set_position(self.layout.center_position(origin))
         self.opponent.set_position(self.layout.center_position(occupied))
-        self.player.set_hex_facing(0)
+        self.player.set_hex_facing(3)
         intent = MovementIntent(self.player.id,
             self.layout.center_position(destination), "sprint", "occupied-route", 1)
         before = self.player.get_position()
@@ -90,7 +90,7 @@ class TestNativeMovementIntent(unittest.TestCase):
         self.assertEqual(refused.exception.code, "unknown_path")
         self.assertEqual(self.encounter.time, 0)
 
-    def test_movement_refuses_ground_object_cell_without_clearance_geometry(self):
+    def test_movement_passes_through_geometryless_ground_object_cell_under_pt030(self):
         self.activate_run_observer()
         origin, obstruction, destination = (HexAddress(1, 2), HexAddress(2, 2),
                                             HexAddress(3, 2))
@@ -102,13 +102,14 @@ class TestNativeMovementIntent(unittest.TestCase):
         self.encounter.add_object(object_id)
         intent = MovementIntent(self.player.id, self.layout.center_position(destination),
                                 "sprint", "unknown-object-route", 1)
-        with self.assertRaises(MovementIntentRefusal) as refused:
-            self.encounter.step(1, movement_intent=intent,
-                movement_conditions=MovementRateConditions(
-                    terrain_multiplier=1.0, hampered_multiplier=1.0,
-                    direction="forward", concurrent_demanding_action=False))
-        self.assertEqual(refused.exception.code, "uncertain_path")
-        self.assertEqual(self.encounter.time, 0)
+        self.encounter.step(1, movement_intent=intent,
+            movement_conditions=MovementRateConditions(
+                terrain_multiplier=1.0, hampered_multiplier=1.0,
+                direction="forward", concurrent_demanding_action=False))
+        self.assertEqual(self.encounter.time, 1)
+        self.assertEqual(self.player.get_position(), self.layout.center_position(destination))
+        self.assertEqual(rock.get_position(), self.layout.center_position(obstruction))
+        self.assertIsNone(rock.parent_container_id)
 
     def test_explicit_movement_can_end_in_geometryless_ground_object_cell(self):
         self.activate_run_observer()
@@ -344,20 +345,19 @@ class TestNativeMovementIntent(unittest.TestCase):
 
     def test_twelve_facings_front_endpoints_are_inclusive_and_other_headings_nonforward(self):
         for facing in range(12):
-            angle = facing * 30.0
-            for offset in (-30.0, 0.0, 30.0):
-                theta = math.radians(angle + offset)
-                self.assertIs(classify_vector(facing, (math.cos(theta), math.sin(theta), 0)),
+            for offset in (-1, 0, 1):
+                vector = facing_vector((facing + offset) % 12)
+                self.assertIs(classify_vector(facing, (*vector, 0)),
                               FacingSector.FRONT)
-            for offset in (-60.0, 60.0, 90.0, 120.0, 150.0, 180.0):
-                theta = math.radians(angle + offset)
-                self.assertIs(classify_vector(facing, (math.cos(theta), math.sin(theta), 0)),
+            for offset in (-2, 2, 3, 4, 5, 6):
+                vector = facing_vector((facing + offset) % 12)
+                self.assertIs(classify_vector(facing, (*vector, 0)),
                               FacingSector.NON_FORWARD)
             self.assertEqual(classify_vector(facing, (*facing_vector(facing), 0)), FacingSector.FRONT)
             self.assertEqual(nearest_facing((*facing_vector(facing), 0)), facing)
         for lower in range(12):
             theta = math.radians((lower + .5) * 30.0)
-            self.assertEqual(nearest_facing((math.cos(theta), math.sin(theta), 0)),
+            self.assertEqual(nearest_facing((math.sin(theta), math.cos(theta), 0)),
                              min(lower, (lower + 1) % 12))
         with self.assertRaises(ValueError):
             self.player.set_hex_facing(12)
@@ -367,12 +367,12 @@ class TestNativeMovementIntent(unittest.TestCase):
         start = self.player.get_position()
         conditions = self.conditions()
         intent = MovementIntent(self.player.id,
-            CartesianPosition(start.x, start.y + 20.0, start.z), "sprint", "north", 1)
+            CartesianPosition(start.x, start.y + 1.2, start.z), "sprint", "north", 1)
         self.activate_run_observer()
         with self.assertRaises(MovementIntentRefusal) as refused:
             self.encounter.step(1, movement_intent=intent, movement_conditions=conditions)
         self.assertEqual(refused.exception.code, "unknown_facing")
-        self.player.set_hex_facing(0)
+        self.player.set_hex_facing(3)
         self.opponent.set_position(self.layout.center_position(HexAddress(4, 4)))
         self.encounter.step(1, movement_intent=intent, movement_conditions=conditions)
         end = self.player.get_position()
@@ -392,8 +392,8 @@ class TestNativeMovementIntent(unittest.TestCase):
         from activities import end_run_action
         self.player.set_position(self.layout.center_position(HexAddress(1, 2)))
         self.opponent.set_position(self.layout.center_position(HexAddress(2, 2)))
-        self.player.set_hex_facing(0)
-        self.opponent.set_hex_facing(6)
+        self.player.set_hex_facing(3)
+        self.opponent.set_hex_facing(9)
         self.player.size_category = 'medium'
         self.opponent.size_category = 'medium'
         self.player.set_ability('DEX',10)
@@ -459,7 +459,7 @@ class TestNativeMovementIntent(unittest.TestCase):
 
     def test_end_run_behind_occupant_uses_dexterity_check(self):
         action = self.declare_end_run(willing=False)
-        self.opponent.set_hex_facing(0)
+        self.opponent.set_hex_facing(3)
         self.rng.state = random.Random(1).getstate()
         for _ in range(3): self.encounter.step(1)
         receipt = self.encounter.inspect_committed(3).action(action.id)
@@ -799,8 +799,8 @@ class TestNativeMovementIntent(unittest.TestCase):
         record = self.encounter.inspect_committed(1)
         self.assertEqual(record.target(self.player.id).position, after[0])
         self.assertEqual(record.target(self.opponent.id).position, after[1])
-        self.assertEqual(self.player.hex_facing, 0)
-        self.assertEqual(self.opponent.hex_facing, 3)
+        self.assertEqual(self.player.hex_facing, 3)
+        self.assertEqual(self.opponent.hex_facing, 0)
         self.assertEqual(self.rng.state, random.Random(self.candidate.root_seed).getstate())
         self.assertEqual(random.getstate(), self.global_rng)
 
@@ -884,7 +884,7 @@ class TestNativeMovementIntent(unittest.TestCase):
         self.opponent.set_position(self.layout.center_position(HexAddress(4, 4)))
         destination = CartesianPosition(start.x, start.y + 20.0, start.z)
         intent = MovementIntent(self.player.id, destination, "walk", "turn-north", 1,
-                                facing_policy="turn", target_facing=3)
+                                facing_policy="turn", target_facing=0)
         seen = []
         import interval_staging
         original = interval_staging.capture_observer_context
@@ -895,8 +895,8 @@ class TestNativeMovementIntent(unittest.TestCase):
         with patch.object(interval_staging, "capture_observer_context", capture):
             self.encounter.step(1, movement_intent=intent,
                                 movement_conditions=self.conditions(demanding=False))
-        self.assertEqual(self.player.hex_facing, 3)
-        self.assertEqual(seen, [3])
+        self.assertEqual(self.player.hex_facing, 0)
+        self.assertEqual(seen, [0])
         self.assertGreater(self.player.get_position().y, start.y)
         self.assertEqual(self.encounter.inspect_committed(1).action(action.id).facts.outcome, "success")
 
@@ -910,7 +910,7 @@ class TestNativeMovementIntent(unittest.TestCase):
                             tuple(self.encounter.aware_beings(self.opponent.id)))
         destination = CartesianPosition(start.x, start.y + 0.5, start.z)
         intent = MovementIntent(self.player.id, destination, "walk", "rollback-turn", 1,
-                                facing_policy="turn", target_facing=3)
+                                facing_policy="turn", target_facing=0)
         import atomic_publication
         import transactional_progression
         original = atomic_publication.publish_interval_candidate
@@ -994,8 +994,8 @@ class TestNativeMovementIntent(unittest.TestCase):
         self.opponent.set_position(CartesianPosition(0.0, 0.0, 0.0))
         self.player.set_hit_points(100)
         self.opponent.set_hit_points(100)
-        self.player.set_hex_facing(0)       # forward is away from the attacker
-        self.opponent.set_hex_facing(6)     # attacker faces the player
+        self.player.set_hex_facing(3)       # forward is away from the attacker
+        self.opponent.set_hex_facing(9)     # attacker faces the player
         self.session.choose_run()
         activation = MovementIntent(self.player.id,
             CartesianPosition(3.0, 0.0, 0.0), "walk", "yield-activation", 1,

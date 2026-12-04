@@ -108,8 +108,14 @@ class TestEncounterCycle(unittest.TestCase):
     def test_schedule_multiple_actions_by_due_time_then_queue_order(self):
         self.initiate()
         late = self.make_action(kind='late')
-        early = self.make_action(kind='early')
-        same = self.make_action(kind='same')
+        early_actor = self.universe.get_object_by_id(
+            self.universe.make_being('Human', 'Early actor'))
+        same_actor = self.universe.get_object_by_id(
+            self.universe.make_being('Human', 'Same-time actor'))
+        self.encounter.add_being(early_actor.id)
+        self.encounter.add_being(same_actor.id)
+        early = self.make_action(actor=early_actor.id, kind='early')
+        same = self.make_action(actor=same_actor.id, kind='same')
         late.end_time = 10
         early.end_time = 8
         same.end_time = 8

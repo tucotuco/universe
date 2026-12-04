@@ -993,12 +993,7 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
                  'Ready consumption does not match the held weapon used by this Action')
         return effect.target_id, ('ready_consumption', action.id, effect.object_id, effect.ready_action_id)
     if type(effect) is DelayDefenseEffect:
-        _require(action.family == 'delay' and proposal.outcome == 'success'
-                 and effect.target_id == action.actor_id and recipient.category == 'being'
-                 and action.target_id is None and action.instrument_id is None
-                 and effect.defense == action.data.get('strategy', {}).get('defense', 0),
-                 'Delay defense effect differs from the declared waiting Action')
-        return effect.target_id, ('delay_defense', action.id, effect.defense)
+        raise SettlementIntegrityError('Delay cannot create or distribute a defensive allocation')
     if type(effect) is ProjectileReleaseEffect:
         if action.family == 'shoot':
             from archery_catalog import siege_engine_profile_for
@@ -1292,12 +1287,15 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
         actor_strength = actor.data.get('abilities', {}).get('STR')
         try:
             maximum_weight = maximum_throwable_weight_lb(actor_strength)
-            expected_duration = (4 if recipient.category == 'weapon'
+            base_duration = (4 if recipient.category == 'weapon'
                 else object_throw_preparation_seconds(actor_strength,
                                                        recipient.data.get('weight')))
             expected_load_reference = heavy_load_throw_reference_lb(actor_strength)
         except (KeyError, TypeError, ValueError) as exc:
             raise SettlementIntegrityError('Throw lacks supported Strength, weight, or timing facts') from exc
+        from action_evaluation import _timing_adjustment
+        expected_duration = max(1, base_duration -
+            _timing_adjustment(action.data.get('strategy', {})))
         _require(action.family == 'throw' and proposal.outcome == 'released'
                  and action.instrument_id == effect.target_id
                  and recipient.category in ('object','weapon'),
@@ -1576,8 +1574,7 @@ def _validate_complete_outcome(proposal, action, entities, snapshot):
     _require(len(preparations) == int(action.family == 'ready_preparation' and proposal.outcome == 'success'),
              'missing/extra native Ready preparation effect')
     delays = [e for e in effects if type(e) is DelayDefenseEffect]
-    _require(len(delays) == int(action.family == 'delay' and proposal.outcome == 'success'),
-             'missing/extra native Delay defense selection')
+    _require(not delays, 'Delay cannot create or distribute a defensive allocation')
     drops=[e for e in effects if type(e) is DropObjectEffect]
     _require(len(drops)==int((action.family=='disarm' and proposal.outcome=='disarmed')
                               or (action.family=='drop' and proposal.outcome=='success')),

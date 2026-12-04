@@ -228,18 +228,12 @@ def _export_save_coordinated(encounter, *, recipient_bindings=()):
         # refuse this bundle rather than mix two valid but different cuts.
         validate_checkpoint_candidate(
             encounter.universe, encounter, candidate, quiescent=True)
-        if len(encounter_rows) == 1:
-            # Keep the established single-Encounter contract and byte-level
-            # migration behavior unchanged. Version /2 is only needed when a
-            # Save must carry independent state for multiple Encounter roots.
-            body = {"schema": LEGACY_SCHEMA,
-                    "graph_b64": base64.b64encode(graph).decode("ascii"),
-                    "history": encounter_rows[0]["history"]}
-        else:
-            body = {"schema": SCHEMA,
-                    "selected_encounter_id": encounter.id,
-                    "graph_b64": base64.b64encode(graph).decode("ascii"),
-                    "encounters": encounter_rows}
+        # /2 is the sole current native Save format, including a one-Encounter
+        # world. The old compact /1 wrapper is explicitly unsupported.
+        body = {"schema": SCHEMA,
+                "selected_encounter_id": encounter.id,
+                "graph_b64": base64.b64encode(graph).decode("ascii"),
+                "encounters": encounter_rows}
         body["sha256"] = hashlib.sha256(_canonical(body)).hexdigest()
         wire = _canonical(body)
         if len(wire) > MAX_BYTES:
@@ -299,7 +293,8 @@ def load_save(wire):
     if type(value) is not dict:
         raise NativeSaveRejected("native Save schema differs")
     if value.get("schema") == LEGACY_SCHEMA:
-        return _load_v1_save(wire)
+        raise NativeSaveRejected(
+            f"unsupported legacy native Save schema {LEGACY_SCHEMA}; expected {SCHEMA}")
     return _load_v2_save(wire, value)
 
 
@@ -317,7 +312,7 @@ def _load_v2_save(wire, value):
             or not value["selected_encounter_id"]
             or type(value["graph_b64"]) is not str
             or type(value["encounters"]) is not list
-            or len(value["encounters"]) < 2):
+            or len(value["encounters"]) < 1):
         raise NativeSaveRejected("native Save roots or Encounter table are malformed")
     rows = value["encounters"]
     ids = []
@@ -339,18 +334,18 @@ def _load_v2_save(wire, value):
         except (TypeError, ValueError, OverflowError) as exc:
             raise NativeSaveRejected("native Save Encounter RNG state is invalid") from exc
         if row["history"] is not None:
-            native_history.validate(row["history"])
-            if row["history"].get("schema") == native_history.SCHEMA:
-                # This exact current record has passed strict validation. The
-                # graph restorer and final cut comparison can reuse it; legacy
-                # schemas still pass through their authenticated migration.
-                restore_histories[identity] = row["history"]
-                restore_history_wires[identity] = native_history._canonical(
-                    row["history"])
-            else:
-                upgraded = native_history.upgrade(row["history"])
-                restore_histories[identity] = upgraded
-                restore_history_wires[identity] = native_history.encode(upgraded)
+            try:
+                native_history.validate(row["history"])
+            except native_history.NativeHistoryRejected as exc:
+                raise NativeSaveRejected(str(exc)) from exc
+            if row["history"].get("schema") != native_history.SCHEMA:
+                raise NativeSaveRejected(
+                    "unsupported legacy native history inside current Save")
+            # The current record has passed strict validation. The graph
+            # restorer and final cut comparison reuse this exact history.
+            restore_histories[identity] = row["history"]
+            restore_history_wires[identity] = native_history._canonical(
+                row["history"])
             initial = row["history"]["initial"]
             if (initial["encounter_id"] != identity
                     or row["history"]["latest_boundary"] < 0):

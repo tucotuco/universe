@@ -19,6 +19,51 @@ from object import ObjectInstance
 from weapon import WeaponInstance
 
 
+def throw_strategy_limits(actor, projectile):
+    """Return the adopted R61 Throw pool and category limits."""
+    throw_skill = actor.get_skill_level("throw") or 0
+    weapon_skill = (actor.get_weapon_skill_level(projectile.original.obj_type) or 0
+                    if type(projectile) is WeaponInstance else 0)
+    magic_bonus = (projectile.current.magic_bonus
+                   if type(projectile) is WeaponInstance else 0)
+    if type(magic_bonus) is not int or magic_bonus < 0:
+        if type(projectile) is WeaponInstance and projectile.current.is_magical:
+            return {key: None for key in ("pool", "attack", "defense", "timing", "extra_damage")}
+        magic_bonus = 0
+    def modifier(score):
+        if type(score) is not int or not 1 <= score <= 25:
+            return None
+        return -5 if score == 1 else (score - 10) // 2
+    strength = modifier(actor.STR())
+    dexterity = modifier(actor.DEX())
+    if (type(throw_skill) is not int or type(weapon_skill) is not int
+            or min(throw_skill, weapon_skill) < 0
+            or type(strength) is not int or type(dexterity) is not int):
+        return {key: None for key in ("pool", "attack", "defense", "timing", "extra_damage")}
+    pool = max(0, throw_skill + weapon_skill + magic_bonus + strength + dexterity)
+    return {"pool": pool, "attack": pool, "defense": pool,
+            "timing": max(0, throw_skill + dexterity),
+            "extra_damage": max(0, throw_skill + strength),
+            "attack_base_level": throw_skill + weapon_skill,
+            "defense_base_level": 0}
+
+
+def validate_archery_preparation_strategy(actor, launcher, strategy):
+    """Validate the timing-only allocation adopted for bow/crossbow preparation."""
+    from archery_catalog import archery_strategy_limits
+    limits = archery_strategy_limits(actor, launcher)
+    values = (strategy.attack, strategy.defense, strategy.timing,
+              strategy.extra_damage)
+    if (limits.get("pool") is None
+            or any(type(value) is not int or value < 0 for value in values)):
+        raise ValueError("archery preparation Strategy pool is unavailable or malformed")
+    if strategy.attack or strategy.defense or strategy.extra_damage:
+        raise ValueError("archery preparation permits Timing allocation only")
+    if strategy.timing > min(limits["pool"], limits["timing"]):
+        raise ValueError("archery preparation Timing exceeds its current native limit")
+    return limits
+
+
 def declare_stun(universe, encounter, actor_id, target_id, *, region, motion,
                  strategy=None, id=None):
     """Declare an adopted unarmed Stun using represented Arm/Leg weapon data."""
@@ -100,7 +145,7 @@ class ThrowAction(Action):
     def __init__(self, universe, actor_id, instrument_id, start_time, *,
                  heavy_load_reference_lb, elevation_degrees, azimuth_degrees=0.0,
                  landing_elevation_m=0.0, target_id=None, coup_de_grace=False,
-                 id=None):
+                 strategy=None, id=None):
         values = (start_time, heavy_load_reference_lb, elevation_degrees,
                   azimuth_degrees, landing_elevation_m)
         if any(type(value) not in (int, float) or not math.isfinite(value) for value in values):
@@ -133,9 +178,14 @@ class ThrowAction(Action):
                 raise ValueError('native Throw supports held weapons with the authored four-second ranged profile and weight limit')
         else:
             duration = object_throw_preparation_seconds(strength, weight)
-        super().__init__(universe, start_time, start_time + duration, 'throw', actor_id,
-                         target_id=target_id, instrument_id=instrument_id, id=id)
-        self.end_time = start_time + duration
+        from strategy import Strategy
+        strategy = strategy or Strategy()
+        timing_adjustment = strategy.timing_adjustment()
+        super().__init__(universe, start_time,
+                         start_time + max(1, duration - timing_adjustment), 'throw', actor_id,
+                         target_id=target_id, instrument_id=instrument_id,
+                         strategy=strategy, id=id)
+        self.end_time = start_time + max(1, duration - timing_adjustment)
         self.heavy_load_reference_lb = float(heavy_load_reference_lb)
         self.elevation_degrees = float(elevation_degrees)
         self.azimuth_degrees = float(azimuth_degrees)
@@ -200,7 +250,15 @@ class ThrowAction(Action):
             else object_throw_preparation_seconds(strength, weight))
         if type(obj) is WeaponInstance and obj.current.attacks.get('R', {}).get('t') != 4:
             raise ValueError('native Throw supports held weapons with the authored four-second ranged profile')
-        if self.end_time - self.start_time != expected_duration:
+        limits = throw_strategy_limits(actor, obj)
+        allocation = {key: getattr(self.strategy, key, None)
+                      for key in ("attack", "defense", "timing", "extra_damage")}
+        if (limits["pool"] is None or any(type(value) is not int or value < 0
+                                          or value > limits[key]
+                                          for key, value in allocation.items())
+                or sum(allocation.values()) > limits["pool"]):
+            raise ValueError("Throw Strategy allocation is invalid for the current native pool")
+        if self.end_time - self.start_time != max(1, expected_duration - self.strategy.timing_adjustment()):
             raise ValueError('Throw duration does not match its adopted weapon/Object timing bracket')
         if actor.get_position() is None:
             raise ValueError('Thrower requires an authored spatial position')
@@ -610,8 +668,7 @@ class ReadyPreparationAction(Action):
                                  arrow.current.weight * 0.45359237)
             except ValueError as exc:
                 raise ValueError('nock requires compatible launcher ammunition') from exc
-            from archery_catalog import validate_archery_strategy
-            validate_archery_strategy(actor, weapon, self.strategy)
+            validate_archery_preparation_strategy(actor, weapon, self.strategy)
         if self.ready_motion == 'load':
             from archery_catalog import profile_for, validate_pairing
             from hand_resources import functional_hands
@@ -637,6 +694,7 @@ class ReadyPreparationAction(Action):
                                  arrow.current.weight * 0.45359237)
             except (TypeError, ValueError) as exc:
                 raise ValueError('load requires compatible launcher ammunition') from exc
+            validate_archery_preparation_strategy(actor, weapon, self.strategy)
         if self.ready_motion == 'reload':
             from archery_catalog import profile_for
             from object import ObjectInstance
@@ -676,6 +734,8 @@ class ReadyPreparationAction(Action):
             if (expected is None or self.readying_seconds != expected
                     or self.end_time-self.start_time != expected):
                 raise ValueError('crossbow span timing differs from its launcher profile')
+            if profile_for(weapon.current.obj_type).mechanism != 'six-bolt-magazine':
+                validate_archery_preparation_strategy(actor, weapon, self.strategy)
         return PreparedSchedule.from_action(self)
 
     def resolve(self, difficulty_class):
@@ -684,20 +744,16 @@ class ReadyPreparationAction(Action):
 
 
 class DelayAction(Action):
-    """One committed second of waiting with an explicitly selected defense allocation."""
+    """Defer the next eligible Action boundary by one ordinary second."""
     DURATION_SECONDS = 1
 
-    def __init__(self, encounter, actor_id, defense=0, start_time=None, *, id=None):
-        if type(defense) is not int or defense != 0:
-            raise ValueError('Delay accepts defense allocation 0 until the adopted rules define its strategy pool')
+    def __init__(self, encounter, actor_id, start_time=None, *, id=None):
         start = encounter.time if start_time is None else start_time
         if (type(start) not in (int, float) or not math.isfinite(start)
                 or start < 0 or not float(start).is_integer()):
             raise ValueError('Delay must begin at an integer Encounter second')
-        from strategy import Strategy
         super().__init__(encounter.universe, start, start + self.DURATION_SECONDS,
                          'delay', actor_id, None, instrument_id=None,
-                         strategy=Strategy(defense=defense),
                          parent_event_id=encounter.id, id=id)
         self.encounter = encounter
         self.end_time = start + self.DURATION_SECONDS

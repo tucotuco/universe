@@ -202,7 +202,7 @@ _ARENA_TAGS = frozenset({
     'action_evaluation.StunEffect','action_evaluation.SubdualEffect',
     'action_evaluation.PullMotionEffect','action_evaluation.BullRushMotionEffect',
     'action_evaluation.BullRushTerminationEffect',
-    'action_evaluation.ReadyWeaponEffect','action_evaluation.ShieldEquipmentEffect','action_evaluation.ReadyPreparationEffect','action_evaluation.ReadyConsumptionEffect','action_evaluation.DelayDefenseEffect','action_evaluation.DropObjectEffect','action_evaluation.DisarmTakeEffect','action_evaluation.GrappleStateEffect','action_evaluation.PositionEffect','action_evaluation.ObjectGripEffect','action_evaluation.PracticeEffect',
+    'action_evaluation.ReadyWeaponEffect','action_evaluation.ShieldEquipmentEffect','action_evaluation.ReadyPreparationEffect','action_evaluation.ReadyConsumptionEffect','action_evaluation.DelayDefenseEffect','action_evaluation.DropObjectEffect','action_evaluation.DisarmTakeEffect','action_evaluation.GrappleStateEffect','action_evaluation.PositionEffect','action_evaluation.InSituPositionEffect','action_evaluation.ObjectGripEffect','action_evaluation.PracticeEffect',
     'observer_proposals.ActionOutcomeEffect','observer_proposals.LifecycleEffect',
     'observer_proposals.ReservationReleaseEffect',
     'observer_proposals.ObserverProjection','frozen_practice.PracticeProjection',

@@ -16,6 +16,7 @@ LEDGER_SCHEMA = "universe.arena-perception-ledger/2"
 EVIDENCE_SCHEMA = "universe.arena-perception-evidence/2"
 MOTION_EVIDENCE_SCHEMA = "universe.arena-perception-evidence/3"
 VISIBILITY_EVIDENCE_SCHEMA = "universe.arena-perception-evidence/4"
+OBSERVED_BEING_EVIDENCE_SCHEMA = "universe.arena-perception-evidence/5"
 POSITION_SCHEMA = "universe.cartesian-position-binary64/1"
 MAX_LEDGER_ENTITIES = 3002  # Two Beings plus the adopted 3,000-object Arena ceiling.
 MAX_HISTORY_ROWS = 16_384
@@ -25,6 +26,7 @@ _EVIDENCE_FIELDS = frozenset((
     "basis", "boundary", "category", "entity_id", "name", "observer_id",
     "position", "present_state", "time", "type_key", "owner_id", "equipment_status",
     "motion_interval", "currently_observable", "visibility_boundary",
+    "hex_facing", "posture", "injury_category",
 ))
 
 
@@ -158,6 +160,17 @@ def _evidence_data(row):
           "visible Object equipment status requires its owner identity")
     _need(fields["category"] == "object" or owner_id is None,
           "Being evidence cannot contain an Object owner")
+    _need(fields["hex_facing"] is None or type(fields["hex_facing"]) is int
+          and 0 <= fields["hex_facing"] < 12,
+          "observed Being facing is malformed")
+    _need(fields["posture"] is None or type(fields["posture"]) is str
+          and bool(fields["posture"]), "observed Being posture is malformed")
+    _need(fields["injury_category"] in (None, "essentially unaffected",
+          "slightly wounded", "wounded", "heavily wounded"),
+          "observed injury category is malformed")
+    _need(fields["category"] == "being" or all(fields[name] is None
+          for name in ("hex_facing", "posture", "injury_category")),
+          "Object evidence contains Being-only state")
     motion = fields["motion_interval"]
     _need(type(fields["currently_observable"]) is bool
           and type(fields["visibility_boundary"]) is int
@@ -175,22 +188,20 @@ def _evidence_data(row):
             fields["category"], fields["name"], fields["type_key"], position,
             state, fields["boundary"], _time_data(fields["time"]), fields["basis"],
             owner_id, equipment_status)
-    if (not fields["currently_observable"]
-            or fields["visibility_boundary"] != fields["boundary"]):
-        return (VISIBILITY_EVIDENCE_SCHEMA, *base, motion_data,
-                fields["currently_observable"], fields["visibility_boundary"])
-    if motion_data is None:
-        return (EVIDENCE_SCHEMA, *base)
-    return (MOTION_EVIDENCE_SCHEMA, *base, motion_data)
+    return (OBSERVED_BEING_EVIDENCE_SCHEMA, *base, motion_data,
+            fields["currently_observable"], fields["visibility_boundary"],
+            fields["hex_facing"], fields["posture"], fields["injury_category"])
 
 
 def _evidence_from_data(data):
     _need(type(data) is tuple and type(data[0]) is str
           and ((data[0] == EVIDENCE_SCHEMA and len(data) == 13)
                or (data[0] == MOTION_EVIDENCE_SCHEMA and len(data) == 14)
-               or (data[0] == VISIBILITY_EVIDENCE_SCHEMA and len(data) == 16)),
+               or (data[0] == VISIBILITY_EVIDENCE_SCHEMA and len(data) == 16)
+               or (data[0] == OBSERVED_BEING_EVIDENCE_SCHEMA and len(data) == 19)),
           "malformed Arena perception evidence record")
     currently_observable, visibility_boundary = True, None
+    hex_facing, posture, injury_category = None, None, None
     if data[0] == EVIDENCE_SCHEMA:
         (_, observer_id, entity_id, category, name, type_key, position, state,
          boundary, time_data, basis, owner_id, equipment_status) = data
@@ -212,7 +223,7 @@ def _evidence_from_data(data):
                   "observed motion is not canonical finite binary64")
             values.append(value)
         motion_interval = tuple(values)
-    else:
+    elif data[0] == VISIBILITY_EVIDENCE_SCHEMA:
         (_, observer_id, entity_id, category, name, type_key, position, state,
          boundary, time_data, basis, owner_id, equipment_status, motion_data,
          currently_observable, visibility_boundary) = data
@@ -236,6 +247,31 @@ def _evidence_from_data(data):
                       "observed motion is not canonical finite binary64")
                 values.append(value)
             motion_interval = tuple(values)
+        hex_facing, posture, injury_category = None, None, None
+    else:
+        (_, observer_id, entity_id, category, name, type_key, position, state,
+         boundary, time_data, basis, owner_id, equipment_status, motion_data,
+         currently_observable, visibility_boundary, hex_facing, posture,
+         injury_category) = data
+        _need(type(currently_observable) is bool and type(visibility_boundary) is int,
+              "malformed Arena visibility evidence state")
+        _need(motion_data is None or type(motion_data) is tuple and len(motion_data) == 5
+              and all(type(value) is str for value in motion_data),
+              "malformed observed motion interval")
+        if motion_data is None:
+            motion_interval = None
+        else:
+            values = []
+            for text in motion_data:
+                try:
+                    value = float.fromhex(text)
+                except ValueError as exc:
+                    raise ArenaPerceptionCheckpointRejected(
+                        "observed motion is not hexadecimal") from exc
+                _need(math.isfinite(value) and value.hex() == text,
+                      "observed motion is not canonical finite binary64")
+                values.append(value)
+            motion_interval = tuple(values)
     values = (observer_id, entity_id, category, name, type_key, state, basis)
     _need(all(type(value) is str and value for value in values),
           "Arena evidence identity and label values must be nonempty text")
@@ -246,8 +282,11 @@ def _evidence_from_data(data):
         return ArenaPerceptionEvidence(observer_id, entity_id, category, name, type_key,
             _decode_position(position), state, boundary, _decode_time(time_data), basis,
             owner_id, equipment_status, motion_interval, currently_observable,
-            visibility_boundary)
+            visibility_boundary, hex_facing, posture, injury_category)
     except (TypeError, ValueError) as exc:
+        if "visibility boundary must not precede its evidence" in str(exc):
+            raise ArenaPerceptionCheckpointRejected(
+                "Arena visibility boundary is beyond the committed boundary or precedes its evidence") from exc
         raise ArenaPerceptionCheckpointRejected(
             f"malformed Arena perception evidence value: {exc}") from exc
 

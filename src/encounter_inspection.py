@@ -220,6 +220,11 @@ def _expected_body_parts(meta, target_id, initial, disarm_landings=()):
             if effect.actor_id==target_id:expected[effect.actor_hand]=effect.target_id
             if effect.holder_id==target_id and expected.get(effect.holder_hand)==effect.target_id:
                 expected[effect.holder_hand]=None
+        elif type(effect) is ObjectGripEffect and effect.operation=='regrip':
+            if effect.actor_id == target_id:
+                expected[effect.actor_hand] = effect.target_id
+                if expected.get(effect.holder_hand) == effect.target_id:
+                    expected[effect.holder_hand] = None
         elif (type(effect) is ProjectileReleaseEffect
                 and effect.attacker_id == target_id):
             for slot, value in tuple(expected.items()):
@@ -540,12 +545,25 @@ def _validate_live_latest(encounter, targets, meta, objectives, recipients, acti
         if target.category == 'being':
             states=native_data(current['states'],(States,))
             abilities=native_data(current['abilities'],(Abilities,))
-            _require(detached(states['states']) == _expected_condition_states(
-                properties, target, meta.end)
-                and detached(abilities['abilities']) == properties['abilities']
-                and detached(current['body_parts']) == _expected_body_parts(meta, key, properties['body_parts'], disarm_landings)
-                and detached(current['armor_id']) == properties['armor_id']
-                and detached(current['experience']) == properties['experience'], 'unreceipted participant state change')
+            expected_states = _expected_condition_states(properties, target, meta.end)
+            current_states = detached(states['states'])
+            differing_state_fields = sorted(set(expected_states) | set(current_states))
+            differing_state_fields = [name for name in differing_state_fields
+                if expected_states.get(name) != current_states.get(name)]
+            participant_field_mismatches = list(differing_state_fields)
+            if detached(abilities['abilities']) != properties['abilities']:
+                participant_field_mismatches.append('abilities')
+            if detached(current['body_parts']) != _expected_body_parts(
+                    meta, key, properties['body_parts'], disarm_landings):
+                participant_field_mismatches.append('body_parts')
+            if detached(current['armor_id']) != properties['armor_id']:
+                participant_field_mismatches.append('armor_id')
+            if detached(current['experience']) != properties['experience']:
+                participant_field_mismatches.append('experience')
+            _require(not participant_field_mismatches,
+                'unreceipted participant state change'
+                + (f" (fields: {', '.join(participant_field_mismatches)})"
+                   if participant_field_mismatches else ''))
         practice = target.practice_state
         if practice is not None:
             native_data(obj.current.skills,(Skills,))
@@ -556,7 +574,25 @@ def _validate_live_latest(encounter, targets, meta, objectives, recipients, acti
                 and detached(obj._skill_practice_baselines) == practice.baselines,
                 'unreceipted practice change')
         if target.category == 'being':
-            _require(frozenset(encounter.awareness.get(key, ())) == target.aware_of, 'unreceipted awareness change')
+            # Arena publication may add an incidental, post-movement visual
+            # discovery in the same atomic boundary. Its observer-owned
+            # evidence row is the receipt for that directed Awareness change;
+            # an identity or awareness mutation without such a row still
+            # fails closed.
+            evidenced_this_boundary = set()
+            observer = objects.get(key)
+            if type(observer) is BeingInstance and encounter.arena_activation_enabled:
+                ledger = object.__getattribute__(observer, '__dict__').get(
+                    '_arena_perception_ledger')
+                history = getattr(ledger, '_history', ())
+                evidenced_this_boundary = {row.entity_id for row in history
+                    if getattr(row, 'observer_id', None) == key
+                    and getattr(row, 'category', None) == 'being'
+                    and getattr(row, 'boundary', None) == meta.end
+                    and getattr(row, 'currently_observable', False)}
+            _require(frozenset(encounter.awareness.get(key, ()))
+                == target.aware_of | frozenset(evidenced_this_boundary),
+                'unreceipted awareness change')
     for key, subject in objectives.items():
         obj = objects[key]
         ledger = obj._composition_reality if type(obj) is StatisticalGroup else obj.personal_history.reality

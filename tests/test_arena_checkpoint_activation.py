@@ -18,7 +18,8 @@ def _find_activation_node(value):
 class GeneratedArenaCheckpointActivationTests(unittest.TestCase):
     def test_first_movement_boundary_closes_receipt_before_next_strict_checkpoint_refusal(self):
         session = GeneratedArenaSession(root_seed_factory=lambda: 20261120)
-        session.generate({"starting_experience": "10000",
+        from arena_checkpoint_fixtures import generate_unstarted_checkpoint_arena
+        generate_unstarted_checkpoint_arena(session, {"starting_experience": "10000",
                           "width_cells": "5", "height_cells": "5"})
         candidate = session.active_candidate
         encounter = candidate.encounter

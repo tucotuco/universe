@@ -86,6 +86,10 @@ FIELD_ADAPTERS = {
         "allowed": 'position source_action_id target_id'.split(),
         "required": 'position source_action_id target_id'.split(),
     },
+    'action_evaluation.InSituPositionEffect': {
+        "allowed": 'kind source_action_id target_id value'.split(),
+        "required": 'kind source_action_id target_id value'.split(),
+    },
     'action_evaluation.PullMotionEffect': {
         "allowed": 'clipped_action_ids coupled_velocities source_action_id target_id velocity_m_s'.split(),
         "required": 'clipped_action_ids source_action_id target_id velocity_m_s'.split(),
@@ -582,8 +586,8 @@ FIELD_ADAPTERS = {
         "required": '_current _history environment observer_id'.split(),
     },
     'arena_perception.ArenaPerceptionEvidence': {
-        "allowed": 'basis boundary category entity_id name observer_id position present_state time type_key owner_id equipment_status motion_interval currently_observable visibility_boundary'.split(),
-        "required": 'basis boundary category entity_id name observer_id position present_state time type_key owner_id equipment_status motion_interval currently_observable visibility_boundary'.split(),
+        "allowed": 'basis boundary category entity_id name observer_id position present_state time type_key owner_id equipment_status motion_interval currently_observable visibility_boundary hex_facing posture injury_category'.split(),
+        "required": 'basis boundary category entity_id name observer_id position present_state time type_key owner_id equipment_status motion_interval currently_observable visibility_boundary hex_facing posture injury_category'.split(),
     },
 }
 

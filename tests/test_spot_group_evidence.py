@@ -88,8 +88,8 @@ class TestSpotGroupEvidence(unittest.TestCase):
                                 and row.effect.target_id == action.actor_id for row in record.effects))
             self.assertEqual(record.facts.metadata and dict(record.facts.metadata)['evidence_kind'],
                              'exact_visible_aggregate_count')
-        self.assertTrue(encounter.is_aware(observers[0].id, group.id))
-        self.assertTrue(encounter.is_aware(observers[1].id, group.id))
+        self.assertFalse(encounter.is_aware(observers[0].id, group.id))
+        self.assertFalse(encounter.is_aware(observers[1].id, group.id))
         # Awareness/evidence of the aggregate Group does not provide a Being
         # target or reveal any latent individual slot.
         self.assertEqual(encounter.aware_beings(observers[0].id), [])

@@ -6,7 +6,7 @@ __version__ = "location.py 2024-05-12T15:52-03:00"
 
 # TODO: 
 
-#import json
+import json
 
 from identifiable import Identifiable
 
@@ -53,7 +53,10 @@ class Location(Identifiable):
         return json.dumps(data, default=handle_circular_refs, sort_keys=False, indent=2)
 
     def to_lat_long(self, location_id):
-    
+        raise NotImplementedError("icosahedral Location conversion is not implemented")
+
     def from_lat_long(self, lat, long):
-    
+        raise NotImplementedError("latitude/longitude Location conversion is not implemented")
+
     def to_ne(self):
+        raise NotImplementedError("north/east Location conversion is not implemented")

@@ -110,9 +110,11 @@ def _definition_from_data(data):
         "challenge_rating", "max_speed", "abilities", "skills", "senses",
         "vulnerabilities", "resistances", "immunities", "languages", "psionics",
         "spells", "traits", "states", "actions", "reactions", "body_parts",
-        "armor_id", "physiology_id",
+        "armor_id", "physiology_id", "ready_profiles",
     }
     row = _strict(data, keys, "Being definition")
+    if row["ready_profiles"] is not None:
+        _fail("Being definition cannot declare a separate Ready operation")
     speed = _strict(row["max_speed"], {"speeds"}, "Being speed")
     abilities = _strict(row["abilities"], {"abilities"}, "Being abilities")
     skills = _strict(row["skills"], {"skills", "weapon_skills"}, "Being skills")
@@ -156,6 +158,9 @@ def _definition_from_data(data):
             row["body_parts"], row["armor_id"], row["physiology_id"], row["race"],
             row["discovery_dc"],
         )
+        # BeingDefinition inherits the ObjectDefinition placeholder but has no
+        # separate Ready operation; preserve its canonical inherited None.
+        definition.ready_profiles = None
     except Exception as exc:
         raise CombinedBeingCheckpointError(f"native BeingDefinition reconstruction refused: {exc}") from exc
     if _canonical(_definition_data(definition)) != _canonical(data):
@@ -173,7 +178,7 @@ def _instance_signature(being):
         "possessions", "weapons", "strategy", "physical_fatigue", "physiology_id",
         "fatigue_level", "effective_fitness", "exertion", "skill_experience",
         "skill_use_history", "_skill_practice_baselines", "personal_history", "_posture",
-        "size_category",
+        "size_category", "_arena_search_object_ledger",
     }
     if set(being.__dict__) != expected_fields:
         _fail("Being has unknown or missing instance state")
@@ -193,6 +198,7 @@ def _instance_signature(being):
             or being.get_posture() is not None
             or being.parent_container_id is not None or being.spatial_state is not None
             or being.geometry is not None or being.visual_occlusion is not None
+            or being._arena_search_object_ledger is not None
             or type(being.possessions) is not list or being.possessions != []
             or type(being.weapons) is not list or being.weapons != []):
         _fail("only a pristine, unplaced, unequipped Being with unknown hex facing is supported")

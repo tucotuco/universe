@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 from types import MappingProxyType
 import weakref
+from checkpoint_node_identity import owned_node_ref
 
 SCHEMA = 'universe.checkpoint-inventory-draft/1'
 _AUTHORITATIVE_DECISIONS_PATH = (
@@ -24,12 +25,6 @@ _AUTHORITATIVE_DECISIONS_PATH = (
 
 class CheckpointRejected(ValueError):
     pass
-
-
-def owned_node_ref(path):
-    """Compact stable checkpoint-local ID for a synthetic graph node."""
-    encoded=json.dumps(path,ensure_ascii=True,separators=(',',':'))
-    return ('owned-node',hashlib.sha256(encoded.encode('ascii')).hexdigest())
 
 
 @dataclass(frozen=True)
@@ -96,7 +91,7 @@ _CATALOG = {
     'scheduling':'PreparedSchedule', 'action_settlement':'TargetCandidate',
     'atomic_publication':'PublishedInterval TargetIntervalRecord ObjectiveCommitProvenance',
     'encounter_inspection':'CommittedBoundaryRecord EntityInspection DisarmLandingReceipt',
-    'action_evaluation':'ActionView ActionProposal DamageEffect ProtectionEffect FatalEffect PracticeEffect AwarenessEffect DefenseEffect DelayDefenseEffect ProjectileReleaseEffect EffectIdentity IdentifiedEffect PickupEffect ReadyWeaponEffect ShieldEquipmentEffect ReadyPreparationEffect ReadyConsumptionEffect DropObjectEffect DisarmTakeEffect DisarmLandingPendingEffect GrappleStateEffect PositionEffect ObjectGripEffect StunEffect SubdualEffect PullMotionEffect BullRushMotionEffect BullRushTerminationEffect',
+    'action_evaluation':'ActionView ActionProposal DamageEffect ProtectionEffect FatalEffect PracticeEffect AwarenessEffect DefenseEffect DelayDefenseEffect ProjectileReleaseEffect EffectIdentity IdentifiedEffect PickupEffect ReadyWeaponEffect ShieldEquipmentEffect ReadyPreparationEffect ReadyConsumptionEffect DropObjectEffect DisarmTakeEffect DisarmLandingPendingEffect GrappleStateEffect PositionEffect InSituPositionEffect ObjectGripEffect StunEffect SubdualEffect PullMotionEffect BullRushMotionEffect BullRushTerminationEffect',
     'observer_proposals':'RecipientIdentity ObservationEffect InterpretationEffect BeliefAcquisitionEffect LocationObservationEffect ObjectObservationEffect TestimonyEffect AccountDeliveryEffect ActionOutcomeEffect LifecycleEffect ReservationReleaseEffect PostCommitNotificationIntent ObserverProjection BeliefProjection AccountsProjection LocationEvidenceProjection ObjectEvidenceProjection FrozenLocationEvidence ObjectiveUse',
     'interval_staging':'AuthorityReference StartFence RegistrationIntent QueueProjection',
 }

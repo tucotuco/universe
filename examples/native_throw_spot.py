@@ -108,7 +108,9 @@ def run_native_throw_spot(seed=3):
     assert evidence.projectile_status == boundary6.target(scene['projectile'].id).projectile_state.status == 'in_flight'
     assert scene['spot'].resolution.outcome == 'success'
     assert scene['second_spot'].resolution.outcome == 'failure'
-    assert enc.is_aware(scene['spotter'].id, scene['projectile'].id)
+    # Object discovery lives in the observer-owned evidence ledger, not the
+    # Being-to-Being Encounter Awareness relation.
+    assert not enc.is_aware(scene['spotter'].id, scene['projectile'].id)
     assert not enc.is_aware(scene['second'].id, scene['projectile'].id)
     assert not enc.is_aware(scene['runner'].id, scene['projectile'].id)
     assert scene['second_evidence'].observations == ()

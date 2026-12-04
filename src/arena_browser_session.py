@@ -3508,7 +3508,7 @@ class GeneratedArenaSession:
         normalized = []
         for component in payload["components"]:
             targetless = (type(component) is dict and (
-                component.get("kind") in ("dodge-prepare", "delay")
+                component.get("kind") in ("dodge-prepare", "delay", "run")
                 or component.get("kind") == "in-situ-position"
                 or component.get("kind") == "deflect"
                 or component.get("kind") == "shoot"
@@ -3575,7 +3575,7 @@ class GeneratedArenaSession:
                 if actor_ledger is None or actor_ledger.observer_id != actor.id:
                     raise ArenaBrowserRequestError("Selected Action actor has no observer-owned evidence.")
                 fixed_shoot = component["kind"] == "shoot" and component.get("aim_mode") == "fixed"
-                entity_id = (None if component["kind"] in ("dodge-prepare", "delay", "deflect", "in-situ-position") or fixed_shoot else
+                entity_id = (None if component["kind"] in ("dodge-prepare", "delay", "run", "deflect", "in-situ-position") or fixed_shoot else
                     next((key for key, value in self._view_handles.items()
                           if value == component["handle"]), None))
                 evidence = None if entity_id is None else next(
@@ -3611,7 +3611,9 @@ class GeneratedArenaSession:
                         raise ArenaBrowserRequestError("Only an authored two-participant Rope tug permits a second Puller.")
                     action = Action(candidate.universe, start, start + 1, "pull",
                         actor.id, entity_id, None, strategy=strategy)
-                    action.pull_direction = unit_horizontal((math.cos(angle), math.sin(angle), 0.0))
+                    # Pull's selector uses the native Arena heading convention:
+                    # zero is north and headings advance clockwise.
+                    action.pull_direction = unit_horizontal((math.sin(angle), math.cos(angle), 0.0))
                     action.pull_target_willing = component["willing"]
                     action.end_time = start + 1
                 elif kind == "touch":
@@ -3711,6 +3713,10 @@ class GeneratedArenaSession:
                         action.new_facing = component["value"]
                     else:
                         action.new_posture = component["value"]
+                elif kind == "run":
+                    from activities import RunAction
+                    action = RunAction(candidate.universe, player.id, encounter.time,
+                        duration=1, minimum_distance=0.1, experience=0)
                 elif kind == "delay":
                     from activities import DelayAction
                     if set(component) != {"kind"}:
@@ -5807,8 +5813,8 @@ class GeneratedArenaSession:
                     "direction_options": tuple(index for index in range(12)
                         if player.hex_facing is not None and
                         __import__('hex_facing').classify_vector(player.hex_facing,
-                            (math.cos(math.radians(index * 30)),
-                             math.sin(math.radians(index * 30)), 0.0)).value == 'non_forward'),
+                            (math.sin(math.radians(index * 30)),
+                             math.cos(math.radians(index * 30)), 0.0)).value == 'non_forward'),
                     "requires_willingness": True, "duration_seconds": 1})
                 continue
             elif name.casefold() in ("grab being", "hold being", "break hold", "release grip", "grapple", "grapple escape", "takedown", "reverse", "pin from above", "pin from below", "trip", "bull rush", "overrun", "end-run") and not (name.casefold() == "release grip" and selected is not None and selected.get("category") == "object"):
@@ -5960,8 +5966,8 @@ class GeneratedArenaSession:
                         if row.native.being.hex_facing is not None
                         and __import__('hex_facing').classify_vector(
                             row.native.being.hex_facing,
-                            (math.cos(math.radians(direction * 30)),
-                             math.sin(math.radians(direction * 30)), 0.0)).value == 'non_forward')}
+                            (math.sin(math.radians(direction * 30)),
+                             math.cos(math.radians(direction * 30)), 0.0)).value == 'non_forward')}
                     for index, row in enumerate(candidate.participants)
                     if self._authored_scenario_id == "physical-rope-tug-demo"
                     and self._view_handles.get(row.native.being.id) is not None]
@@ -7085,8 +7091,8 @@ class GeneratedArenaSession:
             active_grips, _controls = active_contact_state(candidate.encounter)
             pull_directions = tuple(index for index in range(12)
                 if player.hex_facing is not None and classify_vector(
-                    player.hex_facing, (math.cos(math.radians(index * 30)),
-                        math.sin(math.radians(index * 30)), 0.0)).value == 'non_forward')
+                    player.hex_facing, (math.sin(math.radians(index * 30)),
+                        math.cos(math.radians(index * 30)), 0.0)).value == 'non_forward')
             has_grip = (any(row[1] == player.id and row[2] == entity_id
                             for row in active_grips) if selected.get("category") == "being"
                 else any(row[0] == entity_id and row[2] == player.id
@@ -7111,8 +7117,8 @@ class GeneratedArenaSession:
                             "direction_options": tuple(index for index in range(12)
                                 if being.hex_facing is not None and
                                 __import__('hex_facing').classify_vector(being.hex_facing,
-                                    (math.cos(math.radians(index * 30)),
-                                     math.sin(math.radians(index * 30)), 0.0)).value == 'non_forward')})
+                                    (math.sin(math.radians(index * 30)),
+                                     math.cos(math.radians(index * 30)), 0.0)).value == 'non_forward')})
             else:
                 actor_options = []
             if has_grip or actor_options:
@@ -8626,8 +8632,12 @@ class GeneratedArenaSession:
                 raise ArenaBrowserRequestError("entity is no longer perceived by this observer")
             if name:
                 self._display_names[entity_id] = name
-            else:
+            elif evidence.category == "object":
+                # Blank Object designations explicitly clear the session-local
+                # label and reveal the currently observed native name again.
                 self._display_names.pop(entity_id, None)
+            # A blank Being rename is a no-op, so an accidental empty
+            # replacement cannot discard the observer's existing label.
             self._selected_entity_handle = handle
             return self._view_unlocked()
 

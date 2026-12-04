@@ -119,8 +119,7 @@ def _verify_history_boundaries(encounter, *, timing=None):
 def _continue(path):
     world, encounter, rng = load_path(path)
     before = len(encounter.finished_action_list)
-    action = DelayAction(encounter, encounter.being_list[0], defense=0,
-                         start_time=encounter.time,
+    action = DelayAction(encounter, encounter.being_list[0], start_time=encounter.time,
                          id='native-scale-post-load-delay')
     encounter.schedule_action(action)
     encounter.step(1)
@@ -152,8 +151,7 @@ def _continue_quiet(path, boundary_count):
         if progress and (index + 1) % 10 == 0:
             print(f'quiet boundary {index + 1}/{boundary_count}',
                   file=sys.stderr, flush=True)
-    action = DelayAction(encounter, encounter.being_list[0], defense=0,
-                         start_time=encounter.time,
+    action = DelayAction(encounter, encounter.being_list[0], start_time=encounter.time,
                          id='native-scale-post-load-delay')
     encounter.schedule_action(action)
     encounter.step(1)
@@ -358,8 +356,7 @@ def run(action_count=64, registry_count=2, quiet_after_action_boundaries=0):
             raise RuntimeError('fresh process did not restore the full Being registry')
         if restored['arena_modules']:
             raise RuntimeError('native child imported an Arena/npcgen application module')
-        action = DelayAction(encounter, first.id, defense=0,
-                             start_time=encounter.time,
+        action = DelayAction(encounter, first.id, start_time=encounter.time,
                              id='native-scale-post-load-delay')
         encounter.schedule_action(action)
         encounter.step(1)
@@ -469,8 +466,7 @@ def run_quiet(boundary_count=200, registry_count=2):
         if child.returncode:
             raise RuntimeError('fresh-process quiet continuation failed: ' + child.stderr)
         restored = json.loads(child.stdout)
-        action = DelayAction(encounter, first.id, defense=0,
-                             start_time=encounter.time,
+        action = DelayAction(encounter, first.id, start_time=encounter.time,
                              id='native-scale-post-load-delay')
         encounter.schedule_action(action)
         encounter.step(1)

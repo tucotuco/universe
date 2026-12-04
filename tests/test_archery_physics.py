@@ -85,7 +85,8 @@ class ArcheryPhysicsTests(unittest.TestCase):
         self.assertIn('boundary=4 arrow=archery/arrow state=in_flight', result.stdout)
         self.assertIn('boundary=5 arrow=archery/arrow state=landed outcome=shield_blocked',
                       result.stdout)
-        self.assertIn('position_m=[0.999', result.stdout)
+        self.assertIn('position_m=[0.009797226829647357, 0.0, 1.1999996734622993]',
+                      result.stdout)
 
     def test_release_publication_fault_rolls_back_and_retries_same_arrow(self):
         from unittest.mock import patch

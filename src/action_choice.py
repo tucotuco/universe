@@ -1208,3 +1208,110 @@ class ChoiceBook:
             row['remaining']=None
             self.revision=self.revision+1
             return row.copy()
+
+    def defer_actor_one_second(self, actor_id):
+        """Defer this actor's running Action completion or accepted start by one second.
+
+        A running Action uses the existing pause receipt, so elapsed active time,
+        identity and allocations remain intact. An accepted but not-yet-started
+        choice keeps its identities and relative schedule while its start fence
+        and each member boundary move together by one second.
+        """
+        planning_entry(self.encounter)
+        with self.lock:
+            enc = self.encounter
+            enc._assert_timeline()
+            running = [enc.universe.get_event_by_id(aid) for aid in enc.pending_action_list]
+            running = [action for action in running if action is not None
+                and action.actor_id == actor_id and action.start_time < enc.time
+                and self._states.get(action.id) == 'executing' and not self.is_paused(action.id)
+                and action.event_type not in ('delay', 'hold')]
+            if running:
+                forbidden = [action for action in running if action.event_type in
+                    ('swing', 'thrust', 'charge', 'spell', 'cast', 'spellcasting')]
+                if forbidden:
+                    raise ValueError('Momentum-dependent Actions and spellcasting cannot be deferred')
+                paused = []
+                try:
+                    for action in running:
+                        self.pause_action(action.id)
+                        paused.append(action.id)
+                except Exception:
+                    for identity in reversed(paused):
+                        self.resume_action(identity)
+                    raise
+                return ('paused', tuple(paused))
+            accepted = [record for record in self._choices.values()
+                if record.view.state == 'accepted' and any(
+                    member.action.actor_id == actor_id for member in record.members)]
+            if not accepted:
+                return ('none', ())
+            if len(accepted) != 1:
+                raise ValueError('Delay requires one accepted Action choice for this Being')
+            record = accepted[0]
+            shifted = []
+            prepared = []
+            for member, packet in zip(record.members, record.prepared):
+                action = member.action
+                if action.actor_id != actor_id:
+                    raise ValueError('Delay cannot separate a shared multi-actor Action choice')
+                action.start_time += 1
+                action.end_time += 1
+                shifted.append(action)
+                prepared.append(replace(packet, start_time=packet.start_time + 1,
+                                        end_time=packet.end_time + 1))
+            signatures = tuple((member.key, member.priority_penalty, declaration(member.action))
+                if member.priority_penalty is not None
+                else (member.key, declaration(member.action))
+                for member in record.members)
+            updated = replace(record, prepared=tuple(prepared), signatures=signatures,
+                view=replace(record.view, first_start=record.view.first_start + 1))
+            self._choices[record.view.id] = updated
+            self._reservations = tuple(replace(row, start=row.start + 1,
+                boundary=row.boundary + 1) if row.choice_id == record.view.id else row
+                for row in self._reservations)
+            for member, packet in zip(updated.members, updated.prepared):
+                action = member.action
+                if action.id in self._registered:
+                    self._registered[action.id] = (record.view.id, packet, declaration(action))
+            self.revision += 1
+            return ('shifted', (record.view.id, tuple(action.id for action in shifted)))
+
+    def restore_deferred(self, receipt):
+        """Reverse a just-applied one-second deferral if Delay scheduling fails."""
+        kind, identities = receipt
+        if kind == 'none':
+            return
+        with self.lock:
+            if kind == 'paused':
+                for identity in reversed(identities):
+                    self.resume_action(identity)
+                return
+            if kind != 'shifted' or len(identities) != 2:
+                raise ValueError('invalid Delay deferral receipt')
+            choice_id, action_ids = identities
+            record = self._choices.get(choice_id)
+            if record is None or record.view.state != 'accepted':
+                raise ValueError('deferred accepted Action choice cannot be restored')
+            prepared = tuple(replace(packet, start_time=packet.start_time - 1,
+                                     end_time=packet.end_time - 1)
+                             for packet in record.prepared)
+            signatures = tuple((member.key, member.priority_penalty, declaration(member.action))
+                if member.priority_penalty is not None
+                else (member.key, declaration(member.action))
+                for member in record.members)
+            updated = replace(record, prepared=prepared, signatures=signatures,
+                view=replace(record.view, first_start=record.view.first_start - 1))
+            self._choices[choice_id] = updated
+            self._reservations = tuple(replace(row, start=row.start - 1,
+                boundary=row.boundary - 1) if row.choice_id == choice_id else row
+                for row in self._reservations)
+            for member, packet in zip(updated.members, updated.prepared):
+                action = member.action
+                if action.id not in action_ids:
+                    raise ValueError('deferred Action identity changed during rollback')
+                action.start_time -= 1
+                action.end_time -= 1
+                if action.id in self._registered:
+                    self._registered[action.id] = (choice_id, packet, declaration(action))
+            self.revision += 1

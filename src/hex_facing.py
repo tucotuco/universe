@@ -1,9 +1,9 @@
-"""Native twelve-way facing convention for the flat-top Arena hex lattice.
+"""Native twelve-way heading convention for the flat-top Arena hex lattice.
 
-Facing indices advance counter-clockwise from world +x in 30 degree steps.
-Even indices point at a hex vertex; odd indices point at a side normal.
-The adopted Encounter rules define the sectors, while this zero axis and
-encoding are local implementation conventions.
+Heading 0 is north; headings increase clockwise in 30-degree steps. For
+east-positive x and north-positive y, the horizontal unit vector is
+(sin(theta), cos(theta)). Even indices point at a hex vertex; odd indices
+point at a side normal.
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ def facing_angle(facing: int) -> float:
 
 def facing_vector(facing: int) -> tuple[float, float]:
     angle = facing_angle(facing)
-    return math.cos(angle), math.sin(angle)
+    return math.sin(angle), math.cos(angle)
 
 
 def nearest_facing(vector: tuple[float, float, float]) -> int:
@@ -49,7 +49,7 @@ def nearest_facing(vector: tuple[float, float, float]) -> int:
             or not isinstance(x, (int, float)) or not isinstance(y, (int, float))
             or not math.isfinite(x) or not math.isfinite(y) or (x == 0 and y == 0)):
         raise ValueError("nearest facing requires a finite, nonzero horizontal vector")
-    steps = (math.atan2(y, x) % (2.0 * math.pi)) / (math.pi / 6.0)
+    steps = (math.atan2(x, y) % (2.0 * math.pi)) / (math.pi / 6.0)
     lower = math.floor(steps)
     fraction = steps - lower
     upper_index = (lower + 1) % 12

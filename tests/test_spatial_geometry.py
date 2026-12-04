@@ -117,7 +117,7 @@ class TestGeometryMetadata(unittest.TestCase):
 
 class TestOrientedPanel(unittest.TestCase):
     def test_vertical_extent_facing_and_segment_intersection(self):
-        panel = OrientedPanel(0.76, 1.52, 0)
+        panel = OrientedPanel(0.76, 1.52, 3)
         anchor = P(2, 3, 4)
         self.assertEqual(panel.bounds(anchor),
                          Bounds3D(P(2, 2.62, 4), P(2, 3.38, 5.52)))
@@ -129,16 +129,16 @@ class TestOrientedPanel(unittest.TestCase):
         self.assertIsNone(panel.segment_interval(P(1, 3.2, 5.6), P(3, 3.2, 5.6), anchor))
 
     def test_rotated_panel_and_segment_running_in_surface(self):
-        panel = OrientedPanel(1.0, 2.0, 3)
+        panel = OrientedPanel(1.0, 2.0, 0)
         anchor = P(0, 0, 0)
-        # Facing 3 points along +y, so the panel plane is y=0 and spans x.
+        # Facing 0 points north, so the panel plane is y=0 and spans x.
         self.assertEqual(panel.segment_interval(P(-2, -1, 1), P(2, 1, 1), anchor),
                          (0.5, 0.5))
         self.assertEqual(panel.segment_interval(P(-2, 0, 1), P(2, 0, 1), anchor),
                          (0.375, 0.625))
 
     def test_ballistic_intersection_is_continuous_and_height_aware(self):
-        panel = OrientedPanel(0.76, 1.52, 0)
+        panel = OrientedPanel(0.76, 1.52, 3)
         anchor = P(2, 0, 0)
         self.assertAlmostEqual(panel.ballistic_intersection_time(
             P(0, 0, 1), (4, 0, 2), 1, anchor), 0.5)

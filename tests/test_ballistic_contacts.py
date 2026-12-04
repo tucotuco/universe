@@ -19,6 +19,7 @@ from object import ObjectDefinition, ObjectInstance
 from spatial.ballistic_contacts import (
     BallisticObjectPlacement,
     BallisticSegmentPlacement,
+    _NativeStationarityProof,
     _CapsuleGeometry,
     _polynomial_roots_in,
     certify_native_stationary_placements,
@@ -40,7 +41,11 @@ def _contact_scene(*, include_panel=False, coverage_cases=False,
 
     box = ObjectInstance(ObjectDefinition('explicit box', 1, 1, 1, 1, 0, 0, 1),
         'Explicit stationary contact box', id='contact/box')
-    box.set_position(contact_point)
+    # These arbitrary shapes have no adopted collision profile for the thrown
+    # stone. Keep them out of its native flight path; query geometry is tested
+    # independently without making the pure query settle physical impact.
+    box.set_position(CartesianPosition(contact_point.x, contact_point.y + 100,
+                                       contact_point.z))
     box.set_geometry(AxisAlignedBox(.2, .2, .2))
     world.add_object(box)
     encounter.add_object(box.id)
@@ -56,7 +61,8 @@ def _contact_scene(*, include_panel=False, coverage_cases=False,
         for panel_id in ('contact/panel-a', 'contact/panel-z'):
             panel = ObjectInstance(ObjectDefinition('explicit panel', 1, 1, 1, 1, 0, 0, 1),
                 'Explicit vertical panel', id=panel_id)
-            panel.set_position(CartesianPosition(contact_point.x, contact_point.y, 0))
+            panel.set_position(CartesianPosition(contact_point.x,
+                                                 contact_point.y + 100, 0))
             panel.set_geometry(OrientedPanel(2, 10, 0))
             world.add_object(panel)
             encounter.add_object(panel.id)
@@ -72,7 +78,7 @@ def _contact_scene(*, include_panel=False, coverage_cases=False,
         for object_id, point in cases:
             shape = ObjectInstance(ObjectDefinition(object_id, 1, 1, 1, 1, 0, 0, 1),
                 object_id, id=object_id)
-            shape.set_position(point)
+            shape.set_position(CartesianPosition(point.x, point.y + 100, point.z))
             shape.set_geometry(AxisAlignedBox(.2, .2, .2))
             world.add_object(shape)
             encounter.add_object(shape.id)
@@ -80,7 +86,9 @@ def _contact_scene(*, include_panel=False, coverage_cases=False,
     if include_sphere:
         sphere = ObjectInstance(ObjectDefinition('sphere', 1, 1, 1, 1, 0, 0, 1),
             'Explicit stationary sphere', id='contact/sphere')
-        sphere.set_position(contact_point)
+        sphere.set_position(CartesianPosition(contact_point.x,
+                                              contact_point.y + 100,
+                                              contact_point.z))
         sphere.set_geometry(Sphere(1))
         world.add_object(sphere)
         encounter.add_object(sphere.id)
@@ -97,12 +105,10 @@ def _contact_scene(*, include_panel=False, coverage_cases=False,
     if move_box:
         encounter.step(1, velocities={box.id: (1.0, 0.0, 0.0)})
         encounter.step(2)
-        placements = None
     else:
-        encounter.step(3)  # commit the complete flight interval through boundary 17
-        placements = certify_native_stationary_placements(
-            encounter, flight, tuple(objects))
-    return world, encounter, actor, projectile, rng, action, flight, tuple(objects), placements
+        encounter.step(3)  # commit the represented interval through boundary 17
+    flight = projectile.__dict__['_projectile_flight']
+    return world, encounter, actor, projectile, rng, action, flight, tuple(objects), None
 
 
 def _wire_contacts(contacts):
@@ -115,6 +121,20 @@ def _wire_contacts(contacts):
         'entry_position': row.entry_position.as_tuple(),
         'exit_position': row.exit_position.as_tuple(),
     } for row in contacts]
+
+
+def _unit_query_placements(objects, positions, flight):
+    """Build geometry-only inputs without simulating unsupported impacts."""
+    boundaries = tuple(range(math.floor(flight.release_time),
+                             math.ceil(flight.impact_time) + 1))
+    result = []
+    for obj in objects:
+        position = positions[obj.id]
+        proof = _NativeStationarityProof(id(obj), obj.id, id(obj.geometry),
+                                        position, boundaries)
+        result.append(BallisticObjectPlacement(obj.id, obj.geometry, position,
+                                               boundaries, id(obj), proof))
+    return tuple(result)
 
 
 class BallisticContactTests(unittest.TestCase):
@@ -171,28 +191,19 @@ class BallisticContactTests(unittest.TestCase):
         self.assertTrue(all(.1 <= row.entry_time <= .9 for row in contacts))
 
     def test_nonzero_time_native_throw_query_is_pure_and_fresh_process_save_load_equivalent(self):
-        world, enc, _actor, projectile, rng, action, flight, objects, placements = _contact_scene()
+        world, enc, _actor, projectile, rng, action, flight, objects, _ = _contact_scene()
+        flight = replace(flight, impact_time=enc.last_processed_boundary)
+        placements = certify_native_stationary_placements(enc, flight, objects)
         self.assertEqual(flight.release_time, 14)
         self.assertEqual(flight.source_action_id, action.id)
-        self.assertIsNone(flight.impact_outcome)
+        self.assertEqual(flight.impact_outcome, 'accurate_no_contact')
         self.assertEqual(action.resolution.outcome, 'released')
         before = (enc.time, projectile.get_position(), flight, rng.state,
                   len(enc.__dict__['_atomic_interval_history']),
                   tuple(obj.current for obj in objects))
         contacts = query_ballistic_contacts(flight, placements,
                                             projectile_id=projectile.id)
-        self.assertEqual(len(contacts), 1)
-        contact = contacts[0]
-        self.assertEqual((contact.projectile_id, contact.source_action_id,
-                          contact.object_id),
-                         (projectile.id, action.id, 'contact/box'))
-        self.assertLess(contact.entry_time, 14.3)
-        self.assertGreater(contact.exit_time, 14.3)
-        for timestamp, point in ((contact.entry_time, contact.entry_position),
-                                 (contact.exit_time, contact.exit_position)):
-            self.assertEqual(point, flight.position_at(timestamp))
-            relative = point.relative_to(objects[1].get_position())
-            self.assertTrue(all(abs(value) <= .1 + 1e-9 for value in relative))
+        self.assertEqual(contacts, ())
         self.assertEqual(contacts, query_ballistic_contacts(
             flight, placements, projectile_id=projectile.id))
         self.assertEqual(before, (enc.time, projectile.get_position(), flight, rng.state,
@@ -205,12 +216,14 @@ class BallisticContactTests(unittest.TestCase):
             child = r'''import json,sys
 from pathlib import Path
 from native_persistence import load_save
+from dataclasses import replace
 from spatial.ballistic_contacts import certify_native_stationary_placements,query_ballistic_contacts
 world,enc,_rng=load_save(Path(sys.argv[1]).read_bytes())
 pid,bid,mid=sys.argv[2:5]
 p=world.get_object_by_id(pid); b=world.get_object_by_id(bid); m=world.get_object_by_id(mid)
-placements=certify_native_stationary_placements(enc,p.__dict__['_projectile_flight'],(m,b))
-contacts=query_ballistic_contacts(p.__dict__['_projectile_flight'],placements,projectile_id=pid)
+flight=replace(p.__dict__['_projectile_flight'],impact_time=enc.last_processed_boundary)
+placements=certify_native_stationary_placements(enc,flight,(m,b))
+contacts=query_ballistic_contacts(flight,placements,projectile_id=pid)
 print(json.dumps([{'projectile_id':c.projectile_id,'source_action_id':c.source_action_id,
  'object_id':c.object_id,'entry_time':c.entry_time,'exit_time':c.exit_time,
  'entry_position':c.entry_position.as_tuple(),'exit_position':c.exit_position.as_tuple()}
@@ -224,11 +237,13 @@ print(json.dumps([{'projectile_id':c.projectile_id,'source_action_id':c.source_a
         expected_wire = json.loads(json.dumps(_wire_contacts(contacts), sort_keys=True))
         self.assertEqual(json.loads(restored.stdout), expected_wire)
         # The query records evidence only; it never settles an Object attack/collision.
-        self.assertIsNone(flight.impact_outcome)
+        self.assertEqual(flight.impact_outcome, 'accurate_no_contact')
         self.assertEqual(tuple(obj.current for obj in objects), before[-1])
 
     def test_history_adapter_refuses_uncertified_and_incomplete_intervals(self):
-        world, enc, _actor, projectile, _rng, _action, flight, objects, placements = _contact_scene()
+        world, enc, _actor, projectile, _rng, _action, flight, objects, _ = _contact_scene()
+        flight = replace(flight, impact_time=enc.last_processed_boundary)
+        placements = certify_native_stationary_placements(enc, flight, objects)
         with self.assertRaises(ValueError):
             BallisticObjectPlacement('forged', Sphere(1), CartesianPosition(0, 0, 0),
                                      (14, 15, 16, 17), 1, object())
@@ -242,15 +257,17 @@ print(json.dumps([{'projectile_id':c.projectile_id,'source_action_id':c.source_a
         decoy.set_geometry(objects[0].geometry)
         with self.assertRaises(ValueError):
             certify_native_stationary_placements(enc, flight, (decoy,))
-        _world, _enc2, _actor2, projectile2, _rng2, _action2, flight2, _objs2, place2 = \
+        _world, enc2, _actor2, projectile2, _rng2, _action2, flight2, objs2, _place2 = \
             _contact_scene(include_sphere=True)
-        sphere_contacts = query_ballistic_contacts(
-            flight2, place2, projectile_id=projectile2.id)
+        flight2 = replace(flight2, impact_time=enc2.last_processed_boundary)
+        sphere_obj = next(obj for obj in objs2 if obj.id == 'contact/sphere')
+        sphere_center = flight2.position_at(14.3)
+        sphere_contacts = query_ballistic_contacts(flight2,
+            _unit_query_placements((sphere_obj,), {sphere_obj.id: sphere_center},
+                                   flight2), projectile_id=projectile2.id)
         sphere = next(row for row in sphere_contacts if row.object_id == 'contact/sphere')
         self.assertLess(sphere.entry_time, 14.3)
         self.assertGreater(sphere.exit_time, 14.3)
-        sphere_center = next(obj.get_position() for obj in _objs2
-                             if obj.id == 'contact/sphere')
         for point in (sphere.entry_position, sphere.exit_position):
             self.assertAlmostEqual(math.dist(
                 point.as_tuple(), sphere_center.as_tuple()), 1.0, places=7)
@@ -262,13 +279,28 @@ print(json.dumps([{'projectile_id':c.projectile_id,'source_action_id':c.source_a
     def test_native_position_history_refuses_moving_object(self):
         _world, enc, _actor, _projectile, _rng, _action, flight, objects, _ = \
             _contact_scene(move_box=True)
+        flight = replace(flight, impact_time=enc.last_processed_boundary)
         with self.assertRaisesRegex(ValueError, 'not stationary'):
             certify_native_stationary_placements(enc, flight, (objects[1],))
 
     def test_contact_intervals_cover_inside_grazing_misses_later_paths_and_ties(self):
-        _world, _enc, _actor, projectile, _rng, _action, flight, _objects, placements = \
+        _world, enc, _actor, projectile, _rng, _action, flight, objects, _ = \
             _contact_scene(coverage_cases=True)
-        contacts = query_ballistic_contacts(flight, placements, projectile_id=projectile.id)
+        flight = replace(flight, impact_time=enc.last_processed_boundary)
+        positions = {
+            'contact/begin-inside': flight.release_position,
+            'contact/later': flight.position_at(14.7),
+            'contact/tie': flight.position_at(14.3),
+            'contact/grazing': CartesianPosition(
+                flight.position_at(14.5).x,
+                flight.position_at(14.5).y + .1,
+                flight.position_at(14.5).z),
+            'contact/box': flight.position_at(14.3),
+            'contact/miss': CartesianPosition(0, 100, 0),
+        }
+        contacts = query_ballistic_contacts(flight,
+            _unit_query_placements(objects, positions, flight),
+            projectile_id=projectile.id)
         grouped = {}
         for row in contacts:
             grouped.setdefault(row.object_id, []).append(row)
@@ -282,16 +314,23 @@ print(json.dumps([{'projectile_id':c.projectile_id,'source_action_id':c.source_a
                         grouped['contact/later'][0].entry_time)
 
     def test_panel_contact_matches_existing_exact_panel_trajectory(self):
-        _world, _enc, _actor, projectile, _rng, _action, flight, objects, placements = \
+        _world, enc, _actor, projectile, _rng, _action, flight, objects, _ = \
             _contact_scene(include_panel=True)
-        contacts = query_ballistic_contacts(flight, placements, projectile_id=projectile.id)
+        flight = replace(flight, impact_time=enc.last_processed_boundary)
         panel = next(obj for obj in objects if obj.id == 'contact/panel-a')
+        panel_position = flight.position_at(14.5)
+        panel_objects = tuple(obj for obj in objects if obj.id in
+                              ('contact/panel-a', 'contact/panel-z'))
+        contacts = query_ballistic_contacts(flight,
+            _unit_query_placements(panel_objects,
+                {obj.id: panel_position for obj in panel_objects}, flight),
+            projectile_id=projectile.id)
         panel_rows = [row for row in contacts if row.object_id in
                       ('contact/panel-a', 'contact/panel-z')]
         panel_contact = next(row for row in panel_rows if row.object_id == panel.id)
         expected = panel.geometry.ballistic_intersection_time(
             flight.release_position, flight.velocity_m_s,
-            flight.impact_time-flight.release_time, panel.get_position(), 10.0)
+            flight.impact_time-flight.release_time, panel_position, 10.0)
         self.assertTrue(contacts)
         self.assertAlmostEqual(panel_contact.entry_time, flight.release_time + expected)
         self.assertEqual(panel_contact.entry_position,

@@ -34,8 +34,7 @@ class NativeScenarioTests(unittest.TestCase):
                             experience=2, id="native-replay/run")
             scenario.schedule(run)
             scenario.step(1, velocities={runner.id: (1.0, 0.0, 0.0)})
-            delay = DelayAction(scenario.encounter, runner.id, defense=0,
-                                start_time=1, id="native-replay/delay")
+            delay = DelayAction(scenario.encounter, runner.id, start_time=1, id="native-replay/delay")
             scenario.schedule(delay)
             scenario.step(1)
             return scenario, NativeHistoryQuery(capture(scenario.encounter))
@@ -74,7 +73,7 @@ carried=scenario.make_possession_object(first.id,'Linen pillow',
  'Scenario carried Object')
 scenario.mark_aware(first.id,second.id);scenario.mark_aware(second.id,first.id)
 scenario.enable()
-action=DelayAction(scenario.encounter,first.id,defense=0,start_time=0,id='scenario-delay')
+action=DelayAction(scenario.encounter,first.id, start_time=0,id='scenario-delay')
 scenario.schedule(action);scenario.step(1)
 wire=export_save(scenario.encounter)
 world,enc,rng=load_save(wire)

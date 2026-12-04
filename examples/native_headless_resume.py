@@ -415,7 +415,7 @@ def _restore_action_event(row, universe, encounter):
         action._activity_started = data["activity_started"]
     elif row["action_class"] == "DelayAction":
         action = DelayAction(encounter, row["actor_id"],
-            defense=data["defense"], start_time=row["start_time"], id=action_id)
+            start_time=row["start_time"], id=action_id)
         action._activity_started = True
     else:
         raise ResumeRejected("unsupported persisted native Action class")

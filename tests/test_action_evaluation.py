@@ -55,6 +55,31 @@ class TestActionEvaluation(unittest.TestCase):
         self.enc.mark_aware(self.b.id, self.a.id)
         self.world.add_event(self.enc)
 
+    def test_r81_grapple_check_ignores_all_four_strategy_allocations(self):
+        from types import SimpleNamespace
+        from action_evaluation import _grapple_roll
+
+        class FixedDice:
+            def roll(self, _dice):
+                return 4
+
+        base = {"skills": {"Improved Grapple": 3, "Escape Artist": 2},
+                "abilities": {"STR": 14, "DEX": 16},
+                "armor_check_penalty": 1}
+        variants = [
+            {"attack": 0, "defense": 0, "timing": 0, "extra_damage": 0},
+            {"attack": 99, "defense": 0, "timing": 0, "extra_damage": 0},
+            {"attack": 0, "defense": 99, "timing": 0, "extra_damage": 0},
+            {"attack": 0, "defense": 0, "timing": 99, "extra_damage": 0},
+            {"attack": 0, "defense": 0, "timing": 0, "extra_damage": 99},
+        ]
+        totals = [_grapple_roll(FixedDice(), SimpleNamespace(data={**base,
+                   "strategy": strategy})) for strategy in variants]
+        self.assertEqual(totals, [17] * len(variants))
+        escape_total = _grapple_roll(FixedDice(), SimpleNamespace(data={**base,
+            "strategy": variants[-1]}), escape=True)
+        self.assertEqual(escape_total, 19)
+
     def _place_disarm_hexes(self):
         from arena_hex_map import ArenaHexLayout, HexAddress, encounter_map_descriptor
         from hex_facing import nearest_facing
@@ -207,6 +232,22 @@ class TestActionEvaluation(unittest.TestCase):
         self.assertEqual(self.b.current.hit_points, 100 - body)
         self.assertEqual(self.b.current.states.states['subdual_damage'], burden.amount)
         self.assertFalse(self.b.current.states.states['subdual_unconscious'])
+
+    def test_subdue_native_scheduler_rejects_over_pool_strategy(self):
+        skills = self.world.get_skill_dictionary()
+        self.a.set_skill_level(skills, 'armed combat', 2)
+        self.a.set_weapon_skill_level(skills, 'Club', 3)
+        club_id = self.world.make_weapon_for_being(self.a.id, 'Club', 'Strategy Club')
+        self.world.arm_being(self.a.id, club_id, 'right hand')
+        self.enc.enable_transactional_progression(quiescent=True)
+        action = declare_subdue(self.world, self.enc, self.a.id, self.b.id,
+            club_id, motion='swing', strategy=Strategy(attack=100))
+        before = (self.enc.time, tuple(self.enc.pending_action_list),
+                  self.enc.active_reservations)
+        with self.assertRaisesRegex(ValueError, 'Subdue Strategy exceeds'):
+            self.enc.prepare_action(action)
+        self.assertEqual((self.enc.time, tuple(self.enc.pending_action_list),
+                          self.enc.active_reservations), before)
 
     def test_stun_failure_reasons_preserve_half_damage_and_receipt_outcome(self):
         skills = self.world.get_skill_dictionary()
@@ -1133,7 +1174,7 @@ class TestActionEvaluation(unittest.TestCase):
     def test_native_overrun_standing_same_hex_contest_commits_prone_without_displacement(self):
         self.a.set_position(CartesianPosition(0,0,0)); self.b.set_position(CartesianPosition(.2,0,0))
         self.a.set_posture('standing'); self.b.set_posture('standing')
-        self.a.set_hex_facing(0)
+        self.a.set_hex_facing(3)
         self.a.size_category=self.b.size_category='medium'
         self.enc.enable_transactional_progression(quiescent=True)
         overrun=Action(self.world,0,4,'overrun',self.a.id,self.b.id,None)
@@ -1153,7 +1194,7 @@ class TestActionEvaluation(unittest.TestCase):
     def test_native_overrun_tie_preserves_standing_posture(self):
         self.a.set_position(CartesianPosition(0,0,0)); self.b.set_position(CartesianPosition(.2,0,0))
         self.a.set_posture('standing'); self.b.set_posture('standing')
-        self.a.set_hex_facing(0)
+        self.a.set_hex_facing(3)
         self.a.size_category=self.b.size_category='medium'
         self.enc.enable_transactional_progression(quiescent=True)
         overrun=Action(self.world,0,4,'overrun',self.a.id,self.b.id,None)
@@ -1171,7 +1212,7 @@ class TestActionEvaluation(unittest.TestCase):
     def test_native_overrun_applies_stability_for_explicitly_represented_extra_legs(self):
         self.a.set_position(CartesianPosition(0,0,0)); self.b.set_position(CartesianPosition(.2,0,0))
         self.a.set_posture('standing'); self.b.set_posture('standing')
-        self.a.set_hex_facing(0)
+        self.a.set_hex_facing(3)
         self.a.size_category=self.b.size_category='medium'
         self.a.current.body_parts={name:None for name in
             ('front left leg','front right leg','rear left leg','rear right leg')}
@@ -1192,7 +1233,7 @@ class TestActionEvaluation(unittest.TestCase):
     def test_native_overrun_uses_advanced_equipped_shield_bonus(self):
         self.a.set_position(CartesianPosition(0,0,0)); self.b.set_position(CartesianPosition(.2,0,0))
         self.a.set_posture('standing'); self.b.set_posture('standing')
-        self.a.set_hex_facing(0)
+        self.a.set_hex_facing(3)
         self.a.size_category=self.b.size_category='medium'
         shield_id=self.world.make_weapon_for_being(self.a.id,'Small shield','Overrun shield')
         self.world.arm_being(self.a.id,shield_id,'shield hand')
@@ -1212,7 +1253,7 @@ class TestActionEvaluation(unittest.TestCase):
     def test_native_overrun_and_bull_rush_are_rejected_for_a_bearing_tower_shield(self):
         self.a.set_position(CartesianPosition(0,0,0)); self.b.set_position(CartesianPosition(.2,0,0))
         self.a.set_posture('standing'); self.b.set_posture('standing')
-        self.a.set_hex_facing(0)
+        self.a.set_hex_facing(3)
         self.a.size_category=self.b.size_category='medium'
         shield_id=self.world.make_weapon_for_being(self.a.id,'Tower shield','Tower shield')
         self.world.arm_being(self.a.id,shield_id,'shield hand')
@@ -1227,7 +1268,7 @@ class TestActionEvaluation(unittest.TestCase):
 
     def test_native_bull_rush_records_success_pending_displacement_without_moving_target(self):
         self.a.set_position(CartesianPosition(0,0,0)); self.b.set_position(CartesianPosition(.2,0,0))
-        self.a.set_hex_facing(0)
+        self.a.set_hex_facing(3)
         self.a.size_category=self.b.size_category='medium'
         self.enc.enable_transactional_progression(quiescent=True)
         rush=Action(self.world,0,1,'bull rush',self.a.id,self.b.id,None)
@@ -1246,7 +1287,7 @@ class TestActionEvaluation(unittest.TestCase):
 
     def test_r77_bull_rush_conserves_axial_momentum_and_moves_coupled_pair(self):
         self.a.set_position(CartesianPosition(0,0,0)); self.b.set_position(CartesianPosition(.8,0,0))
-        self.a.set_hex_facing(0)
+        self.a.set_hex_facing(3)
         self.a.size_category=self.b.size_category='medium'
         # Configuration weights are pounds; R77's reference masses are 90 kg and 45 kg.
         equipment_lb = lambda being: sum(
@@ -1292,7 +1333,7 @@ class TestActionEvaluation(unittest.TestCase):
     def test_r78_bull_rush_successive_collisions_couple_three_and_four_beings(self):
         self.a.set_position(CartesianPosition(0,0,0))
         self.b.set_position(CartesianPosition(.2,0,0))
-        self.a.set_hex_facing(0)
+        self.a.set_hex_facing(3)
         self.a.size_category=self.b.size_category='medium'
         self.a.current.abilities.set_ability('STR',20)
         self.b.current.abilities.set_ability('STR',8)
@@ -1389,7 +1430,7 @@ class TestActionEvaluation(unittest.TestCase):
         self.enc.add_being(blocker_id)
         self.a.set_position(origin)
         self.b.set_position(CartesianPosition(origin.x+.2,origin.y,origin.z))
-        self.a.set_hex_facing(0)
+        self.a.set_hex_facing(3)
         self.a.size_category=self.b.size_category='medium'
         self.a.spatial_state.set_velocity((3,0,0))
         self.b.spatial_state.set_velocity((3,0,0))
@@ -1419,7 +1460,7 @@ class TestActionEvaluation(unittest.TestCase):
         origin=layout.center_position(HexAddress(3,1))
         self.a.set_position(origin)
         self.b.set_position(CartesianPosition(origin.x+.2,origin.y,origin.z))
-        self.a.set_hex_facing(0)
+        self.a.set_hex_facing(3)
         self.a.size_category=self.b.size_category='medium'
         self.a.spatial_state.set_velocity((3,0,0))
         self.b.spatial_state.set_velocity((3,0,0))
@@ -1439,7 +1480,7 @@ class TestActionEvaluation(unittest.TestCase):
 
     def test_r77_bull_rush_failed_continuation_ends_coupling_and_keeps_velocity(self):
         self.a.set_position(CartesianPosition(0,0,0));self.b.set_position(CartesianPosition(.2,0,0))
-        self.a.set_hex_facing(0)
+        self.a.set_hex_facing(3)
         self.a.size_category=self.b.size_category='medium'
         self.enc.enable_transactional_progression(quiescent=True)
         first=Action(self.world,0,1,'bull rush',self.a.id,self.b.id,None)
@@ -1462,7 +1503,7 @@ class TestActionEvaluation(unittest.TestCase):
 
     def test_r77_bull_rush_tied_continuation_ends_coupling_without_velocity_loss(self):
         self.a.set_position(CartesianPosition(0,0,0));self.b.set_position(CartesianPosition(.2,0,0))
-        self.a.set_hex_facing(0)
+        self.a.set_hex_facing(3)
         self.a.size_category=self.b.size_category='medium'
         self.enc.enable_transactional_progression(quiescent=True)
         first=Action(self.world,0,1,'bull rush',self.a.id,self.b.id,None)
@@ -1537,7 +1578,7 @@ class TestActionEvaluation(unittest.TestCase):
 
     def test_explicitly_willing_bull_rush_skips_contest_draws_and_keeps_displacement_bounded(self):
         self.a.set_position(CartesianPosition(0,0,0)); self.b.set_position(CartesianPosition(.2,0,0))
-        self.a.set_hex_facing(0)
+        self.a.set_hex_facing(3)
         self.a.size_category=self.b.size_category='medium'
         self.enc.enable_transactional_progression(quiescent=True)
         rush=Action(self.world,0,1,'bull rush',self.a.id,self.b.id,None)
@@ -1553,7 +1594,7 @@ class TestActionEvaluation(unittest.TestCase):
 
     def test_native_yield_nullifies_same_boundary_bull_rush(self):
         self.a.set_position(CartesianPosition(0,0,0)); self.b.set_position(CartesianPosition(.8,0,0))
-        self.a.set_hex_facing(0)
+        self.a.set_hex_facing(3)
         self.a.size_category=self.b.size_category='medium'
         self.enc.enable_transactional_progression(quiescent=True)
         rush=Action(self.world,0,1,'bull rush',self.a.id,self.b.id,None)
@@ -1568,7 +1609,7 @@ class TestActionEvaluation(unittest.TestCase):
 
     def test_native_yield_does_not_nullify_bull_rush_without_opening_distance(self):
         self.a.set_position(CartesianPosition(0,0,0)); self.b.set_position(CartesianPosition(.8,0,0))
-        self.a.set_hex_facing(0)
+        self.a.set_hex_facing(3)
         self.a.size_category=self.b.size_category='medium'
         self.enc.enable_transactional_progression(quiescent=True)
         rush=Action(self.world,0,1,'bull rush',self.a.id,self.b.id,None)
@@ -1588,7 +1629,7 @@ class TestActionEvaluation(unittest.TestCase):
     def test_prepared_overrun_rechecks_target_position_at_completion_boundary(self):
         self.a.set_position(CartesianPosition(0,0,0)); self.b.set_position(CartesianPosition(.8,0,0))
         self.a.set_posture('standing'); self.b.set_posture('standing')
-        self.a.set_hex_facing(0)
+        self.a.set_hex_facing(3)
         self.a.size_category=self.b.size_category='medium'
         self.enc.enable_transactional_progression(quiescent=True)
         overrun=Action(self.world,0,4,'overrun',self.a.id,self.b.id,None)
@@ -1603,7 +1644,7 @@ class TestActionEvaluation(unittest.TestCase):
 
     def test_charge_uses_relative_speed_at_movement_culmination_for_bonus_damage(self):
         self.a.set_position(CartesianPosition(0,0,0)); self.b.set_position(CartesianPosition(13.0,0,0))
-        self.a.set_hex_facing(0)
+        self.a.set_hex_facing(3)
         self.a.set_weapon_skill_level(self.world.get_weapon_dictionary(),'Dagger',100)
         self.enc.enable_transactional_progression(quiescent=True)
         charge=MeleeStrike(self.enc,self.a.id,self.b.id,self.w1,motion='thrust',
@@ -1618,7 +1659,7 @@ class TestActionEvaluation(unittest.TestCase):
 
     def test_set_pole_intercepts_charge_and_converts_chargers_scheduled_attack(self):
         self.a.set_position(CartesianPosition(0,0,0)); self.b.set_position(CartesianPosition(7.5,0,0))
-        self.a.set_hex_facing(0)
+        self.a.set_hex_facing(3)
         self.a.set_weapon_skill_level(self.world.get_weapon_dictionary(),'Dagger',0)
         self.b.set_weapon_skill_level(self.world.get_weapon_dictionary(),'Spear',100)
         self.b.strategy=Strategy(defense=10)
@@ -1660,7 +1701,7 @@ class TestActionEvaluation(unittest.TestCase):
     def test_successful_charge_bull_rush_continuation_adds_adopted_contest_bonus(self):
         self.a.set_position(CartesianPosition(0,0,0)); self.b.set_position(CartesianPosition(8.5,0,0))
         self.a.size_category=self.b.size_category='medium'
-        self.a.set_hex_facing(0)
+        self.a.set_hex_facing(3)
         self.a.set_weapon_skill_level(self.world.get_weapon_dictionary(),'Dagger',100)
         self.enc.enable_transactional_progression(quiescent=True)
         charge=MeleeStrike(self.enc,self.a.id,self.b.id,self.w1,motion='thrust',reach=2,
@@ -1680,7 +1721,7 @@ class TestActionEvaluation(unittest.TestCase):
 
     def test_successful_bull_rush_overrun_gets_bonus_and_two_seconds_without_inventing_displacement(self):
         self.a.set_position(CartesianPosition(0,0,0)); self.b.set_position(CartesianPosition(.2,0,0))
-        self.a.set_hex_facing(0)
+        self.a.set_hex_facing(3)
         self.a.set_ability('strength',10);self.b.set_ability('strength',10)
         self.a.set_ability('dexterity',10);self.b.set_ability('dexterity',10)
         self.a.set_posture('standing');self.b.set_posture('standing')
@@ -1705,7 +1746,7 @@ class TestActionEvaluation(unittest.TestCase):
 
     def test_successful_bull_rush_can_continue_next_second_with_adopted_one_point_bonus(self):
         self.a.set_position(CartesianPosition(0,0,0)); self.b.set_position(CartesianPosition(.2,0,0))
-        self.a.set_hex_facing(0)
+        self.a.set_hex_facing(3)
         self.a.set_ability('strength',10);self.b.set_ability('strength',10)
         self.a.set_posture('standing');self.b.set_posture('standing')
         self.a.size_category=self.b.size_category='medium'
@@ -1732,10 +1773,16 @@ class TestActionEvaluation(unittest.TestCase):
         self.enc.map=encounter_map_descriptor(layout)
         origin=layout.center_position(HexAddress(1,4))
         from hex_facing import facing_vector
-        dx,dy=facing_vector(1)
+        # Preserve the former 30-degree north-of-east physical lane as R81 2.
+        dx,dy=facing_vector(2)
         self.a.set_position(origin)
-        self.b.set_position(CartesianPosition(origin.x+8.4*dx,origin.y+8.4*dy,origin.z))
-        self.a.set_hex_facing(1)
+        # Place the defender in an adjacent represented hex 0.9 m from the
+        # charge endpoint: clear of shared-cell obstruction and within the
+        # adopted one-yard Overrun reach.
+        endpoint_x,endpoint_y=origin.x+7.6*dx,origin.y+7.6*dy
+        self.b.set_position(CartesianPosition(endpoint_x+.9*dx,
+            endpoint_y+.9*dy,origin.z))
+        self.a.set_hex_facing(2)
         self.a.set_ability('strength',10);self.b.set_ability('strength',10)
         self.a.set_ability('dexterity',10);self.b.set_ability('dexterity',10)
         self.a.set_posture('standing');self.b.set_posture('standing')
@@ -1769,7 +1816,7 @@ class TestActionEvaluation(unittest.TestCase):
 
     def test_charge_adds_adopted_two_point_hit_bonus(self):
         self.a.set_position(CartesianPosition(0,0,0)); self.b.set_position(CartesianPosition(8.8,0,0))
-        self.a.set_hex_facing(0)
+        self.a.set_hex_facing(3)
         self.b.strategy = Strategy(defense=5)
         self.enc.enable_transactional_progression(quiescent=True)
         charge=MeleeStrike(self.enc,self.a.id,self.b.id,self.w1,motion='thrust',
@@ -1783,7 +1830,7 @@ class TestActionEvaluation(unittest.TestCase):
 
     def test_charge_below_relative_speed_threshold_fails_without_attack_rolls(self):
         self.a.set_position(CartesianPosition(0,0,0)); self.b.set_position(CartesianPosition(7.4,0,0))
-        self.a.set_hex_facing(0)
+        self.a.set_hex_facing(3)
         self.enc.enable_transactional_progression(quiescent=True)
         charge=MeleeStrike(self.enc,self.a.id,self.b.id,self.w1,motion='thrust',
                            reach=2.0,strategy=Strategy(timing=3),charge=True)
@@ -1795,7 +1842,7 @@ class TestActionEvaluation(unittest.TestCase):
 
     def test_charge_declaration_refuses_when_actor_is_already_engaged(self):
         self.a.set_position(CartesianPosition(0,0,0)); self.b.set_position(CartesianPosition(.8,0,0))
-        self.a.set_hex_facing(0)
+        self.a.set_hex_facing(3)
         self.enc.enable_transactional_progression(quiescent=True)
         charge=MeleeStrike(self.enc,self.a.id,self.b.id,self.w1,motion='thrust',
                            reach=2.0,charge=True)
@@ -1805,7 +1852,7 @@ class TestActionEvaluation(unittest.TestCase):
 
     def test_native_bull_rush_tie_fails_without_displacement(self):
         self.a.set_position(CartesianPosition(0,0,0)); self.b.set_position(CartesianPosition(.2,0,0))
-        self.a.set_hex_facing(0)
+        self.a.set_hex_facing(3)
         self.a.size_category=self.b.size_category='medium'
         self.enc.enable_transactional_progression(quiescent=True)
         rush=Action(self.world,0,1,'bull rush',self.a.id,self.b.id,None)
@@ -1822,7 +1869,7 @@ class TestActionEvaluation(unittest.TestCase):
 
     def test_native_bull_rush_uses_equipped_advanced_shield_bonus(self):
         self.a.set_position(CartesianPosition(0,0,0)); self.b.set_position(CartesianPosition(.2,0,0))
-        self.a.set_hex_facing(0)
+        self.a.set_hex_facing(3)
         self.a.size_category=self.b.size_category='medium'
         shield_id=self.world.make_weapon_for_being(self.a.id,'Small shield','Bull Rush shield')
         self.world.arm_being(self.a.id,shield_id,'shield hand')
@@ -1841,7 +1888,7 @@ class TestActionEvaluation(unittest.TestCase):
 
     def test_native_bull_rush_applies_stability_for_explicitly_represented_extra_legs(self):
         self.a.set_position(CartesianPosition(0,0,0)); self.b.set_position(CartesianPosition(.2,0,0))
-        self.a.set_hex_facing(0)
+        self.a.set_hex_facing(3)
         self.a.size_category=self.b.size_category='medium'
         self.a.current.body_parts={name:None for name in
             ('front left leg','front right leg','rear left leg','rear right leg')}
@@ -1860,7 +1907,7 @@ class TestActionEvaluation(unittest.TestCase):
 
     def test_native_bull_rush_refuses_target_more_than_one_size_category_larger(self):
         self.a.set_position(CartesianPosition(0,0,0)); self.b.set_position(CartesianPosition(.2,0,0))
-        self.a.set_hex_facing(0)
+        self.a.set_hex_facing(3)
         self.a.size_category='small'; self.b.size_category='large'
         self.enc.enable_transactional_progression(quiescent=True)
         before=(self.enc.time,tuple(self.enc.pending_action_list),random.getstate())
@@ -1872,7 +1919,7 @@ class TestActionEvaluation(unittest.TestCase):
 
     def test_multiple_action_priority_penalty_applies_to_bull_rush_contest(self):
         self.a.set_position(CartesianPosition(0,0,0)); self.b.set_position(CartesianPosition(.2,0,0))
-        self.a.set_hex_facing(0)
+        self.a.set_hex_facing(3)
         self.a.size_category=self.b.size_category='medium'
         self.a.current.skills.skills['multi-action']=1
         self.enc.enable_transactional_progression(quiescent=True)
@@ -3772,7 +3819,7 @@ class TestActionEvaluation(unittest.TestCase):
         self.a.current.body_parts['left hand'] = None
         self.a.current.body_parts['right hand'] = None
         self.a.set_posture('standing'); self.b.set_posture('standing')
-        self.a.set_hex_facing(0)
+        self.a.set_hex_facing(3)
         self.a.size_category = self.b.size_category = 'medium'
         self.b.set_ability('STR', 8)
         from atomic_publication import RNGCursor
@@ -3836,7 +3883,9 @@ class TestActionEvaluation(unittest.TestCase):
         from spatial.geometry import Sphere
 
         self.a.set_position(CartesianPosition(.2, 0, 0))
-        self.a.set_hex_facing(0)
+        self.a.set_hex_facing(3)
+        self.a.current.height = 69
+        self.a.size_category = 'medium'
         self.a.current.body_parts['left hand'] = None
         target = ObjectInstance(ObjectDefinition('heavy ground block', 18, 18, 18,
             500, 1, 2, 20, tags={'pull_profile': {
@@ -3907,6 +3956,8 @@ class TestActionEvaluation(unittest.TestCase):
         length = 1.2
         self.a.set_position(CartesianPosition(-length / 2, 0, 0))
         self.b.set_position(CartesianPosition(length / 2, 0, 0))
+        self.a.current.height = self.b.current.height = 69
+        self.a.size_category = self.b.size_category = 'medium'
         from hex_facing import nearest_facing
         self.a.set_hex_facing(nearest_facing((1, 0, 0)))
         self.b.set_hex_facing(nearest_facing((-1, 0, 0)))
@@ -4051,6 +4102,8 @@ class TestActionEvaluation(unittest.TestCase):
         length = 1.2
         self.a.set_position(CartesianPosition(-.55, 0, 0))
         self.b.set_position(CartesianPosition(.55, 0, 0))
+        self.a.current.height = self.b.current.height = 69
+        self.a.size_category = self.b.size_category = 'medium'
         self.a.current.body_parts['left hand'] = None
         self.b.current.body_parts['left hand'] = None
         rope = ObjectInstance(ObjectDefinition('Slack Rope', length / .0254,

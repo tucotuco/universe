@@ -318,7 +318,7 @@ def _construct_private_beings(candidate_view, candidate):
     """Rebuild the two native BeingInstances from their reviewed constructor graph."""
     try:
         from checkpoint_reconstruction import _Graph
-        from checkpoint_inventory import owned_node_ref
+        from checkpoint_node_identity import owned_node_ref
         from being import BeingInstance
         from spatial.state import SpatialState
         from spatial.geometry import Sphere

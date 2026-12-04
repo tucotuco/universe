@@ -255,7 +255,8 @@ class ArenaStateAdmissionTests(unittest.TestCase):
         result = subprocess.run(
             [sys.executable, "examples/arena_state_admission.py"], cwd=ROOT,
             env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
-            capture_output=True, text=True, check=True)
+            capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Process B reconstructed quarantined native BeingInstances", result.stdout)
         self.assertIn('"committed_boundary": 6', result.stdout)
         self.assertIn('"quarantined": true', result.stdout)

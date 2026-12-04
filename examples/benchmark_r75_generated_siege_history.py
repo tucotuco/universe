@@ -74,7 +74,7 @@ def run(*, arena_steps=False, arena_wrapper=False):
         "encounter_mode": "player_vs_arena",
         "authored_scenario": "physical-siege-heavy-catapult",
     })
-    session.choose_delay({"defense": 0})
+    session.choose_delay({})
     session.advance_one_second()
     candidate = session.active_candidate
     encounter = candidate.encounter

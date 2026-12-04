@@ -114,7 +114,8 @@ def _digest(value):
 class MovementOnlyIdentityBindingTests(unittest.TestCase):
     def _source(self):
         session = GeneratedArenaSession(root_seed_factory=lambda: 20261120)
-        session.generate({'starting_experience': '10000',
+        from arena_checkpoint_fixtures import generate_unstarted_checkpoint_arena
+        generate_unstarted_checkpoint_arena(session, {'starting_experience': '10000',
                           'width_cells': '5', 'height_cells': '5'})
         candidate = session.active_candidate
         encounter = candidate.encounter

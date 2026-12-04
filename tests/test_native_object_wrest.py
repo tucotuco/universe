@@ -11,6 +11,7 @@ import unittest
 import io
 
 ROOT=Path(__file__).resolve().parents[1]
+NPCGEN_PATH = os.environ.get("NPCGEN_PATH", "")
 sys.path.insert(0,str(ROOT));sys.path.insert(0,str(ROOT/'examples'));sys.path.insert(0,str(ROOT/'src'))
 
 from physical_contact import active_object_grip_state
@@ -62,7 +63,7 @@ class TestNativeObjectWrest(unittest.TestCase):
         for being in (actor,holder,third):
             being.set_geometry(Sphere(.1));being.set_hit_points(100)
             being.size_category='medium';being.set_posture('standing')
-        actor.set_hex_facing(0);holder.set_hex_facing(6);third.set_hex_facing(9)
+        actor.set_hex_facing(3);holder.set_hex_facing(9);third.set_hex_facing(6)
         object_id=world.make_weapon_for_being(holder.id,'Dagger','One shared Dagger')
         world.arm_being(holder.id,object_id,'right hand')
         world.get_object_by_id(object_id).parent_container_id=holder.id
@@ -220,7 +221,7 @@ class TestNativeObjectWrest(unittest.TestCase):
                 "'object_id':oid,'owner':o.parent_container_id}))")
             wrest_path=Path(directory)/'object-wrested.json'
             child_env=dict(os.environ)
-            child_env['PYTHONPATH']=os.pathsep.join((str(ROOT/'tests'),str(ROOT/'src'),str(ROOT/'examples')))
+            child_env['PYTHONPATH']=os.pathsep.join((NPCGEN_PATH,str(ROOT/'tests'),str(ROOT/'src'),str(ROOT/'examples')))
             restored=subprocess.run([sys.executable,'-c',continuation,str(grip_path),object_id,str(wrest_path)],
                 cwd=ROOT,env=child_env,check=False,capture_output=True,text=True,timeout=60)
             self.assertEqual(restored.returncode,0,restored.stderr)
@@ -449,7 +450,7 @@ class TestNativeObjectWrest(unittest.TestCase):
                 "assert sum(w.get_object_by_id(x).current.body_parts.get('left hand')==oid "
                 "for x in e.being_list)==2")
             child_env=dict(os.environ)
-            child_env['PYTHONPATH']=os.pathsep.join((str(ROOT/'tests'),str(ROOT/'src'),str(ROOT/'examples')))
+            child_env['PYTHONPATH']=os.pathsep.join((NPCGEN_PATH,str(ROOT/'tests'),str(ROOT/'src'),str(ROOT/'examples')))
             restored=subprocess.run([sys.executable,'-c',verify,str(path),object_id,actor.id,third.id],
                 cwd=ROOT,env=child_env,check=False,capture_output=True,text=True,timeout=60)
             self.assertEqual(restored.returncode,0,restored.stderr)
@@ -589,9 +590,9 @@ class TestNativeObjectWrest(unittest.TestCase):
             being.set_hit_points(100)
             being.size_category='medium'
             being.set_posture('standing')
-        actor.set_hex_facing(0)
-        holder.set_hex_facing(6)
-        disarmer.set_hex_facing(9)
+        actor.set_hex_facing(3)
+        holder.set_hex_facing(9)
+        disarmer.set_hex_facing(6)
         world_weapon=world.make_weapon_for_being(holder.id,'Dagger','Held dagger')
         world.arm_being(holder.id,world_weapon,'right hand')
         disarm_weapon=world.make_weapon_for_being(disarmer.id,'Dagger','Disarm dagger')

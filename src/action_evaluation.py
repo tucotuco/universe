@@ -3129,9 +3129,13 @@ def _grappling(snapshot, action, rng, dependencies=()):
                 layout)
         if status != 'in_reach':
             return ActionProposal(action.id, actor.id, (target.id,), status)
+        target_size_code = {
+            'diminutive': 'D', 'tiny': 'T', 'small': 'S', 'medium': 'M',
+            'large': 'L', 'huge': 'H', 'gargantuan': 'G', 'colossal': 'C',
+        }.get(target.data.get('size_category'),
+             target.data.get('size_category'))
         size_mod = {'D': 12, 'T': 8, 'S': 4, 'M': 0,
-                    'L': -4, 'H': -8, 'G': -12, 'C': -16}.get(
-                        target.data.get('size_category'))
+                    'L': -4, 'H': -8, 'G': -12, 'C': -16}.get(target_size_code)
         if size_mod is None:
             return ActionProposal(action.id, actor.id, (target.id,), 'unavailable')
         if not attack_hits(rng.roll('1d20'),
@@ -5171,10 +5175,8 @@ def evaluate_snapshot(snapshot, action_ids=None):
         elif action.family == 'end_run':
             proposal = _end_run(snapshot, action, rng)
         elif action.family == 'delay':
-            effect = DelayDefenseEffect(action.id, action.actor_id,
-                                         action.data['strategy'].get('defense', 0))
             proposal = ActionProposal(action.id, action.actor_id,
-                (action.actor_id,), 'success', (effect,))
+                (), 'success', ())
         elif (action.family == 'shoot'
                 and siege_engine_profile_for(snapshot.entity(
                     action.data['launcher_id']).obj_type) is not None):

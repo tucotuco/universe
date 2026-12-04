@@ -22,7 +22,7 @@ class TestGroupSpotWorldRealization(unittest.TestCase):
         self.assertEqual(set(state['evidence'].reports), {'visible_count'})
         self.assertIsNone(state['evidence'].reported_position)
         self.assertNotIn(member.id, repr(state['evidence']))
-        self.assertTrue(encounter.is_aware(observer_two.id, group.id))
+        self.assertFalse(encounter.is_aware(observer_two.id, group.id))
         self.assertEqual(state['awareness_after_group_spot'], (False, False))
         self.assertFalse(state['ledgers'][0].evidence)
 

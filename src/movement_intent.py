@@ -236,16 +236,11 @@ def _validate_arena_routes(routes, snapshot, *, terminal_object_cells=None,
             for object_id in ground_objects.get(cell, ()):
                 obstacle = snapshot.entity(object_id)
                 if obstacle.geometry is None:
-                    # A native Dagger has no represented footprint or height.
-                    # Its reference hex alone is not evidence that ordinary
-                    # walking is blocked; retain fail-closed behavior for
-                    # other geometryless Objects whose clearance is unknown.
-                    if obstacle.data.get("original_type") == "Dagger":
-                        continue
-                    if (terminal_object_cells.get(actor_id) == cell
-                            and layout.cell_at_position(trajectories[actor_id][1]) == cell):
-                        continue
-                    raise MovementIntentRefusal("uncertain_path", "movement crosses a ground Object cell without supported clearance geometry")
+                    # R81 adopts temporary ordinary-Object passability:
+                    # reference-hex occupancy alone is not a collision.
+                    # Unknown geometry stays unknown; only represented geometry
+                    # can establish an independent physical obstruction.
+                    continue
                 if obstacle.segment_intersection(*trajectories[actor_id]) is not None:
                     raise MovementIntentRefusal("blocked_path", "movement intersects a modeled ground Object")
         for other_id, (other_origin, other_route) in occupied_routes.items():

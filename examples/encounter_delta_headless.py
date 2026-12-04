@@ -425,8 +425,7 @@ def build_demo(until=7, seed=0, *, inputs=None, action_id_prefix=""):
                     row["duration"], row["minimum_distance"], experience=row["experience"], id=action_id)
             elif row["kind"] == "delay" and set(row) == {
                     "kind", "action_id", "actor_id", "start_time", "defense"}:
-                action = DelayAction(encounter, row["actor_id"], defense=row["defense"],
-                                     start_time=row["start_time"], id=action_id)
+                action = DelayAction(encounter, row["actor_id"], start_time=row["start_time"], id=action_id)
             else:
                 raise ValueError("native replay declaration contains an unsupported Action family")
             actions.append(action)

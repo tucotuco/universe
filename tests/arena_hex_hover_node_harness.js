@@ -8,8 +8,11 @@ if (start < 0 || end < 0) throw new Error('shipped hex-hover implementation was 
 
 function node(tag) {
   return {
-    tagName: tag.toUpperCase(), children: [], parentNode: null, attrs: {}, style: {},
-    textContent: '', className: '',
+    tagName: tag.toUpperCase(), children: [], parentNode: null, attrs: {}, dataset: {}, style: {},
+    _textContent: '',
+    get textContent() { return this._textContent + this.children.map(child => child.textContent).join(''); },
+    set textContent(value) { this._textContent = String(value); for (const child of this.children) child.parentNode = null; this.children = []; },
+    className: '',
     setAttribute(name, value) { this.attrs[name] = String(value); },
     getAttribute(name) { return this.attrs[name]; },
     appendChild(child) {
@@ -89,6 +92,8 @@ if (text.includes('HIDDEN-OBJECTIVE-SENTINEL') || text.includes('STALE-HIDDEN-OB
   throw new Error('hex hover disclosed noncurrent observer evidence');
 }
 if (tooltip.parentNode !== body) throw new Error('tooltip parent was not the document body');
+const injuryStatus = tooltip.children.find(child => child.className === 'injury-status');
+if (!injuryStatus || !injuryStatus.children.some(child => child.className === 'injury-bar' && child.attrs['aria-label'] === 'Observed injury: slightly wounded')) throw new Error('perceived Being hover omitted its categorical injury bar');
 
 context.currentView.entities = context.currentView.entities.filter(entity => entity.handle !== 'object-ground');
 context.currentView.entities.push({ handle: 'object-new', category: 'object', name: 'Newly perceived Ale', type: 'Ale', currently_observable: true, cell });

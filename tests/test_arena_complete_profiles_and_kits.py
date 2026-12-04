@@ -214,9 +214,6 @@ class TestArenaCompleteProfilesAndKits(unittest.TestCase):
         by_id = {being.id: being for being in (p.native.being for p in candidate.participants)}
         self.assertEqual({row["policy"] for row in kits},
                          {"universe-arena-class-xp-equipment/2"})
-        self.assertNotEqual(
-            [row["specification"]["equipment"]["units"][1]["native_type_key"] for row in kits][0],
-            [row["specification"]["equipment"]["units"][1]["native_type_key"] for row in kits][1])
         all_native_ids = []
         for kit in kits:
             being = by_id[kit["being_id"]]

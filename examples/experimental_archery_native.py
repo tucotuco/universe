@@ -69,7 +69,9 @@ def build_scene(seed=19):
     world.add_object(tower)
     cover_bearer.add_possession(tower.id)
     tower.parent_container_id = cover_bearer.id
-    cover_bearer.set_hex_facing(0)
+    # Preserve the authored physical heading: old heading 0 pointed east;
+    # under R81, east is heading 3.
+    cover_bearer.set_hex_facing(3)
 
     encounter = Encounter(world, 15, 0, initiated=True,
         name='Experimental archery and tower intercept', id='archery/encounter')
@@ -82,7 +84,7 @@ def build_scene(seed=19):
     encounter.enable_transactional_progression(quiescent=True, rng_owner=rng)
 
     plant = ShieldEquipmentAction(encounter, cover_bearer.id, tower.id, None,
-                                  'plant', 0, facing=0, id='archery/plant')
+                                  'plant', 0, facing=3, id='archery/plant')
     encounter.schedule_choice((plant,))
     return world, encounter, archer, bow, arrow, tower, rng, None
 

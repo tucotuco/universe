@@ -43,7 +43,7 @@ class NativeThrowSpotTests(unittest.TestCase):
                           enc.id, 6, 6))
         self.assertEqual(scene['spotter_evidence'].observations, (evidence,))
         self.assertEqual(scene['second_evidence'].observations, ())
-        self.assertTrue(enc.is_aware(scene['spotter'].id, scene['projectile'].id))
+        self.assertFalse(enc.is_aware(scene['spotter'].id, scene['projectile'].id))
         self.assertFalse(enc.is_aware(scene['second'].id, scene['projectile'].id))
         self.assertFalse(enc.is_aware(scene['runner'].id, scene['projectile'].id))
         self.assertEqual(scene['spot'].resolution.outcome, 'success')

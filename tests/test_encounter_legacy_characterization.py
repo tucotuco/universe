@@ -71,8 +71,13 @@ class LegacyEncounterFixture(unittest.TestCase):
         self.enc.mark_aware(self.b.id, self.a.id)
         self.enc.initiated = True
 
-    def probe(self, **kwargs):
-        return ProbeAction(self.enc, self.a.id, self.b.id, **kwargs)
+    def extra_actor(self, name):
+        actor = self.world.get_object_by_id(self.world.make_being('Human', name))
+        self.enc.add_being(actor.id)
+        return actor
+
+    def probe(self, *, actor_id=None, **kwargs):
+        return ProbeAction(self.enc, actor_id or self.a.id, self.b.id, **kwargs)
 
     def strike(self, end=2):
         action = MeleeStrike(self.enc, self.a.id, self.b.id, self.blade,
@@ -91,12 +96,14 @@ class TestLegacyTimeline(LegacyEncounterFixture):
 
 
     def test_legacy_schedule_duration_matrix(self):
-        for duration, valid in [(-1, False), (0, False), (.25, False),
+        for index, (duration, valid) in enumerate([(-1, False), (0, False), (.25, False),
                                 (1, True), (1.25, True), (2, True),
                                 (math.nan, False), (math.inf, False),
-                                (-math.inf, False)]:
+                                (-math.inf, False)]):
             with self.subTest(duration=duration):
-                action = self.probe(end=duration)
+                actor_id = (self.extra_actor(f'Duration probe {index}').id
+                            if valid and index > 3 else None)
+                action = self.probe(end=duration, actor_id=actor_id)
                 if valid:
                     self.enc.schedule_action(action)
                     self.assertIn(action.id, self.enc.pending_action_list)
@@ -164,7 +171,8 @@ class TestLegacyTimeline(LegacyEncounterFixture):
     def test_legacy_fractional_deadlines_in_one_second_observe_sequential_effects(self):
         seen = []
         first = self.probe(end=1.2, resolve=lambda: self.b.set_hit_points(3))
-        second = self.probe(end=1.8, resolve=lambda: seen.append(self.b.get_hit_points()))
+        second = self.probe(end=1.8, actor_id=self.extra_actor('Second timeline actor').id,
+                            resolve=lambda: seen.append(self.b.get_hit_points()))
         self.enc.schedule_action(first)
         self.enc.schedule_action(second)
         self.enc.step(2)
@@ -172,7 +180,8 @@ class TestLegacyTimeline(LegacyEncounterFixture):
 
     def test_legacy_exact_and_immediately_after_integer_deadline(self):
         exact = self.probe(end=1)
-        beyond = self.probe(end=math.nextafter(1, math.inf))
+        beyond = self.probe(end=math.nextafter(1, math.inf),
+                            actor_id=self.extra_actor('Beyond deadline actor').id)
         self.enc.schedule_action(exact)
         self.enc.schedule_action(beyond)
         self.assertEqual(self.enc.step(1).completed_action_ids, (exact.id,))
@@ -182,7 +191,8 @@ class TestLegacyTimeline(LegacyEncounterFixture):
     def test_increment2_long_step_samples_each_boundary(self):
         seen = []
         first = self.probe(end=1, resolve=lambda: seen.append(self.a.get_position().x))
-        second = self.probe(end=2, resolve=lambda: seen.append(self.a.get_position().x))
+        second = self.probe(end=2, actor_id=self.extra_actor('Second boundary actor').id,
+                            resolve=lambda: seen.append(self.a.get_position().x))
         self.enc.schedule_action(first)
         self.enc.schedule_action(second)
         self.enc.step(2, velocities={self.a.id: (1, 0, 0)})
@@ -190,8 +200,10 @@ class TestLegacyTimeline(LegacyEncounterFixture):
 
     def test_legacy_successive_steps_sample_each_endpoint(self):
         seen = []
-        for end in (1, 2):
-            self.enc.schedule_action(self.probe(end=end,
+        for index, end in enumerate((1, 2)):
+            actor_id = (self.a.id if index == 0
+                        else self.extra_actor('Second endpoint actor').id)
+            self.enc.schedule_action(self.probe(end=end, actor_id=actor_id,
                 resolve=lambda: seen.append(self.a.get_position().x)))
         for _ in range(2):
             self.enc.step(1, velocities={self.a.id: (1, 0, 0)})
@@ -208,7 +220,7 @@ class TestLegacyTimeline(LegacyEncounterFixture):
 
     def test_increment2_corrupt_pending_state_stops_before_dispatch(self):
         stale = self.probe(end=1)
-        null = self.probe(end=2)
+        null = self.probe(end=2, actor_id=self.extra_actor('Corrupt deadline actor').id)
         self.enc.schedule_action(stale)
         self.enc.schedule_action(null)
         null.end_time = None
@@ -403,7 +415,10 @@ class TestLegacyChoiceAndHooks(LegacyEncounterFixture):
     def test_legacy_same_second_practice_is_visible_to_later_evaluator(self):
         seen = []
         first = self.probe(resolve=lambda: ActionResolution('failure', (SkillExercise('spot', 250),)))
-        second = self.probe(resolve=lambda: seen.append(self.a.get_skill_level('spot')))
+        second_actor = self.extra_actor('Second practice observer')
+        self.enc.mark_aware(second_actor.id, self.b.id)
+        second = self.probe(actor_id=second_actor.id,
+                            resolve=lambda: seen.append(self.a.get_skill_level('spot')))
         self.enc.schedule_action(first)
         self.enc.schedule_action(second)
         self.enc.step()
@@ -448,7 +463,7 @@ class TestLegacyChoiceAndHooks(LegacyEncounterFixture):
         self.assertEqual(action.resolution.skill_exercises, ())
 
     def test_increment2_canceled_due_action_is_not_resolved_from_stale_work_list(self):
-        later = self.probe()
+        later = self.probe(actor_id=self.extra_actor('Cancelable timeline actor').id)
         first = self.probe(completed=lambda e: e.cancel_action(later.id))
         self.enc.schedule_action(first)
         self.enc.schedule_action(later)
@@ -524,9 +539,19 @@ class TestLegacyDamage(LegacyEncounterFixture):
     def test_legacy_shared_target_records_sequential_hp_not_shared_final_hp(self):
         armor_id = self.world.make_armor_for_being(self.b.id, 'Leather armor', 'Vest')
         self.world.armor_being(self.b.id, armor_id)
-        second_weapon = self.world.make_weapon_for_being(self.a.id, 'Dagger', 'Second knife')
-        self.world.arm_being(self.a.id, second_weapon, 'left hand')
-        second = MeleeStrike(self.enc, self.a.id, self.b.id, second_weapon, motion='thrust', reach=2)
+        second_attacker = self.extra_actor('Second attacker')
+        # Keep the second line of attack clear of the first attacker; co-located
+        # attackers made both geometries uncertain rather than exercising
+        # sequential shared-target damage.
+        second_attacker.set_position(CartesianPosition(1.5, 1.5, 0))
+        from spatial.geometry import Sphere
+        for being in (self.a, self.b, second_attacker):
+            being.set_geometry(Sphere(.25))
+        self.enc.mark_aware(second_attacker.id, self.b.id)
+        second_weapon = self.world.make_weapon_for_being(second_attacker.id, 'Dagger', 'Second knife')
+        self.world.arm_being(second_attacker.id, second_weapon, 'right hand')
+        second_attacker.set_weapon_skill_level(self.world.get_weapon_dictionary(), 'Dagger', 5)
+        second = MeleeStrike(self.enc, second_attacker.id, self.b.id, second_weapon, motion='thrust', reach=2)
         second.end_time = 2
         actions = [self.strike(), second]
         for action in actions:

@@ -36,17 +36,17 @@ class TestNpcBeingArena(unittest.TestCase):
                                49.59000015258789)
         self.assertAlmostEqual(view["source_derived"]["physical"]["body_weight_pounds"],
                                46.8067626953125)
-        self.assertAlmostEqual(view["npc_native"]["length_inches"], 49.59000015258789)
-        self.assertAlmostEqual(view["npc_native"]["weight_pounds"], 46.8067626953125)
+        self.assertEqual(view["npc_native"]["length_inches"], 49.59)
+        self.assertEqual(view["npc_native"]["weight_pounds"], 46.8)
         self.assertEqual(view["npc_native"]["geometry"]["type"], "sphere")
         self.assertEqual(view["npc_native"]["geometry"]["radius"], 0.25)
         self.assertAlmostEqual(view["npc_native"]["personal_arm_length_inches"],
-                               49.59000015258789 * 15 / 37)
+                               49.59 * 15 / 37)
         self.assertEqual(view["npc_native"]["dagger_length_inches"], 15)
         self.assertAlmostEqual(view["npc_native"]["effective_reach_inches"],
-                               (49.59000015258789 * 15 / 37) + 15)
+                               (49.59 * 15 / 37) + 15)
         self.assertAlmostEqual(view["npc_native"]["effective_reach_meters"],
-                               ((49.59000015258789 * 15 / 37) + 15) * 0.0254)
+                               ((49.59 * 15 / 37) + 15) * 0.0254)
         self.assertFalse(view["npc_native"]["reach_uses_geometry"])
         self.assertEqual(view["melee_eligibility"]["target_center_distance_meters"], 0.75)
         self.assertEqual(view["melee_eligibility"]["expected_status"], "in_reach")

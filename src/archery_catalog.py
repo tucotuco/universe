@@ -207,16 +207,63 @@ def archery_strategy_pool(actor, launcher):
     if (type(skill) not in (int, float) or not math.isfinite(skill)
             or skill < 0 or not float(skill).is_integer()):
         return None
-    return max(0, int(skill) + modifier)
+    strength = 0
+    if launcher.current.obj_type in ("Composite shortbow", "Composite longbow"):
+        try:
+            strength = -5 if actor.current.abilities.STR() == 1 else (
+                actor.current.abilities.STR() - 10) // 2
+        except (AttributeError, TypeError, ValueError):
+            return None
+    magic_bonus = launcher.current.magic_bonus
+    if type(magic_bonus) is not int or magic_bonus < 0:
+        if launcher.current.is_magical:
+            return None
+        magic_bonus = 0
+    return max(0, int(skill) + modifier + strength + magic_bonus)
+
+
+def archery_strategy_limits(actor, launcher):
+    """R61 categories supported by ordinary bow/crossbow Shoot Actions."""
+    pool = archery_strategy_pool(actor, launcher)
+    if pool is None:
+        return {key: None for key in ("pool", "attack", "defense", "timing", "extra_damage")}
+    from melee_defense import MeleeDefense
+    weapon_skill = actor.get_weapon_skill_level(launcher.current.obj_type)
+    dexterity = MeleeDefense.dexterity_modifier(actor.current.abilities.DEX())
+    strength = max(-5, min(7, (actor.current.abilities.STR() - 10) // 2))
+    composite = launcher.current.obj_type in ("Composite shortbow", "Composite longbow")
+    timing = max(0, weapon_skill + dexterity)
+    extra = max(0, weapon_skill + (strength if composite else 0))
+    attack_base = weapon_skill + (strength if composite else 0)
+    profile = profile_for(launcher.current.obj_type)
+    if profile is not None and profile.mechanism == 'hand-drawn':
+        from weapon import native_bow_handedness
+        dominant = actor.current.tags.get('universe.native_dominant_hand')
+        ambidextrous = ((actor.current.tags.get('universe.ambidexterity_advantage') is True)
+            or (actor.get_skill_level('ambidexterity') or 0) > 0)
+        offhand = bow_offhand_attack_adjustment(
+            native_bow_handedness(launcher), dominant, ambidextrous)
+        if offhand is None:
+            return {key: None for key in
+                    ("pool", "attack", "defense", "timing", "extra_damage",
+                     "attack_base_level", "defense_base_level")}
+        attack_base += offhand
+    return {"pool": pool, "attack": pool, "defense": pool,
+            "timing": timing, "extra_damage": extra,
+            "attack_base_level": attack_base, "defense_base_level": 0}
 
 
 def validate_archery_strategy(actor, launcher, strategy):
-    """Reject timing/other allocations that exceed this Action's R61 pool."""
-    pool = archery_strategy_pool(actor, launcher)
+    """Reject allocations outside the current R61 bow/crossbow pool and caps."""
+    limits = archery_strategy_limits(actor, launcher)
+    pool = limits["pool"]
     allocations = (strategy.attack, strategy.defense, strategy.timing,
                    strategy.extra_damage)
     if pool is None or any(type(value) is not int or value < 0 for value in allocations):
         raise ValueError('archery Action strategy pool is unavailable or malformed')
     if sum(allocations) > pool:
         raise ValueError(f'archery Action strategy exceeds its {pool}-point weapon-skill/Dexterity pool')
+    for name, value in zip(("attack", "defense", "timing", "extra_damage"), allocations):
+        if value > limits[name]:
+            raise ValueError(f'archery Action {name} allocation exceeds its current limit of {limits[name]}')
     return pool

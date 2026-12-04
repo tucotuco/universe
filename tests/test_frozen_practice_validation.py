@@ -11,6 +11,7 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'src'))
 from action_evaluation import (capture_snapshot,evaluate_snapshot,UnsupportedEvaluation,
     bind_evaluation_result,PracticeEffect,_ProvisionalRandom)
+from action_choice import ChoiceMember
 from action_settlement import reconcile_boundary,SettlementIntegrityError
 from activities import RunAction,RunAction
 from encounter import Encounter
@@ -51,11 +52,13 @@ class TestFrozenPracticeValidation(unittest.TestCase):
     def snapshot(self,*actions):
         self.enc.schedule_choice(actions)
         moved=set()
-        for action in actions:
+        for member in actions:
+            action=getattr(member,'action',member)
             actor=self.world.get_object_by_id(action.actor_id)
             if actor.id not in moved:
                 pos=actor.get_position();actor.set_position(CartesianPosition(pos.x+1,pos.y,pos.z));moved.add(actor.id)
-        self.enc.time=max(__import__('math').ceil(a.end_time) for a in actions)
+        self.enc.time=max(__import__('math').ceil(getattr(a,'action',a).end_time)
+                          for a in actions)
         return capture_snapshot(self.enc,int(self.enc.time))
 
     def state(self):
@@ -159,7 +162,10 @@ class TestFrozenPracticeValidation(unittest.TestCase):
         self.a.record_skill_use(self.skills,'Dagger',230,action_id='prior-weapon',time=-2)
         self.a.current.skills.weapon_skills['Simple weapons']=4
         strikes=tuple(MeleeStrike(self.enc,self.a.id,self.b.id,wid,motion='thrust',reach=2) for wid in ids)
-        s=self.snapshot(*strikes);p=self.build(s).target(self.a.id).practice_state
+        self.a.set_skill_level(self.skills,'multi-action',1)
+        members=(ChoiceMember('first',strikes[0],priority_penalty=0),
+                 ChoiceMember('second',strikes[1],priority_penalty=3))
+        s=self.snapshot(*members);p=self.build(s).target(self.a.id).practice_state
         self.assertEqual(p.weapon_levels['Dagger'],1);self.assertEqual(p.weapon_levels['Simple weapons'],4)
         self.assertNotIn('Dagger',p.ordinary_levels)
 

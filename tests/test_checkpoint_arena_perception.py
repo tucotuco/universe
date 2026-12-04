@@ -133,7 +133,7 @@ print(repr(roundtrip))
         session.advance_one_second()
         data = _native_encoding(candidate, observer)
         row = next(value for key, value in data[3] if key == player.id)
-        self.assertEqual(row[0], "universe.arena-perception-evidence/3")
+        self.assertEqual(row[0], "universe.arena-perception-evidence/5")
         decoded = _decode(candidate, observer, data)
         self.assertEqual(decoded.current[0].motion_interval,
                          observer._arena_perception_ledger.current[0].motion_interval)
@@ -158,7 +158,7 @@ print(repr(roundtrip))
             observer_id=observer.id, entity_ids=entity_ids,
             visible_entity_ids=visible_ids, boundary=1, time=1.0)
         row = next(value for key, value in data[3] if key == target.id)
-        self.assertEqual(row[0], "universe.arena-perception-evidence/4")
+        self.assertEqual(row[0], "universe.arena-perception-evidence/5")
         decoded = decode_arena_perception_ledger(data, observer_id=observer.id,
             entity_ids=entity_ids, visible_entity_ids=visible_ids,
             boundary=1, time=1.0)
@@ -193,7 +193,10 @@ print(repr(roundtrip))
             data = _native_encoding(candidate, observer)
             item_evidence = [row for row in data[4]
                              if row[2] == item.id]
-            self.assertEqual([row[7] for row in item_evidence], ["ground", "carried"])
+            states = [row[7] for row in item_evidence]
+            self.assertEqual((states[0], states[-1]), ("ground", "carried"))
+            self.assertTrue(all(state in ("ground", "carried") for state in states))
+            self.assertEqual(item_evidence[-1][12], "held in left hand")
             decoded = _decode(candidate, observer, data)
             self.assertEqual(encode_arena_perception_ledger(decoded,
                 observer=observer, encounter=candidate.encounter,
@@ -221,7 +224,7 @@ print(repr(roundtrip))
         ledger._current[current_id] = replace(original, name=original.name + " stale")
         try:
             with self.assertRaisesRegex(ArenaPerceptionCheckpointRejected,
-                                        "committed Entity name, custody, or position"):
+                                "current Arena evidence disagrees with committed Entity facts"):
                 _native_encoding(candidate, observer)
         finally:
             ledger._current[current_id] = original
@@ -272,69 +275,47 @@ print(repr(roundtrip))
         finally:
             object.__delattr__(evidence, "unexpected")
 
-    def test_movement_activation_record_validates_existing_references_without_mutation(self):
+    def test_generated_active_movement_uses_full_native_save_and_deterministic_resume(self):
         session = GeneratedArenaSession(root_seed_factory=lambda: 20261120)
         session.generate({"starting_experience": "10000",
                           "width_cells": "5", "height_cells": "5"})
         candidate = session.active_candidate
         encounter = candidate.encounter
         player = candidate.participants[0].native.being
+        action_activation = encounter.arena_activation
+        self.assertIsNotNone(action_activation)
+        self.assertIsNone(encounter.arena_movement_activation)
         origin = candidate.arena_map.layout.cell_at_position(player.get_position())
         destination = next(a for a in candidate.arena_map.layout.addresses() if a != origin)
         session.choose_destination({"column": destination.column, "row": destination.row,
                                     "rate": "sprint", "facing_policy": "turn"})
         session.advance_one_second()
-        original = encounter.arena_movement_activation
-        before = (encounter.time, encounter.last_processed_boundary,
-            tuple((row.native.being.id, row.native.being.get_position().as_tuple(),
-                   row.native.being.get_posture(), row.native.being.hex_facing)
-                  for row in candidate.participants), session._movement_plan,
-            session._rng_cursor.state, tuple(encounter._choice_book._choices.items()),
-            tuple((row.native.being._arena_perception_ledger.observer_id,
-                   dict(row.native.being._arena_perception_ledger._current),
-                   list(row.native.being._arena_perception_ledger._history))
-                  for row in candidate.participants))
-        variants = (
-            replace(original, encounter_id="foreign-encounter"),
-            replace(original, actor_id="foreign-being"),
-            replace(original, movement_decision_id=" "),
-            replace(original, time=encounter.time),
-            replace(original, activation_kind="first_player_choice"),
-        )
-        try:
-            for variant in variants:
-                with self.subTest(record=variant):
-                    encounter.arena_movement_activation = variant
-                    with self.assertRaisesRegex(CheckpointRejected,
-                            "Arena movement activation record is inconsistent"):
-                        capture_checkpoint_candidate(candidate.universe, encounter,
-                            quiescent=True, rng_scope="exclusive_encounter", native_adapters=True)
-                    self.assertEqual((encounter.time, encounter.last_processed_boundary,
-                        tuple((row.native.being.id, row.native.being.get_position().as_tuple(),
-                               row.native.being.get_posture(), row.native.being.hex_facing)
-                              for row in candidate.participants), session._movement_plan,
-                        session._rng_cursor.state, tuple(encounter._choice_book._choices.items()),
-                        tuple((row.native.being._arena_perception_ledger.observer_id,
-                               dict(row.native.being._arena_perception_ledger._current),
-                               list(row.native.being._arena_perception_ledger._history))
-                              for row in candidate.participants)), before)
-            encounter.arena_movement_activation = original
-            encounter.arena_activation_enabled = False
-            with self.assertRaisesRegex(CheckpointRejected,
-                    "Arena movement activation phase conflicts"):
-                capture_checkpoint_candidate(candidate.universe, encounter,
-                    quiescent=True, rng_scope="exclusive_encounter", native_adapters=True)
-            encounter.arena_activation_enabled = True
-            encounter.arena_movement_activation = None
-            with self.assertRaisesRegex(CheckpointRejected,
-                    "unactivated Arena state contains incompatible activation or progression data"):
-                capture_checkpoint_candidate(candidate.universe, encounter,
-                    quiescent=True, rng_scope="exclusive_encounter", native_adapters=True)
-        finally:
-            encounter.arena_activation_enabled = True
-            encounter.arena_movement_activation = original
+        self.assertIs(encounter.arena_activation, action_activation)
+        self.assertIsNone(encounter.arena_movement_activation)
+        saved = session.save_native_encounter_bytes()
+        restored = GeneratedArenaSession(root_seed_factory=lambda: 20261121)
+        restored.load_encounter_bytes(saved)
+        restored_candidate = restored.active_candidate
+        restored_player = restored_candidate.participants[0].native.being
+        self.assertEqual(restored_candidate.encounter.time, 1)
+        self.assertEqual(restored_player.get_position().as_tuple(),
+                         player.get_position().as_tuple())
+        self.assertEqual(restored._movement_plan, session._movement_plan)
+        resumed_before = (session._rng_cursor.state,
+            tuple(p.native.being.get_position().as_tuple() for p in candidate.participants))
+        restored_before = (restored._rng_cursor.state,
+            tuple(p.native.being.get_position().as_tuple()
+                  for p in restored_candidate.participants))
+        self.assertEqual(resumed_before, restored_before)
+        session.advance_one_second()
+        restored.advance_one_second()
+        self.assertEqual(session._rng_cursor.state, restored._rng_cursor.state)
+        self.assertEqual(tuple(p.native.being.get_position().as_tuple()
+                               for p in candidate.participants),
+                         tuple(p.native.being.get_position().as_tuple()
+                               for p in restored_candidate.participants))
 
-    def test_activated_capture_keeps_bounded_subset_separate_from_whole_checkpoint(self):
+    def test_bounded_run_spot_checkpoint_refuses_active_arena_without_mutation(self):
         session = GeneratedArenaSession(root_seed_factory=lambda: 20261120)
         session.generate({"starting_experience": "10000",
                           "width_cells": "5", "height_cells": "5"})
@@ -366,118 +347,19 @@ print(repr(roundtrip))
                                     "row": destination.row,
                                     "rate": "sprint", "facing_policy": "turn"})
         session.advance_one_second()
-        book = encounter._choice_book
-        def source_state():
-            return (encounter.time, encounter.last_processed_boundary,
-                 tuple((p.native.being.id, tuple(p.native.being.get_position().as_tuple()),
-                        p.native.being.get_posture(), p.native.being.hex_facing)
-                       for p in candidate.participants), encounter.initiated,
-                 encounter.arena_activation_enabled, encounter.arena_activation,
-                 encounter.arena_movement_activation, session._movement_plan,
-                 session._rng_cursor.state,
-                 (book._counter, tuple(book._choices.items()), tuple(book._states.items()),
-                  tuple(book._drafts.items()), tuple(book._registered.items()), book.revision,
-                  tuple(encounter.pending_action_list), tuple(encounter.finished_action_list),
-                  tuple(encounter.cancelled_action_list)),
-                 tuple(encounter.__dict__["_atomic_interval_history"]),
-                 tuple((observer_id, tuple(sorted(aware_ids)))
-                       for observer_id, aware_ids in sorted(encounter.awareness.items())),
-                 tuple((p.native.being._arena_perception_ledger.observer_id,
-                         dict(p.native.being._arena_perception_ledger._current),
-                         list(p.native.being._arena_perception_ledger._history))
-                       for p in candidate.participants))
-        before = source_state()
-        from checkpoint_receipts import (MOVEMENT_ONLY_BOUNDARY_SCHEMA,
-            PortableMovementOnlyBoundaryReceipt, ReceiptDescriptorRejected,
-            describe_committed_receipt_chain, plan_receipt_rebinding,
-            validate_receipt_descriptor)
-        descriptor = describe_committed_receipt_chain(candidate.universe, encounter,
-            quiescent=True, rng_scope="exclusive_encounter")
-        movement_receipt, = descriptor.receipts
-        self.assertIs(type(movement_receipt), PortableMovementOnlyBoundaryReceipt)
-        self.assertEqual(movement_receipt.schema, MOVEMENT_ONLY_BOUNDARY_SCHEMA)
-        self.assertEqual(movement_receipt.boundary, 1)
-        self.assertEqual(set(movement_receipt.participant_ids),
-                         {row.native.being.id for row in candidate.participants})
-        self.assertEqual(tuple(row.target_id for row in movement_receipt.targets),
-                         tuple(sorted(movement_receipt.participant_ids)))
-        self.assertEqual(movement_receipt.action_ids, ())
-        self.assertTrue(validate_receipt_descriptor(descriptor))
-        rebind_plan = plan_receipt_rebinding(descriptor)
-        self.assertEqual(rebind_plan.boundaries, (1,))
-        self.assertTrue(set(movement_receipt.participant_ids).issubset(rebind_plan.entity_ids))
-        invalid_receipts = (
-            replace(movement_receipt, schema="universe.committed-movement-only-boundary/99"),
-            replace(movement_receipt, boundary=2),
-            replace(movement_receipt, participant_ids=()),
-            replace(movement_receipt, targets=movement_receipt.targets[:-1]),
-            replace(movement_receipt,
-                    targets=(movement_receipt.targets[0], movement_receipt.targets[0])),
-        )
-        for malformed in invalid_receipts:
-            with self.subTest(receipt=malformed):
-                with self.assertRaises(ReceiptDescriptorRejected):
-                    validate_receipt_descriptor(replace(descriptor, receipts=(malformed,)))
-        repeated_empty = replace(movement_receipt, boundary=2,
-                                 start=("integer", "1"))
-        with self.assertRaisesRegex(ReceiptDescriptorRejected,
-                                   "initial and continuing movement receipt order is invalid"):
-            validate_receipt_descriptor(replace(descriptor,
-                receipts=(movement_receipt, repeated_empty)))
-        committed_history = encounter.__dict__["_atomic_interval_history"]
-        authentic_receipt = committed_history[0]
-        try:
-            committed_history[0] = replace(authentic_receipt)
-            with self.assertRaisesRegex(ReceiptDescriptorRejected,
-                                       "live receipt authentication/anchor validation failed"):
-                describe_committed_receipt_chain(candidate.universe, encounter,
-                    quiescent=True, rng_scope="exclusive_encounter")
-        finally:
-            committed_history[0] = authentic_receipt
-        activation_enabled = encounter.arena_activation_enabled
-        try:
-            encounter.arena_activation_enabled = False
-            with self.assertRaisesRegex(ReceiptDescriptorRejected,
-                                       "Arena movement activation is inconsistent"):
-                describe_committed_receipt_chain(candidate.universe, encounter,
-                    quiescent=True, rng_scope="exclusive_encounter")
-        finally:
-            encounter.arena_activation_enabled = activation_enabled
-        from checkpoint_arena_perception import encode_arena_perception_ledger
-        with patch("checkpoint_arena_perception.encode_arena_perception_ledger",
-                   wraps=encode_arena_perception_ledger) as encode_ledger:
-            checkpoint = capture_checkpoint_candidate(candidate.universe, encounter,
+        before = (encounter.time, encounter.last_processed_boundary,
+            encounter.arena_activation, encounter.arena_movement_activation,
+            tuple(p.native.being.get_position().as_tuple()
+                  for p in candidate.participants), session._rng_cursor.state)
+        with self.assertRaisesRegex(CheckpointRejected,
+                "activated Arena Encounter cannot be resumed by the bounded Run/Spot checkpoint"):
+            capture_checkpoint_candidate(candidate.universe, encounter,
                 quiescent=True, rng_scope="exclusive_encounter", native_adapters=True)
-            # Inventory capture and receipt-closure preflight each inspect both ledgers.
-            self.assertEqual(encode_ledger.call_count, 4)
-        validation = validate_checkpoint_candidate(candidate.universe, encounter,
-            checkpoint, quiescent=True)
-        self.assertTrue(validation.inventory_validated)
-        closure_codes = {row.code for row in checkpoint.diagnostics}
-        self.assertIn("bounded_run_spot_closure_verified", closure_codes)
-        self.assertNotIn("bounded_run_spot_closure_refused", closure_codes)
-        bounded_closure = next(row.reason for row in checkpoint.diagnostics
-                               if row.code == "bounded_run_spot_closure_verified")
-        self.assertEqual(bounded_closure,
-            "The exact native Run/Spot field, definition and alias subset passed; "
-            "this is not checkpoint readiness.")
-        self.assertFalse(checkpoint.closure_validated)
-        self.assertFalse(checkpoint.portable_schema_defined)
-        self.assertFalse(checkpoint.restore_verified)
-        self.assertEqual(template.__dict__, template_snapshot)
-        receipt_rebinding = {(row.field, row.reason) for row in checkpoint.diagnostics
-                             if row.code == "receipt_rebinding_required"}
-        self.assertEqual(receipt_rebinding, {
-            ("action_anchors", "Native identity/digest anchors require new authenticated identity-preserving issuance on restore."),
-            ("target_anchors", "Native identity/digest anchors require new authenticated identity-preserving issuance on restore."),
-        })
-        semantic_closure = next(row.reason for row in checkpoint.diagnostics
-                                if row.code == "semantic_closure_adapter_incomplete")
-        self.assertEqual(semantic_closure,
-            "A bounded native Run/Spot field certificate may be present, but it does not close unrelated "
-            "Library dictionaries/entities, all Universe alias roles, fresh declaration signatures, "
-            "receipt reissuance/anchors, or restoration. Whole-checkpoint readiness remains refused.")
-        self.assertEqual(source_state(), before)
+        after = (encounter.time, encounter.last_processed_boundary,
+            encounter.arena_activation, encounter.arena_movement_activation,
+            tuple(p.native.being.get_position().as_tuple()
+                  for p in candidate.participants), session._rng_cursor.state)
+        self.assertEqual(after, before)
 
 
 def _pointer_free(value):

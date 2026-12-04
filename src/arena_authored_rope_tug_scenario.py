@@ -28,7 +28,7 @@ def author_scenario(candidate):
                  CartesianPosition(base.x + .6, base.y, base.z))
     participants = []
     for role, participant, position, facing in zip(('player', 'opponent'),
-                                            (player, opponent), positions, (0, 6)):
+                                            (player, opponent), positions, (3, 9)):
         cell = layout.cell_at_position(position)
         if cell is None:
             raise ValueError('Rope tug participant lies outside the Arena map')

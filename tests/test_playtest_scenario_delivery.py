@@ -71,6 +71,8 @@ class TestPlaytestScenarioDelivery(unittest.TestCase):
                 roundtrip = saved.read()
                 self.assertEqual(saved.status, 200,
                                  f"{row['file']} production Save failed: {roundtrip[:800]!r}")
+                self.assertEqual(roundtrip, archive,
+                                 f"{row['file']} immediate current-format Save changed the loaded time-zero state, including RNG or pending Actions")
                 connection.request("POST", "/api/generated/load", roundtrip,
                                    {"Content-Type": "application/octet-stream"})
                 restored = connection.getresponse()
@@ -83,6 +85,11 @@ class TestPlaytestScenarioDelivery(unittest.TestCase):
                 self.assertEqual(len(json.loads(restored_body)["action_catalog"]["entries"]),
                                  65, row["file"])
                 self.assertTrue(json.loads(restored_body).get("run_available"), row["file"])
+                connection.request("GET", "/api/generated/save")
+                saved_again = connection.getresponse()
+                self.assertEqual(saved_again.status, 200, row["file"])
+                self.assertEqual(saved_again.read(), roundtrip,
+                                 f"{row['file']} second current-format Save changed state without simulation advancement")
             connection.close()
         finally:
             if server.poll() is None:

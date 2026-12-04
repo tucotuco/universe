@@ -1,550 +1,395 @@
 {
-  "source": "production HTTP Load of delivered scenario 00 and observer-authorized state projection",
   "scenario": "00-free-play-baseline.uarena",
   "time_seconds": 0,
-  "encounter_state": "active",
-  "action_catalog_count": 65,
-  "actionable_count": 11,
   "entries": [
     {
       "action_id": "deflect",
-      "name": "Deflect · prepare (1 s)",
+      "name": "Deflect",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Deflect requires a free functional hand and nonzero Unarmed combat skill."
     },
     {
       "action_id": "delay",
-      "name": "Delay",
+      "name": "delay",
       "status": "available",
-      "actionable": true,
       "reason": "Defer completion of the current Action or initiation of a new Action by one second."
     },
     {
       "action_id": "pick-up",
       "name": "Pick up",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Select a currently perceived ground Object first."
     },
     {
       "action_id": "ready-object",
-      "name": "Ready Object",
+      "name": "ready object",
       "status": "unavailable",
-      "actionable": false,
       "reason": "No other native Ready Object motion is currently available."
     },
     {
       "action_id": "run",
       "name": "Run",
       "status": "available",
-      "actionable": true,
       "reason": "Ordinary target-free Run is available at the current Encounter time."
     },
     {
       "action_id": "shoot-fixed-location",
       "name": "Shoot at Location",
       "status": "unavailable",
-      "actionable": false,
       "reason": "No held launcher and compatible carried ammunition are available."
     },
     {
       "action_id": "spot",
       "name": "Spot",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Spot is unavailable for generated Beings: the native Spot resolver requires target geometry; the generated candidate has none and resolves as unmodeled_target."
     },
     {
       "action_id": "block",
       "name": "Block",
       "status": "unavailable",
-      "actionable": false,
       "reason": "No native shield is equipped in a functioning arm."
     },
     {
       "action_id": "dodge",
       "name": "Dodge",
       "status": "available",
-      "actionable": true,
       "reason": "Native Dodge: 0 strategy points from Dexterity, Tumble ranks, and armor; allocate them between defense and timing before preparation."
     },
     {
       "action_id": "parry",
       "name": "Parry (armed)",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Parry requires an actually held weapon with advanced weapon skill."
     },
     {
       "action_id": "parry-unarmed",
       "name": "Parry (unarmed)",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Unarmed Parry requires a functional arm and positive Unarmed skill."
     },
     {
       "action_id": "yield",
       "name": "Yield",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Select a currently perceived attacking Being first."
     },
     {
       "action_id": "charge",
       "name": "Charge",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Select a currently perceived opposing Being first."
     },
     {
       "action_id": "coup-de-grace",
-      "name": "Coup de grace",
+      "name": "coup de grace",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Choose a perceived helpless Being and a supported weapon motion."
     },
     {
       "action_id": "feint-armed",
-      "name": "Feint with Dagger",
+      "name": "feint (armed)",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Select an aware opposing Being first."
     },
     {
       "action_id": "feint-unarmed",
-      "name": "Unarmed Feint",
+      "name": "feint (unarmed)",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Select an aware opposing Being first."
     },
     {
       "action_id": "shield-bash",
       "name": "Shield bash",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Select a perceived Being; Shield Bash requires a supported equipped shield and native attack motion."
     },
     {
       "action_id": "shoot-object",
       "name": "Shoot at Object",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Select an observed Being or non-Being Object."
     },
     {
       "action_id": "stun",
       "name": "Stun",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Select a currently perceived Being and acquire extraordinary Stun skill."
     },
     {
       "action_id": "subdue",
       "name": "Subdue",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Select a present Being and hold a represented bludgeon weapon."
     },
     {
       "action_id": "swing-at-being",
-      "name": "Dagger Swing",
+      "name": "swing at being",
       "status": "available",
-      "actionable": true,
-      "reason": "A currently observed opposing Being and held weapon form a lawful declaration. Select its parameters; reach and path resolve at impact.",
-      "target_options": [
-        {
-          "name": "Tobe (Arena)",
-          "type": "Being"
-        }
-      ],
-      "weapon_options": [
-        {
-          "name": "Dagger",
-          "type": "Dagger",
-          "duration_seconds": 4
-        }
-      ]
+      "reason": "A currently observed opposing Being and held weapon form a lawful declaration. Select its parameters; reach and path resolve at impact."
     },
     {
       "action_id": "throw",
-      "name": "Throw (4 s)",
+      "name": "throw",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Select a currently perceived opposing Being."
     },
     {
       "action_id": "thrust-at-being",
-      "name": "Dagger Thrust",
+      "name": "thrust at being",
       "status": "available",
-      "actionable": true,
-      "reason": "A currently observed opposing Being and held weapon form a lawful declaration. Select its parameters; reach and path resolve at impact.",
-      "target_options": [
-        {
-          "name": "Tobe (Arena)",
-          "type": "Being"
-        }
-      ],
-      "weapon_options": [
-        {
-          "name": "Dagger",
-          "type": "Dagger",
-          "duration_seconds": 4
-        }
-      ]
+      "reason": "A currently observed opposing Being and held weapon form a lawful declaration. Select its parameters; reach and path resolve at impact."
     },
     {
       "action_id": "touch",
       "name": "Touch",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Select a currently perceived Being or Object first."
     },
     {
       "action_id": "two-handed-swing-at-being",
       "name": "two-handed swing at being",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Select an aware opposing Being and a held weapon that passes the native two-handed hand, shield, timing, reach and skill checks."
     },
     {
       "action_id": "two-handed-thrust-at-being",
       "name": "two-handed thrust at being",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Select an aware opposing Being and a held weapon that passes the native two-handed hand, shield, timing, reach and skill checks."
     },
     {
       "action_id": "listen",
       "name": "Listen",
       "status": "available",
-      "actionable": true,
       "reason": "Native six-second target-free Listen; no candidate or identity is required. Authored audibility premises determine whether discovery can occur."
     },
     {
       "action_id": "search",
       "name": "Search",
       "status": "available",
-      "actionable": true,
       "reason": "Native six-second target-free Search; no candidate or identity is required. Authored reachable/examinable premises determine whether discovery can occur."
     },
     {
       "action_id": "don-shield",
-      "name": "Don Shield",
+      "name": "don shield",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Select a currently perceived carried Shield."
     },
     {
       "action_id": "draw",
-      "name": "Draw (2 s)",
+      "name": "Draw",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Select a currently perceived, carried Weapon first."
     },
     {
       "action_id": "drop",
       "name": "Drop",
       "status": "available",
-      "actionable": true,
       "reason": "Choose an eligible Object held by this Being; Drop uses the native one-second custody Action."
     },
     {
       "action_id": "orient-tower-shield",
       "name": "Orient Tower Shield",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Select an owned planted Tower shield to choose its facing."
     },
     {
       "action_id": "plant-tower-shield",
       "name": "Plant Tower Shield",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Select a carried, unborne Tower shield to plant it at the current location."
     },
     {
       "action_id": "regrip",
       "name": "Regrip",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Select a held Object and an empty functional hand."
     },
     {
       "action_id": "remove-shield",
-      "name": "Remove Shield",
+      "name": "remove shield",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Select a currently perceived carried Shield."
     },
     {
       "action_id": "break-weapon-armed",
-      "name": "Break weapon",
+      "name": "break weapon (armed)",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Select a perceived opposing Being first."
     },
     {
       "action_id": "disarm-armed",
-      "name": "Disarm held weapon",
+      "name": "disarm (armed)",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Select a perceived weapon held by the opposing Being."
     },
     {
       "action_id": "disarm-unarmed",
-      "name": "Unarmed Disarm held weapon",
+      "name": "disarm (unarmed)",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Select a perceived weapon held by the opposing Being."
     },
     {
       "action_id": "swing-at-object",
-      "name": "Weapon Swing at Object",
+      "name": "swing at object",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Select a currently perceived Object first."
     },
     {
       "action_id": "thrust-at-object",
-      "name": "Weapon Thrust at Object",
+      "name": "thrust at object",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Select a currently perceived Object first."
     },
     {
       "action_id": "two-handed-swing-at-object",
       "name": "two-handed swing at object",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Select a perceived Object target and a held Weapon that satisfies native two-handed timing, size, and hand requirements."
     },
     {
       "action_id": "two-handed-thrust-at-object",
       "name": "two-handed thrust at object",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Select a perceived Object target and a held Weapon that satisfies native two-handed timing, size, and hand requirements."
     },
     {
       "action_id": "break-hold",
-      "name": "Break hold (1 s)",
+      "name": "break hold",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Select a currently perceived opposing Being."
     },
     {
       "action_id": "bull-rush",
-      "name": "Bull Rush (1 s)",
+      "name": "bull rush",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Select a currently perceived opposing Being."
     },
     {
       "action_id": "end-run",
-      "name": "End Run (3 s)",
+      "name": "end-run",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Select a currently perceived opposing Being."
     },
     {
       "action_id": "grab-being",
-      "name": "Grab (1 s)",
+      "name": "grab being",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Select a currently perceived opposing Being."
     },
     {
       "action_id": "grab-object",
-      "name": "Grab held Object (1 s)",
+      "name": "grab object",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Select a currently perceived weapon held by an opposing Being."
     },
     {
       "action_id": "grapple",
-      "name": "Grapple (6 s)",
+      "name": "grapple",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Select a currently perceived opposing Being."
     },
     {
       "action_id": "grapple-escape",
-      "name": "Grapple Escape (6 s)",
+      "name": "grapple escape",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Select a currently perceived opposing Being."
     },
     {
       "action_id": "overrun",
-      "name": "Overrun (4 s)",
+      "name": "overrun",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Select a currently perceived opposing Being."
     },
     {
       "action_id": "pin-from-above",
-      "name": "Pin (6 s)",
+      "name": "pin from above",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Select a currently perceived opposing Being."
     },
     {
       "action_id": "pin-from-below",
-      "name": "Pin (6 s)",
+      "name": "pin from below",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Select a currently perceived opposing Being."
     },
     {
       "action_id": "pull",
       "name": "Pull",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Select a perceived Being or Object you currently hold by an established physical Grip."
     },
     {
       "action_id": "release-grip",
-      "name": "Release grip (1 s)",
+      "name": "release grip",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Select a currently perceived opposing Being."
     },
     {
       "action_id": "reverse",
-      "name": "Reverse (6 s)",
+      "name": "reverse",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Select a currently perceived opposing Being."
     },
     {
       "action_id": "takedown",
-      "name": "Takedown (6 s)",
+      "name": "takedown",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Select a currently perceived opposing Being."
     },
     {
       "action_id": "trip",
-      "name": "Trip (2 s)",
+      "name": "trip",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Select a currently perceived opposing Being."
     },
     {
       "action_id": "wrest",
-      "name": "Wrest (1 s)",
+      "name": "wrest",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Select a currently perceived weapon held by an opposing Being."
     },
     {
       "action_id": "nock",
       "name": "Nock",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Nock requires a held ordinary Bow and compatible carried Arrow; it is distinct from the Ready Action and uses its own adopted timing."
     },
     {
       "action_id": "break-weapon-unarmed",
-      "name": "Break weapon unarmed",
+      "name": "break weapon (unarmed)",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Select a perceived opposing Being first."
     },
     {
       "action_id": "move",
       "name": "Move",
       "status": "available",
-      "actionable": true,
       "reason": "Choose a destination hex and lawful rate in the map Movement control; ordinary translational movement is independent of the Run skill Action."
     },
     {
       "action_id": "change-facing",
       "name": "Change facing",
       "status": "available",
-      "actionable": true,
-      "reason": "One-second in-situ native transaction; no translational movement.",
-      "choices": [
-        {
-          "label": "Heading 0",
-          "value": 0
-        },
-        {
-          "label": "Heading 1",
-          "value": 1
-        },
-        {
-          "label": "Heading 2",
-          "value": 2
-        },
-        {
-          "label": "Heading 3",
-          "value": 3
-        },
-        {
-          "label": "Heading 4",
-          "value": 4
-        },
-        {
-          "label": "Heading 6",
-          "value": 6
-        },
-        {
-          "label": "Heading 7",
-          "value": 7
-        },
-        {
-          "label": "Heading 8",
-          "value": 8
-        },
-        {
-          "label": "Heading 9",
-          "value": 9
-        },
-        {
-          "label": "Heading 10",
-          "value": 10
-        },
-        {
-          "label": "Heading 11",
-          "value": 11
-        }
-      ]
+      "reason": "One-second in-situ native transaction; no translational movement."
     },
     {
       "action_id": "change-posture",
       "name": "Change posture",
       "status": "available",
-      "actionable": true,
-      "reason": "One-second in-situ native transaction; no translational movement.",
-      "choices": [
-        {
-          "label": "Kneel",
-          "value": "kneeling"
-        },
-        {
-          "label": "Crouch",
-          "value": "crouching"
-        },
-        {
-          "label": "Lie down",
-          "value": "lying"
-        }
-      ]
+      "reason": "One-second in-situ native transaction; no translational movement."
     },
     {
       "action_id": "span-crossbow",
       "name": "Span crossbow",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Select a held crossbow with two functional hands."
     },
     {
       "action_id": "load-crossbow",
       "name": "Load crossbow",
       "status": "unavailable",
-      "actionable": false,
       "reason": "Select a held crossbow with two functional hands."
     }
   ]

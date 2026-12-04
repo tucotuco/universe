@@ -97,7 +97,10 @@ class TestTransactionalProgression(unittest.TestCase):
         with self.assertRaises(ValueError):self.enable()
         self.assertEqual(self.raw(),before);self.assertEqual(self.enc.progression_mode,'legacy')
         self.enc.boundary_fault=None
-        delay=Action(self.world,0,None,'delay',self.a.id,self.b.id,None);self.enc.schedule_action(delay)
+        class UnknownAction(Action):
+            pass
+        unsupported=UnknownAction(self.world,0,None,'future-action',self.a.id,self.b.id,None)
+        self.enc.schedule_action(unsupported)
         before=self.raw()
         with self.assertRaises(UnsupportedEvaluation):self.enable()
         self.assertEqual(self.raw(),before);self.assertEqual(self.enc.progression_mode,'legacy')
@@ -214,11 +217,13 @@ class TestTransactionalProgression(unittest.TestCase):
 
     def test_mixed_group_history_spot_run_complete_route_and_distinct_beliefs(self):
         group=self.f.f.f.group();history=self.f.f.f.history();la,lb=BeliefLedger(self.a.id),BeliefLedger(self.b.id);accounts=[]
+        self.enc.end_time=6
         self.enable();one,two=self.f.f.observe(self.a,group,ledger=la),self.f.f.observe(self.b,group,ledger=lb)
         ask=AskAboutPastAction(self.world,self.c.id,self.a.id,0,episode_time=0,topic='lessons',generate=self.f.f.f.recipe(history),received_accounts=accounts)
         run=RunAction(self.world,self.c.id,0,6,1,experience=7);spot=self.f.spot()
         ask.end_time=6
-        self.enc.schedule_choice((one,two,ask,run,spot));result=self.enc.step(6,velocities={self.c.id:(1,0,0)})
+        publication_fixtures.schedule_with_multiple_action_declarations(
+            self.enc, (one,two,ask,run,spot));result=self.enc.step(6,velocities={self.c.id:(1,0,0)})
         self.assertEqual(set(result.completed_action_ids),{x.id for x in (one,two,ask,run,spot)})
         self.assertEqual(group._composition_reality.revision,1);self.assertNotEqual(la.evidence[0].reported_position,lb.evidence[0].reported_position)
         self.assertEqual(len(accounts),1);self.assertEqual(self.a.skill_experience.get('spot',0),12);self.assertEqual(self.c.skill_experience['run'],7)
@@ -258,7 +263,10 @@ class TestTransactionalProgression(unittest.TestCase):
         callback.assert_not_called();self.assertEqual(self.raw(),before)
 
     def test_unknown_future_family_prevents_any_prefix_commit(self):
-        delay=Action(self.world,3,None,'delay',self.a.id,self.b.id,None);self.enc.schedule_action(delay);before=self.raw()
+        class UnknownAction(Action):
+            pass
+        unsupported=UnknownAction(self.world,3,None,'future-action',self.a.id,self.b.id,None)
+        self.enc.schedule_action(unsupported);before=self.raw()
         with self.assertRaises(UnsupportedEvaluation):self.enable()
         self.assertEqual(self.raw(),before)
 
@@ -605,20 +613,20 @@ class TestTransactionalCombat(unittest.TestCase):
 
     def test_simultaneous_negative_hp_and_target_owned_provenance(self):
         self.b.set_hit_points(3);one,two=self.f.attack(self.f.w1),self.f.attack(self.f.w2)
-        self.enc.schedule_choice((one,two));self.step_rolls(math.ceil(one.end_time),(15,4,15,4))
+        publication_fixtures.schedule_with_multiple_action_declarations(self.enc,(one,two));self.step_rolls(math.ceil(one.end_time),(15,4,15,4))
         self.assertEqual(self.b.get_hit_points(),-5);self.assertEqual(one.resolution.outcome,'normal')
         self.assertFalse(any('hp_before' in key or 'hp_after' in key for key in vars(one.resolution)))
         self.assertEqual(target_interval_history(self.b)[-1].state.actual_damage,8)
 
     def test_fatal_effects_do_not_stack(self):
-        one,two=self.f.attack(self.f.w1),self.f.attack(self.f.w2);self.enc.schedule_choice((one,two))
+        one,two=self.f.attack(self.f.w1),self.f.attack(self.f.w2);publication_fixtures.schedule_with_multiple_action_declarations(self.enc,(one,two))
         self.step_rolls(math.ceil(one.end_time),(20,20,1,20,20,1));self.assertEqual(self.b.get_hit_points(),-10)
         self.assertEqual(len(target_interval_history(self.b)[-1].state.fatal_effect_ids),2)
 
     def test_multiple_defenses_and_practice_use_same_route(self):
         strike=self.f.attack(melee=True);one=MeleeDefense(self.enc,self.b.id,self.a.id,kind='dodge',target_action_id=strike.id)
         two=MeleeDefense(self.enc,self.b.id,self.a.id,kind='dodge',target_action_id=strike.id)
-        self.enc.schedule_choice((strike,one,two));self.step_rolls(math.ceil(strike.end_time),(20,1,1,20))
+        publication_fixtures.schedule_with_multiple_action_declarations(self.enc,(strike,one,two));self.step_rolls(math.ceil(strike.end_time),(20,1,1,20))
         self.assertEqual(strike.resolution.outcome,'dodged');self.assertEqual(len(strike.resolution.defenses),2)
         self.assertEqual(self.b.skill_experience['tumble'],20)
 

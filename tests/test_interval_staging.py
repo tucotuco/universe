@@ -342,7 +342,7 @@ class TestIntervalStaging(unittest.TestCase):
 
     def test_supported_delay_due_family_has_a_native_receipt(self):
         self.enable_native_step()
-        delay=DelayAction(self.enc,self.a.id,defense=0)
+        delay=DelayAction(self.enc,self.a.id,)
         self.enc.schedule_action(delay)
         candidate=self.build()
         self.assertEqual(candidate.supported_candidate.boundary.actions[delay.id].outcome,

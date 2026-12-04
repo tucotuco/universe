@@ -494,8 +494,10 @@ class TestCombatInspection(unittest.TestCase):
         self.world.get_object_by_id(sid).current.hit_points=1
         one,two=self.f.attack(),self.f.attack(self.f.w2)
         view=self.resolve((one,two),(15,4,1,15,4,1));t=view.target(sid)
-        self.assertEqual(t.state.projected_hp,-7);self.assertEqual(t.state.actual_damage,8)
-        self.assertEqual(sum(view.action(one.id).damage_by_target[sid].values()),4)
+        # Both ordinary strikes pass two points through the shield and deal
+        # two points of shield durability damage apiece.
+        self.assertEqual(t.state.projected_hp,-3);self.assertEqual(t.state.actual_damage,4)
+        self.assertEqual(sum(view.action(one.id).damage_by_target[sid].values()),2)
 
     def test_ordinary_miss_and_unavailable_instrument(self):
         one=self.f.attack();view=self.resolve((one,),(2,))

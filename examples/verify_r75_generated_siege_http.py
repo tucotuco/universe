@@ -40,7 +40,7 @@ def run(port):
         "encounter_mode": "player_vs_arena",
         "authored_scenario": "physical-siege-heavy-catapult",
     })
-    request(connection, "POST", "/api/generated/delay", {"defense": 0})
+    request(connection, "POST", "/api/generated/delay", {})
     request(connection, "POST", "/api/generated/advance", {"seconds": 1})
     _, state = request(connection, "GET", "/api/generated/state")
     shoot = next(row for row in state["action_catalog"]["entries"]

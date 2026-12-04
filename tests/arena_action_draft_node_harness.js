@@ -210,20 +210,27 @@ function check(value, message) { if (!value) throw Error(message); }
     check(setView.time_seconds === 0 && setView.movement_plan.destination_cell.column === approachColumn && setView.movement_plan.destination_cell.row === target.cell.row, 'Set advanced time or discarded the independent movement intention');
     check(setView.melee_action?.target_name === target.name && setView.melee_action.end_time === 4, 'Set response did not expose the committed target and native boundary');
     check(setView.player_apparent_activity.actions.some(text => text.includes('in 4s (t=4)')), 'live Set response did not refresh the exact Action title');
-    let boundaryActionResult = null;
+    let fixedRouteOutcome = null;
     for (let second = 1; second <= 4; second++) {
-      const advanced = await vm.runInContext('nativeReq("/api/generated/advance", {seconds: 1})', context);
-      check(advanced.time_seconds === second, 'live Advance did not commit exactly one ordinary second');
-      if (second < 4) check(advanced.player_apparent_activity.actions.some(text => text.includes(`in ${4 - second}s (t=4)`)), 'live Action title did not count down from the scheduled boundary');
-      if (second === 4) { boundaryActionResult = advanced.melee_action; check(boundaryActionResult?.status === 'completed' && typeof boundaryActionResult.outcome === 'string', 'scenario 00 melee did not resolve at its scheduled boundary'); check(advanced.player.cell.column !== target.cell.column || advanced.player.cell.row !== target.cell.row, 'movement overlapped the occupied opposing Being hex'); }
+      try {
+        const advanced = await vm.runInContext('nativeReq("/api/generated/advance", {seconds: 1})', context);
+        check(advanced.time_seconds === second, 'live Advance did not commit exactly one ordinary second');
+        if (second < 4) check(advanced.player_apparent_activity.actions.some(text => text.includes(`in ${4 - second}s (t=4)`)), 'live Action title did not count down from the scheduled boundary');
+      } catch (error) {
+        throw new Error(`scenario 00 explicit movement failed at t=${second}: ${error.message}`);
+      }
     }
-    sandbox.currentView = await vm.runInContext('nativeReq("/api/generated/state")', context);
+    const fixedRouteState = await vm.runInContext('nativeReq("/api/generated/state")', context);
+    fixedRouteOutcome = fixedRouteState.melee_action?.outcome;
+    check(fixedRouteState.time_seconds === 4 && fixedRouteOutcome === 'not_facing' && fixedRouteState.melee_action?.damage_committed === false,
+      `scenario 00 explicit destination did not retain its lawful native result: ${JSON.stringify(fixedRouteState.melee_action)}`);
+    sandbox.currentView = fixedRouteState;
     sandbox.__view = sandbox.currentView;
     vm.runInContext('activePopupActionDraft = null; popupKind = "character"; ensurePopupActionDraft(globalThis.__view); activeDraftActionName = "Delay"; activeDraftActionId = "delay"; req("/api/generated/delay", {})', context);
     elements.get('entityDialog').open = true;
     await elements.get('dialogCommit').listeners.click();
     const commitView = actualRequests.filter(row => row.path === '/api/generated/action-program').at(-1)?.response;
-    check(commitView?.time_seconds === 4 && vm.runInContext('activePopupActionDraft === null', context), 'live Commit did not submit and close after success');
+    check(commitView?.time_seconds === 4 && vm.runInContext('activePopupActionDraft === null', context), 'live Commit did not submit and close after the fixed-route Action resolved');
     const awayLoadResponse = await sandbox.fetch('/api/generated/load', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: archive });
     const awayLoaded = await awayLoadResponse.json();
     check(awayLoadResponse.ok && awayLoaded.time_seconds === 0, 'independent explicit-movement case did not restart from scenario 00');
@@ -239,13 +246,61 @@ function check(value, message) { if (!value) throw Error(message); }
     await elements.get('dialogCommit').listeners.click();
     const awaySet = actualRequests.filter(row => row.path === '/api/generated/action-program').at(-1)?.response;
     check(awaySet?.time_seconds === 0 && awaySet.movement_plan.destination_cell.row === awayLoaded.map.height_cells - 1, 'explicit movement away did not coexist with committed melee');
-    let awayOutcome = null;
+    let awayBlockedAt = null;
+    let awayRefusalState = null;
+    let awayFinal = awaySet;
     for (let second = 1; second <= 4; second++) {
-      const advanced = await vm.runInContext('nativeReq("/api/generated/advance", {seconds: 1})', context);
-      check(advanced.time_seconds === second, 'away-case Advance did not commit one ordinary second');
-      if (second === 4) { awayOutcome = advanced.melee_action?.outcome; check(advanced.melee_action?.status === 'completed' && typeof awayOutcome === 'string', 'away-case melee did not resolve at its scheduled boundary'); check(advanced.player.position_meters.x !== awayLoaded.player.position_meters.x || advanced.player.position_meters.y !== awayLoaded.player.position_meters.y, 'explicit movement-away plan did not move the player'); }
+      try {
+        const advanced = await vm.runInContext('nativeReq("/api/generated/advance", {seconds: 1})', context);
+        awayFinal = advanced;
+        check(advanced.time_seconds === second, 'away-case Advance did not commit one ordinary second');
+      } catch (error) {
+        awayBlockedAt = second;
+        awayRefusalState = await vm.runInContext('nativeReq("/api/generated/state")', context);
+        check(error.message.includes('movement was not committed') && awayRefusalState.time_seconds === second - 1 && awayRefusalState.melee_action?.status === 'executing', 'away-case obstruction did not preserve native state');
+        break;
+      }
     }
-    result.liveScenario00 = { loaded: true, perceivedTarget: target.name, incompleteDraftRejected: true, targetPreview: true, destinationRetained: true, undoPreservedOldAction: true, invalidReplacementRetainedOldAction: true, setUsedNativeReplacement: true, titleBoundary: 'in 4s (t=4)', timeAfterSet: 0, movementAndMeleeResolvedAt: 4, observedMeleeOutcome: boundaryActionResult.outcome, commitSubmitted: true, explicitAwayDestinationRetained: true, explicitAwayOutcome: awayOutcome };
+    check(awayBlockedAt === null && awayFinal.time_seconds === 4,
+      `delivered scenario 00 away route did not progress as its current archive specifies: ${awayBlockedAt}`);
+
+    const approachLoadResponse = await sandbox.fetch('/api/generated/load', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: archive });
+    const approachLoaded = await approachLoadResponse.json();
+    check(approachLoadResponse.ok && approachLoaded.time_seconds === 0, 'attack-associated approach did not restart from delivered scenario 00');
+    const approachTarget = approachLoaded.entities.find(row => row.category === 'being' && row.handle !== approachLoaded.player.handle);
+    sandbox.currentView = approachLoaded; sandbox.__view = approachLoaded; sandbox.liveTarget = approachTarget;
+    const approachPreview = await vm.runInContext('nativeReq("/api/generated/action-target-preview", {handle: globalThis.liveTarget.handle})', context);
+    const approachSwing = approachPreview.action_catalog.entries.find(row => row.action_id === 'swing-at-being');
+    sandbox.liveWeapon = approachSwing.weapon_options.find(row => row.type === 'Dagger');
+    vm.runInContext('activePopupActionDraft = null; popupKind = "character"; ensurePopupActionDraft(globalThis.__view); activeDraftActionName = "Swing"; activeDraftActionId = "swing-at-being"; req("/api/generated/melee-strike", {handle: globalThis.liveTarget.handle, motion: "swing", weapon_handle: globalThis.liveWeapon.handle})', context);
+    elements.get('entityDialog').open = true;
+    await elements.get('dialogCommit').listeners.click();
+    const approachSet = actualRequests.filter(row => row.path === '/api/generated/action-program').at(-1)?.response;
+    check(approachSet?.time_seconds === 0 && approachSet.movement_plan?.destination_kind === 'target', 'Set did not retain native target-tracked attack approach');
+    const approachPlayerStart = approachSet.player;
+    let approachFinal = approachSet;
+    for (let second = 1; second <= 4; second++) {
+      approachFinal = await vm.runInContext('nativeReq("/api/generated/advance", {seconds: 1})', context);
+      check(approachFinal.time_seconds === second, 'attack-associated approach did not commit one ordinary second');
+    }
+    check(approachFinal.melee_action?.status === 'completed' && approachFinal.melee_action?.outcome === 'normal'
+      && approachFinal.melee_action?.damage_committed === true,
+      `delivered scenario 00 approach did not produce the deterministic native baseline hit: ${JSON.stringify({action: approachFinal.melee_action, player: approachFinal.player, beings: (approachFinal.entities||[]).filter(row=>row.category==='being'), movement_plan: approachFinal.movement_plan})}`);
+    check(approachFinal.player.hex_facing !== approachPlayerStart.hex_facing,
+      'delivered scenario 00 approach did not autonomously orient through native movement');
+    const history = approachFinal.observation_history || approachFinal.observationHistory || [];
+    const observedWound = history.some(row => row.category === 'being' && row.name === approachTarget.name
+      && row.injury_category === 'slightly wounded' && row.changes?.includes('condition'));
+    check(observedWound,
+      `scenario 00 resolved attack did not publish the target's observer-owned injury change: ${JSON.stringify(history.filter(row => row.category === 'being' && row.name === approachTarget.name))}`);
+    result.liveScenario00 = { loaded: true, perceivedTarget: target.name, incompleteDraftRejected: true, targetPreview: true,
+      destinationRetained: true, undoPreservedOldAction: true, invalidReplacementRetainedOldAction: true,
+      setUsedNativeReplacement: true, titleBoundary: 'in 4s (t=4)', timeAfterSet: 0,
+      fixedRouteOutcome, explicitAwayDestinationRetained: true, explicitAwayBlockedAt: awayBlockedAt,
+      explicitAwayTime: awayFinal.time_seconds, explicitAwayOutcome: awayFinal.melee_action?.outcome,
+      attackApproachTrackedTarget: true, approachFacingChanged: true,
+      attackOutcome: approachFinal.melee_action.outcome, damageCommitted: approachFinal.melee_action.damage_committed,
+      attackResolutionTime: approachFinal.time_seconds, observerHistoryPublished: true };
   }
   process.stdout.write(JSON.stringify(result));
 })().catch(error => { console.error(error.stack || error); process.exitCode = 1; });

@@ -42,8 +42,8 @@ class TestSchedulePreparation(unittest.TestCase):
         self.enc.mark_aware(self.b.id, self.a.id)
         self.world.add_event(self.enc)
 
-    def action(self, end=1):
-        action = Action(self.world, 0, None, 'inspect', self.a.id, self.b.id, None)
+    def action(self, end=1, actor_id=None):
+        action = Action(self.world, 0, None, 'inspect', actor_id or self.a.id, self.b.id, None)
         action.end_time = end
         return action
 
@@ -64,9 +64,13 @@ class TestSchedulePreparation(unittest.TestCase):
             return result
 
     def test_start_zero_duration_one_and_fractional_durations(self):
-        for duration in (1, 1.25, 2.5):
+        for index, duration in enumerate((1, 1.25, 2.5)):
             with self.subTest(duration=duration):
-                action = self.action(duration)
+                actor_id = self.a.id
+                if index:
+                    actor_id = self.world.make_being('Human', f'Duration actor {index}')
+                    self.enc.add_being(actor_id)
+                action = self.action(duration, actor_id)
                 self.assertEqual(self.enc.schedule_action(action), action.id)
                 self.assertEqual((action.start_time, action.end_time), (0, duration))
                 self.assertEqual(action.parent_event_id, self.enc.id)

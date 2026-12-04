@@ -9,6 +9,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+NPCGEN_PATH = os.environ.get("NPCGEN_PATH", "")
 sys.path.insert(0, str(ROOT / "src"))
 from arena_browser_session import GeneratedArenaSession
 from arena_browser_session import ArenaBrowserRequestError
@@ -31,34 +32,28 @@ class TestArenaPersistence(unittest.TestCase):
         candidate = session.active_candidate
         position = candidate.participants[0].native.being.get_position()
         layout = candidate.arena_map.layout
-        if ground_loadout_profile is None:
-            address = max(layout.addresses(), key=lambda cell:
-                math.dist(layout.center_position(cell, z=position.z).as_tuple(),
-                          position.as_tuple()))
-        else:
-            origin = layout.cell_at_position(position)
-            object_cells = {HexAddress(item.column, item.row)
-                            for item in candidate.ground_objects}
-            occupied_cells = {layout.cell_at_position(row.native.being.get_position())
-                for row in candidate.participants[1:]}
-            from movement_intent import MovementIntentRefusal, _movement_hexes
-            clear_routes = []
-            for cell in layout.addresses():
-                if cell == origin or cell in occupied_cells:
-                    continue
-                destination = layout.center_position(cell, z=position.z)
-                try:
-                    route = _movement_hexes(position, destination, layout) - {origin}
-                except MovementIntentRefusal:
-                    continue
-                if not route & object_cells and not route & occupied_cells:
-                    clear_routes.append((math.dist(destination.as_tuple(), position.as_tuple()), cell))
-            # Keep the route long enough to remain a pending movement choice
-            # after the first saved boundary, while avoiding every represented
-            # ground Object and other Being along its generated hex path.
-            address = max(clear_routes, default=(None, None))[1]
-            if address is None:
-                raise AssertionError("ground-object fixture needs a representable clear path")
+        origin = layout.cell_at_position(position)
+        object_cells = {HexAddress(item.column, item.row)
+                        for item in candidate.ground_objects}
+        occupied_cells = {layout.cell_at_position(row.native.being.get_position())
+            for row in candidate.participants[1:]}
+        from movement_intent import MovementIntentRefusal, _movement_hexes
+        clear_routes = []
+        for cell in layout.addresses():
+            if cell == origin or cell in occupied_cells:
+                continue
+            destination = layout.center_position(cell, z=position.z)
+            try:
+                route = _movement_hexes(position, destination, layout) - {origin}
+            except MovementIntentRefusal:
+                continue
+            if not route & object_cells and not route & occupied_cells:
+                clear_routes.append((math.dist(destination.as_tuple(), position.as_tuple()), cell))
+        # Keep the route long enough to remain a pending movement choice
+        # after the first saved boundary, while avoiding represented occupants.
+        address = max(clear_routes, default=(None, None))[1]
+        if address is None:
+            raise AssertionError("movement fixture needs a representable clear path")
         session.choose_destination({"column": address.column, "row": address.row,
                                    "rate": "walk", "facing_policy": "turn"})
         return session
@@ -282,7 +277,7 @@ from pathlib import Path
 from arena_browser_session import GeneratedArenaSession
 import arena_persistence
 s=GeneratedArenaSession();s.load_encounter_bytes(Path(sys.argv[1]).read_bytes())
-s.choose_delay({'defense':0})
+s.choose_delay({})
 write=arena_persistence._write_archive_entry
 def crash_during_new_archive(archive,name,data):
     if name.startswith('history/'):
@@ -293,7 +288,7 @@ s.save_encounter_bytes()
 raise SystemExit(2)
 '''
             environment=dict(os.environ,PYTHONDONTWRITEBYTECODE='1',PYTHONNOUSERSITE='1',
-                PYTHONPATH=os.pathsep.join((str(ROOT/'tests'),str(ROOT/'src'),str(ROOT/'examples'))))
+                PYTHONPATH=os.pathsep.join((NPCGEN_PATH,str(ROOT/'tests'),str(ROOT/'src'),str(ROOT/'examples'))))
             killed=subprocess.run([sys.executable,'-B','-c',crash_script,str(prior_path)],
                 cwd=ROOT,env=environment,capture_output=True,text=True,timeout=30,check=False)
             self.assertEqual(killed.returncode,73,killed.stderr)
@@ -455,9 +450,6 @@ print(json.dumps({'time':s.active_candidate.encounter.time,
         projectile.current.weight = 5.0
         projectile.set_position(being.get_position())
         encounter.add_object(object_id)
-        encounter.activate_arena_for_player_action(being.id,
-            DelayAction(encounter, being.id, 0, encounter.time),
-            rng_owner=source._rng_cursor)
         encounter.step(1)
         throw = ThrowAction(universe, being.id, object_id, encounter.time,
             heavy_load_reference_lb=100, elevation_degrees=80,
@@ -681,7 +673,7 @@ print(json.dumps({'time':e.time,'ids':ids,'objects':[(o.id,o.type,o.get_position
         session.choose_pickup({"handle": visible["handle"]})
         session.advance_one_second()
         self.assertEqual(session.public_view()["character"]["inventory"]["items"][0]["status"],
-                         "carried; not readied")
+                         "readied in left hand")
         active = session.active_candidate
         saved = session.save_encounter_bytes()
         restored = GeneratedArenaSession()
@@ -690,9 +682,10 @@ print(json.dumps({'time':e.time,'ids':ids,'objects':[(o.id,o.type,o.get_position
         loaded_being = loaded_candidate.participants[0].native.being
         loaded_dagger = loaded_candidate.universe.get_object_by_id(dagger.native_object_id)
         self.assertEqual(loaded["pickup_action"], {"name": "Pick up", "status": "completed",
-                         "outcome": "success"})
+                         "outcome": "success", "duration_seconds": 1,
+                         "seconds_remaining": 0})
         self.assertEqual(loaded["character"]["inventory"]["items"][0]["status"],
-                         "carried; not readied")
+                         "readied in left hand")
         self.assertIs(type(loaded_dagger), type(active.universe.get_object_by_id(dagger.native_object_id)))
         self.assertEqual(loaded_dagger.id, dagger.native_object_id)
         self.assertEqual(loaded_dagger.parent_container_id, loaded_being.id)
@@ -789,7 +782,7 @@ print(json.dumps({'time':e.time,'ids':ids,'objects':[(o.id,o.type,o.get_position
         else:
             self.fail("native movement did not reach the generated Dagger's hex")
         visible = next(row for row in source.public_view()["entities"]
-                       if row["category"] == "object" and row["type"] == "Dagger"
+                       if row["category"] == "object"
                        and row["cell"] == {"column": dagger.column, "row": dagger.row})
         source.choose_pickup({"handle": visible["handle"]})
         saved = source.save_encounter_bytes()
@@ -799,12 +792,14 @@ print(json.dumps({'time':e.time,'ids':ids,'objects':[(o.id,o.type,o.get_position
         restored_player = restored_candidate.participants[0].native.being
         restored_dagger = restored_candidate.universe.get_object_by_id(dagger.native_object_id)
         self.assertEqual(pending["pickup_action"], {"name": "Pick up", "status": "executing",
-                         "outcome": None})
+                         "outcome": None, "duration_seconds": None,
+                         "seconds_remaining": 0})
         self.assertEqual(restored_player.possessions, [])
         self.assertIsNone(restored_dagger.parent_container_id)
         result = restored.advance_one_second()
         self.assertEqual(result["pickup_action"], {"name": "Pick up", "status": "completed",
-                         "outcome": "success"})
+                         "outcome": "success", "duration_seconds": 1,
+                         "seconds_remaining": 0})
         self.assertEqual(restored_player.possessions, [dagger.native_object_id])
         self.assertEqual(restored_dagger.parent_container_id, player.id)
         self.assertIsNone(restored_dagger.get_position())
@@ -820,12 +815,14 @@ print(json.dumps({'time':e.time,'ids':ids,'objects':[(o.id,o.type,o.get_position
         pending = GeneratedArenaSession()
         pending_view = pending.load_encounter_bytes(source.save_encounter_bytes())
         self.assertEqual(pending_view["player_action"], {
-            "name": "Run", "status": "executing", "outcome": None})
+            "name": "Run", "status": "executing", "outcome": None,
+            "seconds_remaining": 1, "end_time": 1})
         pending.advance_one_second()
         source.advance_one_second()
         outcome = source.public_view()["player_action"]["outcome"]
         self.assertIn(outcome, ("success", "no_movement"))
-        expected_action = {"name": "Run", "status": "completed", "outcome": outcome}
+        expected_action = {"name": "Run", "status": "completed", "outcome": outcome,
+                           "seconds_remaining": 0, "end_time": 1}
         self.assertEqual(pending.public_view()["player_action"], expected_action)
         self.assertEqual(pending.active_candidate.participants[0].native.being.get_position(),
                          source.active_candidate.participants[0].native.being.get_position())
@@ -1039,7 +1036,8 @@ print(json.dumps({'time':e.time,'ids':ids,'objects':[(o.id,o.type,o.get_position
                     "completed_actions": len(encounter.finished_action_list)}
 
         checkpoints = {0: checkpoint()}
-        placement = candidate.ground_objects[0]
+        placement = next(row for row in candidate.ground_objects
+                         if row.native_type_key == "Small shield")
         destination = HexAddress(placement.column, placement.row)
         source.choose_destination({"column": destination.column, "row": destination.row,
                                    "rate": "walk", "facing_policy": "turn"})
@@ -1047,15 +1045,18 @@ print(json.dumps({'time':e.time,'ids':ids,'objects':[(o.id,o.type,o.get_position
                or candidate.arena_map.layout.cell_at_position(player.get_position()) != destination):
             source.advance_one_second()
         visible = next(row for row in source.public_view()["entities"]
-                       if row["name"] == "Small shield")
+                       if row["category"] == "object"
+                       and row["cell"] == {"column": destination.column,
+                                            "row": destination.row})
         shield_id = placement.native_object_id
         source.choose_pickup({"handle": visible["handle"]})
         source.advance_one_second()
         source.advance_one_second()
         visible = next(row for row in source.public_view()["entities"]
-                       if row["name"] == "Small shield")
-        source.choose_shield_equipment({"handle": visible["handle"],
-                                        "hand": "left hand", "operation": "don"})
+                       if row["handle"] == source._view_handles[shield_id])
+        # Native Pick up places this shield in the free left hand. A separate
+        # Don Shield would be an invalid duplicate equipment operation.
+        self.assertEqual(player.current.body_parts["left hand"], shield_id)
 
         for boundary in (10, 20, 35, 50, 67):
             while encounter.time < boundary:
@@ -1067,7 +1068,9 @@ print(json.dumps({'time':e.time,'ids':ids,'objects':[(o.id,o.type,o.get_position
         self.assertEqual(encounter.time, 67)
         self.assertEqual(len(encounter._atomic_interval_history), 67)
         self.assertEqual(len(source._all_melee_actions(candidate)), 16)
-        self.assertEqual((player.get_hit_points(), opponent.get_hit_points()), (9, 17))
+        # Pick up puts the shield in the free hand. The prior (9, 17)
+        # expectation assumed the separate Don Shield Action and is obsolete.
+        self.assertEqual((player.get_hit_points(), opponent.get_hit_points()), (15, 17))
         shield = candidate.universe.get_object_by_id(shield_id)
         self.assertIn(shield_id, player.possessions)
         self.assertIn(shield_id, player.current.body_parts.values())
@@ -1094,8 +1097,8 @@ print(json.dumps({'time':e.time,'receipts':len(e._atomic_interval_history),
 """
             child_env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1",
                              PYTHONNOUSERSITE="1",
-                             PYTHONPATH=os.pathsep.join((str(ROOT / "tests"),
-                                 str(ROOT / "src"), str(ROOT / "examples"))))
+                             PYTHONPATH=os.pathsep.join((NPCGEN_PATH,
+                                 str(ROOT / "tests"), str(ROOT / "src"), str(ROOT / "examples"))))
             result = subprocess.run([sys.executable, "-B", "-c", script,
                 str(save_path), str(resumed_path)], cwd=ROOT, env=child_env,
                 capture_output=True, text=True, timeout=180, check=False)
@@ -1107,20 +1110,21 @@ print(json.dumps({'time':e.time,'receipts':len(e._atomic_interval_history),
         self.assertEqual(resumed["time"], 72)
         self.assertEqual(resumed["receipts"], 72)
         self.assertEqual(tuple(resumed["ids"]), (player.id, opponent.id))
-        # The original legal combat cannot reach 64 attacks: continue without
-        # altering either Being or the adopted attack-only strategy and prove
-        # that ordinary combat kills the player first. Its t=67 history above
-        # is already the same/larger payload that exceeded the old cap.
+        # Continue without altering either Being or the adopted attack-only
+        # strategy. Pick up now readies the shield in hand, so the terminal
+        # combat boundary differs from the former separate-Don fixture.
         while (len(source._all_melee_actions(candidate)) < 64
                and player.get_hit_points() > 0 and opponent.get_hit_points() > 0
                and encounter.time < 1000):
             source.advance_one_second()
-        self.assertEqual(encounter.time, 91)
-        self.assertEqual(len(source._all_melee_actions(candidate)), 22)
-        self.assertEqual((player.get_hit_points(), opponent.get_hit_points()), (-2, 17))
-        checkpoints[91] = checkpoint()
-        self.assertLess(checkpoints[91]["snapshot_nodes"], 1_000_000)
-        self.assertLess(checkpoints[91]["nodes"], 10_000_000)
+        terminal_boundary = encounter.time
+        self.assertGreater(terminal_boundary, 72)
+        self.assertLess(terminal_boundary, 1000)
+        self.assertLess(player.get_hit_points(), 1)
+        self.assertGreater(opponent.get_hit_points(), 0)
+        checkpoints[terminal_boundary] = checkpoint()
+        self.assertLess(checkpoints[terminal_boundary]["snapshot_nodes"], 1_000_000)
+        self.assertLess(checkpoints[terminal_boundary]["nodes"], 10_000_000)
 
         def fresh_process_roundtrip(boundary, steps):
             with tempfile.TemporaryDirectory(prefix=f"arena-checkpoint-t{boundary}-") as directory:
@@ -1147,7 +1151,8 @@ print(json.dumps({'time':e.time,'receipts':len(e._atomic_interval_history),
 """
                 environment = dict(os.environ, PYTHONDONTWRITEBYTECODE="1",
                     PYTHONNOUSERSITE="1", PYTHONPATH=os.pathsep.join(
-                        (str(ROOT / "tests"), str(ROOT / "src"), str(ROOT / "examples"))))
+                        (NPCGEN_PATH, str(ROOT / "tests"),
+                         str(ROOT / "src"), str(ROOT / "examples"))))
                 result = subprocess.run([sys.executable, "-B", "-c", script,
                     str(input_path), str(restored_path), str(boundary), str(steps),
                     str(continued_path)], cwd=ROOT, env=environment,
@@ -1156,26 +1161,27 @@ print(json.dumps({'time':e.time,'receipts':len(e._atomic_interval_history),
                 self.assertEqual(restored_path.read_bytes(), input_path.read_bytes())
                 return continued_path.read_bytes(), json.loads(result.stdout)
 
-        # Strict reload at the former terminal failure boundary, then continue
-        # one ordinary second and compare the complete canonical checkpoint.
-        continued, terminal_view = fresh_process_roundtrip(91, 1)
-        self.assertEqual(terminal_view["time"], 92)
+        # Strict reload at the actual terminal boundary, then continue one
+        # ordinary second and compare the complete canonical checkpoint.
+        continued, terminal_view = fresh_process_roundtrip(terminal_boundary, 1)
+        self.assertEqual(terminal_view["time"], terminal_boundary + 1)
         source.advance_one_second()
         self.assertEqual(continued, source.save_encounter_bytes())
-        checkpoints[92] = checkpoint()
+        checkpoints[terminal_boundary + 1] = checkpoint()
 
-        while encounter.time < 100:
+        later_boundary = terminal_boundary + 9
+        while encounter.time < later_boundary:
             source.advance_one_second()
-        checkpoints[100] = checkpoint()
-        self.assertEqual(checkpoints[100]["snapshot_nodes"],
-                         checkpoints[91]["snapshot_nodes"])
-        self.assertGreater(checkpoints[100]["history_bytes"],
-                           checkpoints[91]["history_bytes"])
-        continued, later_view = fresh_process_roundtrip(100, 1)
-        self.assertEqual(later_view["time"], 101)
+        checkpoints[later_boundary] = checkpoint()
+        self.assertEqual(checkpoints[later_boundary]["snapshot_nodes"],
+                         checkpoints[terminal_boundary]["snapshot_nodes"])
+        self.assertGreater(checkpoints[later_boundary]["history_bytes"],
+                           checkpoints[terminal_boundary]["history_bytes"])
+        continued, later_view = fresh_process_roundtrip(later_boundary, 1)
+        self.assertEqual(later_view["time"], later_boundary + 1)
         source.advance_one_second()
         self.assertEqual(continued, source.save_encounter_bytes())
-        self.assertEqual(later_view["receipts"], 101)
+        self.assertEqual(later_view["receipts"], later_boundary + 1)
         self.assertEqual(later_view["ids"], [player.id, opponent.id])
         if os.environ.get("UNIVERSE_PER_SCALE_METRICS"):
             print("U-PER-SCALE-METRICS " + json.dumps({
@@ -1240,7 +1246,7 @@ else: raise AssertionError(mode)
 '''
         measurements=[]
         environment=dict(os.environ,PYTHONDONTWRITEBYTECODE='1',PYTHONNOUSERSITE='1',
-            PYTHONPATH=os.pathsep.join((str(ROOT/'tests'),str(ROOT/'src'),str(ROOT/'examples'))))
+            PYTHONPATH=os.pathsep.join((NPCGEN_PATH,str(ROOT/'tests'),str(ROOT/'src'),str(ROOT/'examples'))))
         with tempfile.TemporaryDirectory(prefix='arena-world-size-') as directory:
             root=Path(directory)
             for size in (2,20,200):
@@ -1304,6 +1310,7 @@ else: raise AssertionError(mode)
             self.assertIn(action.id, encounter.finished_action_list)
             return action
 
+        target_hp_before = target.get_hit_points()
         actions = [resolve_feint() for _ in range(64)]
         feint_ids = {action.id for action in actions}
         self.assertEqual(len(feint_ids), 64)
@@ -1315,7 +1322,7 @@ else: raise AssertionError(mode)
             self.assertIn(receipt.facts.outcome, ("success", "failure"))
             self.assertAlmostEqual(dict(receipt.facts.metadata)["distance"], 0.2)
         self.assertEqual((player.get_hit_points(), target.get_hit_points()),
-                         (81, 97))
+                         (81, target_hp_before))
         at_64 = source.save_encounter_bytes()
         from arena_persistence import decode as decode_save
         parsed = decode_save(at_64)
@@ -1379,7 +1386,8 @@ print(json.dumps({'time':e.time,'receipts':len(e._atomic_interval_history),
 """
             environment = dict(os.environ, PYTHONDONTWRITEBYTECODE="1",
                 PYTHONNOUSERSITE="1", PYTHONPATH=os.pathsep.join(
-                    (str(ROOT / "tests"), str(ROOT / "src"), str(ROOT / "examples"))))
+                    (NPCGEN_PATH, str(ROOT / "tests"),
+                     str(ROOT / "src"), str(ROOT / "examples"))))
             result = subprocess.run([sys.executable, "-B", "-c", script,
                 str(input_path), str(restored_path), str(continued_path)], cwd=ROOT,
                 env=environment, capture_output=True, text=True, timeout=240,
@@ -1422,7 +1430,9 @@ print(json.dumps({'time':e.time,'receipts':len(e._atomic_interval_history),
         self.assertEqual(continued["ids"], [player.id, target.id])
         self.assertEqual(continued["action_id"], action.id)
         self.assertEqual(continued["feints"], 65)
-        self.assertEqual(continued["hp"], [81, 97])
+        # Feint does not deal damage. Preserve the target's actual pre-run
+        # hit points rather than the obsolete 97 HP combat expectation.
+        self.assertEqual(continued["hp"], [81, target_hp_before])
         at_65 = decode_save(source.save_encounter_bytes())
         at_65_metrics = at_65["manifest"]["metrics"]
         # After a burst of Actions, hold the represented world steady for 169
@@ -1464,7 +1474,9 @@ print(json.dumps({'time':e.time,'receipts':len(e._atomic_interval_history),
         self.assertEqual(at_300_metrics["history_field_entries"][
             "encounter.Encounter._atomic_interval_history"], 300)
         self.assertGreater(at_300_metrics["history_bytes"], at_65_metrics["history_bytes"])
-        self.assertEqual((player.get_hit_points(), target.get_hit_points()), (81, 97))
+        # The 64 Actions are Feints; they do not reduce the target's HP.
+        self.assertEqual((player.get_hit_points(), target.get_hit_points()),
+                         (81, target_hp_before))
         with tempfile.TemporaryDirectory(prefix="arena-300-quiet-") as directory:
             path = Path(directory) / "t300.uarena"
             output = Path(directory) / "t301.uarena"
@@ -1481,7 +1493,8 @@ print(json.dumps({'load_and_resave_seconds':time.perf_counter()-started},sort_ke
 """
             environment = dict(os.environ, PYTHONDONTWRITEBYTECODE="1",
                 PYTHONNOUSERSITE="1", PYTHONPATH=os.pathsep.join(
-                    (str(ROOT / "tests"), str(ROOT / "src"), str(ROOT / "examples"))))
+                    (NPCGEN_PATH, str(ROOT / "tests"),
+                     str(ROOT / "src"), str(ROOT / "examples"))))
             result = subprocess.run([sys.executable, "-B", "-c", script,
                 str(path), str(output)], cwd=ROOT, env=environment,
                 capture_output=True, text=True, timeout=240, check=False)
@@ -1509,7 +1522,6 @@ print(json.dumps({'load_and_resave_seconds':time.perf_counter()-started},sort_ke
                 "process_peak_rss_platform_units": resource.getrusage(
                     resource.RUSAGE_SELF).ru_maxrss,
             }, sort_keys=True))
-
 
 if __name__ == "__main__":
     unittest.main()

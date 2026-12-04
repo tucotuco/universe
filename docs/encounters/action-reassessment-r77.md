@@ -146,7 +146,7 @@ The final broad run found that target-free Arena Search could select a searchabl
 
 ## Phase 3 readiness disposition
 
-Phase 2 has not initiated Phase 3. The coordinator accepted the Phase 2 reassessment and regression disposition at R78; its final full integration run passed 2,619 tests with zero failures and errors. The [case-by-case baseline disposition](../reports/U-ACT-FULL-003-phase2-regression-disposition-20261130.md) accounts for all 189 prior failures/errors. F-02 is closed by owner decision; missing Object save provenance remains fail-closed and does not create an unresolved rule choice. Phase 3 is authorized; the owner-playtesting delivery assignment prepares scenarios and stops at the owner boundary. Current adopted bounded implementation and automated engineering evidence do not replace owner-led playtesting; visual/interface review remains **OWNER VERIFY**.
+Phase 2 has not initiated Phase 3. The coordinator accepted the Phase 2 reassessment and regression disposition at R78; its final full integration run passed 2,619 tests with zero failures and errors. The [case-by-case baseline disposition](../reports/archive/U-ACT-FULL-003-phase2-regression-disposition-20261130.md) accounts for all 189 prior failures/errors. F-02 is closed by owner decision; missing Object save provenance remains fail-closed and does not create an unresolved rule choice. Phase 3 is authorized; the owner-playtesting delivery assignment prepares scenarios and stops at the owner boundary. Current adopted bounded implementation and automated engineering evidence do not replace owner-led playtesting; visual/interface review remains **OWNER VERIFY**.
 
 ## Remaining limitations and evidence levels
 

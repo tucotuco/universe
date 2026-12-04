@@ -237,10 +237,10 @@ class TestArenaPlaytestUI(unittest.TestCase):
         self.assertIn("Hover a hex to list currently perceived Beings and Objects", page)
         self.assertIn("drawFacingMarker(ctx,ex,ey,e.hex_facing,e.currently_observable!==true)", page)
         self.assertIn("drawFacingMarker(ctx,px,py,s.player.hex_facing,false)", page)
-        self.assertIn("Heading 0 points east (+x)", page)
+        self.assertIn("Heading 0 points north", page)
         self.assertIn("drawFacingMarker(ctx,ex,ey,e.hex_facing,e.currently_observable!==true)", page)
         self.assertIn("drawFacingMarker(ctx,px,py,s.player.hex_facing,false)", page)
-        self.assertIn("Heading 0 points east (+x)", page)
+        self.assertIn("Heading 0 points north", page)
         with tempfile.TemporaryDirectory(prefix="arena-hex-hover-") as directory:
             page_path = Path(directory) / "arena.html"
             page_path.write_text(page, encoding="utf-8")

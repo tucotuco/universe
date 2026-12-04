@@ -556,14 +556,20 @@ def bind_quarantined_run_boundary(decoded, projection=None):
     for logical_id in sorted(participants):
         instance_ref, fields = instance_refs[logical_id]
         expected_instance_fields = {
-            '_atomic_target_history', '_skill_practice_baselines', 'current',
+            '_arena_search_object_ledger', '_atomic_target_history',
+            '_skill_practice_baselines', 'current',
             'effective_fitness', 'exertion', 'fatigue_level', 'front_facing', 'hex_facing',
-            'geometry', 'id', 'name', 'original', 'parent_container_id',
+            'geometry', 'id', 'name', 'original', 'parent_container_id', 'size_category',
             'personal_history', 'physical_fatigue', 'physiology_id', 'possessions',
             'skill_experience', 'skill_use_history', 'spatial_state', 'strategy',
             'top_facing', 'type', 'visual_occlusion', 'weapons', '_posture'}
-        _need(set(fields) == expected_instance_fields,
-              'Being has missing or unsupported current-state fields')
+        actual_fields = set(fields)
+        profile_field = {'_arena_initial_profile'}
+        _need(actual_fields == expected_instance_fields
+              or actual_fields == expected_instance_fields | profile_field,
+              'Being has missing or unsupported current-state fields: '
+              f'missing={sorted(expected_instance_fields - actual_fields)}, '
+              f'unsupported={sorted(actual_fields - expected_instance_fields - profile_field)}')
         facing = graph.data(fields['hex_facing'])
         _need(facing is None or type(facing) is int and 0 <= facing < 12,
               'Being hex facing must be null or an integer from 0 through 11')
@@ -591,6 +597,25 @@ def bind_quarantined_run_boundary(decoded, projection=None):
             graph, logical_id, fields, definitions, template_refs, definition_kinds)
         native = BeingInstance(definition, name=name)
         Identifiable.__init__(native, name, id=logical_id)
+        initial_profile = (graph.value(fields['_arena_initial_profile'])
+                           if '_arena_initial_profile' in fields else None)
+        if initial_profile is not None:
+            from npcgen_arena_adapter import validate_arena_initial_profile_record
+            try:
+                validate_arena_initial_profile_record(initial_profile)
+            except (TypeError, ValueError) as exc:
+                raise IdentityBindingRejected('Arena initial profile is unsupported') from exc
+            _need(initial_profile['initial_total_experience'] == definition.experience,
+                  'Arena initial profile XP differs from individualized Being original')
+            native._arena_initial_profile = initial_profile
+        search_object_ledger = graph.value(fields['_arena_search_object_ledger'])
+        _need(search_object_ledger is None,
+              'native reproduction binding cannot restore an Arena Search ledger')
+        native._arena_search_object_ledger = search_object_ledger
+        size_category = graph.data(fields['size_category'])
+        _need(size_category is None or type(size_category) is str and size_category,
+              'Being size category must be null or a nonempty string')
+        native.size_category = size_category
         current_ref = graph.raw_ref(fields['current'])
         current = graph.native(current_ref)
         _need(native.id == logical_id and current is not definition,

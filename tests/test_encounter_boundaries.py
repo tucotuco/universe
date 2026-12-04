@@ -51,8 +51,13 @@ class TestEncounterBoundaries(unittest.TestCase):
         self.enc.mark_aware(self.b.id, self.a.id)
         self.world.add_event(self.enc)
 
-    def probe(self, end=1, callback=None, start=None):
-        return BoundaryProbe(self.enc, self.a, self.b, end, callback, start)
+    def probe(self, end=1, callback=None, start=None, actor=None):
+        return BoundaryProbe(self.enc, actor or self.a, self.b, end, callback, start)
+
+    def extra_actor(self, name):
+        actor = self.world.get_object_by_id(self.world.make_being('Human', name))
+        self.enc.add_being(actor.id)
+        return actor
 
     def unchanged_rejection(self, operation):
         world, rng = self.world.to_json(), random.getstate()
@@ -85,7 +90,9 @@ class TestEncounterBoundaries(unittest.TestCase):
         log, actions = [], []
         ends = [1.8, 1.2, 1, math.nextafter(1, math.inf), 2, math.nextafter(2, math.inf)]
         for index, end in enumerate(ends):
-            action = self.probe(end, callback=lambda i=index: log.append((i, self.enc.time)))
+            actor = self.a if index == 0 else self.extra_actor(f'Probe {index}')
+            action = self.probe(end, callback=lambda i=index: log.append((i, self.enc.time)),
+                                actor=actor)
             self.enc.schedule_action(action)
             actions.append(action)
         self.enc.step(3)
@@ -122,8 +129,12 @@ class TestEncounterBoundaries(unittest.TestCase):
             enc = Encounter(world, 10, 0, initiated=True)
             enc.add_being(actor.id)
             samples = []
-            for end in (1, 2, 3):
-                enc.schedule_action(BoundaryProbe(enc, actor, actor, end,
+            for index, end in enumerate((1, 2, 3)):
+                probe = actor if index == 0 else world.get_object_by_id(
+                    world.make_being('Human', f'Probe {index}'))
+                if index:
+                    enc.add_being(probe.id)
+                enc.schedule_action(BoundaryProbe(enc, probe, probe, end,
                     lambda: samples.append((enc.time, actor.get_position().as_tuple()))))
             for duration in ([3] if long else [1, 1, 1]):
                 enc.step(duration, velocities={actor.id: (.25, 2, -1)})
@@ -144,8 +155,10 @@ class TestEncounterBoundaries(unittest.TestCase):
 
     def test_run_and_step_share_walker_and_ai_choices_precede_next_boundary(self):
         log = []
-        for end in (1, 2):
-            self.enc.schedule_action(self.probe(end, lambda: log.append(('action', self.enc.time))))
+        for index, end in enumerate((1, 2)):
+            actor = self.a if index == 0 else self.extra_actor('Second timeline actor')
+            self.enc.schedule_action(self.probe(end,
+                lambda: log.append(('action', self.enc.time)), actor=actor))
         with patch.object(self.enc, 'choose_fight_actions',
                           side_effect=lambda: log.append(('choice', self.enc.time))), \
              patch.object(self.enc, 'choose_movement', return_value={self.a.id: (1, 0, 0)}), \
@@ -358,7 +371,8 @@ class TestEncounterBoundaries(unittest.TestCase):
             views.append(self.enc.fatigue_view(self.a.id).q)
             self.a.set_physical_fatigue(.5, .6)  # Test-only legacy evaluator write.
         one = self.probe(1, first)
-        two = self.probe(2, lambda: views.append(self.enc.fatigue_view(self.a.id).q))
+        two = self.probe(2, lambda: views.append(self.enc.fatigue_view(self.a.id).q),
+                         actor=self.extra_actor('Second fatigue probe'))
         self.enc.schedule_action(one)
         self.enc.schedule_action(two)
         self.enc.step(2.5)
@@ -375,7 +389,7 @@ class TestEncounterBoundaries(unittest.TestCase):
             self.b.set_hit_points(3)
             random.random()
             raise RuntimeError('legacy evaluation failure')
-        second = self.probe(2, fail)
+        second = self.probe(2, fail, actor=self.extra_actor('Failing timeline actor'))
         self.enc.schedule_action(first)
         self.enc.schedule_action(second)
         with self.assertRaisesRegex(RuntimeError, 'legacy evaluation failure'):
@@ -408,7 +422,7 @@ class TestEncounterBoundaries(unittest.TestCase):
         attack = MeleeStrike(self.enc, self.a.id, self.b.id, weapon, motion='thrust', reach=2)
         def fail():
             raise RuntimeError('first evaluator failed')
-        failure = self.probe(4, fail)
+        failure = self.probe(4, fail, actor=self.extra_actor('Failure probe actor'))
         failure.resolution_priority = -2
         self.enc.schedule_action(attack)
         self.enc.schedule_action(failure)

@@ -30,7 +30,6 @@ def author_scenario(candidate, scenario_id):
     from arena_hex_map import (encounter_map_descriptor,
         layout_from_encounter_map, terminal_surfaces_from_encounter_map)
     from spatial.state import SpatialState
-    from measured_values import truncate_position
 
     if scenario_id not in SCENARIO_IDS:
         raise ArenaArcheryScenarioRefusal("unsupported authored archery loadout")
@@ -141,7 +140,7 @@ def author_scenario(candidate, scenario_id):
             present_state, position = "carried", None
         else:
             address = spare_cell
-            position = truncate_position(layout.center_position(address, z=0.0))
+            position = layout.center_position(address, z=0.0)
             ammunition.set_spatial_state(SpatialState(position))
             owner_id, equipment_status, present_state = None, None, "ground"
             ground_objects.append(ArenaGroundObject(

@@ -446,6 +446,32 @@ class Action(Event):
                     raise ValueError('Subdue requires a bludgeon penetration profile')
                 if target.current.immunities.get('subdual') is True:
                     raise ValueError('a represented subdual immunity prohibits this Action')
+                # R61 allocates the armed-combat pool among the four adopted
+                # Strategy categories. Validate again at the native scheduler
+                # boundary so direct declarations and stale Arena drafts fail
+                # atomically just like other armed Actions.
+                combat = actor.get_skill_level('armed combat') or 0
+                weapon_skill = actor.get_weapon_skill_level(weapon.original.obj_type) or 0
+                strength = math.floor((actor.STR() - 10) / 2)
+                dexterity = math.floor((actor.DEX() - 10) / 2)
+                magic = weapon.current.magic_bonus
+                if type(magic) is not int or magic < 0:
+                    if weapon.current.is_magical:
+                        raise ValueError('Subdue cannot verify an unknown magical Strategy bonus')
+                    magic = 0
+                if any(type(value) is not int or value < 0
+                        for value in (combat, weapon_skill)):
+                    raise ValueError('Subdue requires represented nonnegative armed and weapon skills')
+                pool = max(0, combat + weapon_skill + magic + strength + dexterity)
+                allocation = (self.strategy.attack, self.strategy.defense,
+                    self.strategy.timing, self.strategy.extra_damage)
+                if (any(type(value) is not int or value < 0 for value in allocation)
+                        or sum(allocation) > pool):
+                    raise ValueError(f'Subdue Strategy exceeds its current {pool}-point pool')
+                if self.strategy.timing > max(0, combat + dexterity):
+                    raise ValueError('Subdue timing allocation exceeds the adopted timing capacity')
+                if self.strategy.extra_damage > max(0, combat + strength):
+                    raise ValueError('Subdue extra damage exceeds the adopted armed-combat and Strength limit')
                 base = weapon.current.St() if self.motion == 'swing' else weapon.current.Tt()
                 if self.end_time-self.start_time != max(1, base-self.strategy.timing_adjustment()):
                     raise ValueError('Subdue timing must match the selected weapon motion')

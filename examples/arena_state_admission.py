@@ -105,10 +105,14 @@ def run_demo():
     result = subprocess.run(
         [sys.executable, "-c", _CHILD], cwd=ROOT,
         input=json.dumps(payload, separators=(",", ":")).encode("utf-8"),
-        capture_output=True, check=True,
+        capture_output=True, check=False,
         env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1",
-             "PYTHONPATH": str(ROOT / "src") + ":" + str(ROOT)},
+             "PYTHONPATH": os.pathsep.join(part for part in (
+                 str(ROOT / "src"), str(ROOT), os.environ.get("PYTHONPATH", "")) if part)},
     )
+    if result.returncode:
+        raise RuntimeError("state-admission child process failed: " +
+                           result.stderr.decode("utf-8", "replace"))
     reconstructed = json.loads(result.stdout.decode("utf-8"))
     state = candidate.view()
     expected_beings = [{

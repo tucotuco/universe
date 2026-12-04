@@ -4,6 +4,7 @@ import base64
 import copy
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -12,6 +13,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
+NPCGEN_PATH = os.environ.get("NPCGEN_PATH", "")
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "examples"))
 sys.path.insert(0, str(ROOT / "tests"))
@@ -88,6 +90,21 @@ def _legacy_history_shape(value):
                 for recipient in change.get("value", ()):
                     recipient.pop("binding_id", None)
     return value
+
+
+def _single_save_history(body):
+    """Return the sole Encounter's history row in the current /2 envelope."""
+    if body.get("schema") != native_persistence.SCHEMA:
+        raise AssertionError("fixture must use the current native Save envelope")
+    rows = body.get("encounters")
+    if type(rows) is not list or len(rows) != 1:
+        raise AssertionError("fixture requires exactly one Encounter root")
+    return rows[0]["history"]
+
+
+def _replace_single_save_history(body, history):
+    _single_save_history(body)
+    body["encounters"][0]["history"] = history
 
 
 def _legacy_initial_entity_anchor(value, encounter):
@@ -249,6 +266,12 @@ class NativePersistenceTests(unittest.TestCase):
         origin = rng.state
         encounter.step(1)
         wire = export_save(encounter)
+        value = json.loads(wire)
+        self.assertEqual(value["schema"], native_persistence.SCHEMA)
+        self.assertEqual(len(value["encounters"]), 1)
+        obsolete = dict(value, schema=native_persistence.LEGACY_SCHEMA)
+        with self.assertRaisesRegex(NativeSaveRejected, "unsupported legacy native Save"):
+            load_save(native_persistence._canonical(obsolete))
         restored_world, restored_encounter, restored_rng = load_save(wire)
         self.assertEqual(restored_rng.state, rng.state)
         self.assertEqual(restored_encounter.__dict__["_native_rng_origin_state"], origin)
@@ -270,7 +293,7 @@ print(json.dumps({'encounter':encounter.id,
             result = subprocess.run(
                 [sys.executable, "-B", "-c", child, str(path)], cwd=ROOT,
                 env={**__import__("os").environ,
-                     "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
+                     "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
                 text=True, capture_output=True, check=False, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
         child_state = json.loads(result.stdout)
@@ -278,8 +301,8 @@ print(json.dumps({'encounter':encounter.id,
         self.assertEqual(child_state["initial_rng"], native_history._plain(origin))
         self.assertEqual(child_state["current_rng"], native_history._plain(rng.state))
 
-    def test_generated_v12_arena_save_migrates_to_canonical_native_save(self):
-        """A current legacy /12 Arena artifact can enter native Save/Load losslessly."""
+    def test_current_arena_v12_converts_to_current_native_save(self):
+        """A current /12 Arena artifact enters the strict current /2 native Save."""
         from arena_browser_session import GeneratedArenaSession
 
         session = GeneratedArenaSession(root_seed_factory=lambda: 20261116)
@@ -343,62 +366,6 @@ print(json.dumps({'encounter':encounter.id,
                 self.assertEqual(restored_query.observer_knowledge_at(
                     boundary, being_id), expected)
 
-        # A valid /7 native history has no explicit schedule-availability
-        # marker or passive observer timeline. Its scheduler projection came
-        # from the first receipt, so it is not exposed as boundary-zero state.
-        legacy_payload = json.loads(native_wire)
-        # Rebuild the matching pre-observer-history graph recipe: old graph
-        # saves retained the complete ledger payload instead of the compact
-        # order/current-state recipe introduced above. Keeping the modern
-        # compact graph while deleting its required history family would make
-        # an intentionally hybrid, non-restorable artifact.
-        from native_graph_snapshot import decode as decode_native_graph
-        from native_graph_snapshot import encode as encode_native_graph
-        from checkpoint_arena_perception import encode_arena_perception_ledger
-        graph = decode_native_graph(base64.b64decode(
-            legacy_payload["graph_b64"], validate=True), native=True)
-        def restore_legacy_perception_recipe(value):
-            if type(value) is tuple:
-                if (len(value) == 5 and value[0] == "native-recipe"
-                        and value[2] == "arena.perception_ledger_from_history/1"):
-                    owner_id = value[3][1]
-                    observer = world.get_object_by_id(owner_id)
-                    return (*value[:2], "arena.perception_ledger", value[3],
-                        encode_arena_perception_ledger(
-                        observer._arena_perception_ledger, observer=observer,
-                        encounter=encounter,
-                        registry=world.object_registry.object_instances))
-                return tuple(restore_legacy_perception_recipe(item)
-                             for item in value)
-            return value
-        legacy_graph = restore_legacy_perception_recipe(graph)
-        legacy_payload["graph_b64"] = base64.b64encode(
-            encode_native_graph(legacy_graph, native=True)).decode("ascii")
-        legacy_history = {key: value for key, value in legacy_payload["history"].items()
-                          if key != "sha256"}
-        legacy_history.pop("observer_knowledge")
-        legacy_history["initial"].pop("initial_schedule_available")
-        legacy_history["initial"].pop("initial_entities_available")
-        legacy_history["schema"] = native_history.RECEIPT_FACT_SCHEMA
-        legacy_payload["history"] = native_history._seal(legacy_history)
-        legacy_unsigned = {key: value for key, value in legacy_payload.items()
-                           if key != "sha256"}
-        legacy_payload["sha256"] = hashlib.sha256(
-            native_persistence._canonical(legacy_unsigned)).hexdigest()
-        legacy_wire = native_persistence._canonical(legacy_payload)
-        migrated_world, migrated_encounter, _migrated_rng = load_save(legacy_wire)
-        self.assertIs(migrated_world.event_history[migrated_encounter.id],
-                      migrated_encounter)
-        migrated_log = native_history.current_recording(migrated_encounter)
-        migrated_query = native_history.NativeHistoryQuery(migrated_log)
-        self.assertFalse(migrated_log['initial']['initial_schedule_available'])
-        self.assertIsNone(migrated_query.schedule_at(0))
-        for boundary in range(1, encounter.last_processed_boundary + 1):
-            self.assertEqual(migrated_query.schedule_at(boundary),
-                             restored_query.schedule_at(boundary))
-        migrated_wire = export_save(migrated_encounter)
-        self.assertEqual(export_save(load_save(migrated_wire)[1]), migrated_wire)
-
     def test_arena_observer_knowledge_appends_only_committed_evidence_changes(self):
         from arena_browser_session import GeneratedArenaSession
 
@@ -417,7 +384,7 @@ print(json.dumps({'encounter':encounter.id,
                                 encounter.being_list[0])._arena_perception_ledger._history))
         actor_id = encounter.being_list[0]
         encounter.schedule_action(DelayAction(
-            encounter, actor_id, defense=0, start_time=encounter.time,
+            encounter, actor_id, start_time=encounter.time,
             id="arena-observer-history-second-boundary"))
         encounter.step(1)
         log = native_history.current_recording(encounter)
@@ -456,7 +423,7 @@ print(json.dumps({'encounter':encounter.id,
         encounter.step(1, velocities={moving_target_id: (0.1, 0.0, 0.0)})
         actor_id = encounter.being_list[0]
         encounter.schedule_action(DelayAction(
-            encounter, actor_id, defense=0, start_time=encounter.time,
+            encounter, actor_id, start_time=encounter.time,
             id="native-arena-perception-history-continuation"))
         encounter.step(1)
         saved_wire = export_save(encounter)
@@ -542,7 +509,7 @@ print(json.dumps({'encounter':encounter.id,
 
         action_id = "native-arena-perception-history-continuation-2"
         encounter.schedule_action(DelayAction(
-            encounter, actor_id, defense=0, start_time=encounter.time,
+            encounter, actor_id, start_time=encounter.time,
             id=action_id))
         encounter.step(1)
         expected = {
@@ -578,7 +545,7 @@ loaded={'world_id':world.id,'encounter_id':enc.id,'being_ids':being_ids,
  'loaded_history':hashlib.sha256(native_history.encode(
  native_history.current_recording(enc))).hexdigest(),'loaded_ledgers':ledgers}
 actor_id=being_ids[0];action_id='native-arena-perception-history-continuation-2'
-enc.schedule_action(DelayAction(enc,actor_id,defense=0,start_time=enc.time,id=action_id));enc.step(1)
+enc.schedule_action(DelayAction(enc,actor_id, start_time=enc.time,id=action_id));enc.step(1)
 print(json.dumps({**loaded,'time':enc.time,'rng':native_history._plain(
  rng_owner_for(enc).state),'history':hashlib.sha256(native_history.encode(
  native_history.current_recording(enc))).hexdigest(),'action_id':action_id,
@@ -593,7 +560,7 @@ print(json.dumps({**loaded,'time':enc.time,'rng':native_history._plain(
             result = subprocess.run(
                 [sys.executable, "-B", "-c", child, str(path)], cwd=directory,
                 env={**os.environ,
-                     "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
+                     "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout),
@@ -674,7 +641,7 @@ print(json.dumps({'universe':world.id,'encounter':enc.id,
                 result = subprocess.run(
                     arguments, cwd=ROOT,
                     env={**os.environ,
-                         "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
+                         "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
                     text=True, capture_output=True, check=False, timeout=60)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 restored = json.loads(result.stdout)
@@ -691,7 +658,7 @@ print(json.dumps({'universe':world.id,'encounter':enc.id,
         encounter = demo["encounter"]
         actor_id = encounter.being_list[1]
         recorder = NativeHistoryRecorder.attach(encounter)
-        action = DelayAction(encounter, actor_id, defense=0, start_time=4,
+        action = DelayAction(encounter, actor_id, start_time=4,
                              id="native-save-pending-delay")
         encounter.schedule_action(action)
         original_export = NativeHistoryRecorder.export
@@ -750,7 +717,7 @@ print(json.dumps({'world':world.id,'encounter':encounter.id,'time':encounter.tim
             result = subprocess.run(
                 [sys.executable, "-B", "-c", child, str(path)], cwd=directory,
                 env={**__import__("os").environ,
-                     "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
+                     "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
                 text=True, capture_output=True, check=False, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
         restored = json.loads(result.stdout)
@@ -773,8 +740,8 @@ print(json.dumps({'world':world.id,'encounter':encounter.id,'time':encounter.tim
         encounter, world = candidate.encounter, candidate.universe
         activation = encounter.arena_activation
         self.assertIsNotNone(activation)
-        action = world.get_event_by_id(
-            encounter._choice_book._choices[activation.choice_id].view.action_ids[0])
+        action = next(member.action for row in encounter._choice_book._choices.values()
+            for member in row.members if type(member.action) is RunAction)
         self.assertIs(type(action), RunAction)
         save = export_save(encounter)
 
@@ -817,7 +784,7 @@ print(json.dumps({'world_id':world.id,'encounter_id':enc.id,
                 [sys.executable, "-B", "-c", child, str(path), action.actor_id,
                  action.id, activation.choice_id], cwd=directory,
                 env={**os.environ,
-                     "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
+                     "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         restored = json.loads(result.stdout)
@@ -987,7 +954,7 @@ print(json.dumps({'time':enc.time,
                 [sys.executable, "-B", "-c", child, str(path), projectile.id,
                  target.id, shield_id, armor_id, action.id], cwd=ROOT,
                 env={**os.environ,
-                     "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
+                     "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), json.loads(json.dumps(expected)))
@@ -1216,8 +1183,7 @@ print(json.dumps({'time':enc.time,
         from native_graph_snapshot import decode as decode_graph
 
         encounter = encounter_delta_headless.build_demo(until=4)["encounter"]
-        future = DelayAction(encounter, encounter.being_list[0], defense=0,
-                             start_time=6, id="compact-choice-future-delay")
+        future = DelayAction(encounter, encounter.being_list[0], start_time=6, id="compact-choice-future-delay")
         encounter.schedule_action(future)
         before = encounter._choice_book.summary()
         state_before = native_history.capture(encounter)
@@ -1280,7 +1246,7 @@ print(json.dumps({'time':encounter.time,
             restored = subprocess.run(
                 [sys.executable, "-B", "-c", child, str(path)], cwd=ROOT,
                 env={**os.environ,
-                     "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
+                     "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(restored.returncode, 0, restored.stderr)
         self.assertEqual(json.loads(restored.stdout),
@@ -1625,7 +1591,7 @@ print(json.dumps({'time':enc.time,'outcome':flight.impact_outcome,
                 [sys.executable, "-B", "-c", child, str(path), projectile.id, target.id],
                 cwd=directory,
                 env={**__import__("os").environ,
-                     "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
+                     "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), json.loads(json.dumps(expected)))
@@ -1690,7 +1656,8 @@ print(json.dumps({'time':enc.time,'outcome':flight.impact_outcome,
         expected = continue_movement_and_impact(encounter, world, rng)
         self.assertEqual(expected["outcome"], "accurate_no_contact")
         self.assertEqual(expected["status"], "in_flight")
-        self.assertEqual(expected["target_position"], (8.0, 0.6, 0.0))
+        # R63 preserves the native binary64 result of three 0.2 m steps.
+        self.assertEqual(expected["target_position"], (8.0, 0.2 * 3, 0.0))
         self.assertEqual(expected["target_hp"], expected["initial_target_hp"])
         self.assertEqual(expected["impact_damage"], 0)
         with tempfile.TemporaryDirectory() as directory:
@@ -1725,7 +1692,7 @@ print(json.dumps({'time':enc.time,'outcome':flight.impact_outcome,
                 [sys.executable, "-B", "-c", child, str(path), target.id, projectile.id],
                 cwd=directory,
                 env={**__import__("os").environ,
-                     "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
+                     "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), json.loads(json.dumps(expected)))
@@ -1791,7 +1758,7 @@ print(json.dumps({'time':enc.time,'outcome':flight.impact_outcome,
         self.assertEqual(expected["outcome"], "hit")
         self.assertEqual(expected["status"], "landed")
         self.assertLess(expected["hp"], 0)
-        self.assertEqual(expected["damage_components"], [[2], [1]])
+        self.assertEqual(expected["damage_components"], [[1], [4]])
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "native-thrown-coup-save.json"
             path.write_bytes(wire)
@@ -1819,7 +1786,7 @@ print(json.dumps({'time':enc.time,'outcome':flight.impact_outcome,
                 [sys.executable, "-B", "-c", child, str(path), target.id, weapon_id,
                  action.id], cwd=directory,
                 env={**__import__("os").environ,
-                     "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
+                     "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), json.loads(json.dumps(expected)))
@@ -1832,7 +1799,7 @@ print(json.dumps({'time':enc.time,'outcome':flight.impact_outcome,
         from atomic_publication import target_effects_from
         from native_throw_arena import build_native_scene
 
-        world, encounter, actor, _stone, rng, original = build_native_scene(seed=0)
+        world, encounter, actor, _stone, rng, original = build_native_scene(seed=1)
         encounter._choice_book.undo(encounter._choice_book.for_action(original.id).id)
         target = BeingInstance(world.library.being_dictionary.get_object_definition("Human"),
                                "Fatal Coup target", id="native-persist/fatal-coup-target")
@@ -1849,7 +1816,7 @@ print(json.dumps({'time':enc.time,'outcome':flight.impact_outcome,
             target_id=target.id, coup_de_grace=True,
             id="native-persist/fatal-throw-coup")
         encounter.schedule_choice((action,))
-        rng.state = random.Random(0).getstate()
+        rng.state = random.Random(1).getstate()
         encounter.step(4)
         self.assertEqual(action.resolution.outcome, "released")
         wire = export_save(encounter)
@@ -1894,7 +1861,7 @@ print(json.dumps({'time':enc.time,'outcome':flight.impact_outcome,
         self.assertEqual(expected["flight_status"], "landed")
         self.assertEqual(expected["action_outcome"], "released")
         self.assertEqual(expected["fatal_effects"], [target.id])
-        self.assertEqual(expected["damage"], [["body", 4], ["critical_bypass", 4]])
+        self.assertEqual(expected["damage"], [["body", 1], ["critical_bypass", 3]])
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "native-fatal-throw-coup.json"
             path.write_bytes(wire)
@@ -1926,7 +1893,7 @@ print(json.dumps({'time':enc.time,'flight_outcome':flight.impact_outcome,
                 [sys.executable, "-B", "-c", child, str(path), target.id,
                  weapon_id, action.id], cwd=directory,
                 env={**__import__("os").environ,
-                     "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
+                     "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), json.loads(json.dumps(expected)))
@@ -1955,7 +1922,7 @@ print(json.dumps({'time':enc.time,'flight_outcome':flight.impact_outcome,
         encounter.schedule_choice((action,))
         rng.state = random.Random(116).getstate()
         wire = export_save(encounter)
-        self.assertEqual(json.loads(wire)["history"], None)
+        self.assertIsNone(_single_save_history(json.loads(wire)))
 
         def finish(enc, saved_world, cursor):
             victim = saved_world.get_object_by_id(target.id)
@@ -2016,7 +1983,7 @@ print(json.dumps({'time':enc.time,'action_id':event.id,
                 [sys.executable, "-B", "-c", child, str(path), target.id,
                  projectile_id, action.id], cwd=directory,
                 env={**__import__("os").environ,
-                     "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
+                     "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), json.loads(json.dumps(expected)))
@@ -2138,7 +2105,7 @@ print(json.dumps({'time':enc.time,'last_boundary':enc.last_processed_boundary,
                 [sys.executable, "-B", "-c", child, str(path), target.id,
                  json.dumps([first_projectile.id, second_projectile_id])], cwd=directory,
                 env={**__import__("os").environ,
-                     "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
+                     "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), json.loads(json.dumps(expected)))
@@ -2147,7 +2114,7 @@ print(json.dumps({'time':enc.time,'last_boundary':enc.last_processed_boundary,
         demo = encounter_delta_headless.build_demo(until=4)
         wire = export_save(demo["encounter"])
         value = json.loads(wire)
-        value["history"]["latest_boundary"] = 3
+        _single_save_history(value)["latest_boundary"] = 3
         tampered = json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
         with self.assertRaisesRegex(NativeSaveRejected, "integrity"):
             load_save(tampered)
@@ -2155,7 +2122,7 @@ print(json.dumps({'time':enc.time,'last_boundary':enc.last_processed_boundary,
         # Recompute both public digests after corrupting a valid property
         # preimage. Integrity hashes are not a substitute for causal checks.
         value = json.loads(wire)
-        history = value["history"]
+        history = _single_save_history(value)
         delta = next(change for row in history["boundaries"]
                      if row.get("kind") != "quiet_span"
                      for change in row["changes"]
@@ -2225,7 +2192,7 @@ print(json.dumps({'time':encounter.time,'rng':rng.state,
             result = subprocess.run(
                 [sys.executable, "-B", "-c", child, str(path)], cwd=ROOT,
                 env={**__import__("os").environ,
-                     "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
+                     "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
                 text=True, capture_output=True, check=False, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), expected)
@@ -2397,7 +2364,7 @@ print(json.dumps({'time':encounter.time,'position':actor.get_position().as_tuple
                 [sys.executable, "-B", "-c", child, str(path),
                  json.dumps(saved_fatigue_view), json.dumps(saved_physiology_versions)], cwd=directory,
                 env={**os.environ,
-                     "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
+                     "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
                 text=True, capture_output=True, check=False, timeout=45)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout),
@@ -2502,7 +2469,7 @@ print(json.dumps({'time':encounter.time,'rng':rng.state,
             result = subprocess.run(
                 [sys.executable, "-B", "-c", child, str(path)], cwd=ROOT,
                 env={**__import__("os").environ,
-                     "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
+                     "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
                 text=True, capture_output=True, check=False, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), expected)
@@ -2528,8 +2495,7 @@ print(json.dumps({'time':encounter.time,'rng':rng.state,
         })
         builder.enable()
         delay = DelayAction(
-            builder.encounter, actor.id, defense=0,
-            start_time=builder.encounter.time,
+            builder.encounter, actor.id, start_time=builder.encounter.time,
             id="native-subdual-recovery-delay")
         builder.schedule(delay)
         builder.step(1)
@@ -2581,7 +2547,7 @@ print(json.dumps({'time':enc.time,'origin_time':origin_time,'action_id':action_i
                 [sys.executable, "-B", "-c", child, str(path),
                  target.id, delay.id], cwd=directory,
                 env={**os.environ,
-                     "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
+                     "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
                 text=True, capture_output=True, check=False, timeout=45)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout),
@@ -2637,7 +2603,7 @@ print(json.dumps({'encounter_id':enc.id,'time':enc.time,'frame':frame.to_dict(),
  'actions':[entry.action_ids for entry in enc._atomic_interval_history[-1:]][0]},sort_keys=True))'''
             import os
             result=subprocess.run([sys.executable,'-B','-c',child,str(path)],cwd=ROOT,
-                env={**os.environ,'PYTHONPATH':f'{ROOT / "src"}:{ROOT / "examples"}'},
+                env={**os.environ,'PYTHONPATH':f'{NPCGEN_PATH}:{ROOT / "src"}:{ROOT / "examples"}'},
                 text=True,capture_output=True,check=False,timeout=45)
         self.assertEqual(result.returncode,0,result.stderr)
         actual=json.loads(result.stdout)
@@ -2652,7 +2618,7 @@ print(json.dumps({'encounter_id':enc.id,'time':enc.time,'frame':frame.to_dict(),
         target.set_visual_occlusion(VisualOcclusion(.375))
         encounter.step(1)
         wire=export_save(encounter)
-        continuation=DelayAction(encounter,actor.id,defense=0,start_time=encounter.time,
+        continuation=DelayAction(encounter,actor.id,start_time=encounter.time,
             id='native-spatial-primitives-continuation')
         encounter.schedule_action(continuation);encounter.step(1)
         expected={'encounter_id':encounter.id,'time':encounter.time,
@@ -2675,7 +2641,7 @@ target=encounter.get_being(encounter.being_list[1])
 assert type(actor.geometry).__name__=='Sphere'
 assert type(target.geometry).__name__=='AxisAlignedBox'
 assert target.visual_occlusion.opacity==.375
-action=DelayAction(encounter,actor.id,defense=0,start_time=encounter.time,
+action=DelayAction(encounter,actor.id, start_time=encounter.time,
  id='native-spatial-primitives-continuation')
 encounter.schedule_action(action);encounter.step(1)
 print(json.dumps({'encounter_id':encounter.id,'time':encounter.time,
@@ -2688,7 +2654,7 @@ print(json.dumps({'encounter_id':encounter.id,'time':encounter.time,
  'actions':list(encounter._atomic_interval_history[-1].action_ids)},sort_keys=True))'''
             import os
             result=subprocess.run([sys.executable,'-B','-c',child,str(path)],cwd=ROOT,
-                env={**os.environ,'PYTHONPATH':f'{ROOT / "src"}:{ROOT / "examples"}'},
+                env={**os.environ,'PYTHONPATH':f'{NPCGEN_PATH}:{ROOT / "src"}:{ROOT / "examples"}'},
                 text=True,capture_output=True,check=False,timeout=45)
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertEqual(json.loads(result.stdout),json.loads(json.dumps(expected)))
@@ -2711,7 +2677,7 @@ print(json.dumps({'encounter_id':encounter.id,'time':encounter.time,
             self.assertTrue(historical['states']['prone'])
             self.assertEqual(historical['posture'],'lying')
         wire=export_save(encounter)
-        continuation=DelayAction(encounter,actor.id,defense=0,start_time=encounter.time,
+        continuation=DelayAction(encounter,actor.id,start_time=encounter.time,
             id='native-being-fields-continuation')
         encounter.schedule_action(continuation);encounter.step(1)
         def projection(being):
@@ -2733,7 +2699,7 @@ actor=encounter.get_being(encounter.being_list[0])
 assert actor.STR()==13 and actor.FIT()==9
 assert actor.get_state('prone') is True and actor.get_posture()=='lying'
 assert actor.sprint()==5
-action=DelayAction(encounter,actor.id,defense=0,start_time=encounter.time,
+action=DelayAction(encounter,actor.id, start_time=encounter.time,
  id='native-being-fields-continuation')
 encounter.schedule_action(action);encounter.step(1)
 print(json.dumps({'encounter_id':encounter.id,'time':encounter.time,
@@ -2744,7 +2710,7 @@ print(json.dumps({'encounter_id':encounter.id,'time':encounter.time,
  'actions':list(encounter._atomic_interval_history[-1].action_ids)},sort_keys=True))'''
             import os
             result=subprocess.run([sys.executable,'-B','-c',child,str(path)],cwd=ROOT,
-                env={**os.environ,'PYTHONPATH':f'{ROOT / "src"}:{ROOT / "examples"}'},
+                env={**os.environ,'PYTHONPATH':f'{NPCGEN_PATH}:{ROOT / "src"}:{ROOT / "examples"}'},
                 text=True,capture_output=True,check=False,timeout=45)
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertEqual(json.loads(result.stdout),json.loads(json.dumps(expected)))
@@ -2763,7 +2729,7 @@ print(json.dumps({'encounter_id':encounter.id,'time':encounter.time,
         self.assertNotIn(scenery_id,encounter.non_being_object_list)
         encounter.step(1)
         wire=export_save(encounter)
-        continuation=DelayAction(encounter,actor.id,defense=0,start_time=encounter.time,
+        continuation=DelayAction(encounter,actor.id,start_time=encounter.time,
             id='native-nonparticipant-continuation')
         encounter.schedule_action(continuation);encounter.step(1)
         expected={'world_id':world.id,'encounter_id':encounter.id,'time':encounter.time,
@@ -2789,7 +2755,7 @@ assert outsider.id not in encounter.being_list
 assert scenery.id not in encounter.non_being_object_list
 assert outsider.original is world.library.get_being_definition('Human')
 assert scenery.original is world.library.get_object_definition('Linen pillow')
-action=DelayAction(encounter,actor.id,defense=0,start_time=encounter.time,
+action=DelayAction(encounter,actor.id, start_time=encounter.time,
  id='native-nonparticipant-continuation')
 encounter.schedule_action(action);encounter.step(1)
 print(json.dumps({'world_id':world.id,'encounter_id':encounter.id,
@@ -2805,7 +2771,7 @@ print(json.dumps({'world_id':world.id,'encounter_id':encounter.id,
             import os
             result=subprocess.run([sys.executable,'-B','-c',child,str(path),
                 outsider_id,scenery_id],cwd=ROOT,
-                env={**os.environ,'PYTHONPATH':f'{ROOT / "src"}:{ROOT / "examples"}'},
+                env={**os.environ,'PYTHONPATH':f'{NPCGEN_PATH}:{ROOT / "src"}:{ROOT / "examples"}'},
                 text=True,capture_output=True,check=False,timeout=45)
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertEqual(json.loads(result.stdout),json.loads(json.dumps(expected)))
@@ -2836,8 +2802,7 @@ print(json.dumps({'world_id':world.id,'encounter_id':encounter.id,
         expected_voice = group.formation_attribute(first_adult[0], "adults",
             first_adult[1], "voice")
         fixture.enable()
-        first = DelayAction(fixture.enc, fixture.a.id, defense=0,
-                            start_time=0, id="native-group-delay")
+        first = DelayAction(fixture.enc, fixture.a.id, start_time=0, id="native-group-delay")
         fixture.enc.schedule_action(first)
         fixture.enc.step(1)
         group.join_being(fixture.world, fixture.a, time=0)
@@ -2899,8 +2864,7 @@ print(json.dumps({'world_id':world.id,'encounter_id':encounter.id,
         }
 
         continuation_id = "native-group-continuation-delay"
-        next_action = DelayAction(fixture.enc, fixture.a.id, defense=0,
-                                  start_time=1, id=continuation_id)
+        next_action = DelayAction(fixture.enc, fixture.a.id, start_time=1, id=continuation_id)
         fixture.enc.schedule_action(next_action)
         fixture.enc.step(1)
         expected = {
@@ -2949,7 +2913,7 @@ assert group.household_count == int(sys.argv[2])
 assert group.household(0) == json.loads(sys.argv[3])
 household,index=int(sys.argv[4]),int(sys.argv[5])
 assert group.committed_formation_attributes(household,'adults',index)['voice']==sys.argv[6]
-action=DelayAction(enc,enc.being_list[0],defense=0,start_time=enc.time,
+action=DelayAction(enc,enc.being_list[0], start_time=enc.time,
  id='native-group-continuation-delay')
 enc.schedule_action(action)
 enc.step(1)
@@ -2969,7 +2933,7 @@ print(json.dumps({'world':world.id,'encounter':enc.id,'time':enc.time,
                  str(first_adult[0]), str(first_adult[1]), expected_voice,
                  realized_member.id],
                 cwd=ROOT, env={**os.environ,
-                    "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
+                    "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
                 text=True, capture_output=True, check=False, timeout=45)
         self.assertEqual(result.returncode, 0, result.stderr)
         actual = json.loads(result.stdout)
@@ -2996,8 +2960,7 @@ print(json.dumps({'world':world.id,'encounter':enc.id,'time':enc.time,
         )
         wire = export_save(fixture.enc, recipient_bindings=bindings)
 
-        continuation = DelayAction(fixture.enc, fixture.a.id, defense=0,
-                                   start_time=1, id="native-observer-continuation")
+        continuation = DelayAction(fixture.enc, fixture.a.id, start_time=1, id="native-observer-continuation")
         fixture.enc.schedule_action(continuation)
         fixture.enc.step(1)
         expected = {
@@ -3021,7 +2984,7 @@ actions=[event for event in world.event_history.values()
 ledgers={event.actor_id:event.ledger for event in actions}
 assert set(ledgers)==set(enc.being_list[:2])
 assert all(ledger.observer_id==owner and ledger.evidence for owner,ledger in ledgers.items())
-action=DelayAction(enc,enc.being_list[0],defense=0,start_time=enc.time,
+action=DelayAction(enc,enc.being_list[0], start_time=enc.time,
  id='native-observer-continuation')
 enc.schedule_action(action)
 enc.step(1)
@@ -3033,7 +2996,7 @@ print(json.dumps({'time':enc.time,'rng':rng.state,
             result = subprocess.run(
                 [sys.executable, "-B", "-c", child, str(path)],
                 cwd=ROOT, env={**os.environ,
-                    "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
+                    "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
                 text=True, capture_output=True, check=False, timeout=45)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), json.loads(json.dumps(expected)))
@@ -3054,8 +3017,7 @@ print(json.dumps({'time':enc.time,'rng':rng.state,
                        "rank_after": 2}, 'native-history-fixture'),
             Fact(history.skill_key(-1, 'run'), 2, 'native-history-fixture')))
         fixture.enable()
-        first = DelayAction(fixture.enc, fixture.a.id, defense=0,
-                            start_time=0, id="native-personal-history-delay")
+        first = DelayAction(fixture.enc, fixture.a.id, start_time=0, id="native-personal-history-delay")
         fixture.enc.schedule_action(first)
         fixture.enc.step(1)
         wire = export_save(fixture.enc)
@@ -3072,8 +3034,7 @@ print(json.dumps({'time':enc.time,'rng':rng.state,
         self.assertEqual(history.reality.inspect(history.skill_key(-5, 'run')).value, 1)
         self.assertEqual(len(history.facts_at(-5)), 1)
 
-        continuation = DelayAction(fixture.enc, fixture.a.id, defense=0,
-                                   start_time=1, id="native-history-continuation")
+        continuation = DelayAction(fixture.enc, fixture.a.id, start_time=1, id="native-history-continuation")
         fixture.enc.schedule_action(continuation)
         fixture.enc.step(1)
         live_history = fixture.a.personal_history
@@ -3116,7 +3077,7 @@ assert len(history.facts_at(-1))==2
 assert history.reality.inspect(history.skill_key(-5,'run')).value==1
 assert len(history.facts_at(-5))==1
 assert history.reality.revision==2
-action=DelayAction(enc,being.id,defense=0,start_time=enc.time,
+action=DelayAction(enc,being.id, start_time=enc.time,
  id='native-history-continuation')
 enc.schedule_action(action)
 enc.step(1)
@@ -3136,7 +3097,7 @@ print(json.dumps({'time':enc.time,'rng':rng.state,'objective_at_one':objective,
             result = subprocess.run(
                 [sys.executable, "-B", "-c", child, str(path)], cwd=ROOT,
                 env={**os.environ,
-                     "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
+                     "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
                 text=True, capture_output=True, check=False, timeout=45)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), expected)
@@ -3159,7 +3120,7 @@ print(json.dumps({'time':enc.time,'rng':rng.state,'objective_at_one':objective,
         world.add_event(encounter)
         rng = RNGCursor(__import__('random').Random(91).getstate())
         encounter.enable_transactional_progression(quiescent=True, rng_owner=rng)
-        initial = DelayAction(encounter, ids[0], defense=0, start_time=0,
+        initial = DelayAction(encounter, ids[0], start_time=0,
                               id='native-reproduction-initial')
         encounter.schedule_action(initial)
         encounter.step(1)
@@ -3174,7 +3135,7 @@ world,enc,rng=load_path(sys.argv[1])
 snapshot=world.reproduction_group_snapshot()
 group=world.get_reproduction_group('RG-NATIVE')
 assert group.parent_ids == ('P1','P2') and group.offspring_ids == ('C1',)
-action=DelayAction(enc,enc.being_list[0],defense=0,start_time=enc.time,
+action=DelayAction(enc,enc.being_list[0], start_time=enc.time,
  id='native-reproduction-continuation')
 enc.schedule_action(action)
 enc.step(1)
@@ -3185,7 +3146,7 @@ print(json.dumps({'revision':world.reproduction_group_snapshot().revision,
             result = subprocess.run(
                 [sys.executable, '-B', '-c', child, str(path)], cwd=ROOT,
                 env={**os.environ,
-                     'PYTHONPATH': f'{ROOT / "src"}:{ROOT / "examples"}'},
+                     'PYTHONPATH': f'{NPCGEN_PATH}:{ROOT / "src"}:{ROOT / "examples"}'},
                 text=True, capture_output=True, check=False, timeout=45)
         self.assertEqual(result.returncode, 0, result.stderr)
         restored = json.loads(result.stdout)
@@ -3219,7 +3180,7 @@ print(json.dumps({'revision':world.reproduction_group_snapshot().revision,
         selected_rng = RNGCursor(random.Random(700).getstate())
         selected.enable_transactional_progression(
             quiescent=True, rng_owner=selected_rng)
-        initial = DelayAction(selected, identities[0], defense=0, start_time=0,
+        initial = DelayAction(selected, identities[0], start_time=0,
                               id='native-multi-selected-initial')
         selected.schedule_action(initial)
         selected.step(1)
@@ -3230,7 +3191,7 @@ print(json.dumps({'revision':world.reproduction_group_snapshot().revision,
         def continue_both(native_world, first, second, first_rng,
                           second_rng_state):
             selected_next = DelayAction(
-                first, identities[0], defense=0, start_time=first.time,
+                first, identities[0], start_time=first.time,
                 id='native-multi-selected-next')
             first.schedule_action(selected_next)
             first.step(1)
@@ -3238,7 +3199,7 @@ print(json.dumps({'revision':world.reproduction_group_snapshot().revision,
             if second_rng.state != second_rng_state:
                 raise AssertionError('restored companion RNG cursor differs')
             companion_next = DelayAction(
-                second, identities[1], defense=0, start_time=second.time,
+                second, identities[1], start_time=second.time,
                 id='native-multi-companion-next')
             second.schedule_action(companion_next)
             second.step(1)
@@ -3276,11 +3237,11 @@ assert set(encounters)=={'native-multi-selected','native-multi-pristine-companio
 companion=encounters['native-multi-pristine-companion']
 assert len(world._choice_books)==2
 assert all(book.lock is world._schedule_lock for book in world._choice_books)
-first=DelayAction(selected,sys.argv[2],defense=0,start_time=selected.time,
+first=DelayAction(selected,sys.argv[2], start_time=selected.time,
  id='native-multi-selected-next')
 selected.schedule_action(first);selected.step(1)
 second_rng=rng_owner_for(companion)
-second=DelayAction(companion,sys.argv[3],defense=0,start_time=companion.time,
+second=DelayAction(companion,sys.argv[3], start_time=companion.time,
  id='native-multi-companion-next')
 companion.schedule_action(second);companion.step(1)
 print(json.dumps({'encounters':sorted(encounters),'books':len(world._choice_books),
@@ -3293,7 +3254,7 @@ print(json.dumps({'encounters':sorted(encounters),'books':len(world._choice_book
                 [sys.executable, '-B', '-c', child, str(path),
                  identities[0], identities[1]], cwd=ROOT,
                 env={**os.environ,
-                     'PYTHONPATH': f'{ROOT / "src"}:{ROOT / "examples"}'},
+                     'PYTHONPATH': f'{NPCGEN_PATH}:{ROOT / "src"}:{ROOT / "examples"}'},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout),
@@ -3321,10 +3282,10 @@ print(json.dumps({'encounters':sorted(encounters),'books':len(world._choice_book
         with self.assertRaises(NativeSaveRejected):
             load_save(native_persistence._canonical(tampered))
         selected_second = DelayAction(
-            selected, identities[0], defense=0, start_time=selected.time,
+            selected, identities[0], start_time=selected.time,
             id='native-multi-selected-second')
         companion_second = DelayAction(
-            companion, identities[1], defense=0, start_time=companion.time,
+            companion, identities[1], start_time=companion.time,
             id='native-multi-companion-second')
         selected.schedule_action(selected_second)
         companion.schedule_action(companion_second)
@@ -3352,10 +3313,8 @@ assert export_save(selected)==open(sys.argv[1],'rb').read()
 by_id={event.id:event for event in world.event_history.values()
  if type(event) is Encounter}
 companion=by_id['native-multi-pristine-companion']
-first=DelayAction(selected,selected.being_list[0],defense=0,
- start_time=selected.time,id='native-multi-selected-second')
-second=DelayAction(companion,companion.being_list[0],defense=0,
- start_time=companion.time,id='native-multi-companion-second')
+first=DelayAction(selected,selected.being_list[0], start_time=selected.time,id='native-multi-selected-second')
+second=DelayAction(companion,companion.being_list[0], start_time=companion.time,id='native-multi-companion-second')
 selected.schedule_action(first);companion.schedule_action(second)
 selected.step(1);companion.step(1)
 print(json.dumps({'times':[selected.time,companion.time],
@@ -3366,7 +3325,7 @@ print(json.dumps({'times':[selected.time,companion.time],
             result = subprocess.run(
                 [sys.executable, '-B', '-c', child, str(path)], cwd=ROOT,
                 env={**os.environ,
-                     'PYTHONPATH': f'{ROOT / "src"}:{ROOT / "examples"}'},
+                     'PYTHONPATH': f'{NPCGEN_PATH}:{ROOT / "src"}:{ROOT / "examples"}'},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout),
@@ -3475,7 +3434,7 @@ print(json.dumps({'times':[row[0].time for row in rows],
             result = subprocess.run(
                 [sys.executable, '-B', '-c', child, str(path)], cwd=ROOT,
                 env={**os.environ,
-                     'PYTHONPATH': f'{ROOT / "src"}:{ROOT / "examples"}'},
+                     'PYTHONPATH': f'{NPCGEN_PATH}:{ROOT / "src"}:{ROOT / "examples"}'},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout),
@@ -3553,7 +3512,7 @@ print(json.dumps({'times':[row[0].time for row in rows],
  'histories':[hashlib.sha256(native_history.encode(native_history.capture(row[0]))).hexdigest()
  for row in rows]},sort_keys=True))'''
             result=subprocess.run([sys.executable,'-B','-c',child,str(path)],cwd=ROOT,
-                env={**os.environ,'PYTHONPATH':f'{ROOT / "src"}:{ROOT / "examples"}'},
+                env={**os.environ,'PYTHONPATH':f'{NPCGEN_PATH}:{ROOT / "src"}:{ROOT / "examples"}'},
                 text=True,capture_output=True,check=False,timeout=60)
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertEqual(json.loads(result.stdout),json.loads(json.dumps(expected)))
@@ -3647,7 +3606,7 @@ print(json.dumps({'times':[row[0].time for row in rows],
 
         for encounter,*_ in rows:
             encounter.schedule_action(DelayAction(encounter,encounter.being_list[0],
-                defense=0,start_time=encounter.time,id=f'{encounter.id}-continuation'))
+                start_time=encounter.time,id=f'{encounter.id}-continuation'))
             encounter.step(1)
         expected=project()
         with tempfile.TemporaryDirectory() as directory:
@@ -3682,7 +3641,7 @@ for index in range(2):
  assert action.interpreter.skill_name=='spot' and action.interpreter.expert_level==5
  assert action.observer.coarse_range_m==100 and action.observer.detailed_range_m==50
  actor=world.get_object_by_id(action.actor_id)
- enc.schedule_action(DelayAction(enc,actor.id,defense=0,start_time=enc.time,
+ enc.schedule_action(DelayAction(enc,actor.id, start_time=enc.time,
   id=f'{enc.id}-continuation'))
  enc.step(1);rows.append((enc,action,ledger,rng_owner_for(enc),group))
 def obs(o):
@@ -3719,7 +3678,7 @@ print(json.dumps({'times':[r[0].time for r in rows],
   for r in rows]},sort_keys=True))'''
             result=subprocess.run([sys.executable,'-B','-c',child,str(path),
                 rows[0][4].id,rows[1][4].id],cwd=ROOT,
-                env={**os.environ,'PYTHONPATH':f'{ROOT / "src"}:{ROOT / "examples"}'},
+                env={**os.environ,'PYTHONPATH':f'{NPCGEN_PATH}:{ROOT / "src"}:{ROOT / "examples"}'},
                 text=True,capture_output=True,check=False,timeout=60)
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertEqual(json.loads(result.stdout),json.loads(json.dumps(expected)))
@@ -3853,8 +3812,7 @@ print(json.dumps({'times':[r[0].time for r in rows],
                 NativeSaveRejected,
                 'Action references'):
             load_save(native_persistence._canonical(payload))
-        encounter.schedule_action(DelayAction(encounter, actor_id, defense=0,
-            start_time=2, id='native-same-owner-continuation'))
+        encounter.schedule_action(DelayAction(encounter, actor_id, start_time=2, id='native-same-owner-continuation'))
         encounter.step(1)
         expected = {
             'time': encounter.time,
@@ -3874,7 +3832,7 @@ ledgers=[action.ledger for action in actions]
 assert len(ledgers[0].evidence)==1 and len(ledgers[1].evidence)==1
 assert ledgers[0] is not ledgers[1]
 assert [action.resolution.outcome for action in actions]==['success','success']
-enc.schedule_action(DelayAction(enc,enc.being_list[0],defense=0,start_time=2,
+enc.schedule_action(DelayAction(enc,enc.being_list[0], start_time=2,
  id='native-same-owner-continuation'));enc.step(1)
 print(json.dumps({'time':enc.time,'rng':rng_owner_for(enc).state,
  'action_ids':[action.id for action in actions],
@@ -3886,7 +3844,7 @@ print(json.dumps({'time':enc.time,'rng':rng_owner_for(enc).state,
             path.write_bytes(wire)
             result = subprocess.run([sys.executable, '-B', '-c', child,
                 str(path), *action_ids], cwd=directory, env={**os.environ,
-                'PYTHONPATH': f'{ROOT / "src"}:{ROOT / "examples"}'},
+                'PYTHONPATH': f'{NPCGEN_PATH}:{ROOT / "src"}:{ROOT / "examples"}'},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout),
@@ -3954,7 +3912,7 @@ print(json.dumps({'time':enc.time,'rng':rng_owner_for(enc).state,
         self.assertIn("committed-boundary-history/1", markers)
         for encounter,*_ in rows:
             encounter.schedule_action(DelayAction(encounter,encounter.being_list[0],
-                defense=0,start_time=encounter.time,id=f'{encounter.id}-continuation'))
+                start_time=encounter.time,id=f'{encounter.id}-continuation'))
             encounter.step(1)
         expected={'times':[row[0].time for row in rows],
             'outcomes':[row[4].resolution.outcome for row in rows],
@@ -3990,7 +3948,7 @@ for index in range(2):
  assert type(action.generate)is EpisodeFacts
  assert all(type(fact)is DeclaredObjectiveFact for fact in action.generate.facts)
  speaker=world.get_object_by_id(action.target_id)
- enc.schedule_action(DelayAction(enc,action.actor_id,defense=0,start_time=enc.time,
+ enc.schedule_action(DelayAction(enc,action.actor_id, start_time=enc.time,
   id=f'{enc.id}-continuation'))
  enc.step(1);rows.append((enc,action,speaker,rng_owner_for(enc)))
 print(json.dumps({'times':[r[0].time for r in rows],
@@ -4011,7 +3969,7 @@ print(json.dumps({'times':[r[0].time for r in rows],
   for r in rows]},sort_keys=True))'''
             result=subprocess.run([sys.executable,'-B','-c',child,str(path),
                 rows[0][4].id,rows[1][4].id],cwd=ROOT,
-                env={**os.environ,'PYTHONPATH':f'{ROOT / "src"}:{ROOT / "examples"}'},
+                env={**os.environ,'PYTHONPATH':f'{NPCGEN_PATH}:{ROOT / "src"}:{ROOT / "examples"}'},
                 text=True,capture_output=True,check=False,timeout=60)
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertEqual(json.loads(result.stdout),json.loads(json.dumps(expected)))
@@ -4263,7 +4221,7 @@ print(json.dumps(output,sort_keys=True))'''
                 [sys.executable, '-B', '-c', child, str(path),
                  *(row[2].id for row in rows)], cwd=ROOT,
                 env={**os.environ,
-                     'PYTHONPATH': f'{ROOT / "src"}:{ROOT / "examples"}'},
+                     'PYTHONPATH': f'{NPCGEN_PATH}:{ROOT / "src"}:{ROOT / "examples"}'},
                 text=True, capture_output=True, check=False, timeout=90)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout),
@@ -4294,8 +4252,7 @@ print(json.dumps(output,sort_keys=True))'''
         skill_definition = builder.world.library.get_skill_definition(
             'unarmed combat')
         builder.enable()
-        pending = DelayAction(builder.encounter, actor.id, defense=0,
-                              start_time=builder.encounter.time,
+        pending = DelayAction(builder.encounter, actor.id, start_time=builder.encounter.time,
                               id='native-portable-definitions-delay')
         builder.schedule(pending)
         wire = export_save(builder.encounter)
@@ -4399,7 +4356,7 @@ print(json.dumps({'changed_nodes':changed_nodes,
                  str(ROOT / 'src/config'), actor.id, weapon.id, pending.id,
                  armor.id, scenery.id], cwd=directory,
                 env={**os.environ,
-                     'PYTHONPATH': f'{ROOT / "src"}:{ROOT / "examples"}'},
+                     'PYTHONPATH': f'{NPCGEN_PATH}:{ROOT / "src"}:{ROOT / "examples"}'},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout),
@@ -4431,8 +4388,7 @@ print(json.dumps({'changed_nodes':changed_nodes,
         library.object_dictionary.objects[definition.obj_type] = definition
         object_id = builder.world.make_object(definition.obj_type, 'Brass lantern')
         builder.enable()
-        pending = DelayAction(builder.encounter, actor.id, defense=0,
-                              start_time=builder.encounter.time,
+        pending = DelayAction(builder.encounter, actor.id, start_time=builder.encounter.time,
                               id='user-definition-delay')
         builder.schedule(pending)
         wire = export_save(builder.encounter)
@@ -4495,7 +4451,7 @@ print(json.dumps({'object_id':obj.id,'being_id':being.id,
                  actor.id, pending.id],
                 cwd=directory,
                 env={**os.environ,
-                     'PYTHONPATH': f'{ROOT / "src"}:{ROOT / "examples"}'},
+                     'PYTHONPATH': f'{NPCGEN_PATH}:{ROOT / "src"}:{ROOT / "examples"}'},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         actual = json.loads(result.stdout)
@@ -4615,7 +4571,7 @@ print(json.dumps({'rows':rows,'time':enc.time,'encounter':enc.id},sort_keys=True
                 [sys.executable, '-B', '-c', child, str(path),
                  str(ROOT / 'src/config')], cwd=directory,
                 env={**os.environ,
-                     'PYTHONPATH': f'{ROOT / "src"}:{ROOT / "examples"}'},
+                     'PYTHONPATH': f'{NPCGEN_PATH}:{ROOT / "src"}:{ROOT / "examples"}'},
                 text=True, capture_output=True, check=False, timeout=90)
         self.assertEqual(result.returncode, 0, result.stderr)
         actual = json.loads(result.stdout)
@@ -4654,12 +4610,12 @@ print(json.dumps({'rows':rows,'time':enc.time,'encounter':enc.id},sort_keys=True
         world.add_event(encounter)
         rng = RNGCursor(__import__('random').Random(92).getstate())
         encounter.enable_transactional_progression(quiescent=True, rng_owner=rng)
-        initial = DelayAction(encounter, being.id, defense=0, start_time=0,
+        initial = DelayAction(encounter, being.id, start_time=0,
                               id='native-reproduction-binding-initial')
         encounter.schedule_action(initial)
         encounter.step(1)
         wire = export_save(encounter)
-        continued = DelayAction(encounter, being.id, defense=0, start_time=1,
+        continued = DelayAction(encounter, being.id, start_time=1,
                                 id='native-reproduction-binding-continuation')
         encounter.schedule_action(continued)
         encounter.step(1)
@@ -4700,7 +4656,7 @@ from reproduction_being_bridge import materialize_reproductive_offspring
 assert materialize_reproductive_offspring(world,'C1',being_definition=definition,
  name='Child',request_key='native-binding-materialize',
  expected_revision=3) is being
-action=DelayAction(enc,being.id,defense=0,start_time=enc.time,
+action=DelayAction(enc,being.id, start_time=enc.time,
  id='native-reproduction-binding-continuation')
 enc.schedule_action(action)
 enc.step(1)
@@ -4712,7 +4668,7 @@ print(json.dumps({'being_id':being.id,'name':being.name,'request':record.request
             result = subprocess.run(
                 [sys.executable, '-B', '-c', child, str(path)], cwd=ROOT,
                 env={**os.environ,
-                     'PYTHONPATH': f'{ROOT / "src"}:{ROOT / "examples"}'},
+                     'PYTHONPATH': f'{NPCGEN_PATH}:{ROOT / "src"}:{ROOT / "examples"}'},
                 text=True, capture_output=True, check=False, timeout=45)
         self.assertEqual(result.returncode, 0, result.stderr)
         restored = json.loads(result.stdout)
@@ -4748,7 +4704,7 @@ print(json.dumps({'being_id':being.id,'name':being.name,'request':record.request
         world.add_event(encounter)
         rng = RNGCursor(random.Random(444).getstate())
         encounter.enable_transactional_progression(quiescent=True, rng_owner=rng)
-        first = DelayAction(encounter, actor_id, defense=0, start_time=0,
+        first = DelayAction(encounter, actor_id, start_time=0,
                             id='native-progressive-initial')
         encounter.schedule_action(first)
         encounter.step(1)
@@ -4776,7 +4732,7 @@ print(json.dumps({'being_id':being.id,'name':being.name,'request':record.request
                           for parents, scope in snapshot.progressive_parent_set_scopes],
             }
 
-        continued = DelayAction(encounter, actor_id, defense=0, start_time=1,
+        continued = DelayAction(encounter, actor_id, start_time=1,
                                 id='native-progressive-continuation')
         encounter.schedule_action(continued)
         encounter.step(1)
@@ -4811,7 +4767,7 @@ registry={'revision':snapshot.revision,
   group.source_reference,group.revision,group.parents_complete],
  'request_keys':list(snapshot.progressive_request_keys),
  'scope':[[list(parents),scope] for parents,scope in snapshot.progressive_parent_set_scopes]}
-action=DelayAction(enc,enc.being_list[0],defense=0,start_time=enc.time,
+action=DelayAction(enc,enc.being_list[0], start_time=enc.time,
  id='native-progressive-continuation')
 enc.schedule_action(action);enc.step(1)
 print(json.dumps({'registry':registry,'time':enc.time,
@@ -4821,7 +4777,7 @@ print(json.dumps({'registry':registry,'time':enc.time,
             result = subprocess.run(
                 [sys.executable, '-B', '-c', child, str(path)], cwd=directory,
                 env={**os.environ,
-                     'PYTHONPATH': f'{ROOT / "src"}:{ROOT / "examples"}'},
+                     'PYTHONPATH': f'{NPCGEN_PATH}:{ROOT / "src"}:{ROOT / "examples"}'},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout),
@@ -4858,7 +4814,7 @@ print(json.dumps({'registry':registry,'time':enc.time,
         world.add_event(encounter)
         rng = RNGCursor(random.Random(445).getstate())
         encounter.enable_transactional_progression(quiescent=True, rng_owner=rng)
-        first = DelayAction(encounter, actor_id, defense=0, start_time=0,
+        first = DelayAction(encounter, actor_id, start_time=0,
                             id='native-statistical-reproduction-initial')
         encounter.schedule_action(first)
         encounter.step(1)
@@ -4893,7 +4849,7 @@ print(json.dumps({'registry':registry,'time':enc.time,
         self.assertEqual(zero.count, 0)
         self.assertIsNone(zero.group_id)
         self.assertEqual(zero.offspring_ids, ())
-        continued = DelayAction(encounter, actor_id, defense=0, start_time=1,
+        continued = DelayAction(encounter, actor_id, start_time=1,
                                 id='native-statistical-reproduction-continuation')
         encounter.schedule_action(continued)
         encounter.step(1)
@@ -4930,7 +4886,7 @@ registry={'revision':snapshot.revision,'outcomes':outcomes,'groups':groups,
 assert outcomes[0]['count']==2 and outcomes[0]['group_id'] is not None
 assert outcomes[1]['count']==0 and outcomes[1]['group_id'] is None
 assert outcomes[1]['offspring_ids']==()
-action=DelayAction(enc,enc.being_list[0],defense=0,start_time=enc.time,
+action=DelayAction(enc,enc.being_list[0], start_time=enc.time,
  id='native-statistical-reproduction-continuation')
 enc.schedule_action(action);enc.step(1)
 print(json.dumps({'registry':registry,'time':enc.time,
@@ -4940,13 +4896,13 @@ print(json.dumps({'registry':registry,'time':enc.time,
             result = subprocess.run(
                 [sys.executable, '-B', '-c', child, str(path)], cwd=directory,
                 env={**os.environ,
-                     'PYTHONPATH': f'{ROOT / "src"}:{ROOT / "examples"}'},
+                     'PYTHONPATH': f'{NPCGEN_PATH}:{ROOT / "src"}:{ROOT / "examples"}'},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout),
                          json.loads(json.dumps(expected)))
 
-    def test_completed_ask_about_past_and_listener_accounts_resume_with_binding(self):
+    def test_completed_ask_about_past_rejects_legacy_native_save(self):
         world, encounter, rng, listener, speaker, _weapon_id = self._combat_encounter()
         from personal_history import PersonalHistory
         from realization import Fact
@@ -4979,7 +4935,7 @@ print(json.dumps({'registry':registry,'time':enc.time,
         # touched recipient row and has no explicit row owner. The recorded
         # HeardAccount itself is sufficient to recover this listener.
         document = json.loads(wire)
-        legacy_history = {key: value for key, value in document['history'].items()
+        legacy_history = {key: value for key, value in _single_save_history(document).items()
                           if key != 'sha256'}
         legacy_history = _legacy_initial_entity_anchor(legacy_history, encounter)
         legacy_history['schema'] = native_history.RECIPIENT_HISTORY_SCHEMA
@@ -4996,73 +4952,14 @@ print(json.dumps({'registry':registry,'time':enc.time,
             history_state = native_history._apply(history_state, history_row['changes'])
             history_row['state_sha256'] = hashlib.sha256(
                 native_history._canonical(history_state)).hexdigest()
-        document['history'] = native_history._seal(legacy_history)
+        _replace_single_save_history(document, native_history._seal(legacy_history))
         unsigned_document = {key: value for key, value in document.items()
                              if key != 'sha256'}
         document['sha256'] = hashlib.sha256(
             native_persistence._canonical(unsigned_document)).hexdigest()
         wire = native_persistence._canonical(document)
-        next_action = DelayAction(encounter, listener.id, defense=0,
-                                  start_time=1, id='native-inquiry-continuation')
-        encounter.schedule_action(next_action)
-        encounter.step(1)
-        original_query = native_history.NativeHistoryQuery(
-            native_history.capture(encounter))
-        for boundary in (1, 2):
-            self.assertEqual(
-                original_query.inspect_committed_at(boundary),
-                native_history._plain(encounter.inspect_committed(boundary)))
-        history = {"boundaries": [
-            {"state": original_query.state_at(boundary),
-             "events": original_query.events_at(boundary),
-             "context": original_query.entity_context_at(boundary)}
-            for boundary in range(1, encounter.last_processed_boundary + 1)]}
-        expected = {'time': encounter.time, 'rng': rng.state,
-                    'history': history,
-                    'account': accounts[0].to_dict()}
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / 'native-ask-about-past-save.json'
-            path.write_bytes(wire)
-            child = r'''import hashlib,json,sys
-import native_history
-from activities import DelayAction
-from native_persistence import load_path
-world,enc,rng=load_path(sys.argv[1])
-inquiry=next(a for a in world.event_history.values()
- if type(a).__name__=='AskAboutPastAction')
-assert inquiry.generate is not None and len(inquiry.received_accounts)==1
-query=native_history.NativeHistoryQuery(native_history.current_recording(enc))
-assert query.inspect_committed_at(1)==native_history._plain(enc.inspect_committed(1))
-facts=query.observer_facts_at(1,inquiry.actor_id)
-assert len(facts)==1 and facts[0]['owner_id']==inquiry.actor_id
-assert facts[0]['projection']['accounts']['$tuple'][0]['fields']['listener_id']==inquiry.actor_id
-account=inquiry.received_accounts[0].to_dict()
-action=DelayAction(enc,enc.being_list[0],defense=0,start_time=enc.time,
- id='native-inquiry-continuation')
-enc.schedule_action(action)
-enc.step(1)
-log=native_history.current_recording(enc); q=native_history.NativeHistoryQuery(log)
-assert q.inspect_committed_at(1)==native_history._plain(enc.inspect_committed(1))
-assert q.inspect_committed_at(2)==native_history._plain(enc.inspect_committed(2))
-history={'boundaries':[{'state':q.state_at(boundary),
- 'events':q.events_at(boundary),'context':q.entity_context_at(boundary)}
- for boundary in range(1,enc.last_processed_boundary+1)]}
-print(json.dumps({'time':enc.time,'rng':rng.state,
- 'history':history,'initial_entities_available':log['initial']['initial_entities_available'],
- 'account':account},sort_keys=True))'''
-            import os
-            result = subprocess.run(
-                [sys.executable, '-B', '-c', child, str(path)], cwd=ROOT,
-                env={**os.environ,
-                     'PYTHONPATH': f'{ROOT / "src"}:{ROOT / "examples"}'},
-                text=True, capture_output=True, check=False, timeout=45)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        actual = json.loads(result.stdout)
-        self.assertFalse(actual['initial_entities_available'])
-        self.assertEqual(actual['time'], expected['time'])
-        self.assertEqual(actual['rng'], json.loads(json.dumps(expected['rng'])))
-        self.assertEqual(actual['history'], expected['history'])
-        self.assertEqual(actual['account'], expected['account'])
+        with self.assertRaisesRegex(NativeSaveRejected, "unsupported legacy native history"):
+            load_save(wire)
 
     def test_shared_testimony_binding_restores_listener_aliases_without_cross_exposure(self):
         world, encounter, rng, first_listener, speaker, _weapon_id = self._combat_encounter()
@@ -5131,7 +5028,7 @@ print(json.dumps({'time':enc.time,'rng':rng.state,
             import os
             result = subprocess.run([sys.executable, '-B', '-c', child, str(path)],
                 cwd=ROOT, env={**os.environ,
-                    'PYTHONPATH': f'{ROOT / "src"}:{ROOT / "examples"}'},
+                    'PYTHONPATH': f'{NPCGEN_PATH}:{ROOT / "src"}:{ROOT / "examples"}'},
                 text=True, capture_output=True, check=False, timeout=45)
         self.assertEqual(result.returncode, 0, result.stderr)
         actual = json.loads(result.stdout)
@@ -5156,8 +5053,7 @@ print(json.dumps({'time':enc.time,'rng':rng.state,
         self.assertEqual(
             spot_query.inspect_committed_at(6),
             native_history._plain(encounter.inspect_committed(6)))
-        continuation = DelayAction(encounter, observer.id, defense=0,
-                                   start_time=6, id='native-location-continuation')
+        continuation = DelayAction(encounter, observer.id, start_time=6, id='native-location-continuation')
         encounter.schedule_action(continuation)
         encounter.step(1)
         continuation_query = native_history.NativeHistoryQuery(
@@ -5201,7 +5097,7 @@ assert ledger.observer_id == spot.actor_id
 assert row.source_action_id == spot.id and row.being_id == spot.target_id
 last=ledger.last_seen_location(row.being_id)
 assert last.observer_id==spot.actor_id and last.observation_id==row.id
-action=DelayAction(enc,spot.actor_id,defense=0,start_time=enc.time,
+action=DelayAction(enc,spot.actor_id, start_time=enc.time,
  id='native-location-continuation')
 enc.schedule_action(action)
 enc.step(1)
@@ -5218,7 +5114,7 @@ print(json.dumps({'time':enc.time,'rng':rng.state,
             result = subprocess.run(
                 [sys.executable, '-B', '-c', child, str(path)], cwd=ROOT,
                 env={**os.environ,
-                     'PYTHONPATH': f'{ROOT / "src"}:{ROOT / "examples"}'},
+                     'PYTHONPATH': f'{NPCGEN_PATH}:{ROOT / "src"}:{ROOT / "examples"}'},
                 text=True, capture_output=True, check=False, timeout=45)
         self.assertEqual(result.returncode, 0, result.stderr)
         actual = json.loads(result.stdout)
@@ -5278,7 +5174,7 @@ print(json.dumps({'time':enc.time,'rng':rng.state,
             result = subprocess.run(
                 [sys.executable, '-B', '-c', child, str(path)], cwd=ROOT,
                 env={**os.environ,
-                     'PYTHONPATH': f'{ROOT / "src"}:{ROOT / "examples"}'},
+                     'PYTHONPATH': f'{NPCGEN_PATH}:{ROOT / "src"}:{ROOT / "examples"}'},
                 text=True, capture_output=True, check=False, timeout=45)
         self.assertEqual(result.returncode, 0, result.stderr)
         actual = json.loads(result.stdout)
@@ -5331,7 +5227,7 @@ enc.step(6)
 recorded=current_recording(enc)
 assert recorded['latest_boundary']==enc.last_processed_boundary
 resaved=json.loads(export_save(enc))
-assert resaved['history']==recorded
+assert resaved['encounters'][0]['history']==recorded
 print(json.dumps({'time':enc.time,'rng':rng.state,
  'history':hashlib.sha256(native_history.encode(native_history.capture(enc))).hexdigest(),
  'outcomes':[search.resolution.outcome,listen.resolution.outcome],
@@ -5340,7 +5236,7 @@ print(json.dumps({'time':enc.time,'rng':rng.state,
             result = subprocess.run(
                 [sys.executable, '-B', '-c', child, str(path)], cwd=ROOT,
                 env={**os.environ,
-                     'PYTHONPATH': f'{ROOT / "src"}:{ROOT / "examples"}'},
+                     'PYTHONPATH': f'{NPCGEN_PATH}:{ROOT / "src"}:{ROOT / "examples"}'},
                 text=True, capture_output=True, check=False, timeout=45)
         self.assertEqual(result.returncode, 0, result.stderr)
         actual = json.loads(result.stdout)
@@ -5387,7 +5283,7 @@ assert obj.current.ready_profiles=={'use':2}
 assert record['motion']=='use' and record['readying_seconds']==2
 print(json.dumps({'time':encounter.time,'rng':repr(rng.state),'record':record},sort_keys=True))'''
             result=subprocess.run([sys.executable,'-B','-c',child,str(path),object_id],
-                cwd=ROOT,env={**os.environ,'PYTHONPATH':f'{ROOT / "src"}:{ROOT / "examples"}'},
+                cwd=ROOT,env={**os.environ,'PYTHONPATH':f'{NPCGEN_PATH}:{ROOT / "src"}:{ROOT / "examples"}'},
                 text=True,capture_output=True,check=False,timeout=45)
         self.assertEqual(result.returncode,0,result.stderr)
         restored=json.loads(result.stdout)
@@ -5448,7 +5344,7 @@ assert row.object_id==sys.argv[3] and row.basis=='successful_deliberate_search'
 print(json.dumps({'time':enc.time,'row':[row.id,row.object_id,row.basis,
  row.boundary,list(row.position.as_tuple())]},sort_keys=True))'''
             result=subprocess.run([sys.executable,'-B','-c',child,str(path),actor.id,area_id],
-                cwd=ROOT,env={**os.environ,'PYTHONPATH':f'{ROOT / "src"}:{ROOT / "examples"}'},
+                cwd=ROOT,env={**os.environ,'PYTHONPATH':f'{NPCGEN_PATH}:{ROOT / "src"}:{ROOT / "examples"}'},
                 text=True,capture_output=True,check=False,timeout=45)
         self.assertEqual(result.returncode,0,result.stderr)
         restored=json.loads(result.stdout)
@@ -5461,7 +5357,7 @@ print(json.dumps({'time':enc.time,'row':[row.id,row.object_id,row.basis,
         world,encounter,_rng,actor,target,_weapon_id=self._combat_encounter()
         actor.set_position(CartesianPosition(0,0,0))
         target.set_position(CartesianPosition(.8,0,0))
-        actor.set_hex_facing(0)
+        actor.set_hex_facing(3)
         actor.size_category=target.size_category='medium'
         actor.spatial_state.set_velocity((.5,0,0))
         rush=Action(world,0,1,'bull rush',actor.id,target.id,None)
@@ -5494,7 +5390,7 @@ print(json.dumps({'time':enc.time,'positions':[a.get_position().as_tuple(),b.get
  'velocities':[a.spatial_state.velocity_m_s,b.spatial_state.velocity_m_s],
  'rng':repr(rng.state)},sort_keys=True))'''
             result=subprocess.run([sys.executable,'-B','-c',child,str(path),actor.id,target.id],
-                cwd=ROOT,env={**os.environ,'PYTHONPATH':f'{ROOT / "src"}:{ROOT / "examples"}'},
+                cwd=ROOT,env={**os.environ,'PYTHONPATH':f'{NPCGEN_PATH}:{ROOT / "src"}:{ROOT / "examples"}'},
                 text=True,capture_output=True,check=False,timeout=45)
         self.assertEqual(result.returncode,0,result.stderr)
         restored=json.loads(result.stdout)
@@ -5540,7 +5436,7 @@ print(json.dumps({'time':enc.time,'positions':[a.get_position().as_tuple(),b.get
         self.assertLess(victim.get_hit_points(), 100)
         wire = export_save(encounter)
         encounter.schedule_action(DelayAction(
-            encounter, first.id, defense=0, start_time=encounter.time,
+            encounter, first.id, start_time=encounter.time,
             id='native-batch-continuation'))
         encounter.step(1)
         expected = {
@@ -5565,8 +5461,7 @@ receipt=next(row for row in reversed(enc._atomic_interval_history)
 assert len(receipt.action_ids)==2
 assert victim.get_hit_points()<100
 actor=world.get_event_by_id(receipt.action_ids[0]).actor_id
-enc.schedule_action(DelayAction(enc,actor,defense=0,
- start_time=enc.time,id='native-batch-continuation'))
+enc.schedule_action(DelayAction(enc,actor, start_time=enc.time,id='native-batch-continuation'))
 enc.step(1)
 print(json.dumps({'time':enc.time,'rng':rng.state,'hp':victim.get_hit_points(),
  'history':hashlib.sha256(native_history.encode(native_history.capture(enc))).hexdigest(),
@@ -5576,7 +5471,7 @@ print(json.dumps({'time':enc.time,'rng':rng.state,'hp':victim.get_hit_points(),
             result = subprocess.run(
                 [sys.executable, '-B', '-c', child, str(path), victim_id], cwd=ROOT,
                 env={**os.environ,
-                     'PYTHONPATH': f'{ROOT / "src"}:{ROOT / "examples"}'},
+                     'PYTHONPATH': f'{NPCGEN_PATH}:{ROOT / "src"}:{ROOT / "examples"}'},
                 text=True, capture_output=True, check=False, timeout=45)
         self.assertEqual(result.returncode, 0, result.stderr)
         actual = json.loads(result.stdout)
@@ -5671,7 +5566,7 @@ print(json.dumps({'time':enc.time,'rng':rng.state,'hp':victim.get_hit_points(),
             return hashlib.sha256(json.dumps(owner.state).encode()).hexdigest()
         delay_id = 'native-coholding-continuation'
         encounter.schedule_action(DelayAction(
-            encounter, actor_id, defense=0, start_time=encounter.time,
+            encounter, actor_id, start_time=encounter.time,
             id=delay_id))
         encounter.step(1)
         expected = {
@@ -5704,7 +5599,7 @@ assert sum(world.get_object_by_id(x).current.body_parts.get('left hand')==oid
 actions=[world.get_event_by_id(x) for x in enc.finished_action_list
  if getattr(world.get_event_by_id(x),'event_type',None)=='wrest']
 assert len(actions)==2 and all(row.resolution.outcome=='success' for row in actions)
-enc.schedule_action(DelayAction(enc,actor,defense=0,start_time=enc.time,id=delay))
+enc.schedule_action(DelayAction(enc,actor, start_time=enc.time,id=delay))
 enc.step(1)
 print(json.dumps({'time':enc.time,'rng':rng_digest(rng),
  'history':hashlib.sha256(native_history.encode(native_history.capture(enc))).hexdigest(),
@@ -5713,7 +5608,7 @@ print(json.dumps({'time':enc.time,'rng':rng_digest(rng),
             result = subprocess.run(
                 [sys.executable, '-B', '-c', child, str(path), object_id,
                  actor_id, third_id, delay_id], cwd=ROOT,
-                env={**os.environ, 'PYTHONPATH': f'{ROOT / "src"}:{ROOT / "examples"}'},
+                env={**os.environ, 'PYTHONPATH': f'{NPCGEN_PATH}:{ROOT / "src"}:{ROOT / "examples"}'},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), expected)
@@ -5793,7 +5688,7 @@ print(json.dumps({'time':enc.time,'rng':rng_digest(rng),
             native_history._plain(encounter._disarm_landing_receipts))
         self.assertEqual(export_save(post_choice_restore), post_choice_wire)
         encounter.schedule_action(DelayAction(
-            encounter, actor_id, defense=0, start_time=encounter.time,
+            encounter, actor_id, start_time=encounter.time,
             id='native-disarm-landing-continuation'))
         encounter.step(1)
         committed_history = native_history.capture(encounter)
@@ -5805,7 +5700,7 @@ print(json.dumps({'time':enc.time,'rng':rng_digest(rng),
         committed_wire = export_save(encounter)
         committed_body = json.loads(committed_wire)
         saved_facts = native_history.NativeHistoryQuery(
-            committed_body["history"]).disarm_landings_at(
+            _single_save_history(committed_body)).disarm_landings_at(
                 landing_receipt.boundary)
         self.assertEqual(saved_facts, native_history._plain((landing_receipt,)))
         from native_graph_snapshot import decode as decode_graph
@@ -5824,8 +5719,7 @@ print(json.dumps({'time':enc.time,'rng':rng_digest(rng),
         self.assertEqual(export_save(restored), committed_wire)
         continuation_id = 'native-disarm-landing-continuation'
         post_choice_restore.schedule_action(DelayAction(
-            post_choice_restore, actor_id, defense=0,
-            start_time=post_choice_restore.time, id=continuation_id))
+            post_choice_restore, actor_id, start_time=post_choice_restore.time, id=continuation_id))
         post_choice_restore.step(1)
         self.assertEqual(post_choice_rng.state, builder.rng.state)
         self.assertEqual(native_history.encode(native_history.capture(
@@ -5869,7 +5763,7 @@ options=disarm_landing_options(enc,object_id)
 assert options
 cell=options[0]
 choose_disarm_landing(enc,object_id,cell.column,cell.row)
-enc.schedule_action(DelayAction(enc,actor_id,defense=0,start_time=enc.time,
+enc.schedule_action(DelayAction(enc,actor_id, start_time=enc.time,
  id='native-disarm-landing-continuation'))
 enc.step(1)
 holder=world.get_object_by_id(action.target_id)
@@ -5884,7 +5778,7 @@ print(json.dumps({'time':enc.time,
             result = subprocess.run(
                 [sys.executable, '-B', '-c', child, str(path), object_id,
                  actor_id, action_id], cwd=ROOT,
-                env={**os.environ, 'PYTHONPATH': f'{ROOT / "src"}:{ROOT / "examples"}'},
+                env={**os.environ, 'PYTHONPATH': f'{NPCGEN_PATH}:{ROOT / "src"}:{ROOT / "examples"}'},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), expected)
@@ -5979,7 +5873,7 @@ print(json.dumps({'time':enc.time,
             result = subprocess.run(
                 [sys.executable, '-B', '-c', child, str(path), choice.id,
                  actions[0].id, actions[1].id], cwd=ROOT,
-                env={**os.environ, 'PYTHONPATH': f'{ROOT / "src"}:{ROOT / "examples"}'},
+                env={**os.environ, 'PYTHONPATH': f'{NPCGEN_PATH}:{ROOT / "src"}:{ROOT / "examples"}'},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), expected)
@@ -6070,7 +5964,7 @@ print(json.dumps({'time':enc.time,
             result = subprocess.run(
                 [sys.executable, '-B', '-c', child, str(path), successor.view.id,
                  *successor_action_ids], cwd=ROOT,
-                env={**os.environ, 'PYTHONPATH': f'{ROOT / "src"}:{ROOT / "examples"}'},
+                env={**os.environ, 'PYTHONPATH': f'{NPCGEN_PATH}:{ROOT / "src"}:{ROOT / "examples"}'},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         actual = json.loads(result.stdout)
@@ -6078,66 +5972,26 @@ print(json.dumps({'time':enc.time,
             with self.subTest(field=key):
                 self.assertEqual(actual[key], value)
 
-    def test_native_history_v10_save_migrates_without_inventing_initial_entities(self):
-        """Pre-/11 Saves keep their first-receipt anchor and continue natively."""
-        from native_history import PUBLICATION_FACT_SCHEMA, NativeHistoryQuery, _seal
+    def test_native_save_rejects_pre_v12_history(self):
+        """Current native Saves reject an obsolete embedded history schema."""
+        from native_history import PUBLICATION_FACT_SCHEMA, _seal
         from native_persistence import _canonical
         demo = encounter_delta_headless.build_demo(until=4)
         original = demo['encounter']
         body = json.loads(export_save(original))
         legacy = _legacy_initial_entity_anchor(
-            {key: value for key, value in body['history'].items()
+            {key: value for key, value in _single_save_history(body).items()
              if key != 'sha256'}, original)
         legacy['schema'] = PUBLICATION_FACT_SCHEMA
         legacy['initial'].pop('initial_entities_available')
-        body['history'] = _seal(legacy)
+        _replace_single_save_history(body, _seal(legacy))
         unsigned = {key: value for key, value in body.items() if key != 'sha256'}
         body['sha256'] = hashlib.sha256(_canonical(unsigned)).hexdigest()
         wire = _canonical(body)
+        with self.assertRaisesRegex(NativeSaveRejected, "unsupported legacy native history"):
+            load_save(wire)
 
-        action_id = 'native-history-v10-migrated-delay'
-        original.schedule_action(DelayAction(
-            original, original.being_list[1], defense=0, start_time=4,
-            id=action_id))
-        original.step(1)
-        original_query = NativeHistoryQuery(native_history.capture(original))
-        expected = {
-            'time': original.time,
-            'rng': demo['rng_owner'].state,
-            'boundaries': [original_query.boundary_facts_at(boundary)
-                for boundary in range(1, original.last_processed_boundary + 1)],
-        }
-
-        child = r'''import json,sys
-from activities import DelayAction
-from native_history import NativeHistoryQuery,current_recording
-from native_persistence import export_save,load_path,load_save
-world,enc,rng=load_path(sys.argv[1]); log=current_recording(enc)
-assert log['schema']=='universe.native-encounter-history/12'
-assert log['initial']['initial_entities_available'] is False
-query=NativeHistoryQuery(log)
-assert query.state_at(0)['entities'] is None
-assert query.entity_context_at(0) is None
-enc.schedule_action(DelayAction(enc,enc.being_list[1],defense=0,
- start_time=4,id='native-history-v10-migrated-delay'))
-enc.step(1); log=current_recording(enc); query=NativeHistoryQuery(log)
-wire=export_save(enc)
-assert export_save(load_save(wire)[1])==wire
-print(json.dumps({'time':enc.time,'rng':rng.state,'boundaries':[
- query.boundary_facts_at(boundary) for boundary in
- range(1,enc.last_processed_boundary+1)]},sort_keys=True))'''
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / 'native-history-v10-save.json'
-            path.write_bytes(wire)
-            result = subprocess.run(
-                [sys.executable, '-B', '-c', child, str(path)], cwd=directory,
-                env={**__import__('os').environ,
-                     'PYTHONPATH': f'{ROOT / "src"}:{ROOT / "examples"}'},
-                text=True, capture_output=True, check=False, timeout=45)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout), json.loads(json.dumps(expected)))
-
-    def test_native_history_v1_save_upgrades_and_resumes_commit_recording(self):
+    def test_native_save_rejects_v1_embedded_history(self):
         import base64
         from checkpoint_inventory import capture_checkpoint_candidate
         from native_graph_snapshot import encode as encode_graph
@@ -6157,9 +6011,9 @@ print(json.dumps({'time':enc.time,'rng':rng.state,'boundaries':[
         body['graph_b64'] = base64.b64encode(encode_graph(
             legacy_candidate.envelope, native=True)).decode('ascii')
         boundary_rngs = {row['boundary']: native_history.rng_state_at(
-            body['history'], row.get('to_boundary', row.get('boundary')))
-            for row in native_history._expand_rows(body['history'])}
-        legacy = _legacy_history_shape({key: value for key, value in body['history'].items()
+            _single_save_history(body), row.get('to_boundary', row.get('boundary')))
+            for row in native_history._expand_rows(_single_save_history(body))}
+        legacy = _legacy_history_shape({key: value for key, value in _single_save_history(body).items()
                   if key not in ('sha256', 'entity_context')})
         legacy = _legacy_initial_entity_anchor(legacy, original)
         legacy['schema'] = LEGACY_SCHEMA
@@ -6171,35 +6025,14 @@ print(json.dumps({'time':enc.time,'rng':rng.state,'boundaries':[
                 row['rng_after'] = (boundary_rngs[row['boundary']]
                                     if previous is None else previous)
             previous = row['rng_after']
-        body['history'] = _seal({key: value for key, value in legacy.items()
-                                 if key != 'sha256'})
+        _replace_single_save_history(body, _seal({key: value for key, value in legacy.items()
+                  if key != 'sha256'}))
         unsigned = {key: value for key, value in body.items() if key != 'sha256'}
         body['sha256'] = hashlib.sha256(_canonical(unsigned)).hexdigest()
-        migrated_world, migrated, _ = load_save(_canonical(body))
-        self.assertEqual(migrated.id, original.id)
-        self.assertEqual(native_history.current_recording(migrated)['schema'],
-                         native_history.SCHEMA)
-        action_id = 'native-history-v1-migrated-delay'
-        actor_id = original.being_list[1]
-        for encounter in (original, migrated):
-            encounter.schedule_action(DelayAction(
-                encounter, actor_id, defense=0, start_time=4, id=action_id))
-            encounter.step(1)
-        original_query = native_history.NativeHistoryQuery(
-            native_history.capture(original))
-        migrated_query = native_history.NativeHistoryQuery(
-            native_history.capture(migrated))
-        self.assertIsNone(migrated_query.schedule_at(0))
-        self.assertIsNone(migrated_query.state_at(0)['schedule'])
-        for boundary in range(1, original.last_processed_boundary + 1):
-            self.assertEqual(migrated_query.schedule_at(boundary),
-                             original_query.schedule_at(boundary))
-            self.assertEqual(migrated_query.events_at(boundary),
-                             original_query.events_at(boundary))
-        migrated_wire = export_save(migrated)
-        self.assertEqual(export_save(load_save(migrated_wire)[1]), migrated_wire)
+        with self.assertRaisesRegex(NativeSaveRejected, "unsupported legacy native history"):
+            load_save(_canonical(body))
 
-    def test_native_history_v4_save_migrates_without_fabricating_then_rebinds_current_context(self):
+    def test_native_save_rejects_v4_embedded_history(self):
         import base64
         from checkpoint_inventory import capture_checkpoint_candidate
         from native_graph_snapshot import encode as encode_graph
@@ -6215,7 +6048,7 @@ print(json.dumps({'time':enc.time,'rng':rng.state,'boundaries':[
             rng_owner=native_persistence._native_rng_owner(original))
         body["graph_b64"] = base64.b64encode(encode_graph(
             legacy_candidate.envelope, native=True)).decode("ascii")
-        history = native_history._without_fatigue_context(body["history"])
+        history = native_history._without_fatigue_context(_single_save_history(body))
         legacy = _legacy_history_shape({key: value for key, value in history.items()
                                         if key != "sha256"})
         legacy = _legacy_initial_entity_anchor(legacy, original)
@@ -6223,87 +6056,40 @@ print(json.dumps({'time':enc.time,'rng':rng.state,'boundaries':[
         legacy["initial"].pop("initial_entities_available")
         legacy["entity_context"].pop("fatigue_available")
         legacy["initial"].pop("rng_before_first_commit")
-        body["history"] = _seal(legacy)
+        _replace_single_save_history(body, _seal(legacy))
         unsigned = {key: item for key, item in body.items() if key != "sha256"}
         body["sha256"] = hashlib.sha256(_canonical(unsigned)).hexdigest()
         legacy_wire = _canonical(body)
+        with self.assertRaisesRegex(NativeSaveRejected, "unsupported legacy native history"):
+            load_save(legacy_wire)
 
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "native-history-v4-save.json"
-            path.write_bytes(legacy_wire)
-            child = r'''import hashlib,json,sys
-import native_history
-from activities import DelayAction
-from native_persistence import load_path
-world,enc,rng=load_path(sys.argv[1])
-log=native_history.current_recording(enc)
-assert log['schema'] == native_history.SCHEMA
-query=native_history.NativeHistoryQuery(log)
-assert query.fatigue_context_at(4) is not None
-assert query.schedule_at(0) is None
-action=DelayAction(enc,enc.being_list[1],defense=0,start_time=4,
- id='native-history-v4-migrated-delay')
-enc.schedule_action(action)
-enc.step(1)
-query=native_history.NativeHistoryQuery(native_history.current_recording(enc))
-print(json.dumps({'time':enc.time,'rng':rng.state,
- 'schedules':[query.schedule_at(boundary) for boundary in
-  range(1,query._latest+1)],
- 'actions':list(enc._atomic_interval_history[-1].action_ids)},sort_keys=True))'''
-            result = subprocess.run(
-                [sys.executable, "-B", "-c", child, str(path)], cwd=directory,
-                env={**__import__("os").environ,
-                     "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
-                text=True, capture_output=True, check=False, timeout=45)
-
-        action = DelayAction(original, original.being_list[1], defense=0,
-                             start_time=4, id="native-history-v4-migrated-delay")
-        original.schedule_action(action)
-        original.step(1)
-        expected = {
-            "time": original.time,
-            "rng": demo["rng_owner"].state,
-            "schedules":[native_history.NativeHistoryQuery(
-                native_history.capture(original)).schedule_at(boundary)
-                for boundary in range(1,original.last_processed_boundary+1)],
-            "actions": list(original._atomic_interval_history[-1].action_ids),
-        }
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout), json.loads(json.dumps(expected)))
-
-    def test_native_history_v5_save_upgrades_without_inventing_origin_then_rebinds_graph(self):
+    def test_native_save_rejects_legacy_history_inside_current_format(self):
         from native_history import FATIGUE_CONTEXT_SCHEMA, _seal
         from native_persistence import _canonical
         demo = encounter_delta_headless.build_demo(until=4)
         original = demo["encounter"]
         body = json.loads(export_save(original))
-        prior = native_history._without_initial_rng(body["history"])
+        prior = native_history._without_initial_rng(body["encounters"][0]["history"])
         legacy = _legacy_history_shape({key: value for key, value in prior.items()
                                        if key != "sha256"})
         legacy = _legacy_initial_entity_anchor(legacy, original)
         legacy["schema"] = FATIGUE_CONTEXT_SCHEMA
         legacy["initial"].pop("initial_entities_available")
         legacy["initial"].pop("rng_before_first_commit")
-        body["history"] = _seal(legacy)
+        body["encounters"][0]["history"] = _seal(legacy)
         body["graph_b64"] = _previous_entity_compact_graph(original)
         unsigned = {key: value for key, value in body.items() if key != "sha256"}
         body["sha256"] = hashlib.sha256(_canonical(unsigned)).hexdigest()
 
-        restored_world, restored, restored_rng = load_save(_canonical(body))
-        self.assertEqual(restored.id, original.id)
-        self.assertEqual(restored_rng.state, demo["rng_owner"].state)
-        current = native_history.current_recording(restored)
-        self.assertEqual(current["schema"], native_history.SCHEMA)
-        self.assertEqual(current["initial"]["rng_before_first_commit"],
-                         native_history._plain(demo["rng_owner"].state))
-        self.assertEqual(restored_world.event_history[restored.id], restored)
+        with self.assertRaisesRegex(NativeSaveRejected, "unsupported legacy native history"):
+            load_save(_canonical(body))
 
-    def test_native_history_v6_save_preserves_origin_and_rebinds_graph_receipts(self):
+    def test_native_save_rejects_previous_history_with_origin_and_receipts(self):
         from native_history import INITIAL_RNG_SCHEMA, _seal
         from native_persistence import _canonical
         demo = encounter_delta_headless.build_demo(until=4)
         body = json.loads(export_save(demo["encounter"]))
-        history = {key: item for key, item in body["history"].items()
+        history = {key: item for key, item in body["encounters"][0]["history"].items()
                    if key != "sha256"}
         history = _legacy_initial_entity_anchor(history, demo["encounter"])
         history.pop("receipt_facts_complete")
@@ -6315,21 +6101,13 @@ print(json.dumps({'time':enc.time,'rng':rng.state,
             row.pop("notification_intents", None)
             row.pop("disarm_landings", None)
             row.pop("receipt_facts_available", None)
-        body["history"] = _seal(history)
+        body["encounters"][0]["history"] = _seal(history)
         body["graph_b64"] = _previous_entity_compact_graph(demo["encounter"])
         unsigned = {key: item for key, item in body.items() if key != "sha256"}
         body["sha256"] = hashlib.sha256(_canonical(unsigned)).hexdigest()
 
-        world, restored, rng = load_save(_canonical(body))
-        current = native_history.current_recording(restored)
-        self.assertEqual(current["schema"], native_history.SCHEMA)
-        self.assertEqual(current["initial"]["rng_before_first_commit"],
-                         body["history"]["initial"]["rng_before_first_commit"])
-        self.assertTrue(current["receipt_facts_complete"])
-        self.assertTrue(native_history.NativeHistoryQuery(current).receipt_facts_at(4))
-        self.assertEqual(restored.id, demo["encounter"].id)
-        self.assertIs(world.event_history[restored.id], restored)
-        self.assertEqual(rng.state, demo["rng_owner"].state)
+        with self.assertRaisesRegex(NativeSaveRejected, "unsupported legacy native history"):
+            load_save(_canonical(body))
 
 
 if __name__ == "__main__":

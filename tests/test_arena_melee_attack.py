@@ -420,31 +420,31 @@ class TestArenaMeleeAttack(unittest.TestCase):
         rightmost = max(point[0] for point in layout.vertex_offsets_meters)
         attacker = CartesianPosition(target.x + rightmost + 0.1, target.y, target.z)
         path = PhysicalPathResult(attacker, target, (), ())
-        status, distance = melee_hex_path_status(attacker, target, 0.2, path, layout, 6)
+        status, distance = melee_hex_path_status(attacker, target, 0.2, path, layout, 9)
         self.assertEqual(status, "in_reach")
         self.assertGreater(distance, 0.2)  # Target reference point is outside reach.
         self.assertEqual(melee_hex_path_status(attacker, target, 0.2,
-            PhysicalPathResult(attacker, target, (object(),), ()), layout, 6)[0], "blocked")
+            PhysicalPathResult(attacker, target, (object(),), ()), layout, 9)[0], "blocked")
         self.assertEqual(melee_hex_path_status(attacker, target, 0.2,
             PhysicalPathResult(attacker, target, (), ("unmodeled-ground-object",)),
-            layout, 6)[0], "uncertain_path")
+            layout, 9)[0], "uncertain_path")
 
         tangent = CartesianPosition(target.x + rightmost + 0.2, target.y, target.z)
         tangent_path = PhysicalPathResult(tangent, target, (), ())
-        status, _ = melee_hex_path_status(tangent, target, 0.2, tangent_path, layout, 6)
+        status, _ = melee_hex_path_status(tangent, target, 0.2, tangent_path, layout, 9)
         self.assertEqual(status, "out_of_reach")  # Edge/vertex tangency is not penetration.
         inward = CartesianPosition(math.nextafter(tangent.x, target.x),
                                    target.y, target.z)
         inward_path = PhysicalPathResult(inward, target, (), ())
-        status, _ = melee_hex_path_status(inward, target, 0.2, inward_path, layout, 6)
+        status, _ = melee_hex_path_status(inward, target, 0.2, inward_path, layout, 9)
         self.assertEqual(status, "in_reach")
         self.assertEqual(melee_hex_path_status(attacker, target, 0.2, path,
-                                                layout, 0)[0], "not_facing")
+                                                layout, 3)[0], "not_facing")
 
         same_cell = CartesianPosition(target.x + 0.1, target.y, target.z)
         same_cell_path = PhysicalPathResult(same_cell, target, (), ())
         self.assertEqual(melee_hex_path_status(same_cell, target, 0.01,
-                                                same_cell_path, layout, 6)[0], "in_reach")
+                                                same_cell_path, layout, 9)[0], "in_reach")
 
         address = HexAddress(2, 2)
         neighbor = next(row for row in layout.neighbors(address) if layout.contains(row))

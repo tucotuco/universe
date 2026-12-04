@@ -121,8 +121,7 @@ class NativeThrowTests(unittest.TestCase):
         encounter.initiated = False
         encounter.arena_activation_enabled = True
         encounter.activate_arena_for_player_action(first_thrower.id,
-            DelayAction(encounter, first_thrower.id, defense=0,
-                start_time=encounter.time), rng_owner=_rng)
+            DelayAction(encounter, first_thrower.id, start_time=encounter.time), rng_owner=_rng)
         ready_actions = tuple(MeleeDefense(encounter, deflector.id,
             kind='deflect', deflect_polar_degrees=90.0,
             deflect_azimuth_degrees=90.0,
@@ -311,8 +310,7 @@ print(json.dumps({'time':e.time,'block':w.get_event_by_id(block_id).resolution.o
         encounter.initiated = False
         encounter.arena_activation_enabled = True
         encounter.activate_arena_for_player_action(first_thrower.id,
-            DelayAction(encounter, first_thrower.id, defense=0,
-                start_time=encounter.time), rng_owner=rng)
+            DelayAction(encounter, first_thrower.id, start_time=encounter.time), rng_owner=rng)
         ready = MeleeDefense(encounter, defender.id, kind='deflect',
             deflect_polar_degrees=90.0, deflect_azimuth_degrees=90.0,
             id='throw-demo/single-native-deflect-ready')
@@ -518,7 +516,7 @@ print(json.dumps({'time':enc.time,
         enc.initiated = False
         enc.arena_activation_enabled = True
         enc.activate_arena_for_player_action(defender.id,
-            DelayAction(enc, defender.id, defense=0, start_time=enc.time),
+            DelayAction(enc, defender.id, start_time=enc.time),
             rng_owner=rng)
         throw = ThrowAction(world, actor.id, arrow.id, enc.time,
             heavy_load_reference_lb=100.0, elevation_degrees=45,
@@ -1208,10 +1206,10 @@ print(json.dumps({'id':arrow.id,'embed':arrow.__dict__['_projectile_flight'].emb
         tower_id = world.make_weapon('Tower shield', 'Planted tower shield')
         tower = world.get_object_by_id(tower_id)
         tower.set_position(CartesianPosition(7.99, 0.0, 0.0))
-        tower.set_geometry(OrientedPanel(.76, 1.52, 0))
+        tower.set_geometry(OrientedPanel(.76, 1.52, 3))
         tower.set_visual_occlusion(VisualOcclusion(1.0))
         tower.current.tags[NATIVE_TOWER_SHIELD_PLANT_TAG] = {
-            'version': 1, 'owner_id': actor.id, 'facing': 0}
+            'version': 1, 'owner_id': actor.id, 'facing': 3}
         enc.add_object(tower_id)
         dagger_id = world.make_weapon_for_being(actor.id, 'Dagger', 'Thrown Dagger')
         actor.set_body_part_holds_object('right hand', dagger_id)
@@ -1313,6 +1311,10 @@ print(json.dumps({'id':arrow.id,'embed':arrow.__dict__['_projectile_flight'].emb
         daggers = []
         actions = []
         for owner, suffix in ((actor, 'one'), (second_actor, 'two')):
+            # R61 caps extra damage at the actor's Throw skill plus Strength
+            # modifier and also bounds the total Strategy allocation. Preserve
+            # this integration test's ten-point damage case with a legal pool.
+            owner.set_skill_level(world.library.skill_dictionary, 'throw', 10)
             weapon_id = world.make_weapon_for_being(owner.id, 'Dagger', f'Missile fixture {suffix}')
             world.get_object_by_id(weapon_id).current.attacks['R']['d'] = 10
             owner.set_body_part_holds_object('right hand', weapon_id)
@@ -1457,7 +1459,7 @@ print(json.dumps({'time':enc.time,
         enc.initiated = False
         enc.arena_activation_enabled = True
         enc.activate_arena_for_player_action(target.id,
-            DelayAction(enc, target.id, defense=0, start_time=enc.time),
+            DelayAction(enc, target.id, start_time=enc.time),
             rng_owner=rng)
         action = ThrowAction(world, actor.id, dagger_id, enc.time,
             heavy_load_reference_lb=100.0, elevation_degrees=45,
@@ -1578,7 +1580,7 @@ print(json.dumps({'time':enc.time,'outcome':d.__dict__['_projectile_flight'].imp
         enc.initiated = False
         enc.arena_activation_enabled = True
         enc.activate_arena_for_player_action(target.id,
-            DelayAction(enc, target.id, defense=0, start_time=enc.time),
+            DelayAction(enc, target.id, start_time=enc.time),
             rng_owner=rng)
         actions = tuple(ThrowAction(world, thrower.id, projectile_id, enc.time,
             heavy_load_reference_lb=100.0, elevation_degrees=45.0,

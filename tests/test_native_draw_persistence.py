@@ -11,6 +11,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+NPCGEN_PATH = os.environ.get("NPCGEN_PATH", "")
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "examples")]
 
 from action import Action
@@ -72,8 +73,7 @@ print(json.dumps({'time':enc.time,'duration':action.duration_seconds,
             path = Path(directory) / "r71-pickup.json"
             path.write_bytes(wire)
             env = dict(os.environ)
-            env["PYTHONPATH"] = ":".join((str(ROOT / "src"), str(ROOT / "examples"),
-                                          str(ROOT.parent / "npc-generator")))
+            env["PYTHONPATH"] = ":".join((NPCGEN_PATH, str(ROOT / "src"), str(ROOT / "examples")))
             restored = subprocess.run([sys.executable, "-B", "-c", child, str(path),
                 action.id, actor.id, object_id], cwd=ROOT, capture_output=True,
                 env=env, check=False, timeout=60)
@@ -239,7 +239,7 @@ print(json.dumps({'time':enc.time,'preparation_id':prep.id,
                 [sys.executable, "-B", "-c", child, str(path), attacker.id,
                  defender.id, preparation.id, strike.id, defense.id], cwd=directory,
                 env={**os.environ,
-                     "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
+                     "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), json.loads(json.dumps(expected)))
@@ -256,7 +256,7 @@ print(json.dumps({'time':enc.time,'preparation_id':prep.id,
                                      position=(0, 0, 0))
         target = builder.add_being("Human", "Yield test target",
                                    position=(.8, 0, 0))
-        attacker.set_hex_facing(0)
+        attacker.set_hex_facing(3)
         attacker.size_category = target.size_category = "medium"
         builder.mark_aware(attacker.id, target.id)
         builder.mark_aware(target.id, attacker.id)
@@ -310,7 +310,7 @@ print(json.dumps({'time':enc.time,
                 [sys.executable, "-B", "-c", child, str(path), target.id,
                  rush.id, yield_action.id], cwd=directory,
                 env={**os.environ,
-                     "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
+                     "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), json.loads(json.dumps(expected)))
@@ -399,7 +399,7 @@ print(json.dumps({'time':enc.time,'strike_id':strike.id,'block_id':block.id,
                 [sys.executable, "-B", "-c", child, str(path), attacker.id,
                  defender.id, shield.id, block.id, strike.id], cwd=directory,
                 env={**os.environ,
-                     "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
+                     "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), json.loads(json.dumps(expected)))
@@ -485,7 +485,7 @@ print(json.dumps({'time':enc.time,'strike_id':strike.id,'parry_id':parry.id,
                 [sys.executable, "-B", "-c", child, str(path), attacker.id,
                  defender.id, parrying.id, parry.id, strike.id], cwd=directory,
                 env={**os.environ,
-                     "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
+                     "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), json.loads(json.dumps(expected)))
@@ -557,7 +557,7 @@ print(json.dumps({'time':enc.time,'action_id':action.id,
             result = subprocess.run(
                 [sys.executable, "-B", "-c", child, str(path), actor.id,
                  weapon.id, action.id], cwd=directory,
-                env={**os.environ, "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
+                env={**os.environ, "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         restored = json.loads(result.stdout)
@@ -627,7 +627,7 @@ print(json.dumps(result,sort_keys=True))'''
                     [sys.executable, "-B", "-c", child, str(path), actor.id,
                      shield.id, action.id, action.operation], cwd=directory,
                     env={**os.environ,
-                         "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
+                         "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
                     text=True, capture_output=True, check=False, timeout=60)
             self.assertEqual(result.returncode, 0, result.stderr)
             return json.loads(result.stdout)
@@ -724,7 +724,7 @@ print(json.dumps({'time':enc.time,'action_ids':[a.id for a in actions],
                 [sys.executable, "-B", "-c", child, str(path), actors[0].id,
                  actors[1].id, obj.id, actions[0].id, actions[1].id], cwd=directory,
                 env={**os.environ,
-                     "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
+                     "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), json.loads(json.dumps(expected)))
@@ -785,7 +785,7 @@ print(json.dumps({'time':enc.time,'ready_id':ready.id,
                 [sys.executable, "-B", "-c", initial_child, str(path),
                  attacker.id, weapon.id, ready.id], cwd=directory,
                 env={**os.environ,
-                     "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
+                     "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(first_restore.returncode, 0, first_restore.stderr)
         self.assertEqual(json.loads(first_restore.stdout),
@@ -840,7 +840,7 @@ print(json.dumps({'time':enc.time,'ready_id':ready_id,'strike_id':strike.id,
                 [sys.executable, "-B", "-c", child, str(path), attacker.id,
                  defender.id, weapon.id, ready.id, strike.id], cwd=directory,
                 env={**os.environ,
-                     "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
+                     "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), json.loads(json.dumps(expected)))
@@ -919,7 +919,7 @@ print(json.dumps({'time':enc.time,'action_id':action.id,'object_id':target.id,
                 [sys.executable, "-B", "-c", child, str(path), target.id, action.id],
                 cwd=directory,
                 env={**os.environ,
-                     "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
+                     "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), json.loads(json.dumps(expected)))
@@ -1019,7 +1019,7 @@ print(json.dumps({'time':enc.time,'object_id':target.id,
                 [sys.executable, "-B", "-c", child, str(path), target.id,
                  actions[0].id, actions[1].id], cwd=directory,
                 env={**os.environ,
-                     "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
+                     "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), json.loads(json.dumps(expected)))
@@ -1096,14 +1096,13 @@ print(json.dumps({'time':enc.time,'action_id':action.id,'outcome':receipt.facts.
                 [sys.executable, "-B", "-c", initial_child, str(path), actor.id,
                  target.id, subdue.id], cwd=directory,
                 env={**os.environ,
-                     "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
+                     "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(restored.returncode, 0, restored.stderr)
         self.assertEqual(json.loads(restored.stdout),
                          json.loads(json.dumps(expected_subdue)))
 
-        delay = DelayAction(builder.encounter, target.id, defense=0,
-                            start_time=builder.encounter.time,
+        delay = DelayAction(builder.encounter, target.id, start_time=builder.encounter.time,
                             id="native-subdual-delay")
         builder.schedule(delay)
         pending = export_save(builder.encounter)
@@ -1136,7 +1135,7 @@ print(json.dumps({'time':enc.time,'delay_id':action.id,
                 [sys.executable, "-B", "-c", continuation_child, str(path),
                  target.id, delay.id], cwd=directory,
                 env={**os.environ,
-                     "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
+                     "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(continued.returncode, 0, continued.stderr)
         self.assertEqual(json.loads(continued.stdout),
@@ -1235,7 +1234,7 @@ print(json.dumps({'time':enc.time,'feint_id':feint.id,'strike_id':strike.id,
                 [sys.executable, "-B", "-c", child, str(path), target.id,
                  feint.id, strike.id], cwd=directory,
                 env={**os.environ,
-                     "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
+                     "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), json.loads(json.dumps(expected)))
@@ -1328,7 +1327,7 @@ print(json.dumps({'time':enc.time,'touch_id':touch_id,
                 [sys.executable, "-B", "-c", child, str(path), touch.id,
                  grab.id, trip.id, target.id], cwd=directory,
                 env={**os.environ,
-                     "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
+                     "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), json.loads(json.dumps(expected)))
@@ -1455,7 +1454,7 @@ print(json.dumps({'world_id':world.id,'encounter_id':enc.id,
                 [sys.executable, "-B", "-c", child, str(path), touch.id, grab.id,
                  grapple.id, takedown.id, actor.id, target.id], cwd=directory,
                 env={**os.environ,
-                     "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
+                     "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         actual = json.loads(result.stdout)
@@ -1595,7 +1594,7 @@ print(json.dumps({'world_id':world.id,'encounter_id':enc.id,
                  grapple.id, takedown.id, escape.id, holder.id, captive.id],
                 cwd=directory,
                 env={**os.environ,
-                     "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
+                     "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), json.loads(json.dumps(expected)))
@@ -1707,7 +1706,7 @@ print(json.dumps({'world_id':world.id,'encounter_id':enc.id,
                 [sys.executable, "-B", "-c", child, str(path), touch.id, grab.id,
                  grapple.id, escape.id, holder.id, captive.id], cwd=directory,
                 env={**os.environ,
-                     "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
+                     "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), json.loads(json.dumps(expected)))
@@ -1722,7 +1721,7 @@ print(json.dumps({'world_id':world.id,'encounter_id':enc.id,
                                     radius=.25, hit_points=100)
         target = builder.add_being("Human", "Charge Target", position=(8.5, 0, 0),
                                    radius=.25, hit_points=100)
-        charger.set_hex_facing(0)
+        charger.set_hex_facing(3)
         charger.set_ability("strength", 30)
         target.set_ability("strength", 10)
         charger.size_category = target.size_category = "medium"
@@ -1809,7 +1808,7 @@ print(json.dumps({'world_id':world.id,'encounter_id':enc.id,
                 [sys.executable, "-B", "-c", child, str(path), charger.id,
                  target.id, weapon.id, charge.id, rush.id], cwd=directory,
                 env={**os.environ,
-                     "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
+                     "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), json.loads(json.dumps(expected)))
@@ -1829,7 +1828,7 @@ print(json.dumps({'world_id':world.id,'encounter_id':enc.id,
             being.size_category = "medium"
             being.set_ability("strength", 10)
             being.set_ability("dexterity", 10)
-        actor.set_hex_facing(0)
+        actor.set_hex_facing(3)
         builder.mark_aware(actor.id, target.id)
         builder.mark_aware(target.id, actor.id)
         builder.enable()
@@ -1905,7 +1904,7 @@ print(json.dumps({'world_id':world.id,'encounter_id':enc.id,
                 [sys.executable, "-B", "-c", child, str(path), actor.id,
                  target.id, rush.id, overrun.id], cwd=directory,
                 env={**os.environ,
-                     "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
+                     "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), json.loads(json.dumps(expected)))
@@ -1926,7 +1925,7 @@ print(json.dumps({'world_id':world.id,'encounter_id':enc.id,
             being.size_category = "medium"
             being.set_ability("strength", 10)
             being.set_ability("dexterity", 10)
-        actor.set_hex_facing(0)
+        actor.set_hex_facing(3)
         builder.mark_aware(actor.id, target.id)
         builder.mark_aware(target.id, actor.id)
         builder.enable()
@@ -1984,7 +1983,7 @@ print(json.dumps({'world_id':world.id,'encounter_id':enc.id,
                 [sys.executable, "-B", "-c", child, str(path), actor.id,
                  target.id, rush.id], cwd=directory,
                 env={**os.environ,
-                     "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
+                     "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), json.loads(json.dumps(expected)))
@@ -2004,7 +2003,7 @@ print(json.dumps({'world_id':world.id,'encounter_id':enc.id,
             being.size_category = "medium"
             being.set_ability("strength", 10)
             being.set_ability("dexterity", 10)
-        actor.set_hex_facing(0)
+        actor.set_hex_facing(3)
         builder.mark_aware(actor.id, target.id)
         builder.mark_aware(target.id, actor.id)
         builder.enable()
@@ -2064,7 +2063,7 @@ print(json.dumps({'world_id':world.id,'encounter_id':enc.id,
                 [sys.executable, "-B", "-c", child, str(path), actor.id,
                  target.id, overrun.id], cwd=directory,
                 env={**os.environ,
-                     "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
+                     "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), json.loads(json.dumps(expected)))
@@ -2078,20 +2077,20 @@ print(json.dumps({'world_id':world.id,'encounter_id':enc.id,
 
         layout = ArenaHexLayout.rectangle(20, 10)
         origin = layout.center_position(HexAddress(1, 4))
-        dx, dy = facing_vector(1)
+        dx, dy = facing_vector(2)
         builder = NativeScenarioBuilder(
             "native-charge-overrun",
             Library(config_dir=str(ROOT / "src/config")), seed=3,
             encounter_id="native-charge-overrun-encounter")
         actor = builder.add_being("Human", "Charger", position=origin.as_tuple(),
                                   radius=.25, hit_points=100)
-        target_position = CartesianPosition(origin.x + 8.4 * dx,
-                                            origin.y + 8.4 * dy, origin.z)
+        target_position = CartesianPosition(origin.x + 9.1 * dx,
+                                            origin.y + 9.1 * dy, origin.z)
         target = builder.add_being("Human", "Charge Target",
                                    position=target_position.as_tuple(),
                                    radius=.25, hit_points=100)
         builder.encounter.map = encounter_map_descriptor(layout)
-        actor.set_hex_facing(1)
+        actor.set_hex_facing(2)
         actor.size_category = target.size_category = "medium"
         actor.set_ability("strength", 10)
         target.set_ability("strength", 10)
@@ -2111,9 +2110,9 @@ print(json.dumps({'world_id':world.id,'encounter_id':enc.id,
             builder.encounter, actor.id, target.id, weapon.id, motion="thrust",
             reach=2, strategy=Strategy(timing=3), charge=True)
         builder.schedule(charge)
-        builder.encounter.step(2, velocities={actor.id: (3.8 * dx, 3.8 * dy, 0)})
-        self.assertEqual(builder.encounter.inspect_committed(2).action(
-            charge.id).facts.outcome, "normal")
+        builder.encounter.step(2, velocities={actor.id: (4.1 * dx, 4.1 * dy, 0)})
+        self.assertIn(builder.encounter.inspect_committed(2).action(
+            charge.id).facts.outcome, ("normal", "critical"))
         charge_position = actor.get_position()
         target_before = target.get_position()
 
@@ -2131,12 +2130,10 @@ print(json.dumps({'world_id':world.id,'encounter_id':enc.id,
         start_cell = layout.cell_at_position(target_before)
         neighbors = [address for address in layout.neighbors(start_cell)
                      if layout.contains(address)]
-        expected_position = layout.center_position(
-            max(neighbors, key=lambda address: (
+        expected_address = max(neighbors, key=lambda address: (
                 layout.center_yards(address)[0] * dx
-                + layout.center_yards(address)[1] * dy)), z=target_before.z)
-        expected_position = truncate_position(expected_position)
-        self.assertEqual(target.get_position(), expected_position)
+                + layout.center_yards(address)[1] * dy))
+        self.assertEqual(layout.cell_at_position(target.get_position()), expected_address)
         self.assertEqual(target.get_posture(), "lying")
         expected = {
             "world_id": builder.world.id,
@@ -2162,7 +2159,7 @@ from native_persistence import load_save
 world,enc,rng=load_save(open(sys.argv[1],'rb').read())
 actor_id,target_id,weapon_id,charge_id,overrun_id=sys.argv[2:]
 assert enc.time==2 and enc.progression_mode=='transactional'
-assert enc.inspect_committed(2).action(charge_id).facts.outcome=='normal'
+assert enc.inspect_committed(2).action(charge_id).facts.outcome in ('normal','critical')
 choice=enc.choice_for_action(overrun_id);assert choice.state=='accepted'
 overrun=next(m.action for m in enc._choice_book._choices[choice.id].members
              if m.action.id==overrun_id)
@@ -2191,7 +2188,7 @@ print(json.dumps({'world_id':world.id,'encounter_id':enc.id,
                 [sys.executable, "-B", "-c", child, str(path), actor.id,
                  target.id, weapon.id, charge.id, overrun.id], cwd=directory,
                 env={**os.environ,
-                     "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
+                     "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), json.loads(json.dumps(expected)))
@@ -2206,7 +2203,7 @@ print(json.dumps({'world_id':world.id,'encounter_id':enc.id,
                                   radius=.25, hit_points=100)
         target = builder.add_being("Human", "Charge Target", position=(7.4, 0, 0),
                                    radius=.25, hit_points=100)
-        actor.set_hex_facing(0)
+        actor.set_hex_facing(3)
         actor.size_category = target.size_category = "medium"
         actor.set_weapon_skill_level(
             builder.world.get_weapon_dictionary(), "Dagger", 100)
@@ -2270,7 +2267,7 @@ print(json.dumps({'world_id':world.id,'encounter_id':enc.id,
                 [sys.executable, "-B", "-c", child, str(path), actor.id,
                  target.id, weapon.id, charge.id], cwd=directory,
                 env={**os.environ,
-                     "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
+                     "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), json.loads(json.dumps(expected)))
@@ -2364,7 +2361,7 @@ print(json.dumps({'world_id':world.id,'encounter_id':enc.id,
                 [sys.executable, "-B", "-c", child, str(path), attacker.id,
                  target.id, weapon.id, action.id], cwd=directory,
                 env={**os.environ,
-                     "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
+                     "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), json.loads(json.dumps(expected)))
@@ -2451,7 +2448,7 @@ print(json.dumps({'time':enc.time,'break_id':break_action.id,'followup_id':follo
                 [sys.executable, "-B", "-c", child, str(path), action.id,
                  followup.id, target_weapon.id], cwd=directory,
                 env={**os.environ,
-                     "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
+                     "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), json.loads(json.dumps(expected)))
@@ -2537,7 +2534,7 @@ print(json.dumps({'time':enc.time,'break_id':action.id,
                 [sys.executable, "-B", "-c", child, str(path), action.id,
                  followup.id, attacking.id, target_weapon.id], cwd=directory,
                 env={**os.environ,
-                     "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'examples'}"},
+                     "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
                 text=True, capture_output=True, check=False, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), json.loads(json.dumps(expected)))

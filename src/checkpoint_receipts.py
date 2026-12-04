@@ -625,7 +625,11 @@ def _movement_activation_for_receipt(encounter):
     from checkpoint_inventory import CheckpointRejected
     try:
         from checkpoint_adapters import _movement_activation_state
-        return _movement_activation_state(encounter)
+        # PT-004 generated/loaded Arenas are already action-activated at t=0.
+        # A subsequent target-free movement-only receipt therefore has no
+        # separate first-movement activation record and must validate the
+        # existing activation state rather than treating it as foreign.
+        return _movement_activation_state(encounter, allow_first_choice=True)
     except CheckpointRejected as exc:
         raise ReceiptDescriptorRejected('Arena movement activation is inconsistent') from exc
 

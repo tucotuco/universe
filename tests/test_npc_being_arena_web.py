@@ -102,9 +102,9 @@ class NpcBeingArenaWebTests(unittest.TestCase):
         self.assertEqual(initial["developer_view"]["npc_native"]["initial_HP"], 23)
         self.assertEqual(initial["developer_view"]["npc_native"]["current_HP"], 23)
         self.assertAlmostEqual(initial["developer_view"]["npc_native"]["length_inches"],
-                               49.59000015258789)
+                               49.59)
         self.assertAlmostEqual(initial["developer_view"]["npc_native"]["weight_pounds"],
-                               46.8067626953125)
+                               46.8)
         self.assertAlmostEqual(source["physical"]["stature_inches"], 49.59000015258789)
         self.assertAlmostEqual(source["physical"]["body_weight_pounds"], 46.8067626953125)
         self.assertEqual(initial["developer_view"]["opponent_arena_authored"]["initial_HP"], 10)

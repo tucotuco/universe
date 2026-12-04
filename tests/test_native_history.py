@@ -434,7 +434,7 @@ class NativeHistoryTests(unittest.TestCase):
         fixture.enable()
         from activities import DelayAction, RunAction
         first = RunAction(fixture.world, fixture.a.id, 0, 1, .5, experience=1)
-        second = DelayAction(fixture.enc, fixture.b.id, defense=0, start_time=0)
+        second = DelayAction(fixture.enc, fixture.b.id, start_time=0)
         future = RunAction(fixture.world, fixture.c.id, 3, 1, .5, experience=1)
         for action in (first, second, future):
             fixture.enc.schedule_action(action)
@@ -461,7 +461,7 @@ class NativeHistoryTests(unittest.TestCase):
         fixture.enable()
         from activities import DelayAction, RunAction
         first = RunAction(fixture.world, fixture.a.id, 0, 1, .5, experience=1)
-        second = DelayAction(fixture.enc, fixture.b.id, defense=0, start_time=0)
+        second = DelayAction(fixture.enc, fixture.b.id, start_time=0)
         future = RunAction(fixture.world, fixture.c.id, 3, 1, .5, experience=1)
         for action in (first, second, future):
             fixture.enc.schedule_action(action)
@@ -906,7 +906,7 @@ class NativeHistoryTests(unittest.TestCase):
         upgraded = upgrade(_seal(body))
         actor = encounter.being_list[1]
         encounter.schedule_action(DelayAction(
-            encounter, actor, defense=0, start_time=encounter.time,
+            encounter, actor, start_time=encounter.time,
             id="history-v6-followup-delay"))
         encounter.step(1)
         appended = append_committed(upgraded, encounter)
@@ -931,8 +931,7 @@ class NativeHistoryTests(unittest.TestCase):
                             and row['to_boundary'] == quiet_appended['latest_boundary']
                             for row in quiet_appended['boundaries']))
         from activities import DelayAction
-        action = DelayAction(encounter, encounter.being_list[1], defense=0,
-                             start_time=encounter.time, id='append-after-quiet-span')
+        action = DelayAction(encounter, encounter.being_list[1], start_time=encounter.time, id='append-after-quiet-span')
         encounter.schedule_action(action)
         encounter.step(1)
         from native_history import (NativeHistoryRecorder,
@@ -1105,8 +1104,7 @@ class NativeHistoryTests(unittest.TestCase):
         encounter = demo["encounter"]
         log = capture(encounter)
         from activities import DelayAction
-        action = DelayAction(encounter, encounter.being_list[1], defense=0,
-                             start_time=4, id="append-delay")
+        action = DelayAction(encounter, encounter.being_list[1], start_time=4, id="append-delay")
         encounter.schedule_action(action)
         encounter.step(1)
 
@@ -1125,8 +1123,7 @@ class NativeHistoryTests(unittest.TestCase):
         recorder = NativeHistoryRecorder.attach(encounter)
         log = recorder.export()
         from activities import DelayAction
-        action = DelayAction(encounter, encounter.being_list[1], defense=0,
-                             start_time=4, id="rolled-back-delay")
+        action = DelayAction(encounter, encounter.being_list[1], start_time=4, id="rolled-back-delay")
         encounter.schedule_action(action)
         from native_persistence import export_save
         complete_save_before = export_save(encounter)
@@ -1164,8 +1161,7 @@ class NativeHistoryTests(unittest.TestCase):
         encounter = demo["encounter"]
         recorder = NativeHistoryRecorder.attach(encounter)
         from activities import DelayAction
-        action = DelayAction(encounter, encounter.being_list[1], defense=0,
-                             start_time=4, id="automatic-history-delay")
+        action = DelayAction(encounter, encounter.being_list[1], start_time=4, id="automatic-history-delay")
         encounter.schedule_action(action)
         encounter.step(1)
         log = recorder.export()
@@ -1183,8 +1179,7 @@ class NativeHistoryTests(unittest.TestCase):
         recorder._log["initial"]["universe_id"] = "forged-prefix"
         from activities import DelayAction
         encounter.schedule_action(DelayAction(
-            encounter, encounter.being_list[1], defense=0,
-            start_time=4, id="mutated-recorder-prefix-delay"))
+            encounter, encounter.being_list[1], start_time=4, id="mutated-recorder-prefix-delay"))
         encounter.step(1)
         self.assertEqual(recorder.latest_boundary, 4)
         self.assertIn("prefix changed outside its append API", recorder.failure)

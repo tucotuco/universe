@@ -133,7 +133,8 @@ def author_scenario(candidate, scenario_id):
         if native.being.id == identity.id or universe.get_object_by_id(native.being.id) is not None:
             raise ValueError('generated siege crew identity is not unique')
         native.being.set_position(position)
-        native.being.set_hex_facing(0)
+        # Preserve the former authored east-facing crew orientation under R81.
+        native.being.set_hex_facing(3)
         native.being.set_posture('standing')
         universe.add_object(native.being)
         encounter.add_being(native.being.id)
@@ -174,7 +175,8 @@ def author_scenario(candidate, scenario_id):
             being.set_name(label)
             being.size_category = 'medium'
             if index == 0:
-                being.set_hex_facing(3)
+                # The former heading 3 pointed north; R81 maps it to heading 0.
+                being.set_hex_facing(0)
             placement = replace(participant.placement,
                 column=address.column, row=address.row, position=position)
             participants[index] = replace(participant, placement=placement)

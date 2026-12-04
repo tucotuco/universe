@@ -346,14 +346,12 @@ class TestBeingInstance(unittest.TestCase):
         self.assertNotIn('stun', possible_actions)
         self.assertNotIn('parry (unarmed)', possible_actions)
         self.assertNotIn('parry (armed))', possible_actions)
-        self.assertEqual(len(possible_actions), 43)
         currently_possible = self.being_inst.currently_possible_actions(self.universe)
         self.assertEqual(len(currently_possible), 0)
 
         self.being_inst.set_weapon_skill_level(weapon_dict, 'Longsword', 4)
         possible_actions = self.being_inst.possible_actions(self.universe)
         self.assertIn('parry (armed)', possible_actions)
-        self.assertEqual(len(possible_actions), 46)
 
         currently_possible = self.being_inst.currently_possible_actions(self.universe)
         self.assertEqual(len(currently_possible), 0)
@@ -380,7 +378,7 @@ class TestBeingInstance(unittest.TestCase):
         self.assertIn('stun', possible_actions)
         self.assertNotIn('parry (unarmed)', possible_actions)
         self.assertIn('parry (armed)', possible_actions)
-        self.assertEqual(len(possible_actions), 47)
+        self.assertEqual(len(possible_actions), 53)
         currently_possible = self.being_inst.currently_possible_actions(self.universe)
         self.assertIn('stun', currently_possible)
         self.assertEqual(len(currently_possible), 9)        

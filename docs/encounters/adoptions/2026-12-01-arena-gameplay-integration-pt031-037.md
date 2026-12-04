@@ -20,6 +20,6 @@ Generic Follow uses the followed Being's ordinary unarmed Touch reach and the sa
 
 At the time of this PT-031–PT-037 adoption, the applicable R69/R61 Strategy pool for Delay had not been resolved. **Superseded by Revision 79:** Delay has no defense level, Strategy allocation, or pool; the owner decision question in this paragraph is closed. The native Delay Action takes no allocation parameters, and prior allocations on a deferred Action remain unchanged.
 
-## Bounded obstruction handling
+## Bounded obstruction handling — supersession by R81/R82
 
-A ground Dagger with no represented geometry does not block walking solely because its reference point shares a crossed hex. A geometryless Object of any other type still has unknown clearance and remains fail-closed; explicit geometry continues to block actual segment intersections. The model does not currently provide general Object footprints or Being jumping/clearance capabilities. No area threshold, jump height, locomotion cost, or generalized collision rule is adopted here.
+This original PT-031–PT-037 wording was superseded by the owner's later, controlling R81/R82 decision. Ordinary Being movement may pass through a hex occupied by any non-Being Object; reference-hex occupancy alone is not an obstruction. Being occupancy, terrain/environment restrictions, physical Grips/holds, and independently represented physical constraints remain operative. This temporary rule does not define general Object collision or clearance. Resolution-on-demand Object geometry and clearance is a separate future objective under U-IDEA-054; no footprint or jumping values are adopted in the current Phase 3 scope.

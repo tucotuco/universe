@@ -37,7 +37,7 @@ class ArcheryGeometryTests(unittest.TestCase):
         kneeling = being_hit_envelope(position=origin, height_inches=69,
             weight_lb=180, posture='kneeling')
         lying = being_hit_envelope(position=origin, height_inches=69,
-            weight_lb=180, posture='lying', facing=0)
+            weight_lb=180, posture='lying', facing=3)
         self.assertFalse(kneeling.contains(CartesianPosition(0, 0, 1.5)))
         self.assertTrue(standing.contains(CartesianPosition(0, 0, 1.5)))
         self.assertTrue(lying.contains(CartesianPosition(.8, 0, lying.axis_start.z)))

@@ -50,7 +50,7 @@ class TestFaithfulNativeReplay(unittest.TestCase):
         delay = boundaries[3]["events_at_boundary"][0]
         self.assertEqual(delay["event_type"], "delay")
         self.assertEqual(delay["outcome"], "success")
-        self.assertTrue(delay["proposal_effects"])
+        self.assertEqual(delay["proposal_effects"], [])
         self.assertFalse(any(change["path"][0] == "beings"
             for change in self.body["checkpoint"]["deltas"][2]["changes"]))
         self.assertEqual(len(boundaries[4]["events_at_boundary"]), 2)
