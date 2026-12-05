@@ -17,6 +17,25 @@ sys.path[:0] = [str(ROOT), str(ROOT / "src"), str(ROOT / "examples"),
 
 
 class TestArenaPlaytestUI(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "Node.js is required for shipped JavaScript checks")
+    def test_shipped_audiovisual_feedback_live_load_replay_and_audio_failure(self):
+        from examples.arena_web import _GENERATED_PAGE
+        harness = ROOT / "tests" / "arena_feedback_node_harness.js"
+        with tempfile.TemporaryDirectory(prefix="arena-feedback-js-") as directory:
+            page = Path(directory) / "arena.html"
+            page.write_text(_GENERATED_PAGE, encoding="utf-8")
+            result = subprocess.run([shutil.which("node"), str(harness), str(page)],
+                check=False, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        evidence = json.loads(result.stdout)
+        self.assertTrue(evidence["renderSilent"])
+        self.assertTrue(evidence["liveOnce"])
+        self.assertTrue(evidence["replaySeparate"])
+        self.assertTrue(evidence["distinctTargets"])
+        self.assertTrue(evidence["simulationUnchanged"])
+        self.assertTrue(evidence["audioFailureContained"])
+        self.assertTrue(evidence["muteWorks"])
+
     def test_unchanged_boundaries_do_not_create_observation_history_rows(self):
         from arena_browser_session import GeneratedArenaSession
         session = GeneratedArenaSession(root_seed_factory=lambda: 20261202)
@@ -253,7 +272,7 @@ class TestArenaPlaytestUI(unittest.TestCase):
             "hiddenEvidenceWithheld": True, "sameHexRefresh": True,
             "pointerMove": True, "pointerLeave": True,
             "strictDomParenting": True, "validDestinationColumns": True,
-            "validDestinationRows": True,
+            "validDestinationRows": True, "nonredundantObjectLabels": True,
         })
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is available for shipped draft lifecycle checks")
@@ -277,7 +296,9 @@ class TestArenaPlaytestUI(unittest.TestCase):
                                   "emptyCommitNoAction": True,
                                   "setKeepOpen": True, "setUndoBaseline": True,
                                   "failedSetRetainsDraft": True,
-                                  "duplicateSuppressed": True, "implicitReplacementSet": True, "fetchCalls": 6})
+                                  "duplicateSuppressed": True, "implicitReplacementSet": True,
+                                  "fetchCalls": 6, "strategyRerenderRetention": True,
+                                  "sharedStrategyBudget": True, "changedContextFailClosed": True})
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is available for the shipped-interface/native-route integration")
     def test_scenario00_shipped_set_undo_commit_against_live_production_routes(self):

@@ -301,8 +301,8 @@ print(json.dumps({'encounter':encounter.id,
         self.assertEqual(child_state["initial_rng"], native_history._plain(origin))
         self.assertEqual(child_state["current_rng"], native_history._plain(rng.state))
 
-    def test_current_arena_v12_converts_to_current_native_save(self):
-        """A current /12 Arena artifact enters the strict current /2 native Save."""
+    def test_current_arena_v13_converts_to_current_native_save(self):
+        """A current /13 Arena artifact enters the strict current /2 native Save."""
         from arena_browser_session import GeneratedArenaSession
 
         session = GeneratedArenaSession(root_seed_factory=lambda: 20261116)
@@ -577,8 +577,8 @@ print(json.dumps({**loaded,'time':enc.time,'rng':native_history._plain(
                         'unsupported legacy Arena save schema'):
                     load_legacy_arena_save(wire)
 
-    def test_current_arena_v12_reads_through_native_graph_api(self):
-        """The current Arena `/12` consumer still restores and continues natively."""
+    def test_current_arena_v13_reads_through_native_graph_api(self):
+        """The current Arena consumer still restores and continues natively."""
         from arena_browser_session import GeneratedArenaSession
 
         current = GeneratedArenaSession(root_seed_factory=lambda: 20261116)
@@ -592,7 +592,7 @@ print(json.dumps({**loaded,'time':enc.time,'rng':native_history._plain(
         actor_id = run_action.actor_id
         continuation = (candidate.encounter, candidate.universe, current._rng_cursor,
                         actor_id, run_action.id)
-        cases = [("v12", current.save_encounter_bytes(), continuation)]
+        cases = [("v13", current.save_encounter_bytes(), continuation)]
         script = r'''import json,sys
 import hashlib
 import native_history

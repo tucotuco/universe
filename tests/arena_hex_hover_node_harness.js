@@ -62,6 +62,16 @@ const formatterStart = page.indexOf('function formatMeters(value){');
 const formatterEnd = page.indexOf('function renderObservationHistory(s){', formatterStart);
 if (formatterStart < 0 || formatterEnd < 0) throw new Error('shipped positional formatter was not found');
 vm.runInContext(page.slice(formatterStart, formatterEnd), context);
+const objectLabelStart = page.indexOf('function objectDesignationAndTypeLabel(entity){');
+const objectLabelEnd = page.indexOf('\n', objectLabelStart);
+if (objectLabelStart < 0 || objectLabelEnd < 0) throw new Error('shipped Object designation formatter was not found');
+vm.runInContext(page.slice(objectLabelStart, objectLabelEnd), context);
+const objectLabelCases = [
+  [context.objectDesignationAndTypeLabel({ designation_state: 'unnamed', name: 'Ring mail', type: 'Ring mail' }), 'Ring mail'],
+  [context.objectDesignationAndTypeLabel({ designation_state: 'named', name: 'Hand Weapons weapon', type: 'Hand Weapons weapon' }), 'Hand Weapons weapon'],
+  [context.objectDesignationAndTypeLabel({ designation_state: 'designated', name: 'Sting', type: 'Short sword' }), 'Sting · Short sword'],
+];
+if (objectLabelCases.some(([actual, expected]) => actual !== expected)) throw new Error(`Object designation/type labels were not concise: ${JSON.stringify(objectLabelCases)}`);
 vm.runInContext(page.slice(start, end), context);
 
 const cell = { column: 0, row: 0 };
@@ -124,4 +134,4 @@ if (column.children.map(option => option.value).join(',') !== '0,1,3' || column.
 if (row.children.map(option => option.value).join(',') !== '1,2,3' || row.value !== '2') throw new Error('destination row selector did not use the selected column’s valid rows');
 column.value = '3'; column.onchange();
 if (row.children.map(option => option.value).join(',') !== '4' || row.value !== '4') throw new Error('destination row selector retained rows outside the newly selected column');
-console.log(JSON.stringify({ visibleEntities: 4, knownAssociation: true, hiddenEvidenceWithheld: true, sameHexRefresh: true, pointerMove: true, pointerLeave: true, strictDomParenting: true, validDestinationColumns: true, validDestinationRows: true }));
+console.log(JSON.stringify({ visibleEntities: 4, knownAssociation: true, hiddenEvidenceWithheld: true, sameHexRefresh: true, pointerMove: true, pointerLeave: true, strictDomParenting: true, validDestinationColumns: true, validDestinationRows: true, nonredundantObjectLabels: true }));

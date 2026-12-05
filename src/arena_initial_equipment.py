@@ -159,6 +159,14 @@ def _equipment_objects(native, universe, ready):
     objects, object_ids = [], {}
     for unit in units:
         key, category = unit["native_type_key"], unit["category"]
+        placement = unit["placement"]
+        # The Arena exposes only equipment that has a native worn/held
+        # location. Surplus, unworn armor returned in an initial kit is not a
+        # possession: do not materialize it, count its weight, or imply a
+        # retrieval location. The complete Generator specification remains
+        # retained verbatim in the provenance record.
+        if category == "armor" and placement.get("kind") != "worn":
+            continue
         entry = catalog.get(key)
         if (entry is None or entry["category"] != category or unit["quantity"] != 1
                 or unit["mechanics"] is not None or unit["ordinary"] is not True
@@ -182,7 +190,6 @@ def _equipment_objects(native, universe, ready):
             obj = ArmorInstance(definition, key)
         else:
             raise ArenaInitialEquipmentRefusal(f"npcgen returned unsupported equipment category {category!r}")
-        placement = unit["placement"]
         if placement["kind"] == "held":
             hands = placement["hands"]
             if (unit["readied"] is not True or type(hands) is not list or not hands
@@ -290,10 +297,13 @@ def validate_saved_equipment_row(row, being, source_record_bytes, universe, enco
         raise ValueError("saved Arena-ready API input snapshots do not match their recorded digests")
     units = spec["equipment"]["units"]
     mappings = row["object_ids"]
-    if (type(mappings) is not dict or set(mappings) != {unit["equipment_id"] for unit in units}
+    materialized_units = [unit for unit in units
+        if not (unit["category"] == "armor" and unit["placement"].get("kind") != "worn")]
+    if (type(mappings) is not dict
+            or set(mappings) != {unit["equipment_id"] for unit in materialized_units}
             or len(set(mappings.values())) != len(mappings)):
-        raise ValueError("saved Arena-ready native Object identity map is incomplete or duplicated")
-    for unit in units:
+        raise ValueError("saved Arena-ready native Object identity map disagrees with materialized equipment")
+    for unit in materialized_units:
         obj = universe.get_object_by_id(mappings[unit["equipment_id"]])
         if (obj is None or obj.current.obj_type != unit["native_type_key"]):
             raise ValueError("saved Arena-ready unit disagrees with native Object identity/custody")

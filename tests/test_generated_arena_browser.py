@@ -4956,7 +4956,7 @@ print(json.dumps({'encounter_id':e.id,
         self.assertIn("/api/generated/rename-entity", page)
         self.assertIn("const sequence=traceUI('rename_entity_clicked')", page)
         self.assertIn("const editor=document.createElement('div')", page)
-        self.assertIn("input.value=e.name", page)
+        self.assertIn("input.value=e.designation_state==='unnamed'?'':e.name", page)
         self.assertNotIn("innerHTML", page)
         self.assertIn("Already at that hex center", page)
 

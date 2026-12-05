@@ -9,11 +9,13 @@ function between(start, end) {
 }
 class Element {
   constructor(tag = 'div') { this.tagName = tag.toUpperCase(); this.children = []; this.listeners = {}; this.attrs = {}; this.dataset = {}; this.parentNode = null; this.textContent = ''; this.value = ''; this.disabled = false; this.hidden = false; this.open = false; }
-  appendChild(child) { if (child.parentNode) child.parentNode.children.splice(child.parentNode.children.indexOf(child), 1); this.children.push(child); child.parentNode = this; return child; }
+  appendChild(child) { if (child.parentNode) { const index = child.parentNode.children.indexOf(child); if (index < 0) throw Error('node parent does not contain child'); child.parentNode.children.splice(index, 1); } this.children.push(child); child.parentNode = this; return child; }
   append(...children) { for (const child of children) this.appendChild(child); }
+  replaceChildren(...children) { for (const child of this.children) child.parentNode = null; this.children = []; for (const child of children) this.appendChild(child); }
   setAttribute(name, value) { this.attrs[name] = String(value); }
   getAttribute(name) { return this.attrs[name]; }
   addEventListener(type, fn) { const prior = this.listeners[type]; this.listeners[type] = prior ? (...args) => { prior(...args); return fn(...args); } : fn; }
+  fire(type, event = {}) { return this.listeners[type]?.({ target: this, ...event }); }
   querySelectorAll(selector) { const found = []; const visit = node => { for (const child of node.children) { if (selector[0] === '#' && child.id === selector.slice(1)) found.push(child); visit(child); } }; visit(this); return found; }
   querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
   remove() { if (this.parentNode) { const i = this.parentNode.children.indexOf(this); if (i >= 0) this.parentNode.children.splice(i, 1); this.parentNode = null; } }
@@ -140,6 +142,56 @@ function check(value, message) { if (!value) throw Error(message); }
   check(lastFetchPath === '/api/generated/action-program' && lastFetchBody.replace_pending === true && lastFetchBody.components[0].kind === 'melee', 'ordinary Swing Set did not use implicit atomic replacement');
   check(elements.get('entityDialog').open === true && sandbox.currentView.time_seconds === 0, 'successful Set closed the popup or advanced time');
   const result = { draftNoSend: true, undo: true, commitSuccess: true, refusalRetainsDraft: true, discardNoSend: true, escapeDiscards: true, backdropDiscards: true, replacementDiscards: true, emptyCommitNoAction: true, setKeepOpen: true, setUndoBaseline: true, failedSetRetainsDraft: true, duplicateSuppressed: true, implicitReplacementSet: true, fetchCalls };
+
+  const strategyLimits = { pool: 3, attack: 3, defense: 3, timing: 3, extra_damage: 3,
+    attack_base_level: 1, defense_base_level: 0, base_duration_seconds: 4,
+    timing_options: [{ points: 0, seconds_saved: 0 }, { points: 1, seconds_saved: 1 }, { points: 3, seconds_saved: 2 }],
+    adjusted_duration_by_timing: { '0': 4, '1': 3, '3': 2 } };
+  const makeCatalog = handle => ({ entries: [{ action_id: 'swing-at-being', name: 'swing at being',
+    display_name: 'Swing at Being', status: 'available', motion: 'swing',
+    target: { handle, name: 'Target', type: 'Being' },
+    weapon_options: [{ handle: 'dagger-1', name: 'Dagger', strategy_limits: strategyLimits }] }] });
+  sandbox.__catalog = makeCatalog('target-1');
+  vm.runInContext('activePopupActionDraft = null; popupKind = "character"; ensurePopupActionDraft(globalThis.__view); globalThis.__body = $("dialogBody"); globalThis.__body.replaceChildren(); renderActionProgramComposer(globalThis.__catalog, globalThis.__body)', context);
+  function walk(node, predicate) { if (predicate(node)) return node; for (const child of node.children) { const match = walk(child, predicate); if (match) return match; } return null; }
+  const componentButton = walk(body, node => node.tagName === 'BUTTON' && node.textContent === 'Add component');
+  check(!!componentButton, 'strategy component selector was not shipped');
+  componentButton.fire('click');
+  let timing = walk(body, node => node.tagName === 'SELECT' && node.attrs['aria-label']?.includes('Timing (4s) allocation'));
+  let attack = walk(body, node => node.tagName === 'SELECT' && node.attrs['aria-label']?.includes('Attack allocation'));
+  check(!!timing, 'strategy timing selector was not rendered from native metadata');
+  check(timing.children.map(option => option.textContent).join('|') === 'No reduction (0 points)|−1s (1 point)|−2s (3 points)',
+    'timing choices did not use the native nonlinear cost/duration metadata: '
+      + JSON.stringify(timing.children.map(option => option.textContent)));
+  timing.value = '1'; timing.fire('change');
+  check(attack.children.map(option => option.value).join(',') === '0,1,2',
+    'attack choices did not reserve points already allocated to Timing');
+  attack.value = '2'; attack.fire('change');
+  const defense = walk(body, node => node.tagName === 'SELECT' && node.attrs['aria-label']?.includes('Defense allocation'));
+  check(defense.children.map(option => option.value).join(',') === '0',
+    'exact pool exhaustion left points available to another Strategy category');
+  attack.value = '0'; attack.fire('change');
+  check(timing.children.some(option => option.value === '3'),
+    'releasing Strategy points did not restore the native nonlinear Timing choice');
+  body.replaceChildren();
+  vm.runInContext('renderActionProgramComposer(globalThis.__catalog, globalThis.__body)', context);
+  timing = walk(body, node => node.tagName === 'SELECT' && node.attrs['aria-label']?.includes('Timing (4s) allocation'));
+  attack = walk(body, node => node.tagName === 'SELECT' && node.attrs['aria-label']?.includes('Attack allocation'));
+  check(timing?.value === '1' && attack?.value === '0', 'valid Strategy allocations did not survive rerender');
+  sandbox.__catalog = makeCatalog('target-2'); body.replaceChildren();
+  vm.runInContext('renderActionProgramComposer(globalThis.__catalog, globalThis.__body)', context);
+  check(body.children.some(node => node.className === 'action-program-composer'
+    && walk(node, child => child.textContent?.includes('Saved Action context is no longer eligible'))),
+    'changed target context was silently substituted');
+  const beforeInvalidAdd = fetchCalls;
+  const addProgram = walk(body, node => node.tagName === 'BUTTON' && node.textContent === 'Add program to draft');
+  addProgram.fire('click');
+  check(fetchCalls === beforeInvalidAdd && elements.get('error').textContent.includes('no longer eligible'),
+    'stale component context reached native draft submission');
+  result.strategyRerenderRetention = true;
+  result.sharedStrategyBudget = true;
+  result.changedContextFailClosed = true;
+  result.fetchCalls = fetchCalls;
 
   if (process.argv[3] && process.argv[4]) {
     const base = process.argv[3], archive = fs.readFileSync(process.argv[4]);

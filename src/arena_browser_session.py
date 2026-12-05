@@ -232,7 +232,14 @@ def _strategy_preview_limits(limits, base_duration_seconds):
         "adjusted_duration_by_timing": {
             str(points): max(1, base_duration_seconds -
                 Strategy(timing=points).timing_adjustment())
-            for points in range(timing_cap + 1)}}
+            for points in range(timing_cap + 1)},
+        "timing_options": [{
+            "points": points,
+            "duration_seconds": max(1, base_duration_seconds -
+                Strategy(timing=points).timing_adjustment()),
+            "seconds_saved": base_duration_seconds - max(1, base_duration_seconds -
+                Strategy(timing=points).timing_adjustment()),
+        } for points in range(timing_cap + 1)]}
 
 
 def _action_strategy_limits(actor, universe, action, *, unarmed=False):
@@ -462,6 +469,10 @@ class GeneratedArenaSession:
         # which Being/Object inspector is currently open.
         self._action_target_entity_id = None
         self._display_names = {}
+        # Observer designations are current presentation state. This separate
+        # timeline preserves wording attached to evidence already seen; later
+        # evidence uses the designation in effect when it was observed.
+        self._display_name_history = {}
 
     @property
     def trace_ui_enabled(self):
@@ -531,6 +542,16 @@ class GeneratedArenaSession:
         """Internal authoritative candidate accessor for tests and host integration."""
         with self._lock:
             return self._active
+
+    def _display_name_at(self, identity, observed_at, fallback):
+        """Return this observer's designation as of an evidence timestamp."""
+        name = fallback
+        timeline = self._display_name_history.get(identity, ())
+        for effective_at, designation in timeline:
+            if effective_at > observed_at:
+                break
+            name = fallback if designation is None else designation
+        return name
 
     def save_encounter_bytes(self):
         """Capture the native graph and its Arena session sidecar atomically."""
@@ -913,6 +934,7 @@ class GeneratedArenaSession:
         with self._lock:
             old=(self._active,self._authored_scenario_id,self._encounter_name,self._player_name,self._rng_cursor,
                  self._movement_plan,self._movement_sequence,self._display_names,
+                 self._display_name_history,
                  self._view_handles,self._selected_entity_handle,self._movement_outcome,
                 self._opponent_strategy,self._encounter_mode,self._arena_strategies,self._opponent_attack_refusal,
                  self._player_action_id,self._player_action_outcome,self._pickup_action_id,
@@ -927,6 +949,8 @@ class GeneratedArenaSession:
                 self._opponent_attack_refusal="restored"
                 self._movement_plan=plan;self._movement_sequence=meta['movement_sequence']
                 self._display_names=dict(meta['display_names']);self._view_handles={}
+                self._display_name_history={key:[(when,name) for when,name in rows]
+                    for key,rows in meta['display_name_history']}
                 self._selected_entity_handle=None;self._movement_outcome=None
                 self._player_action_id=None;self._player_action_outcome=None
                 self._pickup_action_id=None;self._pickup_action_outcome=None
@@ -970,6 +994,7 @@ class GeneratedArenaSession:
             except BaseException:
                 (self._active,self._authored_scenario_id,self._encounter_name,self._player_name,self._rng_cursor,
                  self._movement_plan,self._movement_sequence,self._display_names,
+                 self._display_name_history,
                  self._view_handles,self._selected_entity_handle,self._movement_outcome,
                  self._opponent_strategy,self._encounter_mode,self._arena_strategies,self._opponent_attack_refusal,
                  self._player_action_id,self._player_action_outcome,self._pickup_action_id,
@@ -1456,6 +1481,10 @@ class GeneratedArenaSession:
                 "handle": handle, "category": evidence.category,
                 "name": visible_name,
                 "type": visible_type,
+                "designation_state": ("designated" if evidence.entity_id in self._display_names
+                    else "named" if native_object is not None
+                    and getattr(native_object, "name", None) else "unnamed")
+                    if evidence.category == "object" else "known_name",
                 "present_state": evidence.present_state,
                 "equipment_status": evidence.equipment_status,
                 "icon_family": icon_family,
@@ -1483,6 +1512,7 @@ class GeneratedArenaSession:
         # projection. The records come only from this Being's native ledger;
         # native Entity IDs are replaced with the session's opaque handles.
         observation_history = []
+        feedback_events = []
         prior_evidence_by_id = {}
         for evidence in ledger.history:
             prior_evidence = prior_evidence_by_id.get(evidence.entity_id)
@@ -1524,7 +1554,8 @@ class GeneratedArenaSession:
             observation_history.append({
                 "handle": handle,
                 "category": evidence.category,
-                "name": self._display_names.get(evidence.entity_id, evidence.name),
+                "name": self._display_name_at(evidence.entity_id,
+                    evidence.time, evidence.name),
                 "type": (self._visible_being_family(candidate.universe.get_object_by_id(
                     evidence.entity_id)) if evidence.category == 'being' else
                     self._visible_equipment_type(candidate, player.native.being,
@@ -1552,24 +1583,6 @@ class GeneratedArenaSession:
             from encounter_inspection import inspect_encounter
             native_history = inspect_encounter(candidate.encounter)
             def evidence_at(identity, boundary):
-                if identity == player.native.being.id:
-                    from arena_perception import _injury_category
-                    return {"name": self._player_name, "currently_observable": True,
-                            "category": "being", "injury_category":
-                                _injury_category(player.native.being,
-                                    player.native.being.get_hit_points())}
-                player_native = player.native.being
-                owned_ids = set(player_native.possessions) | set(player_native.weapons)
-                owned_ids.update(value for value in player_native.current.body_parts.values()
-                                 if value is not None)
-                if player_native.current.armor_id is not None:
-                    owned_ids.add(player_native.current.armor_id)
-                if identity in owned_ids:
-                    owned = candidate.universe.get_object_by_id(identity)
-                    if owned is not None:
-                        return {"name": owned.name or owned.current.obj_type,
-                                "currently_observable": True, "category": "object",
-                                "injury_category": None}
                 rows = [row for row in ledger.history if row.entity_id == identity
                         and row.visibility_boundary <= boundary]
                 return max(rows, key=lambda row: row.visibility_boundary) if rows else None
@@ -1584,9 +1597,9 @@ class GeneratedArenaSession:
                     target_id, receipt.resolved_boundary)
                 def evidence_value(row, field):
                     return row.get(field) if isinstance(row, dict) else getattr(row, field, None)
-                def evidence_name(row, identity):
+                def evidence_name(row, identity, boundary):
                     name = evidence_value(row, "name")
-                    return self._display_names.get(identity, name)
+                    return self._display_name_at(identity, boundary, name)
                 if (actor_evidence is None or not evidence_value(actor_evidence, "currently_observable")
                         or target_evidence is None or not evidence_value(target_evidence, "currently_observable")):
                     continue
@@ -1598,17 +1611,48 @@ class GeneratedArenaSession:
                     instrument_name = None
                 else:
                     instrument_name = (None if instrument_evidence is None else
-                        evidence_name(instrument_evidence, committed_action.instrument_id))
-                actor_name = evidence_name(actor_evidence, committed_action.actor_id)
-                target_name = evidence_name(target_evidence, target_id)
+                        evidence_name(instrument_evidence, committed_action.instrument_id,
+                            receipt.resolved_boundary))
+                actor_name = evidence_name(actor_evidence, committed_action.actor_id,
+                    receipt.resolved_boundary)
+                target_name = evidence_name(target_evidence, target_id,
+                    receipt.resolved_boundary)
                 damage_rows = []
+                feedback_targets = []
                 for damaged_id, components in receipt.damage_by_target.items():
                     damaged_evidence = evidence_at(damaged_id, receipt.resolved_boundary)
                     if damaged_evidence is None or not evidence_value(damaged_evidence, "currently_observable"):
                         continue
-                    damaged_name = evidence_name(damaged_evidence, damaged_id)
-                    damage_rows.append({"target": damaged_name,
+                    damaged_name = evidence_name(damaged_evidence, damaged_id,
+                        receipt.resolved_boundary)
+                    damaged_category = evidence_value(damaged_evidence, "category")
+                    damage_rows.append({"target": damaged_name, "category": damaged_category,
                         "components": dict(components)})
+                    amount = sum(value for value in components.values()
+                                 if type(value) in (int, float) and value > 0)
+                    if amount > 0:
+                        feedback_target = {"handle": self._view_handles.get(damaged_id),
+                            "name": damaged_name,
+                            "category": damaged_category}
+                        if damaged_category == "being":
+                            history_rows = [row for row in ledger.history
+                                if row.entity_id == damaged_id
+                                and row.visibility_boundary <= receipt.resolved_boundary]
+                            current_row = max(history_rows,
+                                key=lambda row: row.visibility_boundary, default=None)
+                            prior_rows = [row for row in history_rows
+                                if row.visibility_boundary < receipt.resolved_boundary]
+                            prior_row = max(prior_rows,
+                                key=lambda row: row.visibility_boundary, default=None)
+                            before, after = (None if prior_row is None else prior_row.injury_category), (
+                                None if current_row is None else current_row.injury_category)
+                            injury_rank = {"essentially unaffected": 0,
+                                "slightly wounded": 1, "wounded": 2,
+                                "heavily wounded": 3}
+                            if (before in injury_rank and after in injury_rank
+                                    and injury_rank[after] > injury_rank[before]):
+                                feedback_target["injury_worsened"] = True
+                        feedback_targets.append(feedback_target)
                 injury = evidence_value(target_evidence, "injury_category")
                 outcome = ("hit" if receipt.facts.outcome in ("normal", "critical", "fatal")
                            else receipt.facts.outcome)
@@ -1619,6 +1663,54 @@ class GeneratedArenaSession:
                     "target": target_name, "instrument": instrument_name,
                     "outcome": outcome,
                     "damage": damage_rows, "injury_category": injury})
+                cues = []
+                if outcome == "hit":
+                    cues.append("impact")
+                    target_handle = self._view_handles.get(target_id)
+                    if target_handle and not any(row.get("handle") == target_handle
+                            for row in feedback_targets):
+                        feedback_targets.append({"handle": target_handle,
+                            "name": target_name, "category": evidence_value(
+                                target_evidence, "category")})
+                if any(row.get("category") == "being" for row in feedback_targets):
+                    cues.append("vocal")
+                if any(row.get("injury_worsened") for row in feedback_targets):
+                    cues.append("injury_worsened")
+                effects = tuple(getattr(row, "effect", row)
+                    for row in getattr(receipt, "effects", ()))
+                visible_fall_target = None
+                for effect in effects:
+                    effect_target_id = getattr(effect, "target_id", None)
+                    effect_target = (None if effect_target_id is None else
+                        evidence_at(effect_target_id, receipt.resolved_boundary))
+                    if (effect_target is None or not evidence_value(
+                            effect_target, "currently_observable")):
+                        continue
+                    effect_name = type(effect).__name__.casefold()
+                    explicit_fall = "fall" in effect_name or "collapse" in effect_name
+                    explicit_prone = getattr(effect, "position", None) in ("prone", "lying")
+                    if explicit_fall or explicit_prone:
+                        visible_fall_target = (effect_target_id, effect_target)
+                        break
+                if visible_fall_target is not None:
+                    cues.append("fall")
+                    fall_id, fall_evidence = visible_fall_target
+                    fall_handle = self._view_handles.get(fall_id)
+                    if (fall_handle and not any(row.get("handle") == fall_handle
+                            for row in feedback_targets)):
+                        feedback_targets.append({"handle": fall_handle,
+                            "name": evidence_name(fall_evidence, fall_id,
+                                receipt.resolved_boundary),
+                            "category": evidence_value(fall_evidence, "category")})
+                if cues or feedback_targets:
+                    event_key = hashlib.sha256(
+                        (player.native.being.id + "\0" + action_id).encode("utf-8")
+                    ).hexdigest()[:24]
+                    feedback_events.append({"event_id": event_key,
+                        "time_seconds": float(receipt.resolved_boundary),
+                        "action": committed_action.event_type.replace("_", " ").title(),
+                        "outcome": outcome, "targets": feedback_targets,
+                        "cues": list(dict.fromkeys(cues))})
         search_ledger = player.native.being.__dict__.get('_arena_search_object_ledger')
         if search_ledger is not None:
             for observation in search_ledger.observations:
@@ -1635,6 +1727,7 @@ class GeneratedArenaSession:
                 perceived.append({
                     'handle': handle, 'category': 'object',
                     'name': obj.name or type_key, 'type': type_key,
+                    'designation_state': 'named' if obj.name else 'unnamed',
                     'present_state': 'observed_by_search',
                     'position_meters': {'x': p.x, 'y': p.y, 'z': p.z},
                     'observed_motion_interval': None, 'currently_observable': False,
@@ -1686,7 +1779,8 @@ class GeneratedArenaSession:
             perceived.append({
                 "handle": self._view_handles[object_id], "category": "object",
                 "name": self._display_names.get(object_id, obj.name or type_key),
-                "type": type_key, "present_state": "carried", "equipment_status": kind,
+                "type": type_key, "designation_state": "named" if obj.name else "unnamed",
+                "present_state": "carried", "equipment_status": kind,
                 "icon_family": icon_family, "owner_handle": None,
                 "owner_cell": owner_cell, "custody_label": f"{kind} by {self._player_name}",
                 "position_meters": None, "observed_motion_interval": None,
@@ -1791,7 +1885,7 @@ class GeneratedArenaSession:
             if opponent_melee_action.get("target_name"):
                 label += " → " + opponent_melee_action["target_name"]
             if type(opponent_melee_action.get("seconds_remaining")) is int:
-                label += f" · ≈{opponent_melee_action['seconds_remaining']}s (estimate)"
+                label += f" in ≈{opponent_melee_action['seconds_remaining']}s (t≈{candidate.encounter.time + opponent_melee_action['seconds_remaining']})"
             opponent_actions.append(label)
         if (opponent_defense_action is not None
                 and opponent_defense_action.get("status") in ("preparing", "committed", "executing")
@@ -1800,7 +1894,7 @@ class GeneratedArenaSession:
             if opponent_defense_action.get("target_name"):
                 label += " → " + opponent_defense_action["target_name"]
             if type(opponent_defense_action.get("seconds_remaining")) is int:
-                label += f" · ≈{opponent_defense_action['seconds_remaining']}s (estimate)"
+                label += f" in ≈{opponent_defense_action['seconds_remaining']}s (t≈{candidate.encounter.time + opponent_defense_action['seconds_remaining']})"
             opponent_actions.append(label)
         opponent_activity_view = {"actions": opponent_actions}
         # A player's own movement plan is visible as an actual current rate;
@@ -1928,6 +2022,7 @@ class GeneratedArenaSession:
                     "world_premise": candidate.world_premise.public_view(),
                     **candidate.arena_map.public_geometry()},
             "player_apparent_activity": player_activity,
+            "audiovisual_events": feedback_events,
             "action_target_handle": next((row["handle"] for row in perceived
                 if row.get("currently_observable") is True
                 and row["handle"] == self._view_handles.get(
@@ -8350,12 +8445,15 @@ class GeneratedArenaSession:
             self._selected_entity_handle = None
             self._action_target_entity_id = None
             self._display_names = {}
+            self._display_name_history = {}
             opponent = candidate.participants[1].native.being
             if opponent.name == self._player_name:
                 # NPC Generator can give both independently generated Beings
                 # the same display name. Preserve both native names and
                 # identities while making map and popup selection unambiguous.
                 self._display_names[opponent.id] = f"{opponent.name} (Arena)"
+                self._display_name_history[opponent.id] = [(0.0,
+                    self._display_names[opponent.id])]
             return self._view_unlocked()
 
     def new_encounter(self, payload):
@@ -8378,6 +8476,7 @@ class GeneratedArenaSession:
             self._movement_sequence = 0
             self._movement_outcome = None
             self._display_names = {}
+            self._display_name_history = {}
             self._view_handles = {}
             self._selected_entity_handle = None
             self._action_target_entity_id = None
@@ -8632,12 +8731,15 @@ class GeneratedArenaSession:
                 raise ArenaBrowserRequestError("entity is no longer perceived by this observer")
             if name:
                 self._display_names[entity_id] = name
-            elif evidence.category == "object":
-                # Blank Object designations explicitly clear the session-local
-                # label and reveal the currently observed native name again.
+            else:
+                # A designation belongs to this observer. Clearing it restores
+                # only the name already established by this observer's evidence.
                 self._display_names.pop(entity_id, None)
-            # A blank Being rename is a no-op, so an accidental empty
-            # replacement cannot discard the observer's existing label.
+            timeline = self._display_name_history.setdefault(entity_id, [])
+            effective_at = math.nextafter(float(self._active.encounter.time), math.inf)
+            timeline.append((effective_at, name or None))
+            if entity_id == player.id:
+                self._player_name = self._display_names.get(player.id, evidence.name)
             self._selected_entity_handle = handle
             return self._view_unlocked()
 
@@ -9465,7 +9567,12 @@ class GeneratedArenaSession:
             if self._active is None:
                 raise ArenaBrowserRequestError("Generate an Encounter before renaming the player")
             being = self._active.participants[0].native.being
-            being.set_name(name)
+            # This legacy toolbar route is retained as a convenience alias for
+            # the same observer-owned designation used by the Being inspector.
+            # It must never rename the native Being in Reality.
+            self._display_names[being.id] = name
+            self._display_name_history.setdefault(being.id, []).append((
+                math.nextafter(float(self._active.encounter.time), math.inf), name))
             self._player_name = name
             return self._view_unlocked()
 

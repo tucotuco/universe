@@ -530,7 +530,7 @@ def _load_v1_save(wire):
 
 
 def load_legacy_arena_save(wire):
-    """Strictly read a current generated-Arena /12 archive as native state.
+    """Strictly read a current generated-Arena /13 archive as native state.
 
     This compatibility entry point delegates archive/version validation to the
     existing portable reader, then uses the closed graph restorer. It does not
@@ -546,9 +546,9 @@ def load_legacy_arena_save(wire):
         decoded = decode_legacy(wire)
         schema = (decoded.get("schema")
                   or decoded.get("manifest", {}).get("save_schema"))
-        if schema != "universe.generated-arena-save/12":
+        if schema != "universe.generated-arena-save/13":
             raise NativeSaveRejected(
-                "unsupported legacy Arena Save; expected current /12 format")
+                "unsupported legacy Arena Save; expected current /13 format")
         world, encounter, rng_owner = restore_graph(
             decoded["decoded_native"], native=False)
         if (encounter.universe is not world

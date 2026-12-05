@@ -13,7 +13,7 @@ import zlib
 from arena_native_snapshot import encode as encode_native, decode as decode_native
 
 
-SCHEMA = 'universe.generated-arena-save/12'
+SCHEMA = 'universe.generated-arena-save/13'
 _PREVIOUS_SCHEMAS = frozenset()
 MAX_BYTES = 64 * 1024 * 1024
 MAX_NATIVE_STATE_BYTES = 64 * 1024 * 1024
@@ -109,6 +109,8 @@ def _session_record(session, native_wire):
         'world_premise':[premise.terrain,premise.route,float(premise.terrain_multiplier).hex(),
             float(premise.hampered_multiplier).hex(),premise.unobstructed,premise.collision_adjudicated],
         'display_names':[[key,value] for key,value in sorted(session._display_names.items())],
+        'display_name_history':[[key,[[when,name] for when,name in rows]]
+            for key,rows in sorted(session._display_name_history.items())],
         'movement_plan_base64':plan,
         'movement_sequence':session._movement_sequence,
         'selected_entity_id':next((key for key,value in session._view_handles.items()
@@ -432,7 +434,8 @@ def decode(wire):
     s=data['session']
     required={'encounter_name','player_name','player_id','opponent_id','starting_experience',
         'root_seed','placement_seed',
-        'map','world_premise','display_names','movement_plan_base64','movement_sequence',
+        'map','world_premise','display_names','display_name_history',
+        'movement_plan_base64','movement_sequence',
         'selected_entity_id','source_beings','ground_objects','ground_loadout_provenance',
         'initial_equipment_provenance','equipment_mode'}
     if data['schema'] in (_NATIVE_SESSION_SCHEMA, SCHEMA, 'universe.generated-arena-save/11',
@@ -460,6 +463,22 @@ def decode(wire):
     if type(s['display_names']) is not list or any(type(row) is not list or len(row)!=2
             or any(type(v) is not str or not v for v in row) for row in s['display_names']):
         raise ArenaSaveRejected('Arena display-name records are malformed')
+    if type(s['display_name_history']) is not list:
+        raise ArenaSaveRejected('Arena display-name history is malformed')
+    for row in s['display_name_history']:
+        if (type(row) is not list or len(row) != 2 or type(row[0]) is not str
+                or not row[0] or type(row[1]) is not list):
+            raise ArenaSaveRejected('Arena display-name history identity is malformed')
+        prior_time = -math.inf
+        for entry in row[1]:
+            if (type(entry) is not list or len(entry) != 2
+                    or type(entry[0]) not in (int, float)
+                    or not math.isfinite(entry[0]) or entry[0] < prior_time
+                    or (entry[1] is not None and
+                        (type(entry[1]) is not str or not entry[1].strip()
+                         or len(entry[1]) > 80))):
+                raise ArenaSaveRejected('Arena display-name history entry is malformed')
+            prior_time = entry[0]
     scenario = s.get('authored_scenario_id')
     expected_source_count = (5 if scenario in (
         'physical-siege-heavy-catapult', 'physical-siege-trebuchet',

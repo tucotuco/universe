@@ -853,7 +853,7 @@ print(json.dumps({'time':e.time,'ids':ids,'objects':[(o.id,o.type,o.get_position
         wire = source.save_encounter_bytes()
         parsed = decode(wire)
         self.assertEqual(parsed["manifest"]["save_schema"],
-                         "universe.generated-arena-save/12")
+                         "universe.generated-arena-save/13")
         action_id = next(action.id for action in source.active_candidate.universe.event_history.values()
                          if isinstance(action, Action) and action.event_type == "run"
                          and action.resolution is not None)
@@ -986,7 +986,7 @@ print(json.dumps({'time':e.time,'ids':ids,'objects':[(o.id,o.type,o.get_position
             sha256=hashlib.sha256(save_canonical(outer_payload)).hexdigest()))
 
         with self.assertRaisesRegex(ArenaSaveRejected,
-                r'unsupported legacy Arena save schema universe\.generated-arena-save/8; expected universe\.generated-arena-save/12'):
+                r'unsupported legacy Arena save schema universe\.generated-arena-save/8; expected universe\.generated-arena-save/13'):
             decode_arena(legacy_save)
 
     def test_obsolete_segmented_v10_and_v11_archives_are_clearly_rejected(self):
@@ -997,7 +997,7 @@ print(json.dumps({'time':e.time,'ids':ids,'objects':[(o.id,o.type,o.get_position
             with self.subTest(version=version):
                 wire=(ROOT/'tests/fixtures/arena'/filename).read_bytes()
                 with self.assertRaisesRegex(ArenaSaveRejected,
-                        rf'unsupported legacy Arena save schema; expected universe.generated-arena-save/12'):
+                        rf'unsupported legacy Arena save schema; expected universe.generated-arena-save/13'):
                     decode(wire)
 
 
