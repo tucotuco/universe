@@ -45,7 +45,7 @@ The read-only sibling inspection confirmed that the current public API is suppli
 - Repository root, branch `main`, entry HEAD `779160f678525c77b5f16fa3ec0e3d507d053358`. The worktree/index contained pre-existing staged, unstaged, moved, deleted, and untracked files; they were preserved without reset, clean, stash, or whole-index staging. The shared index was left untouched through an isolated temporary index.
 - Code checkpoint at task entry: `779160f678525c77b5f16fa3ec0e3d507d053358`.
 - Engineering closeout commits: `b1e7eb486c051761abcb55616984d3e9f8be37b8`
-- Start: `2026-12-05T17:37:49-03:00` | End: `2026-12-05T19:53:28-03:00` | Elapsed: `PT2H15M39S`.
+- Start: `2026-12-05T17:37:49-03:00` | End: `2026-12-05T19:54:11-03:00` | Elapsed: `PT2H16M22S`.
 - Prior resumed session start: `2026-12-05T16:02:18-03:00`; its active duration is not recoverable from its durable checkpoint.
 - Assignment-directory cleanup was already present in the entry worktree; original assignment files were preserved verbatim. No full report archive or unnecessary test output was added to the repository.
 - Local raw test/regeneration logs remain outside Git. No push.
