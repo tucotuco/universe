@@ -26,7 +26,7 @@ class TestArenaTacticalInteractionFeedback(unittest.TestCase):
 
     def test_arena_save_format_is_strict_current_schema(self):
         from arena_persistence import SCHEMA
-        self.assertEqual(SCHEMA, "universe.generated-arena-save/13")
+        self.assertEqual(SCHEMA, "universe.generated-arena-save/14")
 
     def test_native_timing_metadata_uses_strategy_rule_and_duration_floor(self):
         from arena_browser_session import _strategy_preview_limits
@@ -42,38 +42,29 @@ class TestArenaTacticalInteractionFeedback(unittest.TestCase):
         self.assertEqual(preview["timing_options"][-1]["duration_seconds"], 1)
 
     def test_initial_equipment_materializer_excludes_surplus_unworn_armor(self):
-        from arena_initial_equipment import _equipment_objects
-        from library import Library
-        from universe import Universe
-        library = Library(config_dir=str(ROOT / "src" / "config"))
-        universe = Universe(library=library)
-        being = SimpleNamespace(_arena_initial_profile={"initial_total_experience": 10000},
-            current=SimpleNamespace(body_parts={"right hand": None}, armor_id=None))
-        native = SimpleNamespace(being=being)
-        def unit(identity, key, category, placement, readied):
-            return {"equipment_id": identity, "native_type_key": key, "category": category,
-                "quantity": 1, "mechanics": None, "ordinary": True, "magical": False,
-                "owner": {"being_id": "being-1"}, "possession": "owned",
-                "placement": placement, "readied": readied}
-        specification = {"being": {"being_id": "being-1", "arena": {
-                "starting_experience": 10000}},
-            "equipment": {"units": [
-                unit("weapon-1", "Dagger", "weapon",
-                    {"kind": "held", "hands": ["right hand"]}, True),
-                unit("armor-1", "Leather armor", "armor",
-                    {"kind": "worn", "slot": "armor_id"}, False),
-                unit("surplus-armor", "Ring mail", "armor",
-                    {"kind": "carried", "location": "unused-slot"}, False),
-            ]}}
-        ready = {"specification": specification, "catalog": {"items": [
-            {"native_type_key": "Dagger", "category": "weapon", "hands_required": 1},
-            {"native_type_key": "Leather armor", "category": "armor"},
-            {"native_type_key": "Ring mail", "category": "armor"},
-        ]}}
-        objects, identities = _equipment_objects(native, universe, ready)
-        self.assertEqual([unit["equipment_id"] for unit, _ in objects],
-                         ["weapon-1", "armor-1"])
-        self.assertEqual(set(identities), {"weapon-1", "armor-1"})
+        # Exercise the production Universe-owned kit against a current API
+        # Being; the previous fixture injected a Generator-owned surplus row
+        # into an input format which strictly permits exactly two kit units.
+        from arena_browser_session import GeneratedArenaSession
+        from arena_initial_equipment import build_arena_ready_inputs, _equipment_objects
+        session = GeneratedArenaSession(root_seed_factory=lambda: 841122)
+        session.generate({"starting_experience": "10000", "width_cells": "5",
+                          "height_cells": "5", "opponent_strategy": "none"})
+        candidate = session.active_candidate
+        for participant in candidate.participants:
+            native = participant.native
+            ready = build_arena_ready_inputs(native, candidate.universe,
+                                             equipment_seed=native.generator_run["request"]["seed"])
+            self.assertEqual(len(ready["specification"]["equipment"]["units"]), 2)
+            self.assertEqual(sum(row["category"] == "armor" and
+                                 row["placement"]["kind"] == "worn"
+                                 for row in ready["specification"]["equipment"]["units"]), 1)
+            objects, identities = _equipment_objects(native, candidate.universe, ready)
+            self.assertEqual(len(objects), 2)
+            self.assertEqual(len(identities), 2)
+            self.assertFalse(any(row["category"] == "armor" and
+                                 row["placement"]["kind"] != "worn"
+                                 for row, _ in objects))
 
     def test_map_information_control_is_accessible_and_outside_hex_surface(self):
         from examples.arena_web import _GENERATED_PAGE

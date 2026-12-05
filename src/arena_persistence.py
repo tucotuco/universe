@@ -13,15 +13,14 @@ import zlib
 from arena_native_snapshot import encode as encode_native, decode as decode_native
 
 
-SCHEMA = 'universe.generated-arena-save/13'
-_PREVIOUS_SCHEMAS = frozenset()
+SCHEMA = 'universe.generated-arena-save/14'
 MAX_BYTES = 64 * 1024 * 1024
 MAX_NATIVE_STATE_BYTES = 64 * 1024 * 1024
 MAX_ARCHIVE_ENTRIES = 4098
 MAX_ARCHIVE_CONTENT_BYTES = 64 * 1024 * 1024
 _FIELDS = frozenset(('schema','native_state_base64','session','sha256'))
 _ARCHIVE_SCHEMA = 'universe.generated-arena-portable-archive/3'
-_NATIVE_SESSION_SCHEMA = 'universe.generated-arena-native-session/1'
+_NATIVE_SESSION_SCHEMA = 'universe.generated-arena-native-session/2'
 _NATIVE_SESSION_FIELDS = frozenset((
     'schema', 'native_state_zlib_base64', 'session', 'sha256'))
 
@@ -85,7 +84,7 @@ def _session_record(session, native_wire):
         native=participant.native
         sources.append([participant.role,participant.native.being.id,
             base64.b64encode(native.source_record_bytes).decode('ascii'),
-            native.source_sha256,native.engine_identity,native.skills_status])
+            native.source_sha256,native.generator_context,native.generator_run])
     grounds=[]
     for row in candidate.ground_objects:
         grounds.append([row.source_item_id,row.native_object_id,row.category,
@@ -379,23 +378,16 @@ def decode(wire):
         except ArenaSaveRejected:raise
         except (UnicodeDecodeError,json.JSONDecodeError,RecursionError) as exc:
             raise ArenaSaveRejected(f'Arena save is not valid UTF-8 JSON: {exc}') from exc
-        if type(data) is dict and data.get('schema') in (
-                'universe.generated-arena-save/11',
-                'universe.generated-arena-save/10',
-                'universe.generated-arena-save/9',
-                'universe.generated-arena-save/8',
-                'universe.generated-arena-save/7',
-                'universe.generated-arena-save/6',
-                'universe.generated-arena-save/5',
-                'universe.generated-arena-save/4'):
+        schema = data.get('schema') if type(data) is dict else None
+        if (type(schema) is str and schema.startswith('universe.generated-arena-save/')
+                and schema not in (SCHEMA, _NATIVE_SESSION_SCHEMA)):
             raise ArenaSaveRejected(
-                f"unsupported legacy Arena save schema {data['schema']}; expected {SCHEMA} or {_NATIVE_SESSION_SCHEMA}")
+                f"unsupported legacy Arena save schema {schema}; expected {SCHEMA} or {_NATIVE_SESSION_SCHEMA}")
         if (type(data) is not dict
                 or (data.get('schema') == _NATIVE_SESSION_SCHEMA
                     and set(data) != _NATIVE_SESSION_FIELDS)
                 or (data.get('schema') != _NATIVE_SESSION_SCHEMA
-                    and (set(data) != _FIELDS
-                         or data['schema'] not in _PREVIOUS_SCHEMAS))):
+                    and (set(data) != _FIELDS or data.get('schema') != SCHEMA))):
             raise ArenaSaveRejected('unknown Arena save schema or field set')
         payload={key:data[key] for key in data if key!='sha256'}
         if type(data['sha256']) is not str or hashlib.sha256(_canonical(payload)).hexdigest()!=data['sha256']:
@@ -438,15 +430,7 @@ def decode(wire):
         'movement_plan_base64','movement_sequence',
         'selected_entity_id','source_beings','ground_objects','ground_loadout_provenance',
         'initial_equipment_provenance','equipment_mode'}
-    if data['schema'] in (_NATIVE_SESSION_SCHEMA, SCHEMA, 'universe.generated-arena-save/11',
-                           'universe.generated-arena-save/10',
-                           'universe.generated-arena-save/8',
-                           'universe.generated-arena-save/7'):
-        required.update(('opponent_strategy', 'authored_scenario_id', 'encounter_mode', 'arena_strategies'))
-    elif data['schema'] == 'universe.generated-arena-save/6':
-        required.update(('opponent_strategy', 'authored_scenario_id'))
-    elif data['schema'] == 'universe.generated-arena-save/5':
-        required.add('opponent_strategy')
+    required.update(('opponent_strategy', 'authored_scenario_id', 'encounter_mode', 'arena_strategies'))
     if type(s) is not dict or set(s)!=required:
         raise ArenaSaveRejected('Arena session metadata has unknown or missing fields')
     for key in ('encounter_name','player_name','player_id','opponent_id'):
@@ -486,18 +470,30 @@ def decode(wire):
     if (type(s['source_beings']) is not list
             or len(s['source_beings']) != expected_source_count):
         raise ArenaSaveRejected('Arena source Being records are malformed')
+    for row in s['source_beings']:
+        if (type(row) is not list or len(row) != 6
+                or type(row[0]) is not str or not row[0]
+                or type(row[1]) is not str or not row[1]
+                or type(row[2]) is not str or not row[2]
+                or type(row[3]) is not str or len(row[3]) != 64
+                or any(ch not in '0123456789abcdef' for ch in row[3])
+                or type(row[4]) is not dict or type(row[5]) is not dict):
+            raise ArenaSaveRejected('Arena source Being Generator context is malformed')
+        if (row[4].get('format') != 'universe-observed-npcgen-runtime'
+                or row[4].get('schema_version') != 1
+                or row[4].get('package') != 'npcgen'
+                or type(row[4].get('package_version')) is not str
+                or type(row[4].get('rules_sha256')) is not str
+                or row[5].get('format') != 'universe-observed-npcgen-invocation'
+                or row[5].get('schema_version') != 1
+                or row[5].get('source_record_sha256') != row[3]):
+            raise ArenaSaveRejected('Arena source Being Generator request or runtime provenance is invalid')
     if type(s['ground_objects']) is not list:
         raise ArenaSaveRejected('Arena ground Object records are malformed')
     if (type(s['ground_loadout_provenance']) is not list
             or type(s['initial_equipment_provenance']) is not list
             or s['equipment_mode'] not in ('equipped','unequipped')):
         raise ArenaSaveRejected('Arena starting equipment provenance is malformed')
-    if data['schema'] in _PREVIOUS_SCHEMAS:
-        s.setdefault('authored_scenario_id', None)
-        s.setdefault('encounter_mode', 'player_vs_arena')
-        s.setdefault('arena_strategies', ['none', s.get('opponent_strategy', 'none')])
-    if data['schema'] == 'universe.generated-arena-save/4':
-        s['opponent_strategy'] = 'none'
     if s['opponent_strategy'] not in ('none', 'attack_only', 'defense_only'):
         raise ArenaSaveRejected('Arena opponent strategy is unsupported')
     if (s['encounter_mode'] not in ('player_vs_arena', 'arena_vs_arena')

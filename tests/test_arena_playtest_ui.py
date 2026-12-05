@@ -1,5 +1,6 @@
 """Focused shipped-JavaScript and production-route checks for PT-002–PT-005."""
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -85,7 +86,11 @@ class TestArenaPlaytestUI(unittest.TestCase):
 
     def test_ordinary_melee_combat_strategy_is_shown_and_native_validated(self):
         from test_arena_opponent_attack import create_session
-        session, candidate, _player, _opponent, _ = create_session()
+        session, candidate, player, _opponent, _ = create_session()
+        # Allocation validation is independent of random initial proficiency.
+        # Author a bounded positive skill premise for this targeted UI test.
+        player.set_weapon_skill_level(candidate.universe.get_weapon_dictionary(),
+                                      "Dagger", 1)
         view = session.public_view()
         entry = next(row for row in view["action_catalog"]["entries"]
                      if row["action_id"] == "swing-at-being")
@@ -110,6 +115,17 @@ class TestArenaPlaytestUI(unittest.TestCase):
         self.assertEqual(action.strategy.attack, 1)
         self.assertEqual(action.strategy.defense, limits["pool"] - 1)
         self.assertEqual(accepted["time_seconds"], 0)
+
+    def test_r79_delay_is_non_demanding_for_selected_native_movement(self):
+        from arena_browser_session import GeneratedArenaSession
+        session = GeneratedArenaSession(root_seed_factory=lambda: 20261205)
+        session.generate({"starting_experience": "10000", "width_cells": "10",
+            "height_cells": "5", "equipment_mode": "equipped",
+            "opponent_strategy": "none"})
+        session.choose_delay({})
+        candidate = session.active_candidate
+        conditions = session._movement_conditions(candidate)
+        self.assertFalse(conditions.concurrent_demanding_action)
 
     def test_missing_melee_strategy_ability_is_an_unknown_preview_not_a_catalog_error(self):
         from types import SimpleNamespace
@@ -177,12 +193,21 @@ class TestArenaPlaytestUI(unittest.TestCase):
         self.assertEqual(result["melee_action"]["result_label"], "hit")
         history = [row for row in result["observation_history"]
                    if row.get("kind") == "action_outcome"]
-        self.assertEqual(len(history), 1)
+        from encounter_inspection import inspect_encounter
+        committed = inspect_encounter(candidate.encounter)
+        self.assertEqual(len(history), 1, f"no committed observed outcome: {result.get('melee_action')!r}; actions={list(committed.actions)}; player_action={session._player_action_id}; observer_rows={[ (row.entity_id, row.visibility_boundary, row.currently_observable) for row in player._arena_perception_ledger.history[-8:] ]}")
         self.assertEqual(history[0]["action"], "Thrust")
         self.assertEqual(history[0]["target"], "Tobe (Arena)")
         self.assertEqual(history[0]["instrument"], "Dagger")
         self.assertEqual(history[0]["outcome"], "hit")
         self.assertTrue(history[0]["damage"])
+        feedback = [row for row in result["audiovisual_events"]
+                    if row["outcome"] == "hit"]
+        self.assertEqual(len(feedback), 1)
+        self.assertIn("impact", feedback[0]["cues"])
+        self.assertIn("vocal", feedback[0]["cues"])
+        self.assertIn(observed["handle"],
+                      [row["handle"] for row in feedback[0]["targets"]])
         target_after = next(row for row in result["entities"]
                             if row["handle"] == observed["handle"])
         self.assertEqual(history[0]["injury_category"], target_after["injury_category"])
@@ -195,6 +220,18 @@ class TestArenaPlaytestUI(unittest.TestCase):
         self.assertEqual(restored_view["observation_history"].count(history[0]), 1)
         self.assertEqual([row for row in restored_view["observation_history"]
                           if row.get("kind") == "action_outcome"], history)
+        def stable_feedback(rows):
+            return [{key: value for key, value in row.items() if key != "targets"}
+                    | {"targets": [{key: value for key, value in target.items()
+                                    if key != "handle"}
+                                   for target in row["targets"]]}
+                    for row in rows]
+        self.assertEqual(stable_feedback(restored_view["audiovisual_events"]),
+                         stable_feedback(result["audiovisual_events"]))
+        current_handles = {row["handle"] for row in restored_view["entities"]}
+        self.assertTrue(all(target["handle"] in current_handles
+                            for event in restored_view["audiovisual_events"]
+                            for target in event["targets"] if target["handle"]))
 
     @unittest.skipUnless(sys.platform == "darwin" and shutil.which("swift"),
                          "JavaScriptCore via Swift is available on macOS only")
@@ -340,11 +377,12 @@ class TestArenaPlaytestUI(unittest.TestCase):
         self.assertEqual(live["explicitAwayDestinationRetained"], True)
         self.assertEqual(live["explicitAwayTime"], 4)
         self.assertEqual(live["attackApproachTrackedTarget"], True)
-        self.assertEqual(live["approachFacingChanged"], True)
+        self.assertEqual(live["approachFacingLawful"], True)
         self.assertEqual(live["attackOutcome"], "normal")
         self.assertEqual(live["damageCommitted"], True)
         self.assertEqual(live["attackResolutionTime"], 4)
         self.assertEqual(live["observerHistoryPublished"], True)
+        self.assertEqual(live["injuryCategoryUnchangedWithoutThresholdEvidence"], True)
 
     @unittest.skipUnless(sys.platform == "darwin" and shutil.which("swift"),
                          "JavaScriptCore via Swift is available on macOS only")
@@ -380,8 +418,12 @@ class TestArenaPlaytestUI(unittest.TestCase):
             target_preview_response = connection.getresponse()
             target_preview_view = json.loads(target_preview_response.read())
             self.assertEqual(target_preview_response.status, 200)
-            self.assertEqual(sum(row["status"] == "available"
-                                 for row in target_preview_view["action_catalog"]["entries"]), 16)
+            target_available = [row["action_id"] for row in
+                target_preview_view["action_catalog"]["entries"]
+                if row["status"] == "available"]
+            self.assertEqual(len(target_available), 17,
+                             {"available": target_available})
+            self.assertIn("throw", target_available)
 
             # A second-target UI case is synthetic and separate from the
             # delivered scenario evidence. Do not generate or insert a new
@@ -462,21 +504,24 @@ class TestArenaPlaytestUI(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         result = json.loads(run.stdout)
         scenario = result["scenario00"]
+        expected_target_label = (f"{actual_target['name']} · {actual_target['type']} · "
+            f"{actual_target['present_state']} · hex ({actual_target['cell']['column']}, "
+            f"{actual_target['cell']['row']})")
         self.assertEqual(scenario["time"], 0)
         self.assertEqual(scenario["actionableCount"], 11)
         self.assertEqual(scenario["buttonStates"], {"swing": "enabled", "thrust": "enabled"})
         self.assertEqual(scenario["buttonClasses"], {"swing": "available", "thrust": "available"})
         self.assertEqual(scenario["sectionOrder"][0], "I. Actions")
         self.assertEqual(scenario["labels"], {"swing": "Swing at being", "thrust": "Thrust at being",
-            "target": "Tobe (Arena) · Elf · present", "weapon": "Dagger · one-handed · 4s"})
+            "target": expected_target_label, "weapon": "Dagger · one-handed · 4s"})
         self.assertEqual(scenario["defaultFilter"], "checked; 11 visible of 65")
         self.assertEqual(scenario["uncheckedFilter"], "65 visible")
-        self.assertEqual(scenario["targetPreviewCount"], "16 / 65 actionable")
-        self.assertEqual(scenario["targetPreviewVisible"], 16)
+        self.assertEqual(scenario["targetPreviewCount"], "17 / 65 actionable")
+        self.assertEqual(scenario["targetPreviewVisible"], 17)
         self.assertEqual(set(scenario["targetPreviewAvailableIds"]), {
             "delay", "run", "dodge", "charge", "swing-at-being", "throw",
             "thrust-at-being", "touch", "listen", "search", "drop",
-            "swing-at-object", "thrust-at-object", "move", "change-facing",
+            "swing-at-object", "thrust-at-object", "end-run", "move", "change-facing",
             "change-posture"})
         self.assertEqual(scenario["delayButton"], "Delay")
         self.assertEqual(scenario["actionRowCount"], 65)
@@ -639,7 +684,14 @@ class TestArenaPlaytestUI(unittest.TestCase):
         old_target_position = target_native.get_position()
 
         # A committed native motion interval refreshes this observer's evidence.
-        candidate.encounter.step(1, velocities={target_native.id: (3.0, 0.0, 0.0)})
+        player_position = player.get_position()
+        target_position_before = target_native.get_position()
+        dx = target_position_before.x - player_position.x
+        dy = target_position_before.y - player_position.y
+        distance = math.hypot(dx, dy)
+        self.assertGreater(distance, 0)
+        candidate.encounter.step(1, velocities={target_native.id:
+            (dx / distance, dy / distance, 0.0)})
         target_position = target_native.get_position()
         self.assertNotEqual(target_position, old_target_position)
         projected = helper.session.public_view()
@@ -748,7 +800,7 @@ class TestArenaPlaytestUI(unittest.TestCase):
         restored_player = restored.active_candidate.participants[0].native.being
         self.assertEqual(player.get_position(), restored_player.get_position())
         self.assertEqual(helper.session._rng_cursor.state, restored._rng_cursor.state)
-        self.assertEqual(player.get_position(), first_position)
+        within_reach_position = player.get_position()
 
         for client in (helper, restored_helper):
             self.assertEqual(client.request("/api/generated/advance", {"seconds": 1})[0], 200)
@@ -756,6 +808,7 @@ class TestArenaPlaytestUI(unittest.TestCase):
         self.assertIn(action.id, candidate.encounter.finished_action_list)
         self.assertIsNone(helper.session._movement_plan)
         self.assertIsNone(restored._movement_plan)
+        self.assertEqual(player.get_position(), within_reach_position)
         self.assertEqual(player.get_position(), restored_player.get_position())
 
     def test_replacing_melee_cancels_associated_approach_and_restores_history(self):

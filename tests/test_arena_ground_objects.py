@@ -113,9 +113,10 @@ class TestArenaGroundObjects(unittest.TestCase):
                                  HexAddress(placement.column, placement.row)))
             self.assertFalse(instance.current.is_magical)
             self.assertGreater(instance.current.weight, 0)
-        self.assertEqual(candidate.ground_loadout_provenance[0]["profile"]["profile_id"],
+        self.assertEqual(candidate.ground_loadout_provenance[0]["profile_id"],
                          "universe-ground-object-test")
-        self.assertEqual(candidate.ground_loadout_provenance[0]["schema_version"], 1)
+        self.assertEqual(candidate.ground_loadout_provenance[0]["kind"],
+                         "universe_arena_weighted_profile")
 
         public = json.dumps(first_view, sort_keys=True)
         self.assertNotIn("ground_objects", first_view)

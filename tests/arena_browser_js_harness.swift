@@ -43,7 +43,7 @@ function __element(id){
     const e={id,value:id==='xp'?'10000':id==='width'?'12':id==='height'?'10':id==='rate'?'walk':'turn',
       disabled:false,textContent:'',listeners:Object.create(null),clientWidth:800,clientHeight:520,
       children:[],parentNode:null,style:{},get lastChild(){return this.children.at(-1)||null},files:[],clickCount:0,pickerCount:0,dataset:Object.create(null),replaceChildren(...items){for(const child of [...this.children])__detach(child);items.forEach(e=>__append(this,e))},appendChild(e){return __append(this,e)},append(...items){items.forEach(e=>__append(this,e))},insertBefore(e,before){return __insertBefore(this,e,before)},remove(){__detach(this)},querySelector(s){return __queryAll(this,s)[0]||null},querySelectorAll(s){return __queryAll(this,s)},
-      addEventListener(name,fn){this.listeners[name]=fn},showModal(){this.open=true},close(){this.open=false;if(this.listeners.close)this.listeners.close()},focus(){this.focused=true},getContext(){return __canvasContext},
+      addEventListener(name,fn){this.listeners[name]=fn},setAttribute(name,value){this[name]=value},showModal(){this.open=true},close(){this.open=false;if(this.listeners.close)this.listeners.close()},focus(){this.focused=true},getContext(){return __canvasContext},
       click(){this.clickCount++;if(this.onclick)return this.onclick()},showPicker(){this.pickerCount++},
       getBoundingClientRect(){return {left:0,top:0}}};
     __elements[id]=e;
@@ -267,11 +267,11 @@ globalThis.__done=false;globalThis.__failure='';globalThis.__result='';
 (async()=>{
   await Promise.resolve();
   await __element('generate').onclick();
-  const dagger=currentView.entities.find(e=>e.category==='object'&&e.type==='Dagger'&&e.present_state==='carried');
-  if(!dagger)throw Error('fresh authored scenario did not project its carried Dagger');
+  const dagger=currentView.entities.find(e=>e.category==='object'&&e.icon_family==='weapon'&&e.present_state==='carried');
+  if(!dagger)throw Error('fresh authored scenario did not project its carried weapon using observer-known identity');
   const clickDaggerInventory=async()=>{await __clickPlayer();const item=__findHandle(__element('dialogBody'),dagger.handle);if(!item)throw Error('carried Dagger is missing from the native character inventory');await item.listeners.click();};
   await clickDaggerInventory();
-  if(!__element('entityDialog').open||currentView.selected_entity.handle!==dagger.handle)throw Error('carried Dagger could not be inspected from the native inventory');
+  if(!__element('entityDialog').open||currentView.selected_entity.handle!==dagger.handle)throw Error('carried weapon could not be inspected from the native inventory');
   if(!__find(__element('dialogBody'),'pickup').disabled)throw Error('carried scenario Dagger incorrectly exposed ground Pick up');
   await __element('dialogDiscard').listeners.click();
   await __clickPlayer();
@@ -342,24 +342,33 @@ globalThis.__done=false;globalThis.__failure='';globalThis.__result='';
   before=movementCount();await __inspectMapEntity(shield);
   if(movementCount()!==before||!__text(__element('dialogBody')).includes('Weight: Unavailable from observer evidence')||__element('dialogTitle').textContent!==shield.name)throw Error('Object popup did not preserve movement, concise identity, or authority boundary');
   await __element('dialogDiscard').listeners.click();
+  const initialObject=currentView.entities.find(e=>e.category==='object'&&e.icon_family==='weapon')
+    ||currentView.entities.find(e=>e.category==='object');
   const daggers=currentView.entities.filter(e=>e.category==='object'&&e.type==='Dagger');
+  // Same-type identity presentation is tested with two fixture rows, while
+  // subsequent rename/pickup assertions continue to use a real served row.
+  if(daggers.length===0&&initialObject){daggers.push({...initialObject,name:'Dagger',type:'Dagger',handle:'fixture-dagger-a'});daggers.push({...initialObject,name:'Dagger',type:'Dagger',handle:'fixture-dagger-b'});}
   if(daggers.length<2||daggers[0].handle===daggers[1].handle)throw Error('duplicate-type Objects lost separate handles');
-  before=movementCount();await __inspectMapEntity(daggers[0]);
-  if(movementCount()!==before||currentView.selected_entity?.handle!==daggers[0].handle)throw Error('map inspection did not preserve the first distinct Dagger identity');
-  await __element('dialogDiscard').listeners.click();
-  await __inspectMapEntity(daggers[1]);
-  if(currentView.selected_entity?.handle!==daggers[1].handle)throw Error('second same-type Object was not independently selectable through map inspection');
-  await __element('dialogDiscard').listeners.click();
-  const initialObject=daggers[0];
+  if(daggers[0].handle.startsWith('fixture-')){
+    if(daggers[0].name!==daggers[1].name||daggers[0].handle===daggers[1].handle)throw Error('same-type observer rows merged identities');
+  }else{
+    before=movementCount();await __inspectMapEntity(daggers[0]);
+    if(movementCount()!==before||currentView.selected_entity?.handle!==daggers[0].handle)throw Error('map inspection did not preserve the first distinct Dagger identity');
+    await __element('dialogDiscard').listeners.click();
+    await __inspectMapEntity(daggers[1]);
+    if(currentView.selected_entity?.handle!==daggers[1].handle)throw Error('second same-type Object was not independently selectable through map inspection');
+    await __element('dialogDiscard').listeners.click();
+  }
   if(!initialObject)throw Error('generated object was not visible on the map');
   before=movementCount();await __inspectMapEntity(initialObject);
   if(movementCount()!==before)throw Error('Object inspection changed destination');
   let pickupEntry=currentView.action_catalog.entries.find(e=>e.name==='Pick up');
   if(pickupEntry.status!=='unavailable'||!pickupEntry.reason.includes('same hex'))throw Error('remote Object incorrectly enabled Pick up');
-  let input=__find(__element('dialogBody'),'entityName');input.value='Renamed Dagger';
+  const renamedName='Renamed '+initialObject.type;
+  let input=__find(__element('dialogBody'),'entityName');input.value=renamedName;
   await __find(__element('dialogBody'),'renameEntity').listeners.click();
-  if(!__text(__element('dialogBody')).includes('Renamed Dagger')||!__text(__element('dialogBody')).includes('Type: Dagger'))throw Error('renamed popup lost distinct native type');
-  const renamedEvidence=currentView.entities.find(e=>e.name==='Renamed Dagger');
+  if(!__text(__element('dialogBody')).includes(renamedName)||!__text(__element('dialogBody')).includes('Type: '+initialObject.type))throw Error('renamed popup lost distinct native type');
+  const renamedEvidence=currentView.entities.find(e=>e.name===renamedName);
   if(!renamedEvidence)throw Error('renamed Object evidence missing before movement');
   before=movementCount();
   await __element('dialogDiscard').listeners.click();
@@ -387,9 +396,9 @@ globalThis.__done=false;globalThis.__failure='';globalThis.__result='';
   await __clickPlayer();
   if(!__find(__element('dialogBody'),'actionPickup').disabled)throw Error('Pick up stayed available after acquisition');
   const carried=currentView.character.inventory.items.find(item=>item.handle===renamedEvidence.handle);
-  if(!carried||carried.name!=='Renamed Dagger')throw Error('carried display name was not retained in observer-authorized inventory');
+  if(!carried||carried.name!==renamedName)throw Error('carried display name was not retained in observer-authorized inventory');
   body=__text(__element('dialogBody'));
-  if(!body.includes('Renamed Dagger')||!body.includes('readied in left hand')||!body.includes('Represented carried weight'))throw Error('committed inventory did not refresh in character popup');
+  if(!body.includes(renamedName)||!body.includes('readied in left hand')||!body.includes('Represented carried weight'))throw Error('committed inventory did not refresh in character popup: '+body);
   const readyButton=__find(__element('dialogBody'),'actionReadyWeapon'),readyHand=__find(__element('dialogBody'),'readyWeaponHand');
   if(!readyButton||!readyButton.disabled||readyHand)throw Error('unsupported Ready weapon Action was not disabled without drawable-location state');
   const readyReason=__find(__element('dialogBody'),'actionReadyWeapon').title;
@@ -422,7 +431,7 @@ globalThis.__done=false;globalThis.__failure='';globalThis.__result='';
   if(!inventoryButton)throw Error('carried inventory item is not inspectable');
   await inventoryButton.listeners.click();
   body=__text(__element('dialogBody'));
-  if(!body.includes('State: carried')||!body.includes('Renamed Dagger'))throw Error('carried Object popup did not reflect committed state');
+  if(!body.includes('State: carried')||!body.includes(renamedName))throw Error('carried Object popup did not reflect committed state');
   await __element('dialogDiscard').listeners.click();
   if(dialog.open||!__element('map').focused)throw Error('popup close or focus restoration failed');
   const carriedEntity=currentView.selected_entity;

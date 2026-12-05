@@ -63,10 +63,13 @@ class TestArenaInitialization(unittest.TestCase):
                         *candidate.arena_map.layout.center_position(
                             HexAddress(p.placement.column, p.placement.row)).as_tuple()))
                     self.assertAlmostEqual(candidate.arena_map.cell_size_meters, 0.9144)
-                    self.assertEqual(p.native.skills_status["cost_modifiers"], "character")
                     source = json.loads(p.native.source_record_bytes)
-                    self.assertEqual(source["generation"]["starting_experience"], xp)
-                    self.assertEqual(source["generation"]["skill_resolution"]["status"], "resolved")
+                    self.assertEqual(source["format"], "npcgen-npc")
+                    self.assertEqual(source["schema_version"], 6)
+                    self.assertEqual(p.native.generator_run["request"]["starting_experience"], xp)
+                    self.assertEqual(sum(row["experience"] for row in source["classes"]), xp)
+                    self.assertEqual(p.native.being._arena_initial_profile["initial_skills"]["status"],
+                                     "unresolved" if source["skills"] is None else "resolved")
                     self.assertEqual(p.native.source_sha256,
                                      hashlib.sha256(p.native.source_record_bytes).hexdigest())
                     self.assertEqual(p.native.being.skill_experience, {})
@@ -117,7 +120,7 @@ class TestArenaInitialization(unittest.TestCase):
             calls += 1
             if calls == 1:
                 return real_prepare(world, **kwargs)
-            raise ArenaNPCRefusal("engine_identity_mismatch", "injected terminal failure")
+            raise ArenaNPCRefusal("invalid_generator_record", "injected terminal failure")
 
         with patch("arena_initialization.prepare_npcgen_arena_being", side_effect=fail_second):
             with self.assertRaises(ArenaInitializationRefusal) as raised:
@@ -126,33 +129,30 @@ class TestArenaInitialization(unittest.TestCase):
         self.assertEqual(staging[0].object_registry.object_instances, {})
         self.assertEqual(active.object_registry.object_instances, active_objects)
 
-    def test_retry_exhaustion_is_bounded_and_age_diagnostic_requires_clear_age_cause(self):
+    def test_retryable_native_race_refusal_is_bounded_without_legacy_age_policy(self):
         calls = []
 
         def age_failure(world, **kwargs):
             calls.append(kwargs["seed"])
-            raise ArenaNPCRefusal("skill_profile_unresolved", "no age class",
-                                  details={"age_unavailable": True, "reason": "Dead"})
+            raise ArenaNPCRefusal("unsupported_native_race", "no matching native template")
 
         with patch("arena_initialization.prepare_npcgen_arena_being", side_effect=age_failure):
-            with self.assertRaises(ArenaInitializationRefusal) as raised:
-                initialize_two_being_arena(9999999, 5, 5, 2, library=_library())
-        self.assertEqual(len(calls), MAX_ATTEMPTS_PER_ROLE)
-        self.assertEqual(raised.exception.code, "high_experience_age_exhaustion")
-        self.assertEqual(raised.exception.message, HIGH_XP_AGE_DIAGNOSTIC)
-
-        calls.clear()
-
-        def unresolved_other(world, **kwargs):
-            calls.append(kwargs["seed"])
-            raise ArenaNPCRefusal("skill_profile_unresolved", "unknown resolution issue",
-                                  details={"age_unavailable": False})
-
-        with patch("arena_initialization.prepare_npcgen_arena_being", side_effect=unresolved_other):
             with self.assertRaises(ArenaInitializationRefusal) as raised:
                 initialize_two_being_arena(0, 5, 5, 2, library=_library())
         self.assertEqual(len(calls), MAX_ATTEMPTS_PER_ROLE)
         self.assertEqual(raised.exception.code, "candidate_retries_exhausted")
+
+        calls.clear()
+
+        def terminal(world, **kwargs):
+            calls.append(kwargs["seed"])
+            raise ArenaNPCRefusal("invalid_generator_record", "corrupt current source record")
+
+        with patch("arena_initialization.prepare_npcgen_arena_being", side_effect=terminal):
+            with self.assertRaises(ArenaInitializationRefusal) as raised:
+                initialize_two_being_arena(0, 5, 5, 2, library=_library())
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(raised.exception.code, "candidate_terminal_failure")
 
     def test_unsupported_race_can_be_retried_but_terminal_corruption_is_not(self):
         real_prepare = prepare_npcgen_arena_being

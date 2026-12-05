@@ -64,9 +64,10 @@ class TestArenaMeleeAttack(unittest.TestCase):
         player, target = (p.native.being for p in candidate.participants)
         player_cell = candidate.arena_map.layout.cell_at_position(player.get_position())
         target_cell = candidate.arena_map.layout.cell_at_position(target.get_position())
+        footprint = set(candidate.arena_map.layout.addresses())
         destination = min(
             (cell for cell in candidate.arena_map.layout.neighbors(target_cell)
-             if cell != player_cell),
+             if cell != player_cell and cell in footprint),
             key=lambda cell: math.dist(
                 candidate.arena_map.layout.center_position(cell, z=player.get_position().z).as_tuple(),
                 player.get_position().as_tuple()))
@@ -83,7 +84,7 @@ class TestArenaMeleeAttack(unittest.TestCase):
         distance = candidate.encounter.distance_between_beings(player.id, target.id)
         provenance = candidate.initial_equipment_provenance[0]
         unit = next(row for row in provenance["specification"]["equipment"]["units"]
-                    if row.get("role") == "primary_weapon")
+                    if row.get("category") == "weapon")
         weapon_id = provenance["object_ids"][unit["equipment_id"]]
         weapon = candidate.universe.get_object_by_id(weapon_id)
         reach = effective_melee_reach_meters(player.current, weapon.current)
@@ -124,7 +125,7 @@ class TestArenaMeleeAttack(unittest.TestCase):
         target_id = candidate.participants[1].native.being.id
         provenance = candidate.initial_equipment_provenance[0]
         unit = next(row for row in provenance["specification"]["equipment"]["units"]
-                    if row.get("role") == "primary_weapon")
+                    if row.get("category") == "weapon")
         weapon_id = provenance["object_ids"][unit["equipment_id"]]
         target = next(row for row in view["entities"]
                       if row["category"] == "being" and row["name"] != view["player"]["name"])
@@ -161,35 +162,28 @@ class TestArenaMeleeAttack(unittest.TestCase):
         self.assertIn('a.name==="Charge"', page)
         self.assertIn("b.charge?'charge':'melee'", page)
 
-    def test_generated_arena_runs_in_and_resolves_a_legal_charge(self):
+    def test_generated_arena_charge_that_stops_at_its_boundary_fails_for_insufficient_speed(self):
         import json
         empty_profile = json.loads((ROOT / "tests/fixtures/arena/empty.json").read_text())
-        self.session = GeneratedArenaSession(root_seed_factory=lambda: 12,
+        # Under the current public Generator, this authored path reaches the
+        # target cell at the same boundary as the Charge. The legal movement
+        # Action stops there; it does not leave a moving Charge at impact.
+        self.session = GeneratedArenaSession(root_seed_factory=lambda: 14,
             ground_loadout_profile=empty_profile)
         status, view = self.request("/api/generated/generate", {
-            "starting_experience": "10000", "width_cells": "30", "height_cells": "30",
+            "starting_experience": "10000", "width_cells": "5", "height_cells": "5",
             "equipment_mode": "equipped", "opponent_strategy": "none",
             "size_categories": {"player": "medium", "opponent": "medium"}})
-        self.assertEqual(status, 200, view)
-        status, view = self.request("/api/generated/run", {})
-        self.assertEqual(status, 200, view)
-        status, view = self.request("/api/generated/advance", {"seconds": 1})
         self.assertEqual(status, 200, view)
         candidate = self.session.active_candidate
         player, target = (part.native.being for part in candidate.participants)
         target_cell = candidate.arena_map.layout.cell_at_position(target.get_position())
-        # A brief legal walk puts the generated sprint run-in at a position
-        # and heading where its four-second culmination lands in Dagger reach.
-        # These are user-selected Arena destinations, not native position or
-        # velocity edits.
-        status, view = self.request("/api/generated/destination", {
-            "column": 4, "row": 27, "rate": "walk", "facing_policy": "turn"})
-        self.assertEqual(status, 200, view)
-        status, view = self.request("/api/generated/advance", {"seconds": 1})
-        self.assertEqual(status, 200, view)
-        approach = next(cell for cell in candidate.arena_map.layout.neighbors(target_cell)
-                        if (cell.column, cell.row) == (25, 13))
-        self.assertTrue(candidate.arena_map.layout.contains(approach))
+        player_cell = candidate.arena_map.layout.cell_at_position(player.get_position())
+        legal_neighbors = [cell for cell in candidate.arena_map.layout.neighbors(target_cell)
+                           if cell != player_cell and candidate.arena_map.layout.contains(cell)]
+        approach = min(legal_neighbors, key=lambda cell: math.dist(
+            candidate.arena_map.layout.center_position(cell, z=player.get_position().z).as_tuple(),
+            player.get_position().as_tuple()))
         target_row = next(row for row in view["entities"]
                           if row["category"] == "being" and row["name"] != view["player"]["name"])
         status, inspected = self.request("/api/generated/inspect", {
@@ -211,14 +205,10 @@ class TestArenaMeleeAttack(unittest.TestCase):
             status, result = self.request("/api/generated/advance", {"seconds": 1})
             self.assertEqual(status, 200, result)
         self.assertEqual(result["melee_action"]["status"], "completed")
-        self.assertEqual(result["melee_action"]["outcome"], "normal")
-        self.assertLessEqual(result["melee_action"]["impact_distance_meters"],
-                             effective_melee_reach_meters(player.current,
-                                 candidate.universe.get_object_by_id(action.instrument_id).current))
-        facts = candidate.encounter.inspect_committed(6).action(action.id).facts
-        relative_speed = dict(facts.metadata)["relative_charge_speed_yd_s"]
-        self.assertGreaterEqual(relative_speed, 4.0)
-        self.assertGreaterEqual(relative_speed, 4.5)
+        facts = candidate.encounter.inspect_committed(4).action(action.id).facts
+        self.assertEqual(result["melee_action"]["outcome"], "insufficient_charge_speed")
+        self.assertNotIn("relative_charge_speed_yd_s", dict(facts.metadata),
+            "a movement plan that has stopped at the impact boundary cannot supply Charge speed")
 
     def test_generated_charge_overrun_continuation_restores_position_effect_in_fresh_processes(self):
         import json
@@ -226,22 +216,32 @@ class TestArenaMeleeAttack(unittest.TestCase):
         self.session = GeneratedArenaSession(root_seed_factory=lambda: 12,
             ground_loadout_profile=empty_profile)
         status, view = self.request("/api/generated/generate", {
-            "starting_experience": "10000", "width_cells": "30", "height_cells": "30",
+            "starting_experience": "10000", "width_cells": "100", "height_cells": "100",
             "equipment_mode": "equipped", "opponent_strategy": "none",
             "size_categories": {"player": "medium", "opponent": "medium"}})
         self.assertEqual(status, 200, view)
-        self.request("/api/generated/run", {})
-        status, view = self.request("/api/generated/advance", {"seconds": 1})
-        self.assertEqual(status, 200, view)
         candidate = self.session.active_candidate
         player, target = (part.native.being for part in candidate.participants)
-        target_cell = candidate.arena_map.layout.cell_at_position(target.get_position())
-        self.request("/api/generated/destination", {
-            "column": 4, "row": 27, "rate": "walk", "facing_policy": "turn"})
-        status, view = self.request("/api/generated/advance", {"seconds": 1})
-        self.assertEqual(status, 200, view)
-        approach = next(cell for cell in candidate.arena_map.layout.neighbors(target_cell)
-                        if (cell.column, cell.row) == (25, 13))
+        from arena_hex_map import HexAddress
+        # The prior generated-coordinate fixture selected movement plans that
+        # ended before impact or crossed the target between boundaries. Use
+        # authored, in-bounds cells on a single hex lane and keep the target
+        # just within Reach when the four-second Charge resolves.
+        start_cell = HexAddress(50, 20)
+        target_cell = HexAddress(50, 48)
+        approach = HexAddress(50, 99)
+        start_position = candidate.arena_map.layout.center_position(start_cell)
+        target_position = candidate.arena_map.layout.center_position(target_cell)
+        player.set_position(start_position)
+        target.set_position(target_position)
+        player.set_hex_facing(0)
+        # The authored charge fixture needs a native sprint speed above the
+        # adopted 4 yd/s minimum; this ordinary Run skill is explicit test data.
+        player.set_skill_level(
+            candidate.universe.get_skill_dictionary(), "run", 4)
+        player.set_ability("FIT", 12)
+        player_position = player.get_position().as_tuple()
+        destination_position = candidate.arena_map.layout.center_position(approach)
         target_row = next(row for row in view["entities"]
                           if row["category"] == "being" and row["name"] != view["player"]["name"])
         status, accepted = self.request("/api/generated/melee-strike", {
@@ -252,21 +252,31 @@ class TestArenaMeleeAttack(unittest.TestCase):
         self.request("/api/generated/destination", {
             "column": approach.column, "row": approach.row,
             "rate": "sprint", "facing_policy": "turn"})
+        movement_positions = []
         for _ in range(4):
             status, result = self.request("/api/generated/advance", {"seconds": 1})
             self.assertEqual(status, 200, result)
-        self.assertEqual(result["melee_action"]["outcome"], "normal")
-        status, stopped = self.request("/api/generated/stop", {})
-        self.assertEqual(status, 200, stopped)
+            movement_positions.append((player.get_position().as_tuple(),
+                                       math.dist(player.get_position().as_tuple(),
+                                                 target.get_position().as_tuple())))
+        self.assertEqual(result["melee_action"]["outcome"], "normal",
+            (result["melee_action"], action, player.get_skill_level("run"),
+             candidate.encounter.inspect_committed(candidate.encounter.time)
+             .action(action.id).facts.metadata, start_position.as_tuple(),
+             destination_position.as_tuple(), movement_positions))
         from action_evaluation import capture_snapshot, _charge_overrun_destination
         probe = Action(candidate.universe, candidate.encounter.time,
             candidate.encounter.time + 4, "overrun", player.id, target.id, None)
         probe.charge_continuation_source_id = action.id
         probe_snapshot = capture_snapshot(candidate.encounter,
             candidate.encounter.last_processed_boundary + 1, _decision_preflight=True)
+        from arena_hex_map import layout_from_encounter_map
+        probe_layout = layout_from_encounter_map(probe_snapshot.encounter_map)
+        target_cell = probe_layout.cell_at_position(target.get_position())
         self.assertIsNotNone(_charge_overrun_destination(probe_snapshot, probe),
             (player.get_position(), target.get_position(),
-             player.__dict__.get("hex_facing"), probe_snapshot.moving_ids))
+             player.__dict__.get("hex_facing"), probe_snapshot.moving_ids,
+             target_cell, probe_layout.neighbors(target_cell)))
         status, inspected = self.request("/api/generated/inspect", {
             "handle": target_row["handle"]})
         self.assertEqual(status, 200, inspected)
@@ -332,7 +342,7 @@ class TestArenaMeleeAttack(unittest.TestCase):
         source = self.session
         saved_pending = source.save_encounter_bytes()
         restored = GeneratedArenaSession()
-        with mock.patch("npcgen.api.arena_ready_being",
+        with mock.patch("npcgen.api.generate",
                         side_effect=AssertionError("Load must not regenerate")):
             loaded = restored.load_encounter_bytes(saved_pending)
         self.assertEqual(loaded["melee_action"]["status"], "executing")
@@ -472,7 +482,9 @@ class TestArenaMeleeAttack(unittest.TestCase):
 
     def test_distant_strike_uses_post_movement_hex_at_impact(self):
         self.session = GeneratedArenaSession(root_seed_factory=lambda: 20261100)
-        view = self.generate()
+        view = self.session.generate({"starting_experience": "10000",
+            "width_cells": "5", "height_cells": "5", "root_seed": "20261100",
+            "equipment_mode": "equipped", "opponent_strategy": "none"})
         candidate = self.session.active_candidate
         player, target = (p.native.being for p in candidate.participants)
         target_hp_before = target.get_hit_points()
@@ -501,7 +513,7 @@ class TestArenaMeleeAttack(unittest.TestCase):
                               layout.center_position(cell).as_tuple(), player.get_position().as_tuple()))
         status, movement = self.request("/api/generated/destination", {
             "column": destination.column, "row": destination.row,
-            "rate": "sprint", "facing_policy": "maintain"})
+            "rate": "sprint", "facing_policy": "turn"})
         self.assertEqual(status, 200, movement)
         from hex_facing import nearest_facing
         target_to_destination = (layout.center_position(destination).x - target.get_position().x,
@@ -516,7 +528,10 @@ class TestArenaMeleeAttack(unittest.TestCase):
             if index < 3:
                 self.assertEqual(movement["melee_action"]["status"], "executing")
         self.assertNotEqual(player.get_position(), original_position)
-        self.assertEqual(movement["melee_action"]["outcome"], "normal")
+        self.assertEqual(movement["melee_action"]["outcome"], "normal",
+            f"post-movement strike fixture missed: {movement['melee_action']!r}; "
+            f"player={player.get_position()} target={target.get_position()} "
+            f"distance={candidate.encounter.distance_between_beings(player.id, target.id)} reach={reach}")
         self.assertLess(target.get_hit_points(), target_hp_before)
         self.assertEqual(movement["time_seconds"], 5)
 

@@ -96,6 +96,94 @@ def draw_scenario():
 
 
 class TestArenaReadyWeapon(unittest.TestCase):
+    def test_equipped_start_draws_additional_sheathed_weapon_into_freed_hand_and_uses_same_identity(self):
+        session = GeneratedArenaSession(root_seed_factory=lambda: 20261205,
+                                        default_equipment_mode="equipped")
+        session.generate({**GENERATE, "equipment_mode": "equipped", "opponent_strategy": "none"})
+        candidate = session.active_candidate
+        player = candidate.participants[0].native.being
+        primary_id = next(identity for identity in player.current.body_parts.values()
+                          if identity is not None)
+        primary = candidate.universe.get_object_by_id(primary_id)
+        free_hand = next(hand for hand in ("left hand", "right hand")
+                         if player.current.body_parts.get(hand) is None)
+
+        # Authored fixture: one extra held Dagger temporarily occupies the
+        # free hand, while a distinct carried Dagger has explicit sheath
+        # provenance and is the Draw target.
+        blocker_id = candidate.encounter.make_weapon("Dagger", "Draw fixture hand blocker")
+        blocker = candidate.universe.get_object_by_id(blocker_id)
+        blocker.parent_container_id = player.id
+        player.add_possession(blocker_id)
+        player.weapons.append(blocker_id)
+        player.set_body_part_holds_object(free_hand, blocker_id)
+        target = add_authored_drawable_dagger(session, candidate, player, hand=free_hand)
+        # The helper opens the requested hand to author a lawful sheathed
+        # source. Restore the held fixture Object; the target remains carried.
+        player.current.body_parts[free_hand] = blocker_id
+
+        activate_authored_baseline(session)
+        target_handle, view = select_draw(session, target)
+        draw = next(row for row in view["action_catalog"]["entries"]
+                    if row["name"] == "Draw")
+        self.assertEqual(draw["status"], "unavailable")
+        self.assertIn("No explicitly modeled, free native", draw["reason"])
+        with self.assertRaisesRegex(ArenaBrowserRequestError, "No explicitly modeled, free native"):
+            session.choose_ready_weapon({"handle": target_handle, "hand": free_hand})
+
+        blocker_handle = session._view_handles[blocker_id]
+        session.choose_drop({"handle": blocker_handle})
+        dropped = session.advance_one_second()
+        self.assertEqual(dropped["time_seconds"], 1)
+        self.assertIsNone(player.current.body_parts[free_hand])
+        self.assertNotIn(blocker_id, player.weapons)
+        self.assertIsNone(blocker.parent_container_id)
+
+        target_handle, view = select_draw(session, target)
+        draw = next(row for row in view["action_catalog"]["entries"]
+                    if row["name"] == "Draw")
+        self.assertEqual(draw["status"], "available")
+        self.assertIn(free_hand, draw["hands"])
+        pending = session.choose_ready_weapon({"handle": target_handle, "hand": free_hand})
+        action_id = session._ready_weapon_action_id
+        self.assertEqual(pending["ready_weapon_action"]["duration_seconds"], 2)
+        pending_wire = session.save_encounter_bytes()
+        restored = GeneratedArenaSession()
+        loaded = restored.load_encounter_bytes(pending_wire)
+        self.assertEqual(loaded["ready_weapon_action"]["seconds_remaining"], 2)
+        for _ in range(2):
+            loaded = restored.advance_one_second()
+        restored_candidate = restored.active_candidate
+        restored_player = restored_candidate.participants[0].native.being
+        restored_target = restored_candidate.universe.get_object_by_id(target.id)
+        self.assertEqual(restored_player.current.body_parts[free_hand], target.id)
+        self.assertEqual(restored_target.parent_container_id, restored_player.id)
+        self.assertIn(target.id, restored_player.weapons)
+        self.assertEqual(loaded["ready_weapon_action"]["outcome"], "success")
+
+        selected = next(row for row in loaded["entities"]
+                        if row.get("category") == "being"
+                        and row["handle"] != loaded["player"]["handle"])
+        target_view = restored.inspect_entity({"handle": selected["handle"]})
+        swing = next(row for row in target_view["action_catalog"]["entries"]
+                     if row["name"] == "swing at being")
+        self.assertTrue(any(row["handle"] == restored._view_handles[target.id]
+                            for row in swing["weapon_options"]))
+        restored.choose_melee_strike({"handle": selected["handle"], "motion": "swing",
+                                     "weapon_handle": restored._view_handles[target.id]})
+        strike = restored._player_melee_action(
+            restored_candidate, restored_player)
+        self.assertEqual(strike.instrument_id, target.id)
+        self.assertNotEqual(strike.instrument_id, primary.id)
+        strike_wire = restored.save_encounter_bytes()
+        resumed = GeneratedArenaSession()
+        resumed.load_encounter_bytes(strike_wire)
+        resumed_strike = resumed._player_melee_action(
+            resumed.active_candidate,
+            resumed.active_candidate.participants[0].native.being)
+        self.assertEqual(resumed_strike.instrument_id, target.id)
+        self.assertEqual(resumed_strike.id, strike.id)
+
     def test_same_being_regrip_is_native_atomic_and_survives_fresh_process_load(self):
         session, candidate, player = arena(seed=20261173, unstarted=True)
         weapon_id = candidate.encounter.make_weapon("Dagger", "Regrip test Dagger")
@@ -783,6 +871,9 @@ print('restored-ground-panel-and-continued')"""
         self.assertEqual(entity["present_state"], "ground")
         session.choose_pickup({"handle": entity["handle"]})
         pickup_action_id = session._pickup_action_id
+        # The grounded tower shield's native mass requires the adopted
+        # two-second Pick up duration; planting did not reduce its weight.
+        session.advance_one_second()
         session.advance_one_second()
         shield = session.active_candidate.universe.get_object_by_id(shield_id)
         player = session.active_candidate.participants[0].native.being
@@ -792,7 +883,7 @@ print('restored-ground-panel-and-continued')"""
         self.assertIsNone(shield.geometry)
         self.assertIsNone(shield.visual_occlusion)
         self.assertNotIn(NATIVE_TOWER_SHIELD_PLANT_TAG, shield.current.tags)
-        self.assertEqual(session.active_candidate.encounter.inspect_committed(6)
+        self.assertEqual(session.active_candidate.encounter.inspect_committed(7)
             .action(pickup_action_id).facts.outcome, "success")
 
     def test_tower_shield_plant_publication_failure_rolls_back_for_identical_retry(self):
@@ -1240,7 +1331,7 @@ print(json.dumps({'outcome':a.resolution.outcome,'time':c.encounter.time,
     'weapon_id':w.id,'two_handed':a.two_handed,'ready':native_ready_preparation(w)}))
 """
         restored = subprocess.run([sys.executable, "-B", "-c", script, action.id, weapon_id],
-            input=saved, cwd=ROOT, capture_output=True, check=False, timeout=90)
+            input=saved, cwd=ROOT, capture_output=True, env=CHILD_ENV, check=False, timeout=90)
         self.assertEqual(restored.returncode, 0, restored.stderr.decode("utf-8", "replace"))
         result = json.loads(restored.stdout)
         # This regression establishes identity/readiness Save/Load and native
@@ -1439,7 +1530,7 @@ print(json.dumps({'weapon_id':w.id,'outcome':actions[0].resolution.outcome,
     'time':c.encounter.time,'ready':native_ready_preparation(w)}))
 """
         restored = subprocess.run([sys.executable, "-B", "-c", script, weapon.id],
-            input=consumed_wire, cwd=ROOT, capture_output=True, check=False, timeout=60)
+            input=consumed_wire, cwd=ROOT, capture_output=True, env=CHILD_ENV, check=False, timeout=60)
         self.assertEqual(restored.returncode, 0, restored.stderr.decode("utf-8", "replace"))
         evidence = json.loads(restored.stdout)
         self.assertEqual(evidence, {"weapon_id": weapon.id,
@@ -1586,18 +1677,18 @@ print(json.dumps({'weapon_id':w.id,'outcome':actions[0].resolution.outcome,
                 self.assertNotIn("anatomy", opponent_projection)
                 self.assertNotIn("body_parts", opponent_projection)
                 source = json.loads(candidate.participants[0].native.source_record_bytes)
-                scores = source["state"]["scores"]
+                scores = source["abilities"]["scores"]
                 self.assertEqual(player.get_abilities(), {
-                    "STR": scores[0], "INT": scores[1], "WIS": scores[2],
-                    "DEX": scores[3], "CON": scores[4], "CHA": scores[5],
-                    "FIT": scores[4]})
-                self.assertEqual(player.get_hit_points(), source["state"]["hps"])
+                    "STR": scores["Str"], "INT": scores["Int"], "WIS": scores["Wis"],
+                    "DEX": scores["Dex"], "CON": scores["Con"], "CHA": scores["Cha"],
+                    "FIT": scores["Con"]})
+                self.assertEqual(player.get_hit_points(), source["hit_points"])
                 self.assertEqual(player.get_experience(), 10000)
                 from measured_values import truncate_measurement
                 self.assertEqual(player.current.length,
-                                 truncate_measurement(source["state"]["height"]))
+                                 truncate_measurement(source["physical"]["height_inches"]))
                 self.assertEqual(player.current.weight,
-                                 truncate_measurement(source["state"]["weight"]))
+                                 truncate_measurement(source["physical"]["weight_pounds"]))
                 self.assertEqual(player.possessions, [])
                 self.assertEqual(player.weapons, [])
                 self.assertEqual(opponent.possessions, [])
@@ -1714,7 +1805,7 @@ print(json.dumps({'action_id':a.id,'weapon_id':w.id,'time':e.time,
 """
         restored = subprocess.run([sys.executable, "-B", "-c", script, action_id, weapon.id],
             input=session.save_encounter_bytes(), cwd=ROOT,
-            capture_output=True, check=False, timeout=60)
+            capture_output=True, env=CHILD_ENV, check=False, timeout=60)
         self.assertEqual(restored.returncode, 0, restored.stderr.decode("utf-8", "replace"))
         result = json.loads(restored.stdout)
         self.assertEqual(result["action_id"], action_id)
@@ -1805,14 +1896,20 @@ print(json.dumps({'action_id':a.id,'weapon_id':w.id,'time':e.time,
                 placement = candidate.ground_objects[0]
                 weapon = candidate.universe.get_object_by_id(placement.native_object_id)
                 layout = candidate.arena_map.layout
-                before_cell = layout.cell_at_position(player.get_position())
+                before_position = player.get_position()
                 before_time = candidate.encounter.time
                 session.choose_destination({"column": placement.column, "row": placement.row,
                     "rate": "walk", "facing_policy": "maintain"})
                 session.advance_one_second()
                 after_cell = layout.cell_at_position(player.get_position())
                 self.assertEqual(candidate.encounter.time, before_time + 1)
-                self.assertIn(after_cell, (before_cell, *layout.neighbors(before_cell)))
+                displacement = math.dist(player.get_position().as_tuple(),
+                                         before_position.as_tuple())
+                # The final native point is the authoritative movement state;
+                # a one-second subhex step need not map to a graph-neighbor
+                # under every exact hex-boundary convention.
+                self.assertLessEqual(displacement, 1.35)
+                self.assertIn(after_cell, layout.addresses())
                 self.assertEqual(weapon.parent_container_id, None)
                 self.assertNotIn(weapon.id, player.possessions)
                 self.assertIs(candidate.universe.get_object_by_id(weapon.id), weapon)

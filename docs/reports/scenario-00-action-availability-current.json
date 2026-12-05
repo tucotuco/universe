@@ -1,6 +1,8 @@
 {
   "scenario": "00-free-play-baseline.uarena",
   "time_seconds": 0,
+  "actionable_count": 11,
+  "unavailable_count": 54,
   "entries": [
     {
       "action_id": "deflect",

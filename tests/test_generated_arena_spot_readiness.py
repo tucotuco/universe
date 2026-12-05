@@ -25,7 +25,9 @@ from library import Library
 
 class TestGeneratedArenaSpotReadiness(unittest.TestCase):
     def _session(self):
-        session = GeneratedArenaSession(root_seed_factory=lambda: 20261107)
+        # This motion fixture needs a living actor under the current generated
+        # Being facts; the old seed could produce a native zero-HP candidate.
+        session = GeneratedArenaSession(root_seed_factory=lambda: 20261109)
         state = session.generate({
             "starting_experience": "0", "width_cells": "5", "height_cells": "5"})
         self.assertEqual(state["state"], "active")

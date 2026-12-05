@@ -8,6 +8,7 @@ __version__ = "test_Exertion.py 2024-03-29T02:21-03:00"
 import unittest
 import sys
 import os
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.abspath('../src'))
 
@@ -321,7 +322,10 @@ class TestExertion(unittest.TestCase):
         self.setUp()	
         self.assertFalse(self.exertion_tracker.check(0))
         self.assertFalse(self.exertion_tracker.check(1))
-        self.assertTrue(self.exertion_tracker.check(20))
+        # Ability 20 succeeds on a d20 result of 1–19; pin the die so the
+        # boundary is tested deterministically instead of relying on random.
+        with patch('utils.roll_dice', return_value=19):
+            self.assertTrue(self.exertion_tracker.check(20))
 
 if __name__ == '__main__':
     unittest.main()

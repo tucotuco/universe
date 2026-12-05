@@ -1,23 +1,23 @@
-"""Direct npcgen Arena candidate generation and bounded native Being import.
+"""Ingest current public NPC Generator records into Universe Beings.
 
-Only fields with an explicit source-to-native mapping are overlaid on an exact
-native race-template match. Generator class/level facts and the full source
-record remain provenance; no class mechanics or skill practice are inferred.
+The Generator owns generated facts and its canonical ``npcgen-npc`` record.
+Universe owns Arena invocation receipts, native template mapping and initial
+equipment realization.  Arena metadata is never written into the Generator
+record or presented as if the Generator had produced it.
 """
-
 from __future__ import annotations
 
 from dataclasses import dataclass
 import hashlib
 import json
 import math
-import re
+import tempfile
+from pathlib import Path
 
 from abilities import Abilities
 from being import BeingDefinition, BeingInstance
 from skill import Skills
 from universe import Universe
-from measured_values import is_truncated_measurement, truncate_measurement
 
 
 _ABILITY_ORDER = ("Str", "Int", "Wis", "Dex", "Con", "Cha")
@@ -27,10 +27,11 @@ _ABILITY_KEYWORDS = {
     "Str": "strength", "Int": "intelligence", "Wis": "wisdom",
     "Dex": "dexterity", "Con": "constitution", "Cha": "charisma",
 }
+_AGE_MINUTES_PER_YEAR = 365 * 24 * 60
 
 
 class ArenaNPCRefusal(ValueError):
-    """Structured, fail-closed refusal before a candidate is registered."""
+    """Structured, fail-closed refusal before a candidate Being is registered."""
 
     def __init__(self, code: str, message: str, *, details: dict | None = None):
         self.code = code
@@ -44,319 +45,255 @@ class ArenaNPCRefusal(ValueError):
 
 @dataclass(frozen=True)
 class ArenaNativeBeing:
-    """A registered native Being plus the complete immutable Generator record."""
+    """Native Being plus immutable Generator facts and Universe call receipt."""
 
     being: BeingInstance
     source_record_bytes: bytes
     source_sha256: str
-    engine_identity: dict
-    skills_status: dict
-    generated_items: dict | None = None
-    arena_ready_equipment: dict | None = None
+    generator_context: dict
+    generator_run: dict
 
 
 def _refuse(code: str, message: str, **details):
     raise ArenaNPCRefusal(code, message, details=details)
 
 
-def _positive_measure(value, field: str) -> float:
-    if type(value) not in (int, float):
-        _refuse("invalid_generator_record", f"{field} must be a finite positive number", field=field)
-    result = float(value)
-    if not math.isfinite(result) or result <= 0:
-        _refuse("invalid_generator_record", f"{field} must be a finite positive number", field=field)
-    return result
+def _canonical(value) -> bytes:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"),
+                      ensure_ascii=False, allow_nan=False).encode("utf-8")
 
 
-def _rank_entries(value, field: str) -> tuple[tuple[str, int], ...]:
-    if type(value) is not dict:
-        _refuse("invalid_generator_record", f"{field} must be a rank object", field=field)
-    if any(type(name) is not str for name in value):
-        _refuse("invalid_generator_record", f"{field} keys must be text", field=field)
-    rows = []
-    for name, rank in sorted(value.items()):
-        if type(name) is not str or not name.strip() or type(rank) is not int or rank <= 0:
-            _refuse("invalid_generator_record", f"{field} must contain named positive integer ranks",
-                    field=field, skill=name)
-        rows.append((name, rank))
-    return tuple(rows)
+def _rules_json_value(value):
+    if type(value) is dict:
+        return {key: _rules_json_value(row) for key, row in sorted(value.items())}
+    if type(value) in (list, tuple):
+        return [_rules_json_value(row) for row in value]
+    if type(value) in (set, frozenset):
+        rows = [_rules_json_value(row) for row in value]
+        return sorted(rows, key=lambda row: json.dumps(row, sort_keys=True, separators=(",", ":")))
+    return value
 
 
-def _validate_record(universe: Universe, candidate, requested_xp: int, seed: int,
-                     cost_modifiers: str, api):
-    """Validate generation semantics and every mapped field before construction."""
-    record = candidate.record
-    if type(record) is not dict or record.get("format") != "npcgen-npc" or record.get("schema_version") != 2:
-        _refuse("unsupported_record", "expected the current npcgen-npc schema v2 record")
-    identity = record.get("engine")
-    installed_identity = api.engine_identity()
-    if type(identity) is not dict or identity != installed_identity:
-        _refuse("engine_identity_mismatch", "candidate engine identity differs from the installed npcgen package")
+def npcgen_runtime_context(api=None) -> tuple[object, dict]:
+    """Return current public API and a Universe-observed runtime description.
 
-    generation = record.get("generation")
-    state = record.get("state")
-    sheet = record.get("sheet")
-    if type(generation) is not dict or type(state) is not dict or type(sheet) is not dict:
-        _refuse("invalid_generator_record", "generation, state, and sheet objects are required")
-    if (type(generation.get("seed")) is not int or generation.get("seed") != seed
-            or type(state.get("seed")) is not int or state.get("seed") != seed):
-        _refuse("generation_mismatch", "candidate seed does not match the requested seed")
-    if (type(generation.get("starting_experience")) is not int
-            or generation.get("starting_experience") != requested_xp
-            or generation.get("starting_experience_meaning") != "arena-starting-total"):
-        _refuse("experience_mismatch", "Generator record does not preserve the exact requested Arena starting total")
-    xp_slots = state.get("xps")
-    if type(xp_slots) is not list or any(type(value) is not int or value < 0 for value in xp_slots):
-        _refuse("invalid_class_experience", "class XP slots must be nonnegative integers")
-    if sum(xp_slots) != requested_xp:
-        _refuse("experience_mismatch", "integer class XP slots do not sum to the requested total",
-                requested=requested_xp, actual=sum(xp_slots))
-    classes, levels = state.get("classes"), state.get("levels")
-    if (type(classes) is not list or type(levels) is not list
-            or len(classes) != len(xp_slots) or len(levels) != len(xp_slots)):
-        _refuse("invalid_class_state", "class, XP, and level arrays must be parallel")
-    rules = api.default_rules()
-    for slot, (class_id, level) in enumerate(zip(classes, levels)):
-        if type(class_id) is not int or not 0 <= class_id < len(rules.classes):
-            _refuse("invalid_class_state", "class slot is outside installed Generator rules", slot=slot)
-        if type(level) is not int or level < 0:
-            _refuse("invalid_class_state", "class levels must be nonnegative integers", slot=slot)
-
-    class_allocations = tuple({
-        "id": class_id, "name": rules.classes[class_id].name,
-        "level": level, "experience": xp_slots[slot],
-    } for slot, (class_id, level) in enumerate(zip(classes, levels)))
-
-    source_status = generation.get("skill_resolution")
-    if (type(source_status) is not dict or source_status.get("policy") != "resolve_skills_by_age"
-            or source_status.get("cost_modifiers") != cost_modifiers
-            or source_status != candidate.skills_status):
-        _refuse("skill_status_mismatch", "candidate skill-resolution status does not match its generation request")
-    if source_status.get("status") != "resolved":
-        reason = source_status.get("reason")
-        reason_text = reason if isinstance(reason, str) else ""
-        age_unavailable = (
-            "has no starting-skill age class" in reason_text
-            and reason_text.startswith("NPC age category ")
-        )
-        _refuse("skill_profile_unresolved", "Generator did not resolve an age-derived skill profile",
-                reason=reason, cost_modifiers=cost_modifiers,
-                age=sheet.get("age") if type(sheet.get("age")) is dict else None,
-                age_unavailable=age_unavailable)
-    source_skills = state.get("skills")
-    if type(source_skills) is not dict or set(source_skills) != {"skills", "weapon_skills"}:
-        _refuse("skill_profile_unresolved", "resolved candidate must contain ordinary and weapon skill maps")
-    if sheet.get("skills") != source_skills:
-        _refuse("invalid_generator_record", "sheet.skills disagrees with authoritative state.skills")
-    ordinary = _rank_entries(source_skills["skills"], "state.skills.skills")
-    weapons = _rank_entries(source_skills["weapon_skills"], "state.skills.weapon_skills")
-    library = universe.library
-    if (library is None or library.skill_dictionary is None or library.weapon_dictionary is None
-            or library.being_dictionary is None):
-        _refuse("native_dictionary_unavailable", "Universe Being, skill, and weapon dictionaries must be configured")
-    for name, _rank in ordinary:
-        if library.skill_dictionary.get_skill_definition(name) is None:
-            _refuse("unsupported_skill", "Generator skill has no native definition", skill=name)
-    for name, _rank in weapons:
-        if (library.weapon_dictionary.get_object_definition(name) is None
-                or library.skill_dictionary.get_skill_definition(name) is None):
-            _refuse("unsupported_weapon_skill", "Generator weapon rank has no native weapon/skill definition",
-                    skill=name)
-
-    scores = state.get("scores")
-    sheet_scores = sheet.get("abilities", {}).get("scores") if type(sheet.get("abilities")) is dict else None
-    if (type(scores) is not list or len(scores) != len(_ABILITY_ORDER)
-            or type(sheet_scores) is not dict or set(sheet_scores) != set(_ABILITY_ORDER)):
-        _refuse("invalid_abilities", "six named Generator ability scores are required")
-    ability_values = {}
-    for key, score in zip(_ABILITY_ORDER, scores):
-        if type(score) is not int or score <= 0 or sheet_scores.get(key) != score:
-            _refuse("invalid_abilities", "state and sheet ability scores must agree as positive integers",
-                    ability=key)
-        ability_values[_ABILITY_KEYWORDS[key]] = score
-
-    initial_hp = state.get("hps")
-    if type(initial_hp) is not int or initial_hp < 0 or sheet.get("hit_points") != initial_hp:
-        _refuse("invalid_hit_points", "state.hps and sheet.hit_points must agree as a nonnegative integer")
-    source_height = _positive_measure(state.get("height"), "state.height")
-    source_weight = _positive_measure(state.get("weight"), "state.weight")
-    age = sheet.get("age")
-    if (type(age) is not dict or type(age.get("age")) not in (int, float)
-            or not math.isfinite(age["age"]) or age["age"] < 0
-            or type(age.get("category")) is not str or not age["category"].strip()
-            or type(age.get("birthday")) is not dict
-            or age.get("height_inches") != round(source_height, 2)
-            or age.get("weight_pounds") != round(source_weight, 2)):
-        _refuse("invalid_measurements", "source age/measurements disagree with their sheet projections")
-    height = truncate_measurement(source_height)
-    weight = truncate_measurement(source_weight)
-    initial_profile = {
+    This is not an ``engine_identity`` claimed by npcgen. It records the public
+    package version and configuration that Universe observed before calling it.
+    """
+    try:
+        import npcgen
+        from npcgen import api as public_api
+    except ImportError as exc:
+        _refuse("npcgen_unavailable", "install the npcgen package before Arena initialization",
+                error=str(exc))
+    api = public_api if api is None else api
+    if (not callable(getattr(api, "generate", None))
+            or not callable(getattr(api, "export_record", None))
+            or not callable(getattr(api, "export_json", None))
+            or not callable(getattr(api, "default_rules", None))):
+        _refuse("npcgen_public_api_unavailable",
+                "installed npcgen package lacks its current public generation and record APIs")
+    package_version = getattr(npcgen, "__version__", None)
+    if type(package_version) is not str or not package_version.strip():
+        _refuse("npcgen_version_unavailable", "npcgen package does not publish its source version")
+    try:
+        rules = api.default_rules()
+        raw_rules = rules.raw
+        rules_digest = "sha256:" + hashlib.sha256(_canonical(_rules_json_value(raw_rules))).hexdigest()
+    except Exception as exc:
+        _refuse("npcgen_rules_unavailable", "could not inspect current public npcgen rules",
+                error=type(exc).__name__, reason=str(exc)[:256])
+    return api, {
+        "format": "universe-observed-npcgen-runtime",
         "schema_version": 1,
-        "age_years": truncate_measurement(float(age["age"])),
-        "age_category": age["category"],
-        "birthday": dict(age["birthday"]),
-        "class_allocations": class_allocations,
-        "initial_total_experience": requested_xp,
-        "initial_skills": {
-            "ordinary": tuple(ordinary),
-            "weapons": tuple(weapons),
-            "resolution": dict(source_status),
-        },
+        "package": "npcgen",
+        "package_version": package_version,
+        "rules_sha256": rules_digest,
     }
 
-    race_index = state.get("race")
-    race_name = sheet.get("identity", {}).get("race") if type(sheet.get("identity")) is dict else None
-    if (type(race_index) is not int or not 0 <= race_index < len(rules.races)
-            or rules.races[race_index] != race_name):
-        _refuse("invalid_race", "source race index and name do not agree with installed Generator rules")
-    if type(state.get("name")) is not str or not state["name"].strip():
-        _refuse("invalid_name", "state.name must be nonempty text")
 
-    being_dictionary = library.being_dictionary
-    native_names = [name for name in being_dictionary.objects if name.casefold() == race_name.casefold()]
-    if len(native_names) != 1:
-        _refuse("unsupported_native_race", "source race has no unique case-insensitive native Being definition",
-                source_race=race_name, matches=native_names)
-    template = being_dictionary.get_object_definition(native_names[0])
-    if not isinstance(template, BeingDefinition):
-        _refuse("unsupported_native_race", "matched native definition is not a BeingDefinition",
-                source_race=race_name, native_type=native_names[0])
-    if (template.armor_id is not None
-            or type(template.body_parts) is not dict
-            or any(type(slot) is not str or not slot.strip()
-                   or occupant is not None and type(occupant) is not str
-                   for slot, occupant in template.body_parts.items())):
-        _refuse("unsupported_native_template", "native race template anatomy or equipment is malformed")
-    if any(occupant is not None for occupant in template.body_parts.values()):
-        _refuse("unsupported_native_template", "native race template has equipment that cannot be mapped")
+def _rank_entries(value, field):
+    if type(value) is not dict:
+        _refuse("invalid_generator_record", f"{field} must be an object")
+    result = []
+    for name, level in sorted(value.items()):
+        if (type(name) is not str or not name.strip()
+                or type(level) not in (int, float) or not math.isfinite(level) or level < 0):
+            _refuse("invalid_generator_record", f"{field} contains an invalid skill rank", skill=name)
+        result.append((name, level))
+    return tuple(result)
 
+
+def _current_source_record(api, npc) -> tuple[dict, bytes]:
+    try:
+        record = api.export_record(npc)
+        record_bytes = api.export_json(npc).encode("utf-8")
+        parsed = json.loads(record_bytes, parse_constant=lambda value: (_ for _ in ()).throw(
+            ValueError(f"non-finite value {value}")))
+    except Exception as exc:
+        _refuse("generator_export_refused", "current npcgen public export failed",
+                error=type(exc).__name__, reason=str(exc)[:256])
+    if type(record) is not dict or parsed != record:
+        _refuse("generator_export_mismatch",
+                "npcgen export_record and export_json disagree on the generated facts")
+    if record.get("format") != "npcgen-npc" or record.get("schema_version") != 6:
+        _refuse("unsupported_record", "expected the current canonical npcgen-npc schema v6")
+    return record, record_bytes
+
+
+def _prepare_profile(record, requested_xp):
+    identity = record["identity"]
+    physical = record["physical"]
+    classes = record["classes"]
+    total_xp = sum(row["experience"] for row in classes)
+    if not math.isclose(total_xp, requested_xp, rel_tol=0.0, abs_tol=1e-8):
+        _refuse("experience_mismatch", "Generator class experience does not equal the requested Arena total",
+                requested=requested_xp, actual=total_xp)
+    skills = record["skills"]
+    if skills is None:
+        initial_skills = {"status": "unresolved", "ordinary": (), "weapons": ()}
+    else:
+        if type(skills) is not dict or set(skills) != {"skills", "weapon_skills"}:
+            _refuse("invalid_generator_record", "resolved npcgen skills do not have their canonical shape")
+        initial_skills = {
+            "status": "resolved",
+            "ordinary": _rank_entries(skills["skills"], "skills.skills"),
+            "weapons": _rank_entries(skills["weapon_skills"], "skills.weapon_skills"),
+        }
     return {
-        "record": record,
-        "record_bytes": api.export_json(candidate.npc).encode("utf-8"),
-        "identity": identity,
-        "status": dict(source_status),
-        "template": template,
-        "name": state["name"],
-        "height": height,
-        "weight": weight,
-        "hit_points": initial_hp,
-        "experience": requested_xp,
-        "initial_profile": initial_profile,
-        "abilities": ability_values,
-        "ordinary_ranks": ordinary,
-        "weapon_ranks": weapons,
+        "schema_version": 2,
+        "source_format": record["format"],
+        "source_schema_version": record["schema_version"],
+        "age_minutes": record["age_minutes"],
+        "age_years": record["age_minutes"] / _AGE_MINUTES_PER_YEAR,
+        "age_category": None,
+        "birthday": None,
+        "class_allocations": tuple({
+            "name": row["name"], "level": row["level"], "experience": row["experience"]
+        } for row in classes),
+        "initial_total_experience": requested_xp,
+        "initial_skills": initial_skills,
+        # The record is preserved whole, including generated but not natively
+        # realizable possession descriptions and unknown skill status.
+        "generated_possessions": record["possessions"],
+        "race": identity["race"],
+        "subrace": identity["subrace"],
+        "height_inches": physical["height_inches"],
+        "weight_pounds": physical["weight_pounds"],
     }
 
 
-def prepare_npcgen_arena_being(universe: Universe, *, seed: int, starting_experience: int,
-                               cost_modifiers: str, class_index: int | None = None,
-                               arena_ready_equipment: bool = False) -> ArenaNativeBeing:
-    """Generate and validate one supported native Being without registry mutation.
+def prepare_npcgen_arena_being(universe: Universe, *, seed: int,
+                               starting_experience: int, class_index: int | None = None,
+                               api=None, runtime_context: dict | None = None) -> ArenaNativeBeing:
+    """Call current ``npcgen.api.generate`` and map its canonical v6 facts.
 
-    The cost policy is mandatory and passed through unchanged. The supplied
-    Universe provides native dictionaries only; the returned Being stays detached.
+    Arena-specific equipment is realized by Universe after Being creation.
     """
     if not isinstance(universe, Universe):
         raise TypeError("universe must be a native Universe")
-    if type(seed) is not int:
-        _refuse("invalid_request", "seed must be an integer")
+    if type(seed) is not int or seed < 0:
+        _refuse("invalid_request", "seed must be a nonnegative integer")
     if type(starting_experience) is not int or starting_experience < 0:
         _refuse("invalid_request", "starting_experience must be a nonnegative integer")
-    if cost_modifiers not in ("neutral", "character"):
-        _refuse("invalid_request", "cost_modifiers must explicitly be 'neutral' or 'character'")
+    api, observed_context = npcgen_runtime_context(api)
+    if runtime_context is not None and runtime_context != observed_context:
+        _refuse("npcgen_runtime_context_mismatch",
+                "supplied runtime description differs from the currently loaded public npcgen API")
     try:
-        from npcgen import api
-    except ImportError as exc:
-        _refuse("npcgen_unavailable", "install the npcgen package before Arena candidate generation",
-                error=str(exc))
-    try:
-        candidate = api.generate_arena_candidate(
-            seed, starting_experience, class_index=class_index, cost_modifiers=cost_modifiers)
+        npc = api.generate(seed=seed, class_index=class_index,
+                           starting_experience=starting_experience)
+        record, record_bytes = _current_source_record(api, npc)
+    except ArenaNPCRefusal:
+        raise
     except (TypeError, ValueError, IndexError) as exc:
         _refuse("generator_refusal", "npcgen rejected the Arena generation request", error=str(exc))
 
-    fields = _validate_record(universe, candidate, starting_experience, seed, cost_modifiers, api)
-    record_bytes = fields["record_bytes"]
-    if json.loads(record_bytes) != fields["record"]:
-        _refuse("record_mismatch", "npcgen API record and canonical JSON export disagree")
-    try:
-        validate_npcgen_source_record(record_bytes)
-    except ValueError as exc:
-        _refuse("invalid_complete_generator_record",
-                "complete npcgen specification did not round-trip through its native current schema",
-                reason=str(exc)[:512])
-
-    definition = fields["template"].copy()
-    # Native templates intentionally leave several common human Being races
-    # blank. The Generator profile has already been validated against this
-    # exact template name, so retain its native race category when present and
-    # otherwise use the matched template's own type as the supported category.
-    # This keeps Human movement inputs authoritative without overwriting
-    # aliases such as High elf -> Elf from the native dictionary.
-    if (definition.race is None
-            and type(definition.obj_type) is str
+    identity = record["identity"]
+    state = record["abilities"]
+    classes = record["classes"]
+    race_name = identity["race"]
+    native_names = [name for name in universe.library.being_dictionary.objects
+                    if name.casefold() == race_name.casefold()]
+    if len(native_names) != 1:
+        _refuse("unsupported_native_race", "generated race has no unique native Being definition",
+                source_race=race_name, matches=native_names)
+    template = universe.library.being_dictionary.get_object_definition(native_names[0])
+    if not isinstance(template, BeingDefinition):
+        _refuse("unsupported_native_race", "matched native definition is not a BeingDefinition",
+                source_race=race_name)
+    if (template.armor_id is not None or type(template.body_parts) is not dict
+            or any(value is not None for value in template.body_parts.values())):
+        _refuse("unsupported_native_template", "native race template has occupied or malformed anatomy")
+    definition = template.copy()
+    if (definition.race is None and type(definition.obj_type) is str
             and definition.obj_type.strip().casefold() in _MOVEMENT_RACE_CATEGORIES):
         definition.race = definition.obj_type
-    definition.length = fields["height"]
-    definition.weight = fields["weight"]
-    definition.hit_points = fields["hit_points"]
-    definition.experience = fields["experience"]
-    definition.abilities = Abilities(**fields["abilities"])
-    skills = Skills()
-    for skill_name, level in fields["ordinary_ranks"]:
-        skills.set_skill_level(universe.library.skill_dictionary, skill_name, level)
-    for weapon_name, level in fields["weapon_ranks"]:
-        skills.set_weapon_skill_level(universe.library.weapon_dictionary, weapon_name, level)
-    definition.skills = skills
 
-    being = BeingInstance(definition, name=fields["name"])
-    being._arena_initial_profile = fields["initial_profile"]
-    generated_items = None
-    arena_items = getattr(api, "arena_items", None)
-    if callable(arena_items):
-        try:
-            generated_items = arena_items(candidate.npc)
-        except Exception as exc:
-            _refuse("generator_items_refused", "npcgen typed possession projection was refused",
-                    error=type(exc).__name__, reason=str(exc)[:256])
-        if (type(generated_items) is not dict
-                or generated_items.get("format") != "npcgen-arena-items"
-                or generated_items.get("schema_version") != 1):
-            _refuse("generator_items_unsupported", "npcgen returned an unsupported typed possession projection")
+    scores = state["scores"]
+    if type(scores) is not dict or set(scores) != set(_ABILITY_ORDER):
+        _refuse("invalid_abilities", "npcgen canonical record must contain all six named ability scores")
+    ability_values = {_ABILITY_KEYWORDS[key]: scores[key] for key in _ABILITY_ORDER}
+    # Native Abilities supports the six ordinary scores only. Preserve any
+    # exceptional-strength fact verbatim in the canonical Generator record;
+    # do not silently feed it into an unrelated constructor field.
+    definition.length = record["physical"]["height_inches"]
+    definition.weight = record["physical"]["weight_pounds"]
+    definition.hit_points = record["hit_points"]
+    definition.experience = sum(row["experience"] for row in classes)
+    definition.abilities = Abilities(**ability_values)
 
-    ready_equipment = None
-    if arena_ready_equipment:
-        try:
-            from arena_initial_equipment import (
-                ArenaInitialEquipmentRefusal, prepare_arena_ready_specification)
-            ready_equipment = prepare_arena_ready_specification(
-                ArenaNativeBeing(
-                    being=being, source_record_bytes=record_bytes,
-                    source_sha256=hashlib.sha256(record_bytes).hexdigest(),
-                    engine_identity=dict(fields["identity"]),
-                    skills_status=fields["status"], generated_items=generated_items),
-                universe, api, candidate, seed)
-        except ArenaInitialEquipmentRefusal as exc:
-            code = "unsupported_equipment_anatomy" if "hand" in str(exc).lower() else "arena_ready_refused"
-            _refuse(code, "npcgen Arena-ready equipment could not be represented natively", reason=str(exc))
+    source_skills = record["skills"]
+    native_skills = Skills()
+    if source_skills is not None:
+        for skill_name, level in _rank_entries(source_skills["skills"], "skills.skills"):
+            if universe.library.skill_dictionary.get_skill_definition(skill_name) is None:
+                _refuse("unsupported_skill", "generated skill has no native definition", skill=skill_name)
+            native_skills.set_skill_level(universe.library.skill_dictionary, skill_name, level)
+        for weapon_name, level in _rank_entries(source_skills["weapon_skills"], "skills.weapon_skills"):
+            if (universe.library.weapon_dictionary.get_object_definition(weapon_name) is None
+                    or universe.library.skill_dictionary.get_skill_definition(weapon_name) is None):
+                _refuse("unsupported_weapon_skill", "generated weapon skill has no native mapping",
+                        skill=weapon_name)
+            native_skills.set_weapon_skill_level(universe.library.weapon_dictionary, weapon_name, level)
+    definition.skills = native_skills
 
-    return ArenaNativeBeing(
-        being=being,
-        source_record_bytes=record_bytes,
-        source_sha256=hashlib.sha256(record_bytes).hexdigest(),
-        engine_identity=dict(fields["identity"]),
-        skills_status=fields["status"],
-        generated_items=generated_items,
-        arena_ready_equipment=ready_equipment,
-    )
+    being = BeingInstance(definition, name=identity["name"])
+    initial_profile = _prepare_profile(record, starting_experience)
+    being._arena_initial_profile = initial_profile
+    digest = hashlib.sha256(record_bytes).hexdigest()
+    runtime_context = dict(observed_context)
+    run = {
+        "format": "universe-observed-npcgen-invocation",
+        "schema_version": 1,
+        "api": "npcgen.api.generate",
+        "request": {"seed": seed, "class_index": class_index,
+                    "starting_experience": starting_experience},
+        # These two values are copied from the public runtime NPC result; they
+        # are not inserted into npcgen's canonical schema-v6 record.
+        "result_seed": getattr(npc, "seed", None),
+        "result_generation": dict(getattr(npc, "generation", {})),
+        "source_record_sha256": digest,
+    }
+    if run["result_seed"] != seed:
+        _refuse("generation_mismatch", "public NPC result seed differs from the seed passed by Universe")
+    if (run["result_generation"].get("starting_experience") != starting_experience
+            or run["result_generation"].get("starting_experience_meaning") != "arena-starting-total"):
+        _refuse("experience_mismatch", "public NPC result does not attest the requested starting XP semantics")
+    try:
+        validate_npcgen_invocation(runtime_context, run, record_bytes, starting_experience)
+    except ValueError as exc:
+        _refuse("invalid_generator_invocation", "public NPC result does not match its observed API invocation",
+                reason=str(exc))
+
+    return ArenaNativeBeing(being, record_bytes, digest, runtime_context, run)
 
 
-def generate_npcgen_arena_being(universe: Universe, *, seed: int, starting_experience: int,
-                                cost_modifiers: str, class_index: int | None = None) -> ArenaNativeBeing:
-    """Generate through installed ``npcgen.api`` and register one supported native Being."""
-    result = prepare_npcgen_arena_being(
-        universe, seed=seed, starting_experience=starting_experience,
-        cost_modifiers=cost_modifiers, class_index=class_index)
+def generate_npcgen_arena_being(universe: Universe, *, seed: int,
+                                starting_experience: int, class_index: int | None = None) -> ArenaNativeBeing:
+    """Generate and register a native Being from the current public NPC API."""
+    result = prepare_npcgen_arena_being(universe, seed=seed,
+        starting_experience=starting_experience, class_index=class_index)
     if universe.get_object_by_id(result.being.id) is not None:
         _refuse("native_identity_collision", "generated native Being identity already exists")
     universe.add_object(result.being)
@@ -365,163 +302,145 @@ def generate_npcgen_arena_being(universe: Universe, *, seed: int, starting_exper
     return result
 
 
-def validate_arena_initial_profile(profile, source_record_bytes):
-    """Validate the native initial-profile record against preserved source data."""
-    validate_npcgen_source_record(source_record_bytes)
-    validate_arena_initial_profile_record(profile)
-    if type(profile) is not dict or set(profile) != {
-            "schema_version", "age_years", "age_category", "birthday",
-            "class_allocations", "initial_total_experience", "initial_skills"}:
-        raise ValueError("Arena initial character profile has an unsupported schema")
-    if profile["schema_version"] != 1:
-        raise ValueError("Arena initial character profile version is unsupported")
+def validate_npcgen_source_record(source_record_bytes):
+    """Validate a retained current record through npcgen's documented public loader."""
+    if type(source_record_bytes) is not bytes or not source_record_bytes:
+        raise ValueError("npcgen source record must be nonempty UTF-8 bytes")
     try:
-        record = json.loads(source_record_bytes.decode("utf-8"))
-        generation, state, sheet = record["generation"], record["state"], record["sheet"]
-        age = sheet["age"]
-        skills = state["skills"]
-    except (AttributeError, UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError) as exc:
-        raise ValueError("Arena initial profile source record is malformed") from exc
-    if (type(age) is not dict or type(age.get("age")) not in (int, float)
-            or not is_truncated_measurement(profile["age_years"])
-            or profile["age_years"] != truncate_measurement(float(age["age"]))
-            or profile["age_category"] != age.get("category")
-            or profile["birthday"] != age.get("birthday")):
-        raise ValueError("Arena age record disagrees with its preserved Generator source")
-    allocations = profile["class_allocations"]
-    if type(allocations) not in (tuple, list) or not (
-            len(allocations) == len(state.get("classes", ()))
-            == len(state.get("levels", ())) == len(state.get("xps", ()))):
-        raise ValueError("Arena class allocations are not parallel to the source profile")
-    for row, class_id, level, experience in zip(
-            allocations, state["classes"], state["levels"], state["xps"]):
-        if (type(row) is not dict or set(row) != {"id", "name", "level", "experience"}
-                or row["id"] != class_id or row["level"] != level
-                or row["experience"] != experience
-                or type(row["name"]) is not str or not row["name"].strip()):
-            raise ValueError("Arena class allocation disagrees with its source XP/level slots")
-    if (profile["initial_total_experience"] != generation.get("starting_experience")
-            or type(profile["initial_total_experience"]) is not int
-            or sum(state.get("xps", ())) != profile["initial_total_experience"]):
-        raise ValueError("Arena initial class XP allocations disagree with the source total")
-    initial_skills = profile["initial_skills"]
-    if type(initial_skills) is not dict or set(initial_skills) != {
-            "ordinary", "weapons", "resolution"} or type(skills) is not dict:
-        raise ValueError("Arena explicit initial skills are malformed")
-    expected_ordinary = tuple(sorted(skills.get("skills", {}).items()))
-    expected_weapons = tuple(sorted(skills.get("weapon_skills", {}).items()))
-    if (initial_skills["ordinary"] != expected_ordinary
-            or initial_skills["weapons"] != expected_weapons
-            or initial_skills["resolution"] != generation.get("skill_resolution")):
-        raise ValueError("Arena explicit initial skill ranks disagree with Generator provenance")
+        record = json.loads(source_record_bytes.decode("utf-8"),
+            object_pairs_hook=_unique_object,
+            parse_constant=lambda value: (_ for _ in ()).throw(ValueError(
+                f"non-finite NPC Generator value {value}")))
+        if type(record) is not dict or record.get("format") != "npcgen-npc" or record.get("schema_version") != 6:
+            raise ValueError("expected current npcgen-npc schema v6")
+        from npcgen import api
+        with tempfile.TemporaryDirectory(prefix="universe-npcgen-record-") as directory:
+            path = Path(directory) / "source-being.json"
+            api.save_being(record, path)
+            validated = api.load_being(path)
+        if validated != record:
+            raise ValueError("npcgen public load changed the canonical record")
+        return record
+    except Exception as exc:
+        raise ValueError(f"current npcgen source record is invalid: {type(exc).__name__}: {exc}") from exc
+
+
+def _unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate NPC Generator field {key!r}")
+        result[key] = value
+    return result
+
+
+def validate_npcgen_invocation(runtime_context, run, source_record_bytes, expected_xp=None):
+    """Validate Universe's observation of the current public API invocation.
+
+    These values are not embedded in or attributed to the Generator record.
+    """
+    record = validate_npcgen_source_record(source_record_bytes)
+    if (type(runtime_context) is not dict or set(runtime_context) != {
+            "format", "schema_version", "package", "package_version", "rules_sha256"}
+            or runtime_context.get("format") != "universe-observed-npcgen-runtime"
+            or runtime_context.get("schema_version") != 1
+            or runtime_context.get("package") != "npcgen"
+            or type(runtime_context.get("package_version")) is not str
+            or not runtime_context["package_version"].strip()
+            or type(runtime_context.get("rules_sha256")) is not str
+            or len(runtime_context["rules_sha256"]) != 71
+            or not runtime_context["rules_sha256"].startswith("sha256:")
+            or any(ch not in "0123456789abcdef" for ch in runtime_context["rules_sha256"][7:])):
+        raise ValueError("observed npcgen runtime context is malformed")
+    if (type(run) is not dict or set(run) != {
+            "format", "schema_version", "api", "request", "result_seed",
+            "result_generation", "source_record_sha256"}
+            or run.get("format") != "universe-observed-npcgen-invocation"
+            or run.get("schema_version") != 1 or run.get("api") != "npcgen.api.generate"
+            or run.get("source_record_sha256") != hashlib.sha256(source_record_bytes).hexdigest()):
+        raise ValueError("observed npcgen invocation record is malformed")
+    request = run["request"]
+    if (type(request) is not dict or set(request) != {"seed", "class_index", "starting_experience"}
+            or type(request["seed"]) is not int or request["seed"] < 0
+            or request["class_index"] is not None and type(request["class_index"]) is not int
+            or type(request["starting_experience"]) is not int or request["starting_experience"] < 0
+            or expected_xp is not None and request["starting_experience"] != expected_xp
+            or run["result_seed"] != request["seed"]):
+        raise ValueError("observed npcgen request does not match its returned seed or Arena XP")
+    generation = run["result_generation"]
+    if (type(generation) is not dict
+            or generation.get("mode") not in ("random", "class")
+            or generation.get("starting_experience") != request["starting_experience"]
+            or generation.get("starting_experience_meaning") != "arena-starting-total"
+            or (request["class_index"] is None) != (generation["mode"] == "random")):
+        raise ValueError("NPC result generation facts disagree with Universe's public API call")
+    total_xp = sum(row["experience"] for row in record["classes"])
+    if not math.isclose(total_xp, request["starting_experience"], rel_tol=0.0, abs_tol=1e-8):
+        raise ValueError("canonical npcgen class experience does not equal the observed request")
     return True
 
 
-def validate_npcgen_source_record(source_record_bytes):
-    """Validate every retained schema field without invoking or regenerating npcgen."""
-    def unique_pairs(pairs):
-        out = {}
-        for key, value in pairs:
-            if key in out:
-                raise ValueError(f"duplicate NPC Generator field {key!r}")
-            out[key] = value
-        return out
+def validate_arena_initial_profile(profile, source_record_bytes):
+    """Validate Universe's derived profile against the immutable current record."""
+    record = validate_npcgen_source_record(source_record_bytes)
+    validate_arena_initial_profile_record(profile)
+    expected = json.loads(json.dumps(_prepare_profile(record, profile["initial_total_experience"]),
+                                    ensure_ascii=False, allow_nan=False))
     try:
-        record = json.loads(source_record_bytes.decode("utf-8"),
-            object_pairs_hook=unique_pairs,
-            parse_constant=lambda value: (_ for _ in ()).throw(ValueError(
-                f"non-finite NPC Generator value {value}")))
-    except Exception as exc:
-        raise ValueError(f"complete npcgen source record is malformed: {exc}") from exc
-    root_fields = {"format", "schema_version", "engine", "generation", "edits", "state", "sheet", "notes"}
-    state_fields = {"name", "classes", "xps", "levels", "race", "subrace", "sex", "scores",
-                    "exc_str", "age", "month", "day", "height", "weight", "hps", "psionics",
-                    "possessions", "family", "seed", "skills"}
-    sheet_fields = {"identity", "abilities", "age", "classes", "hit_points", "skills",
-                    "psionics", "possessions", "family"}
-    if (type(record) is not dict or set(record) != root_fields
-            or record.get("format") != "npcgen-npc" or record.get("schema_version") != 2
-            or type(record.get("engine")) is not dict
-            or set(record["engine"]) != {"name", "version", "rules_hash"}
-            or record["engine"].get("name") != "npcgen"
-            or type(record["engine"].get("version")) is not str
-            or not record["engine"]["version"]
-            or type(record["engine"].get("rules_hash")) is not str
-            or not re.fullmatch(r"sha256:[0-9a-f]{64}", record["engine"]["rules_hash"])
-            or type(record.get("state")) is not dict or set(record["state"]) != state_fields
-            or type(record.get("sheet")) is not dict or set(record["sheet"]) != sheet_fields
-            or type(record.get("generation")) is not dict
-            or type(record.get("edits")) is not list or type(record.get("notes")) is not dict):
-        raise ValueError("complete npcgen source record differs from the supported current v2 schema")
-    generation, state, sheet = record["generation"], record["state"], record["sheet"]
-    if (generation.get("seed") != state.get("seed")
-            or type(generation.get("seed")) is not int
-            or generation.get("mode") not in ("random", "class")
-            or type(generation.get("starting_experience")) is not int
-            or generation.get("starting_experience_meaning") != "arena-starting-total"
-            or type(generation.get("skill_resolution")) is not dict
-            or generation["skill_resolution"].get("status") not in ("resolved", "unresolved")
-            or type(state.get("classes")) is not list or type(state.get("xps")) is not list
-            or type(state.get("levels")) is not list
-            or not (len(state["classes"]) == len(state["xps"]) == len(state["levels"]))
-            or any(type(value) is not int or value < 0 for value in state["xps"])
-            or sum(state["xps"]) != generation["starting_experience"]
-            or state.get("skills") != sheet.get("skills")
-            or type(sheet.get("classes")) is not list
-            or len(sheet["classes"]) != len(state["classes"])
-            or any(type(row) is not str for row in record["notes"].values())):
-        raise ValueError("complete npcgen source record contains inconsistent generated fields")
-    expected_notes = {"identity", "abilities", "age", "classes", "hit_points", "psionics",
-                      "possessions", "family", "general"}
-    if set(record["notes"]) != expected_notes:
-        raise ValueError("complete npcgen source note sections are incompatible")
-    return record
+        actual = json.loads(json.dumps(profile, ensure_ascii=False, allow_nan=False))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Arena initial profile is not JSON-representable") from exc
+    if actual != expected:
+        raise ValueError("Arena initial profile disagrees with the canonical Generator facts")
+    return True
 
 
 def validate_arena_initial_profile_record(profile):
-    """Validate the closed serializable shape of the Arena's initial profile."""
     if type(profile) is not dict or set(profile) != {
-            "schema_version", "age_years", "age_category", "birthday",
-            "class_allocations", "initial_total_experience", "initial_skills"}:
-        raise ValueError("Arena initial profile has an unsupported schema")
-    if (type(profile["schema_version"]) is not int or profile["schema_version"] != 1
-            or not is_truncated_measurement(profile["age_years"])
-            or type(profile["age_category"]) is not str or not profile["age_category"].strip()
-            or type(profile["birthday"]) is not dict
-            or not profile["birthday"]
-            or any(type(key) is not str or not key
-                   or type(value) not in (str, int, float, bool)
-                   or type(value) is float and not math.isfinite(value)
-                   for key, value in profile["birthday"].items())
+            "schema_version", "source_format", "source_schema_version", "age_minutes", "age_years",
+            "age_category", "birthday", "class_allocations", "initial_total_experience",
+            "initial_skills", "generated_possessions", "race", "subrace", "height_inches", "weight_pounds"}:
+        raise ValueError("Arena initial profile has an unsupported field set")
+    if (profile["schema_version"] != 2 or profile["source_format"] != "npcgen-npc"
+            or profile["source_schema_version"] != 6
+            or type(profile["age_minutes"]) is not int or profile["age_minutes"] < 0
+            or type(profile["age_years"]) not in (float, int)
+            or not math.isfinite(profile["age_years"])
+            or profile["age_years"] != profile["age_minutes"] / _AGE_MINUTES_PER_YEAR
+            or profile["age_category"] is not None or profile["birthday"] is not None
             or type(profile["initial_total_experience"]) is not int
-            or profile["initial_total_experience"] < 0):
-        raise ValueError("Arena initial age, birthday, or experience record is malformed")
+            or profile["initial_total_experience"] < 0
+            or type(profile["race"]) is not str or not profile["race"].strip()
+            or profile["subrace"] is not None and type(profile["subrace"]) is not str
+            or type(profile["height_inches"]) not in (int, float)
+            or not math.isfinite(profile["height_inches"])
+            or type(profile["weight_pounds"]) not in (int, float)
+            or not math.isfinite(profile["weight_pounds"])):
+        raise ValueError("Arena initial generated-fact projection is malformed")
     allocations = profile["class_allocations"]
-    if type(allocations) not in (tuple, list):
-        raise ValueError("Arena initial class allocations are malformed")
+    if type(allocations) not in (tuple, list) or not allocations:
+        raise ValueError("Arena class allocation projection is malformed")
     for row in allocations:
-        if (type(row) is not dict or set(row) != {"id", "name", "level", "experience"}
-                or type(row["id"]) is not int
+        if (type(row) is not dict or set(row) != {"name", "level", "experience"}
                 or type(row["name"]) is not str or not row["name"].strip()
                 or type(row["level"]) is not int or row["level"] < 0
-                or type(row["experience"]) is not int or row["experience"] < 0):
-            raise ValueError("Arena initial class allocation is malformed")
+                or type(row["experience"]) not in (int, float)
+                or not math.isfinite(row["experience"]) or row["experience"] < 0):
+            raise ValueError("Arena class allocation projection is malformed")
     skills = profile["initial_skills"]
-    if type(skills) is not dict or set(skills) != {"ordinary", "weapons", "resolution"}:
-        raise ValueError("Arena initial skill provenance is malformed")
+    if (type(skills) is not dict or set(skills) != {"status", "ordinary", "weapons"}
+            or skills["status"] not in ("unresolved", "resolved")):
+        raise ValueError("Arena initial skill status is malformed")
     for key in ("ordinary", "weapons"):
         rows = skills[key]
         if type(rows) not in (tuple, list):
-            raise ValueError("Arena initial acquired skills are malformed")
+            raise ValueError("Arena initial skill projection is malformed")
         for row in rows:
             if (type(row) not in (tuple, list) or len(row) != 2
                     or type(row[0]) is not str or not row[0].strip()
-                    or type(row[1]) not in (int, float) or not math.isfinite(row[1])
-                    or row[1] < 0):
-                raise ValueError("Arena initial acquired skill rank is malformed")
-    resolution = skills["resolution"]
-    if (type(resolution) is not dict
-            or any(type(key) is not str or not key or type(value) is not str
-                   for key, value in resolution.items())):
-        raise ValueError("Arena skill resolution provenance is malformed")
+                    or type(row[1]) not in (int, float)
+                    or not math.isfinite(row[1]) or row[1] < 0):
+                raise ValueError("Arena initial skill rank is malformed")
+    if skills["status"] == "unresolved" and (skills["ordinary"] or skills["weapons"]):
+        raise ValueError("unresolved Generator skills cannot claim acquired rank projections")
     return True

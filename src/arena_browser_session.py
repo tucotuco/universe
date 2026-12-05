@@ -628,10 +628,6 @@ class GeneratedArenaSession:
             raise ArenaBrowserRequestError("initial kit identities do not match native Encounter participants")
         source_by_being = {participant.native.being.id: participant.native.source_record_bytes
                            for participant in candidate.participants}
-        if all(row.get("policy") == "universe-arena-class-xp-equipment/1"
-               for row in by_being.values()):
-            return GeneratedArenaSession._validate_legacy_initial_equipment_provenance(
-                candidate, by_being)
         for being_id in candidate.encounter.being_list:
             being = candidate.universe.get_object_by_id(being_id)
             try:
@@ -642,51 +638,6 @@ class GeneratedArenaSession:
                 raise ArenaBrowserRequestError(
                     "initial equipment commitment disagrees with its source profile or native state: "
                     + str(exc)) from exc
-        return True
-
-    @staticmethod
-    def _validate_legacy_initial_equipment_provenance(candidate, by_being):
-        """Keep the pre-U-ARENA-009 save representation readable without regeneration."""
-        from armor import ArmorInstance
-        from weapon import WeaponInstance
-
-        for being_id in candidate.encounter.being_list:
-            being = candidate.universe.get_object_by_id(being_id)
-            row = by_being[being_id]
-            if (type(row) is not dict or set(row) !=
-                    {"policy", "being_id", "weapon", "armor", "shield"}
-                    or row["policy"] != "universe-arena-class-xp-equipment/1"):
-                raise ArenaBrowserRequestError("legacy initial kit provenance has an unsupported field set")
-            weapon_row, armor_row, shield_row = row["weapon"], row["armor"], row["shield"]
-            if (type(weapon_row) is not dict or type(armor_row) is not dict
-                    or set(weapon_row) != {"object_id", "type", "hand", "basis", "status"}
-                    or set(armor_row) != {"object_id", "type", "basis", "status"}):
-                raise ArenaBrowserRequestError("legacy initial weapon/armor provenance is malformed")
-            weapon = candidate.universe.get_object_by_id(weapon_row["object_id"])
-            armor = candidate.universe.get_object_by_id(armor_row["object_id"])
-            if (type(weapon) is not WeaponInstance or type(armor) is not ArmorInstance
-                    or weapon.current.obj_type != weapon_row["type"]
-                    or armor.current.obj_type != armor_row["type"]
-                    or weapon.parent_container_id != being.id or armor.parent_container_id != being.id
-                    or weapon.get_position() is not None or armor.get_position() is not None
-                    or weapon.id not in being.possessions or armor.id not in being.possessions
-                    or weapon.id not in being.weapons
-                    or being.current.body_parts.get(weapon_row["hand"]) != weapon.id
-                    or being.current.armor_id != armor.id):
-                raise ArenaBrowserRequestError(
-                    "legacy initial equipment claims disagree with native custody or slots")
-            if shield_row is not None:
-                if (type(shield_row) is not dict or set(shield_row) !=
-                        {"object_id", "type", "hand", "basis", "status"}):
-                    raise ArenaBrowserRequestError("legacy initial shield provenance is malformed")
-                shield = candidate.universe.get_object_by_id(shield_row["object_id"])
-                if (type(shield) is not WeaponInstance
-                        or shield.current.obj_type != shield_row["type"]
-                        or shield.parent_container_id != being.id or shield.get_position() is not None
-                        or shield.id not in being.possessions or shield.id not in being.weapons
-                        or being.current.body_parts.get(shield_row["hand"]) != shield.id):
-                    raise ArenaBrowserRequestError(
-                        "legacy initial shield claim disagrees with native custody or hand state")
         return True
 
     def load_encounter_bytes(self, wire):
@@ -758,6 +709,8 @@ class GeneratedArenaSession:
                 address=layout.cell_at_position(position)
                 if address is None:
                     raise ArenaBrowserRequestError("Saved Being position lies outside its recorded Arena map")
+                from npcgen_arena_adapter import validate_npcgen_invocation
+                validate_npcgen_invocation(row[4], row[5], source, meta['starting_experience'])
                 native=ArenaNativeBeing(being,source,row[3],row[4],row[5])
                 placement=ArenaPlacement(row[0],being_id,address.column,address.row,position)
                 participants.append(ArenaParticipant(row[0],native,placement,0,0,
@@ -772,7 +725,7 @@ class GeneratedArenaSession:
             candidate=ArenaInitializationCandidate(universe,encounter,
                 ArenaMap(width,height,layout),premise,meta['starting_experience'],
                 meta['root_seed'],meta['placement_seed'],
-                participants[0].native.engine_identity,tuple(participants),(),tuple(ground),
+                participants[0].native.generator_context,tuple(participants),(),tuple(ground),
                 tuple((row.source_item_id,row.native_object_id) for row in ground),
                 layout,0,tuple(meta['ground_loadout_provenance']),
                 tuple(meta['initial_equipment_provenance']),meta['equipment_mode'])
@@ -1600,8 +1553,12 @@ class GeneratedArenaSession:
                 def evidence_name(row, identity, boundary):
                     name = evidence_value(row, "name")
                     return self._display_name_at(identity, boundary, name)
-                if (actor_evidence is None or not evidence_value(actor_evidence, "currently_observable")
-                        or target_evidence is None or not evidence_value(target_evidence, "currently_observable")):
+                observer_id = player.native.being.id
+                actor_is_observer = committed_action.actor_id == observer_id
+                if ((not actor_is_observer and (actor_evidence is None
+                        or not evidence_value(actor_evidence, "currently_observable")))
+                        or target_evidence is None
+                        or not evidence_value(target_evidence, "currently_observable")):
                     continue
                 instrument_evidence = (None if committed_action.instrument_id is None else
                     evidence_at(committed_action.instrument_id, receipt.resolved_boundary))
@@ -1613,8 +1570,12 @@ class GeneratedArenaSession:
                     instrument_name = (None if instrument_evidence is None else
                         evidence_name(instrument_evidence, committed_action.instrument_id,
                             receipt.resolved_boundary))
-                actor_name = evidence_name(actor_evidence, committed_action.actor_id,
-                    receipt.resolved_boundary)
+                if actor_is_observer:
+                    actor_name = self._display_names.get(observer_id,
+                        player.native.being.name or "You")
+                else:
+                    actor_name = evidence_name(actor_evidence, committed_action.actor_id,
+                        receipt.resolved_boundary)
                 target_name = evidence_name(target_evidence, target_id,
                     receipt.resolved_boundary)
                 damage_rows = []
@@ -2407,20 +2368,16 @@ class GeneratedArenaSession:
         for row in candidate.initial_equipment_provenance:
             if type(row) is not dict or row.get("being_id") != player.id:
                 continue
-            # Current versioned npcgen.arena_ready_being commitment.
+            # Current Universe-authored initial kit commitment.
             specification = row.get("specification")
             object_ids = row.get("object_ids")
             if type(specification) is dict and type(object_ids) is dict:
                 for unit in specification.get("equipment", {}).get("units", ()):
-                    if (unit.get("role") == "primary_weapon"
+                    if ((unit.get("equipment_id") == "arena-primary-dagger"
+                            or unit.get("role") == "primary_weapon")
                             and unit.get("category") == "weapon"
-                    and type(unit.get("native_type_key")) is str):
+                            and type(unit.get("native_type_key")) is str):
                         return object_ids.get(unit.get("equipment_id"))
-            # Strict compatibility for already-saved U-ARENA-009 initial kits.
-            weapon = row.get("weapon")
-            if (row.get("policy") == "universe-arena-class-xp-equipment/1"
-                    and type(weapon) is dict and weapon.get("type") == "Dagger"):
-                return weapon.get("object_id")
         return None
 
     # Kept as a private compatibility alias for adjacent Arena controls which
@@ -7691,7 +7648,7 @@ class GeneratedArenaSession:
                 raise ArenaBrowserRequestError("native player abilities cannot be projected safely")
             initial_profile = object.__getattribute__(being, "__dict__").get(
                 "_arena_initial_profile")
-            if type(initial_profile) is not dict or initial_profile.get("schema_version") != 1:
+            if type(initial_profile) is not dict or initial_profile.get("schema_version") != 2:
                 raise ArenaBrowserRequestError("native initial Age/Class/skill provenance is unavailable")
             initial_skills = initial_profile.get("initial_skills")
             if type(initial_skills) is not dict:
@@ -7701,7 +7658,8 @@ class GeneratedArenaSession:
                 raise ArenaBrowserRequestError("native skill-practice state cannot be projected safely")
             ordinary_explicit = initial_skills.get("ordinary")
             weapons_explicit = initial_skills.get("weapons")
-            if type(ordinary_explicit) is not tuple or type(weapons_explicit) is not tuple:
+            if (type(ordinary_explicit) not in (tuple, list)
+                    or type(weapons_explicit) not in (tuple, list)):
                 raise ArenaBrowserRequestError("explicit initial skill ranks are malformed")
             ordinary_map = dict(ordinary_explicit)
             weapon_map = dict(weapons_explicit)
@@ -7736,8 +7694,10 @@ class GeneratedArenaSession:
                     raise ArenaBrowserRequestError("native skill-practice state cannot be projected safely")
                 practice_rows.append({"name": name, "experience": practice})
             skill_groups = [
-                {"kind": "initial_ordinary", "skills": rank_rows(ordinary_map)},
-                {"kind": "initial_weapon", "skills": rank_rows(weapon_map)},
+                {"kind": "initial_ordinary", "source_status": initial_skills["status"],
+                 "skills": rank_rows(ordinary_map)},
+                {"kind": "initial_weapon", "source_status": initial_skills["status"],
+                 "skills": rank_rows(weapon_map)},
                 {"kind": "effective_category_weapon", "skills": rank_rows(derived_weapons, derived=True)},
                 {"kind": "earned_practice", "skills": practice_rows},
             ]
@@ -9446,9 +9406,36 @@ class GeneratedArenaSession:
                             plan = None
                     if plan is not None and plan is self._movement_plan:
                         position = candidate.participants[0].native.being.get_position()
+                        post_movement_within_reach = False
+                        if plan.target_id is not None and not plan_tracking_lost:
+                            ledger = object.__getattribute__(player, "__dict__").get(
+                                "_arena_perception_ledger")
+                            evidence = None if ledger is None else next(
+                                (row for row in ledger.current
+                                 if row.entity_id == plan.target_id
+                                 and row.currently_observable and row.position is not None), None)
+                            if evidence is not None:
+                                if plan.associated_action_id is not None:
+                                    associated = _native_arena_action_by_id(
+                                        candidate.universe, candidate.encounter,
+                                        plan.associated_action_id)
+                                    reach = None if associated is None else getattr(
+                                        associated, "reach", None)
+                                else:
+                                    from melee_combat import reference_arm_length_inches, INCHES_TO_METERS
+                                    reach = reference_arm_length_inches(
+                                        height_inches=player.current.height,
+                                        length_inches=player.current.length) * INCHES_TO_METERS
+                                post_movement_within_reach = (
+                                    type(reach) in (int, float)
+                                    and math.isfinite(reach) and reach >= 0
+                                    and math.dist(position.as_tuple(),
+                                                  evidence.position.as_tuple()) <= reach)
                         if plan.target_id is None and position == plan.destination:
                             self._movement_plan = None
                             self._movement_outcome = "arrived"
+                        elif post_movement_within_reach:
+                            self._movement_outcome = "within_reach"
                         elif any(actor_id == player.id and reason == "occupied_next_hex"
                                  for actor_id, reason in getattr(step_result, "movement_outcomes", ())):
                             self._movement_outcome = "blocked_occupied_hex"
@@ -9518,7 +9505,7 @@ class GeneratedArenaSession:
 
     @staticmethod
     def _movement_conditions(candidate, actor_id=None):
-        from activities import RunAction
+        from activities import DelayAction, RunAction
         from melee_combat import MeleeStrike
         from movement_intent import MovementIntentRefusal
         player_id = candidate.participants[0].native.being.id
@@ -9529,6 +9516,10 @@ class GeneratedArenaSession:
             if (action is None or getattr(action, "actor_id", None) != actor_id
                     or getattr(action, "event_type", None) == "hold"):
                 continue
+            if type(action) is DelayAction:
+                # R79 Delay only defers Action initiation by one second. It
+                # neither performs physical work nor adds movement demand.
+                continue
             if type(action) is MeleeStrike:
                 # Charge's attack is the culmination of its movement; treating
                 # that same Action as an additional demanding task halves the
@@ -9538,6 +9529,11 @@ class GeneratedArenaSession:
                 demanding = True
             elif type(action) is RunAction:
                 continue
+            elif type(action) is Action and action.event_type == "overrun":
+                # Overrun remains an active physical Action during its
+                # continuation. Count it as demanding while the previously
+                # committed movement plan continues between boundaries.
+                demanding = True
             else:
                 raise MovementIntentRefusal(
                     "unknown_action_demand", "movement cannot classify another active Action's demand")

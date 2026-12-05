@@ -45,7 +45,7 @@ class TestArenaAcquisitionBoundary(unittest.TestCase):
         # Revision 65 makes this ordinary ground Object perceptible; the private
         # test-known native/source IDs are not part of the player projection.
         visible = json.dumps(initial, sort_keys=True)
-        self.assertTrue(any(row["category"] == "object" and row["type"] == "Dagger"
+        self.assertTrue(any(row["category"] == "object" and row["icon_family"] == "weapon"
                             for row in initial["entities"]))
         self.assertNotIn(ground.native_object_id, visible)
         self.assertNotIn(ground.source_item_id, visible)

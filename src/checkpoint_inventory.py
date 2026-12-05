@@ -194,7 +194,16 @@ class _Inventory:
             data=object.__getattribute__(value,'__dict__')
             _require(type(data) is dict and all(type(k)is str for k in data),'opaque native field storage')
             tag=kind.__module__+'.'+kind.__name__;parts=[]
-            for field,item in sorted(data.items()):
+            # Strategy's dictionary order is read by immutable Evaluation
+            # snapshots. Preserve its constructor order across reconstruction;
+            # the general alphabetical field order changes `timing` and
+            # `extra_damage` after a fresh-process Load and breaks exact
+            # deterministic continuation.
+            field_names = (('attack', 'defense', 'timing', 'extra_damage')
+                           if tag == 'strategy.Strategy' else tuple(sorted(data)))
+            _require(set(field_names) == set(data), 'native object fields differ from reviewed order')
+            for field in field_names:
+                item=data[field]
                 projected=self.field(tag,field,item,ref,path,depth)
                 parts.append((field,projected))
             # Restore initializes this append-only receipt list for pristine

@@ -141,7 +141,7 @@ class TestArenaGroundPickup(unittest.TestCase):
             session.choose_pickup({"handle": visible["handle"]})
 
         inspected = session.inspect_entity({"handle": visible["handle"]})
-        self.assertEqual(inspected["selected_entity"]["name"], "Dagger")
+        self.assertEqual(inspected["selected_entity"]["name"], "Hand Weapons weapon")
         move_player_to(session, candidate, player, HexAddress(placement.column, placement.row))
         at_item = session.public_view()
         visible = next(row for row in at_item["entities"] if row["handle"] == visible["handle"])
@@ -200,9 +200,23 @@ class TestArenaGroundPickup(unittest.TestCase):
         self.assertIn('"present_state": "carried"', json.dumps(session.public_view(), sort_keys=True))
 
         origin = player.get_position()
-        destination = max(candidate.arena_map.layout.addresses(),
-                          key=lambda cell: math.dist(origin.as_tuple(),
-                              candidate.arena_map.layout.center_position(cell, z=origin.z).as_tuple()))
+        from movement_intent import MovementIntentRefusal, _movement_hexes
+        blocked = {candidate.arena_map.layout.cell_at_position(part.native.being.get_position())
+                   for part in candidate.participants if part.native.being.id != player.id}
+        lawful = []
+        for cell in candidate.arena_map.layout.addresses():
+            if cell == candidate.arena_map.layout.cell_at_position(origin) or cell in blocked:
+                continue
+            position = candidate.arena_map.layout.center_position(cell, z=origin.z)
+            try:
+                route = _movement_hexes(origin, position, candidate.arena_map.layout)
+            except MovementIntentRefusal:
+                continue
+            if not ((route - {candidate.arena_map.layout.cell_at_position(origin)}) & blocked):
+                lawful.append(cell)
+        self.assertTrue(lawful, "fixture must provide at least one unoccupied route")
+        destination = max(lawful, key=lambda cell: math.dist(origin.as_tuple(),
+            candidate.arena_map.layout.center_position(cell, z=origin.z).as_tuple()))
         destination_position = candidate.arena_map.layout.center_position(
             destination, z=origin.z)
         session.choose_destination({"column": destination.column, "row": destination.row,

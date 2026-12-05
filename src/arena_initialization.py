@@ -12,7 +12,8 @@ from encounter import Encounter
 from library import Library
 from arena_hex_map import ArenaHexLayout, encounter_map_descriptor
 from arena_ground_objects import (ArenaGroundObjectRefusal, realize_arena_ground_objects)
-from npcgen_arena_adapter import ArenaNPCRefusal, ArenaNativeBeing, prepare_npcgen_arena_being
+from npcgen_arena_adapter import (ArenaNPCRefusal, ArenaNativeBeing,
+                                  npcgen_runtime_context, prepare_npcgen_arena_being)
 from spatial.state import CartesianPosition
 from universe import Universe
 
@@ -126,7 +127,7 @@ class ArenaInitializationCandidate:
     starting_experience: int
     root_seed: int
     placement_seed: int
-    engine_identity: dict
+    generator_context: dict
     participants: tuple[ArenaParticipant, ArenaParticipant]
     attempts: tuple[ArenaAttempt, ...]
     ground_objects: tuple = ()
@@ -148,9 +149,9 @@ def _attempt_dict(attempt: ArenaAttempt) -> dict:
             "details": dict(attempt.details or {}), "source_sha256": attempt.source_sha256}
 
 
-def _seed(root_seed: int, identity: dict, purpose: str, role_index: int = 0, attempt: int = 0) -> int:
-    identity_bytes = json.dumps(identity, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    payload = (b"universe-arena-initialization-v1\0" + identity_bytes + b"\0"
+def _seed(root_seed: int, context: dict, purpose: str, role_index: int = 0, attempt: int = 0) -> int:
+    identity_bytes = json.dumps(context, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    payload = (b"universe-arena-initialization-v2\0" + identity_bytes + b"\0"
                + str(root_seed).encode("ascii") + b"\0" + purpose.encode("ascii") + b"\0"
                + str(role_index).encode("ascii") + b"\0" + str(attempt).encode("ascii"))
     return int.from_bytes(hashlib.sha256(payload).digest(), "big")
@@ -182,12 +183,9 @@ def initialize_two_being_arena(starting_experience: int, width_cells: int, heigh
     if equipment_mode not in ("equipped", "unequipped"):
         _reject("invalid_equipment_mode", "equipment mode must be equipped or unequipped")
     try:
-        from npcgen import api
-        identity = api.engine_identity()
-    except ImportError as exc:
-        _reject("npcgen_unavailable", "install the npcgen package before Arena initialization", error=str(exc))
-    if type(identity) is not dict:
-        _reject("engine_identity_unavailable", "npcgen returned no engine identity")
+        api, generator_context = npcgen_runtime_context()
+    except ArenaNPCRefusal as exc:
+        _reject(exc.code, exc.message, **exc.details)
     if library is None:
         library = Library(config_dir=str(Path(__file__).resolve().parent / "config"))
     if ground_item_descriptions is not None and ground_loadout_profile is not None:
@@ -205,11 +203,6 @@ def initialize_two_being_arena(starting_experience: int, width_cells: int, heigh
                 from arena_loadout_profiles import validate_profile
                 normalized_loadout_profile = validate_profile(ground_loadout_profile, library)
             else:
-                if not callable(getattr(api, "arena_loadout", None)) or not callable(
-                        getattr(api, "validate_loadout_profile", None)) or not callable(
-                        getattr(api, "validate_loadout", None)):
-                    _reject("npcgen_loadout_unavailable",
-                            "installed npcgen package lacks the validated ordinary loadout API")
                 from arena_loadout_profiles import validate_profile
                 normalized_loadout_profile = validate_profile(ground_loadout_profile, library)
         except Exception as exc:
@@ -232,12 +225,11 @@ def initialize_two_being_arena(starting_experience: int, width_cells: int, heigh
     for role_index, role in enumerate(roles):
         failures = []
         for attempt_index in range(MAX_ATTEMPTS_PER_ROLE):
-            candidate_seed = _seed(root_seed, identity, "candidate", role_index, attempt_index)
+            candidate_seed = _seed(root_seed, generator_context, "candidate", role_index, attempt_index)
             try:
                 native = prepare_npcgen_arena_being(
                     world, seed=candidate_seed, starting_experience=starting_experience,
-                    cost_modifiers="character",
-                    arena_ready_equipment=equipment_mode == "equipped")
+                    class_index=None, api=api, runtime_context=generator_context)
             except ArenaNPCRefusal as exc:
                 attempts.append(ArenaAttempt(role, attempt_index + 1, candidate_seed,
                                              "rejected", exc.code, dict(exc.details)))
@@ -278,7 +270,7 @@ def initialize_two_being_arena(starting_experience: int, width_cells: int, heigh
     if first.being.id == second.being.id:
         _reject("native_identity_collision", "two prepared Beings have the same native identity")
 
-    placement_seed = _seed(root_seed, identity, "placement")
+    placement_seed = _seed(root_seed, generator_context, "placement")
     layout = ArenaHexLayout.rectangle(width_cells, height_cells)
     cells = random.Random(placement_seed).sample(range(width_cells * height_cells), 2)
     placements = []
@@ -316,8 +308,7 @@ def initialize_two_being_arena(starting_experience: int, width_cells: int, heigh
 
     ground_descriptions = list(ground_item_descriptions or ())
     loadout_provenance = []
-    if (normalized_loadout_profile is not None
-            and normalized_loadout_profile.get("format") == arena_profile_format):
+    if normalized_loadout_profile is not None:
         from arena_loadout_profiles import realize
         try:
             custom_descriptions, custom_provenance = realize(
@@ -326,48 +317,12 @@ def initialize_two_being_arena(starting_experience: int, width_cells: int, heigh
             _reject("arena_ground_profile_refused", "Arena ground profile selection failed", reason=str(exc))
         ground_descriptions.extend(custom_descriptions or ())
         loadout_provenance.extend(custom_provenance)
-    elif normalized_loadout_profile is not None:
-        for role_index, (role, native, _candidate_seed) in enumerate(selected):
-            sampling_seed = _seed(root_seed, identity, "npcgen-arena-loadout-v1", role_index)
-            try:
-                loadout = api.arena_loadout(
-                    json.loads(native.source_record_bytes), normalized_loadout_profile, sampling_seed)
-                errors = api.validate_loadout(loadout, normalized_loadout_profile)
-            except Exception as exc:
-                _reject("npcgen_loadout_refused", "installed npcgen refused the caller profile",
-                        role=role, error=type(exc).__name__, message=str(exc)[:256])
-            if errors:
-                _reject("invalid_npcgen_loadout", "npcgen output failed its versioned profile validation",
-                        role=role, errors=list(errors)[:16])
-            if (type(loadout) is not dict or loadout.get("format") != "npcgen-arena-loadout"
-                    or loadout.get("schema_version") != 1 or loadout.get("origin") != "arena-loadout"):
-                _reject("invalid_npcgen_loadout", "npcgen returned an unsupported loadout contract", role=role)
-            for item in loadout.get("items", ()):
-                ground_descriptions.append({
-                    "source_item_id": item.get("source_item_id"),
-                    "category": item.get("category"),
-                    "native_type_key": item.get("native_type_key"),
-                    "quantity": item.get("quantity"),
-                    "ordinary": item.get("ordinary"),
-                    "magical": item.get("magical"),
-                    "mechanics": item.get("mechanics"),
-                    "origin": item.get("origin"),
-                })
-            loadout_provenance.append({
-                "role": role,
-                "format": loadout["format"],
-                "schema_version": loadout["schema_version"],
-                "source": loadout["source"],
-                "profile": loadout["profile"],
-                "sampling_seed": sampling_seed,
-            })
-
     ground_objects = ()
     ground_item_bindings = ()
     ground_layout = None
     ground_placement_seed = None
     if ground_descriptions:
-        ground_placement_seed = _seed(root_seed, identity, "ground-placement-v1")
+        ground_placement_seed = _seed(root_seed, generator_context, "ground-placement-v1")
         try:
             ground_set = realize_arena_ground_objects(
                 world, ground_descriptions, layout,
@@ -393,7 +348,7 @@ def initialize_two_being_arena(starting_experience: int, width_cells: int, heigh
 
     participants = []
     for role_index, ((role, native, seed), placement) in enumerate(zip(selected, placements)):
-        facing_seed = _seed(root_seed, identity, "initial-facing-v1", role_index)
+        facing_seed = _seed(root_seed, generator_context, "initial-facing-v1", role_index)
         facing = random.Random(facing_seed).randrange(12)
         native.being.set_hex_facing(facing)
         native.being.set_posture("standing")
@@ -404,6 +359,6 @@ def initialize_two_being_arena(starting_experience: int, width_cells: int, heigh
     initialize_arena_perception(encounter)
     return ArenaInitializationCandidate(
         world, encounter, ArenaMap(width_cells, height_cells, layout), ArenaWorldPremise(), starting_experience,
-        root_seed, placement_seed, dict(identity), tuple(participants), tuple(attempts),
+        root_seed, placement_seed, dict(generator_context), tuple(participants), tuple(attempts),
         ground_objects, ground_item_bindings, ground_layout, ground_placement_seed,
         tuple(loadout_provenance), tuple(initial_equipment), equipment_mode)

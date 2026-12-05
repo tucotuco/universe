@@ -81,7 +81,7 @@ import npcgen.api
 import os
 from test_arena_opponent_attack import native_continuation_state, continuation_digest
 from arena_browser_session import GeneratedArenaSession
-npcgen.api.arena_ready_being = lambda *args, **kwargs: (_ for _ in ()).throw(
+npcgen.api.generate = lambda *args, **kwargs: (_ for _ in ()).throw(
     AssertionError("checkpoint load must not regenerate Beings"))
 session = GeneratedArenaSession()
 session.load_encounter_bytes(sys.stdin.buffer.read())
@@ -145,7 +145,7 @@ class TestArenaOpponentAttack(unittest.TestCase):
         self.assertEqual(defense.parry_motion, "swing")
         wire = source.save_encounter_bytes()
         restored = GeneratedArenaSession()
-        with mock.patch("npcgen.api.arena_ready_being",
+        with mock.patch("npcgen.api.generate",
                         side_effect=AssertionError("Load must not regenerate Parry state")):
             restored.load_encounter_bytes(wire)
         remaining = strike.end_time - candidate.encounter.time
@@ -199,7 +199,7 @@ class TestArenaOpponentAttack(unittest.TestCase):
 
         wire = source.save_encounter_bytes()
         restored = GeneratedArenaSession()
-        with mock.patch("npcgen.api.arena_ready_being",
+        with mock.patch("npcgen.api.generate",
                         side_effect=AssertionError("Load must not regenerate Beings")):
             restored.load_encounter_bytes(wire)
         remaining = strike.end_time - source.active_candidate.encounter.time
@@ -225,7 +225,7 @@ class TestArenaOpponentAttack(unittest.TestCase):
             self.assertEqual(player.skill_experience.get("tumble", 0), 0)
         completed_wire = source.save_encounter_bytes()
         completed_restore = GeneratedArenaSession()
-        with mock.patch("npcgen.api.arena_ready_being",
+        with mock.patch("npcgen.api.generate",
                         side_effect=AssertionError("Load must not regenerate completed combat")):
             completed_restore.load_encounter_bytes(completed_wire)
         self.assertEqual(native_continuation_state(source),
@@ -307,7 +307,7 @@ class TestArenaOpponentAttack(unittest.TestCase):
 
         wire = source.save_encounter_bytes()
         restored = GeneratedArenaSession()
-        with mock.patch("npcgen.api.arena_ready_being",
+        with mock.patch("npcgen.api.generate",
                         side_effect=AssertionError("Load must not regenerate Defense-only Beings")):
             restored.load_encounter_bytes(wire)
         remaining = player_strike.end_time - candidate.encounter.time
@@ -333,7 +333,7 @@ class TestArenaOpponentAttack(unittest.TestCase):
                              for action in source._all_melee_actions(source.active_candidate)))
         after_wire = source.save_encounter_bytes()
         after_restore = GeneratedArenaSession()
-        with mock.patch("npcgen.api.arena_ready_being",
+        with mock.patch("npcgen.api.generate",
                         side_effect=AssertionError("Load must not regenerate completed Defense-only Beings")):
             after_restore.load_encounter_bytes(after_wire)
         self.assertEqual(native_continuation_state(source),
@@ -448,7 +448,7 @@ class TestArenaOpponentAttack(unittest.TestCase):
 
         pending_wire = source.save_encounter_bytes()
         restored = GeneratedArenaSession()
-        with mock.patch("npcgen.api.arena_ready_being",
+        with mock.patch("npcgen.api.generate",
                         side_effect=AssertionError("Load must not regenerate NPC or equipment")):
             restored_view = restored.load_encounter_bytes(pending_wire)
         restored_candidate = restored.active_candidate
@@ -599,7 +599,7 @@ class TestArenaOpponentAttack(unittest.TestCase):
         self.assertEqual(subprocess_advance_checkpoint(approach_wire, 1),
                          continuation_digest(native_continuation_state(process_reference)))
         restored = GeneratedArenaSession()
-        with mock.patch("npcgen.api.arena_ready_being",
+        with mock.patch("npcgen.api.generate",
                         side_effect=AssertionError("Load must not regenerate either Being")):
             restored.load_encounter_bytes(approach_wire)
         restored_candidate = restored.active_candidate
@@ -617,7 +617,7 @@ class TestArenaOpponentAttack(unittest.TestCase):
         self.assertTrue(source._opponent_melee_pending(candidate, opponent))
         pending_wire = source.save_encounter_bytes()
         pending_restore = GeneratedArenaSession()
-        with mock.patch("npcgen.api.arena_ready_being",
+        with mock.patch("npcgen.api.generate",
                         side_effect=AssertionError("Load must not regenerate a pending Thrust")):
             pending_restore.load_encounter_bytes(pending_wire)
         restored_action = pending_restore._opponent_melee_action(
