@@ -194,7 +194,13 @@ class TestArenaOpponentAttack(unittest.TestCase):
         defense = source._latest_melee_defense(candidate, player)
         self.assertIsInstance(defense, MeleeDefense)
         self.assertEqual(defense.target_action_id, strike.id)
-        self.assertNotIn(defense.id, str(accepted))
+        # PT-061 exposes the stable committed Action identity in the native
+        # Action projection; the identity is not hidden Reality.
+        projected = next(component for program in accepted["action_programs"]
+            for component in program["components"]
+            if component["commitment_id"] == defense.id)
+        self.assertEqual(projected["canonical_action_id"], "dodge")
+        self.assertEqual(projected["target_name"], "Tobe (Arena)")
         self.assertIn("action=player_defense kind=dodge preparation=2s", trace.getvalue())
 
         wire = source.save_encounter_bytes()

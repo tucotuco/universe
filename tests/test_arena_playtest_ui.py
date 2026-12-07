@@ -335,7 +335,7 @@ class TestArenaPlaytestUI(unittest.TestCase):
                                   "failedSetRetainsDraft": True,
                                   "duplicateSuppressed": True, "implicitReplacementSet": True,
                                   "fetchCalls": 6, "strategyRerenderRetention": True,
-                                  "sharedStrategyBudget": True, "changedContextFailClosed": True})
+                                  "sharedStrategyBudget": True, "changedContextFailClosed": True, "zeroStrategyReplacement": True})
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is available for the shipped-interface/native-route integration")
     def test_scenario00_shipped_set_undo_commit_against_live_production_routes(self):
@@ -373,13 +373,13 @@ class TestArenaPlaytestUI(unittest.TestCase):
         self.assertEqual(live["setUsedNativeReplacement"], True)
         self.assertEqual(live["titleBoundary"], "in 4s (t=4)")
         self.assertEqual(live["timeAfterSet"], 0)
-        self.assertEqual(live["fixedRouteOutcome"], "not_facing")
+        self.assertEqual(live["fixedRouteOutcome"], "out_of_reach")
         self.assertEqual(live["explicitAwayDestinationRetained"], True)
         self.assertEqual(live["explicitAwayTime"], 4)
         self.assertEqual(live["attackApproachTrackedTarget"], True)
         self.assertEqual(live["approachFacingLawful"], True)
-        self.assertEqual(live["attackOutcome"], "normal")
-        self.assertEqual(live["damageCommitted"], True)
+        self.assertEqual(live["attackOutcome"], "uncertain_path")
+        self.assertEqual(live["damageCommitted"], False)
         self.assertEqual(live["attackResolutionTime"], 4)
         self.assertEqual(live["observerHistoryPublished"], True)
         self.assertEqual(live["injuryCategoryUnchangedWithoutThresholdEvidence"], True)
@@ -810,6 +810,11 @@ class TestArenaPlaytestUI(unittest.TestCase):
         self.assertIsNone(restored._movement_plan)
         self.assertEqual(player.get_position(), within_reach_position)
         self.assertEqual(player.get_position(), restored_player.get_position())
+        for client in (helper, restored_helper):
+            resolved = client.session.public_view()["melee_action"]
+            self.assertEqual(resolved["status"], "completed")
+            self.assertEqual(resolved["outcome"], "normal")
+            self.assertTrue(resolved["damage_committed"])
 
     def test_replacing_melee_cancels_associated_approach_and_restores_history(self):
         from arena_browser_session import GeneratedArenaSession
@@ -1193,6 +1198,146 @@ class TestArenaPlaytestUI(unittest.TestCase):
         self.assertEqual(advanced["time_seconds"], 2)
         self.assertIn(f"Swing → {target['name']} in 2s (t=4)",
                       advanced["player_apparent_activity"]["actions"])
+
+    def test_scenario00_uncertain_path_identifies_unmodeled_ground_objects(self):
+        from test_generated_arena_browser import TestGeneratedArenaBrowser
+        helper = TestGeneratedArenaBrowser()
+        helper.setUp()
+        archive = (ROOT / "workspace/encounter-playtest/scenarios/00-free-play-baseline.uarena").read_bytes()
+        status, view = helper.request("/api/generated/load", raw_body=archive)
+        self.assertEqual(status, 200, view)
+        target = next(row for row in view["entities"]
+                      if row["category"] == "being" and row["handle"] != view["player"]["handle"])
+        status, preview = helper.request("/api/generated/action-target-preview", {"handle": target["handle"]})
+        self.assertEqual(status, 200, preview)
+        swing = next(row for row in preview["action_catalog"]["entries"]
+                     if row["action_id"] == "swing-at-being")
+        dagger = next(row for row in swing["weapon_options"] if row["type"] == "Dagger")
+        status, accepted = helper.request("/api/generated/melee-strike", {
+            "handle": target["handle"], "motion": "swing", "weapon_handle": dagger["handle"]})
+        self.assertEqual(status, 200, accepted)
+        helper.session.choose_destination({"column": target["cell"]["column"],
+            "row": target["cell"]["row"] + 1, "rate": "sprint", "facing_policy": "turn"})
+        for _ in range(3):
+            self.assertEqual(helper.request("/api/generated/advance", {"seconds": 1})[0], 200)
+        current = helper.session.public_view()
+        observed_target = next(row for row in current["entities"]
+            if row["category"] == "being" and row["handle"] == target["handle"])
+        helper.session.choose_destination({"column": observed_target["cell"]["column"] - 1,
+            "row": observed_target["cell"]["row"], "rate": "sprint", "facing_policy": "turn"})
+        status, current = helper.request("/api/generated/advance", {"seconds": 1})
+        self.assertEqual(status, 200, current)
+        self.assertEqual(current["time_seconds"], 4)
+        self.assertEqual(current["melee_action"]["outcome"], "uncertain_path")
+        self.assertFalse(current["melee_action"]["damage_committed"])
+        candidate = helper.session.active_candidate
+        actor = candidate.participants[0].native.being
+        target_native = next(row.native.being for row in candidate.participants
+                             if row.native.being.id != actor.id)
+        path = candidate.encounter.physical_path(actor.id, target_native.id)
+        self.assertFalse(path.intersections)
+        self.assertTrue(path.unmodeled_entity_ids)
+        objects = [candidate.universe.get_object_by_id(identity)
+                   for identity in path.unmodeled_entity_ids]
+        self.assertTrue(all(obj is not None and obj.get_position() is not None
+                            and getattr(obj, "parent_container_id", None) is None
+                            for obj in objects))
+        self.assertTrue(all(type(obj).__name__ in {"WeaponInstance", "ArmorInstance"}
+                            for obj in objects))
+
+    def test_committed_melee_projection_keeps_stable_identity_resources_and_instrument(self):
+        from arena_browser_session import GeneratedArenaSession
+        from test_generated_arena_browser import TestGeneratedArenaBrowser
+        helper = TestGeneratedArenaBrowser()
+        helper.setUp()
+        archive = (ROOT / "workspace/encounter-playtest/scenarios/00-free-play-baseline.uarena").read_bytes()
+        status, loaded = helper.request("/api/generated/load", raw_body=archive)
+        self.assertEqual(status, 200, loaded)
+        target = next(row for row in loaded["entities"]
+                      if row["category"] == "being" and row["handle"] != loaded["player"]["handle"])
+        status, preview = helper.request("/api/generated/action-target-preview", {"handle": target["handle"]})
+        self.assertEqual(status, 200, preview)
+        swing = next(row for row in preview["action_catalog"]["entries"]
+                     if row["action_id"] == "swing-at-being")
+        dagger = next(row for row in swing["weapon_options"] if row["type"] == "Dagger")
+        status, scheduled = helper.request("/api/generated/action-program", {"components": [{
+            "kind": "melee", "motion": "swing", "handle": target["handle"],
+            "weapon_handle": dagger["handle"], "strategy": {"attack": 1, "timing": 1}}]})
+        self.assertEqual(status, 200, scheduled)
+        component = scheduled["action_programs"][0]["components"][0]
+        self.assertEqual(component["canonical_action_id"], "swing-at-being")
+        self.assertTrue(component["commitment_id"])
+        self.assertEqual(component["target_handle"], target["handle"])
+        self.assertEqual(component["instrument_handle"], dagger["handle"])
+        self.assertEqual(component["instrument_name"], "Dagger")
+        self.assertEqual(component["resources"], {"attack": 1, "defense": 0,
+            "timing": 1, "extra_damage": 0})
+        wire = helper.session.save_native_encounter_bytes()
+        restored = GeneratedArenaSession(root_seed_factory=lambda: 1)
+        restored.load_encounter_bytes(wire)
+        restored_component = restored.public_view()["action_programs"][0]["components"][0]
+        self.assertEqual(restored_component["commitment_id"], component["commitment_id"])
+        self.assertEqual(restored_component["resources"], component["resources"])
+
+    def test_scenario00_strategy_replacement_updates_native_projection_and_approach(self):
+        from arena_browser_session import GeneratedArenaSession
+        from test_generated_arena_browser import TestGeneratedArenaBrowser
+        helper = TestGeneratedArenaBrowser()
+        helper.setUp()
+        archive = (ROOT / "workspace/encounter-playtest/scenarios/00-free-play-baseline.uarena").read_bytes()
+        status, loaded = helper.request("/api/generated/load", raw_body=archive)
+        self.assertEqual(status, 200, loaded)
+        target = next(row for row in loaded["entities"]
+                      if row["category"] == "being" and row["handle"] != loaded["player"]["handle"])
+        status, preview = helper.request("/api/generated/action-target-preview", {"handle": target["handle"]})
+        self.assertEqual(status, 200, preview)
+        swing = next(row for row in preview["action_catalog"]["entries"]
+                     if row["action_id"] == "swing-at-being")
+        dagger = next(row for row in swing["weapon_options"] if row["type"] == "Dagger")
+        initial_rng = helper.session._rng_cursor.state
+        original_time = helper.session.active_candidate.encounter.time
+        initial_body = {"components": [{"kind": "melee", "motion": "swing",
+            "handle": target["handle"], "weapon_handle": dagger["handle"],
+            "strategy": {"attack": 1, "timing": 1}}]}
+        status, committed = helper.request("/api/generated/action-program", initial_body)
+        self.assertEqual(status, 200, committed)
+        first = committed["action_programs"][0]["components"][0]
+        self.assertEqual(first["resources"], {"attack": 1, "defense": 0,
+            "timing": 1, "extra_damage": 0})
+        self.assertEqual(committed["time_seconds"], 0)
+        initial_projection = helper.session.public_view()["action_programs"][0]["components"][0]
+        self.assertEqual(initial_projection["commitment_id"], first["commitment_id"])
+        self.assertEqual(initial_projection["resources"], first["resources"])
+        initial_plan = helper.session._movement_plan
+        initial_movement_id = initial_plan.associated_action_id if initial_plan else None
+
+        replacement_body = {"components": [{"kind": "melee", "motion": "swing",
+            "handle": target["handle"], "weapon_handle": dagger["handle"],
+            "strategy": {"attack": 0, "defense": 0, "timing": 0, "extra_damage": 0}}],
+            "replace_pending": True}
+        status, replacement = helper.request("/api/generated/action-program", replacement_body)
+        self.assertEqual(status, 200, replacement)
+        second = replacement["action_programs"][0]["components"][0]
+        self.assertNotEqual(first["commitment_id"], second["commitment_id"])
+        self.assertEqual(second["resources"], {"attack": 0, "defense": 0,
+            "timing": 0, "extra_damage": 0})
+        self.assertEqual(replacement["time_seconds"], 0)
+        self.assertEqual(helper.session.active_candidate.encounter.time, original_time)
+        self.assertEqual(helper.session._rng_cursor.state, initial_rng)
+        encounter = helper.session.active_candidate.encounter
+        self.assertIn(first["commitment_id"], encounter.cancelled_action_list)
+        cancelled = helper.session.active_candidate.universe.get_event_by_id(first["commitment_id"])
+        self.assertEqual(cancelled.cancellation_reason, "replaced")
+        current_plan = helper.session._movement_plan
+        self.assertIsNotNone(current_plan)
+        self.assertEqual(current_plan.associated_action_id, second["commitment_id"])
+        self.assertEqual(initial_movement_id, first["commitment_id"])
+        restored = GeneratedArenaSession(root_seed_factory=lambda: 1)
+        restored.load_encounter_bytes(helper.session.save_native_encounter_bytes())
+        restored_program = restored.public_view()["action_programs"][0]["components"][0]
+        self.assertEqual(restored_program["commitment_id"], second["commitment_id"])
+        self.assertEqual(restored_program["resources"], second["resources"])
+        self.assertEqual(restored._movement_plan.associated_action_id, second["commitment_id"])
 
     def test_scenario00_production_http_routes_load_inspect_and_run_catalog(self):
         from test_generated_arena_browser import TestGeneratedArenaBrowser

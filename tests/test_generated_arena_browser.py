@@ -1886,7 +1886,13 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
                          ["Touch", "Thrust"])
         self.assertEqual([component["priority_penalty"] for component in mixed_program["components"]],
                          [0, 3])
-        self.assertNotIn(touch.id, json.dumps(projected))
+        # PT-061 requires a stable committed identity rather than label-based
+        # reconstruction when simultaneous Actions share display labels.
+        projected_members = next(program for program in projected
+            if [component["name"] for component in program["components"]]
+                == ["Touch", "Thrust"])["components"]
+        self.assertEqual([component["commitment_id"] for component in projected_members],
+                         [touch.id, strike.id])
         with tempfile.TemporaryDirectory() as directory:
             accepted_path=Path(directory)/"accepted-program.json"
             running_path=Path(directory)/"running-mixed-program.json"
@@ -2669,7 +2675,12 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
         native_touch = self.session._player_touch_action(
             self.session.active_candidate,
             self.session.active_candidate.participants[0].native.being)
-        self.assertNotIn(native_touch.id, json.dumps(accepted))
+        # Current native commitment identity is intentionally present under
+        # the PT-061 projection contract; objective target IDs remain private.
+        committed_touch = next(component for program in accepted["action_programs"]
+            for component in program["components"]
+            if component["commitment_id"] == native_touch.id)
+        self.assertEqual(committed_touch["canonical_action_id"], "touch")
         self.assertNotIn(target_id, json.dumps(accepted))
         rng_before_resolution = self.session._rng_cursor.state
         pending_wire = self.session.save_encounter_bytes()
@@ -2880,7 +2891,10 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
         grab_action = next(member.action for choice in candidate.encounter._choice_book._choices.values()
                            for member in choice.members
                            if type(member.action) is Action and member.action.event_type == "grab")
-        self.assertNotIn(grab_action.id, json.dumps(accepted))
+        committed_grab = next(component for program in accepted["action_programs"]
+            for component in program["components"]
+            if component["commitment_id"] == grab_action.id)
+        self.assertEqual(committed_grab["canonical_action_id"], "grab")
         self.assertNotIn(opponent.id, json.dumps(accepted))
         status, grabbed = self.request("/api/generated/advance", {"seconds":1})
         self.assertEqual(status, 200)

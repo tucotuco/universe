@@ -977,7 +977,27 @@ class GeneratedArenaSession:
                 target_evidence = (None if action.target_id is None else next(
                     (row for row in (actor_ledger.current if actor_ledger is not None else ())
                      if row.entity_id == action.target_id), None))
+                instrument_id = getattr(action, "instrument_id", None)
+                instrument = (None if instrument_id is None else
+                    candidate.universe.get_object_by_id(instrument_id))
+                event_type = action.event_type.replace("_", " ")
+                motion = (getattr(action, "motion", None)
+                    or getattr(action, "object_motion", None)
+                    or getattr(action, "disarm_motion", None)
+                    or getattr(action, "coup_motion", None))
+                if event_type in ("swing", "thrust") and action.target_id is not None:
+                    target_kind = ("being" if action.target_id in candidate.encounter.being_list
+                        else "object")
+                    prefix = "two-handed-" if getattr(action, "two_handed", False) else ""
+                    canonical_action_id = ("shield-bash" if getattr(action, "shield_bash", False)
+                        else f"{prefix}{event_type}-at-{target_kind}")
+                elif event_type == "strike object" and motion in ("swing", "thrust"):
+                    canonical_action_id = ("two-handed-" if getattr(action, "two_handed", False) else "") + f"{motion}-at-object"
+                else:
+                    canonical_action_id = event_type.replace(" ", "-")
                 components.append({
+                    "commitment_id": action.id,
+                    "canonical_action_id": canonical_action_id,
                     "order": index,
                     "name": action.event_type.replace("_", " ").title(),
                     "status": ("paused" if candidate.encounter._choice_book.is_paused(action.id)
@@ -989,8 +1009,12 @@ class GeneratedArenaSession:
                     "seconds_remaining": max(0, math.ceil(
                         candidate.encounter._choice_book.effective_end(action) - now)),
                     "priority_penalty": member.priority_penalty,
-                    "target_name": (None if target_evidence is None else
-                        self._display_names.get(target_evidence.entity_id, target_evidence.name)),
+                    "target_handle": self._view_handles.get(action.target_id),
+                    "target_name": (self._display_names.get(action.target_id) or
+                        (None if target_evidence is None else target_evidence.name)),
+                    "instrument_handle": self._view_handles.get(instrument_id),
+                    "instrument_name": (None if instrument is None else
+                        self._display_names.get(instrument_id, instrument.name)),
                     "resources": {name: getattr(action.strategy, name, 0)
                         for name in ("attack", "defense", "timing", "extra_damage")},
                 })
