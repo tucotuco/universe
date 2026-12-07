@@ -129,12 +129,12 @@ class TestMeleeCombat(unittest.TestCase):
         self.encounter.step(4)
         self.assertEqual(blocked.combat_result.outcome, 'blocked')
         self.assertEqual(self.b.get_hit_points(), 10)
-        # Unknown geometry at the next scheduled impact is not assumed clear.
+        # R83: a geometryless non-Being Object does not obstruct a Being strike.
         obstacle.set_geometry(None)
         uncertain = self.strike()
         self.encounter.schedule_action(uncertain)
         self.encounter.step(4)
-        self.assertEqual(uncertain.combat_result.outcome, 'uncertain_path')
+        self.assertIn(uncertain.combat_result.outcome, {'normal', 'miss'})
 
     def test_awareness_required_but_distance_checked_at_impact(self):
         self.encounter.clear_awareness(self.a_id, self.b_id)
