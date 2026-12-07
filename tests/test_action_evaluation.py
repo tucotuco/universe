@@ -4366,7 +4366,7 @@ class TestActionEvaluation(unittest.TestCase):
         self.assertTrue(all(group.counts()['humans'] > 0 for group in groups))
         self.assertEqual([group.materialized_count for group in groups], [0, 0])
 
-    def test_unmodeled_group_is_ignored_but_unmodeled_physical_object_stays_uncertain(self):
+    def test_geometryless_object_is_excluded_from_melee_but_retained_in_generic_physical_path(self):
         import json
         from object import ObjectDefinition, ObjectInstance
 
@@ -4394,8 +4394,10 @@ class TestActionEvaluation(unittest.TestCase):
         self.enc.add_object(obstacle.id)
         physical_snapshot = capture_snapshot(self.enc, 4, _objective=True)
         status = physical_snapshot.melee_status(physical_snapshot.actions[action.id])
-        self.assertEqual(status, ('uncertain_path', 1.5))
-        self.assertEqual(action._status(self.enc), ('uncertain_path', 1.5))
+        self.assertEqual(status, ('in_reach', 1.5))
+        self.assertEqual(action._status(self.enc), ('in_reach', 1.5))
+        self.assertIn(obstacle.id,
+                      physical_snapshot.physical_path(self.a.id, self.b.id).unmodeled_entity_ids)
 
     def test_defense_metadata_and_equipment_detached(self):
         attack=self.strike()

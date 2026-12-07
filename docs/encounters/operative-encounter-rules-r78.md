@@ -1,4 +1,4 @@
-# Operative Encounter rules — consolidated adopted read (through Revision 81 and current Arena control requirements)
+# Operative Encounter rules — consolidated adopted read (through Revision 83 and current Arena control requirements)
 **Authority:** This is a navigable, derived reading copy of adopted rules and explicit provisional implementation notes. Each source section is included verbatim below, retaining its own provenance and wording. Read the Revision 61 baseline first, then the effective supplements in this listed order; later supplements control only where they expressly amend or supersede earlier text. Revision 66 is historical and omitted from operative text; Revision 69 controls its Draw/Ready/Delay subject. The source files remain the archival provenance; edit those sources through an adopted decision, then regenerate this copy.
 **Known operative precedence:** Revision 63 governs authoritative spatial precision over R61 nearest-0.1 m commitment. Revision 64's universal one-second custody-only pickup is superseded by R71 strength-scaled hand pickup. Revision 65 adds generated-Arena perception. Revisions 67–70 govern Hold maintenance, Wrest/Touch, Draw/Ready/Delay and the zero-distance Disarm exception respectively. Revision 71 adopts Drop/Regrip and independently timed Bow Nock/Shoot with a two-second repeat-cycle floor. Revision 72 governs physical projectiles. Revision 73 governs current Action identities and catalog scope. Revision 74 adopts unarmed Parry/Break weapon, crossbow operation timing, Touch circumstances, provisional Pull and siege-engine physical models, and in-situ facing/posture plus two-handed Object-strike requirements. Revision 75 generalizes physical Grips and Rope state. Revision 76 adopts slack-to-taut inelastic capture and continued Rope constraints. Revision 77 adopts Bull Rush axial momentum transfer, unified Object readiness with fail-closed unknown preparation, and six-second Search of authored reachable Objects/areas; R76 Throw preparation/release timing remains in the Throw Action. Revision 78 adopts variable-membership inelastic axial Bull Rush collisions and states the Object-strike, armed-Parry attribution, and obsolete-Save disposition without inventing missing save provenance. Revision 79 simplifies Delay: it defers an existing completion or new initiation by one second without creating defensive allocation. PT-004 records owner-adopted Arena activation, target-free Search/Listen, Drop selection, and Object-strike target-category clarifications without changing their adopted mechanics. PT-022–PT-030 record intent-driven Arena movement, Action-associated melee approach, atomic Action replacement, obstruction-time progression, commitment controls, privacy, and display precision; PT-023 reuses native Touch reach for Follow; PT-031–PT-037 govern targeting, replacement, recognition and presentation; Revision 79 supersedes their provisional Delay strategy-pool question. Revision 80 adopts PT-038–PT-048 observer-owned state and movement evidence, categorical injury, native-receipt-backed Observation History, hover, title, and canonical Action-label presentation. Revision 81 adopts the north-zero clockwise native heading convention, PT-030's temporary non-Being Object occupancy passability, and Grapple's no-allocation opposed-check rule. The 2026-11-15 and 2026-11-18 adopted shield supplements govern shield variants. The current Arena tactical-controls and observation adoption note refines presentation and interaction with existing native Change Facing, Combat Strategy, observer evidence, and the valid map footprint without changing adopted Encounter resolution. All remaining R61 and R62 mechanics remain controlling unless expressly changed.
 ## Source contents
@@ -3376,7 +3376,7 @@ The native implementation is **partial**: release dispersion, underdraw, represe
 # Adopted Encounter Action reconciliation — Revision 73
 
 **Owner decision date:** 2026-11-27
-**Status:** Adopted by the rules owner through `docs/assignments/U-ACT-FULL-003-action-reconciliation.md`. This supplement changes Action identity, catalog scope, and the listed operation distinctions. It does not authorize mechanics or numerical values absent from the adopted rules.
+**Status:** Adopted by the rules owner through `docs/assignments/archive/U-ACT-FULL-003-action-reconciliation.md`. This supplement changes Action identity, catalog scope, and the listed operation distinctions. It does not authorize mechanics or numerical values absent from the adopted rules.
 
 ## 1. Current Encounter Action identities
 
@@ -3420,7 +3420,7 @@ R73 supplements R72 and controls only the Action scope/identity decisions above.
 # Adopted Encounter mechanics — Revision 74
 
 **Owner decision date:** 2026-11-27
-**Status:** Adopted by the rules owner through `docs/assignments/U-ACT-FULL-003-R74-completion.md`. This supplement supersedes conflicting earlier provisions only on the subjects below. Numerical Pull and siege-engine profiles are provisional gameplay calibration.
+**Status:** Adopted by the rules owner through `docs/assignments/archive/U-ACT-FULL-003-R74-completion.md`. This supplement supersedes conflicting earlier provisions only on the subjects below. Numerical Pull and siege-engine profiles are provisional gameplay calibration.
 
 ## 1. Unarmed Parry and Break weapon
 
@@ -3985,3 +3985,12 @@ R79 Delay, previous Action availability, independent Action selections, Undo/Com
 - Movement destination selectors include only valid cells from the represented map footprint, begin at the current hex absent an existing intention, and retain R63 native precision behind the display.
 
 These requirements preserve the R61 and R74 Combat Strategy and Change Facing rules, Revision 63 authoritative spatial precision, Revision 80 observer-owned evidence, and all accepted bounded Action scopes. They govern Arena exposure and use of existing native capabilities, not new combat bonuses, perception rolls, or simulation-time changes. The control requirement does not authorize inventing a missing Action pool, allocation cap, or combat rule.
+
+
+---
+
+## Source: `encounters-consistency-decisions-r83.md`
+
+# Encounter consistency decisions — Revision 83
+
+Until general Object geometry is implemented, a non-Being ground Object does not impede ordinary Being movement, hex occupancy, or ordinary Being-to-Being melee solely because it occupies a hex or lacks physical geometry. Multiple non-Being Objects may occupy one hex, including one occupied by a Being. Preserve Being-to-Being occupancy, terrain and environmental restrictions, Grips, and independent physical constraints. This does not guarantee melee success or change RNG and does not change the physical projectile subsystem. General resolution-on-demand Object geometry and clearance remain deferred.

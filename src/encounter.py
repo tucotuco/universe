@@ -577,6 +577,30 @@ class Encounter(Event):
         return trace_physical_path(start, end, candidates,
                                    exclude_ids=(source_entity_id, target_entity_id))
 
+    def melee_physical_path(self, source_being_id, target_being_id):
+        """Trace ordinary Being-to-Being strike geometry.
+
+        Ordinary melee uses the participating Beings' modeled geometry. A
+        non-Being Object's hex occupancy or absent geometry is not an adopted
+        clearance model and therefore cannot make a strike path uncertain.
+        Keep ``physical_path`` unchanged for projectile and Object-contact
+        resolution, whose adopted collision scopes are distinct.
+        """
+        source = self.get_being(source_being_id)
+        target = self.get_being(target_being_id)
+        if source is None or target is None or source_being_id == target_being_id:
+            return None
+        start, end = source.get_position(), target.get_position()
+        if start is None or end is None or start == end:
+            return None
+        candidates = ((entity_id, being)
+                      for entity_id in self.being_list
+                      for being in (self.get_being(entity_id),)
+                      if being is not None
+                      and getattr(being, "parent_container_id", None) is None)
+        return trace_physical_path(start, end, candidates,
+                                   exclude_ids=(source_being_id, target_being_id))
+
     def perceive_geometric_paths(self, observer_being_id, max_distance):
         """Opt-in path-only perception; not a physical vision model."""
         return self.perceive(observer_being_id, GeometricPathPerception(max_distance))

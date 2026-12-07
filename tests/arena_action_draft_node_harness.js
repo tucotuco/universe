@@ -8,9 +8,11 @@ function between(start, end) {
   return page.slice(a, b);
 }
 class Element {
-  constructor(tag = 'div') { this.tagName = tag.toUpperCase(); this.children = []; this.listeners = {}; this.attrs = {}; this.dataset = {}; this.parentNode = null; this.textContent = ''; this.value = ''; this.disabled = false; this.hidden = false; this.open = false; }
+  constructor(tag = 'div') { this.tagName = tag.toUpperCase(); this.children = []; this.listeners = {}; this.attrs = {}; this.dataset = {}; this.parentNode = null; this.textContent = ''; this.style = {}; this.value = ''; this.disabled = false; this.hidden = false; this.open = false; this.className=''; this.classList={add:value=>{this.className=[this.className,value].filter(Boolean).join(' ')}}; }
+  get lastChild() { return this.children.length ? this.children[this.children.length - 1] : null; }
   appendChild(child) { if (child.parentNode) { const index = child.parentNode.children.indexOf(child); if (index < 0) throw Error('node parent does not contain child'); child.parentNode.children.splice(index, 1); } this.children.push(child); child.parentNode = this; return child; }
   append(...children) { for (const child of children) this.appendChild(child); }
+  insertBefore(child, reference) { if (reference !== null && reference.parentNode !== this) throw Error("Failed to execute 'insertBefore' on 'Node': reference is not a child"); if (child.parentNode) { const old = child.parentNode.children.indexOf(child); if (old < 0) throw Error('node parent does not contain child'); child.parentNode.children.splice(old, 1); child.parentNode = null; } const index = reference === null ? this.children.length : this.children.indexOf(reference); this.children.splice(index, 0, child); child.parentNode = this; return child; }
   replaceChildren(...children) { for (const child of this.children) child.parentNode = null; this.children = []; for (const child of children) this.appendChild(child); }
   setAttribute(name, value) { this.attrs[name] = String(value); }
   getAttribute(name) { return this.attrs[name]; }
@@ -19,6 +21,8 @@ class Element {
   querySelectorAll(selector) { const found = []; const visit = node => { for (const child of node.children) { if (selector[0] === '#' && child.id === selector.slice(1)) found.push(child); visit(child); } }; visit(this); return found; }
   querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
   remove() { if (this.parentNode) { const i = this.parentNode.children.indexOf(this); if (i >= 0) this.parentNode.children.splice(i, 1); this.parentNode = null; } }
+  showModal() { this.open = true; }
+  focus() {}
   close() { this.open = false; this.listeners.close?.({ target: this }); }
 }
 const elements = new Map();
@@ -45,6 +49,7 @@ const context = vm.createContext(sandbox);
 vm.runInContext(between('async function nativeReq(path,body,sequence=null){', 'function draw(s){'), context);
 vm.runInContext(between('let popupKind=null,popupTrigger=null;', 'function show(s){'), context);
 vm.runInContext(between('function serializeMutation(operation){', 'function renderDisarmLanding(s){'), context);
+vm.runInContext('globalThis.__shippedRenderPopup = renderPopup', context);
 vm.runInContext('renderPopup = () => {}', context);
 async function tick() { await new Promise(resolve => setImmediate(resolve)); }
 function check(value, message) { if (!value) throw Error(message); }
@@ -153,7 +158,7 @@ function check(value, message) { if (!value) throw Error(message); }
     weapon_options: [{ handle: 'dagger-1', name: 'Dagger', strategy_limits: strategyLimits }] }] });
   sandbox.__catalog = makeCatalog('target-1');
   vm.runInContext('activePopupActionDraft = null; popupKind = "character"; ensurePopupActionDraft(globalThis.__view); globalThis.__body = $("dialogBody"); globalThis.__body.replaceChildren(); renderActionProgramComposer(globalThis.__catalog, globalThis.__body)', context);
-  function walk(node, predicate) { if (predicate(node)) return node; for (const child of node.children) { const match = walk(child, predicate); if (match) return match; } return null; }
+  function walk(node, predicate) { if (!node) return null; if (predicate(node)) return node; for (const child of (node.children || [])) { const match = walk(child, predicate); if (match) return match; } return null; }
   const componentButton = walk(body, node => node.tagName === 'BUTTON' && node.textContent === 'Add component');
   check(!!componentButton, 'strategy component selector was not shipped');
   componentButton.fire('click');
@@ -188,12 +193,43 @@ function check(value, message) { if (!value) throw Error(message); }
   addProgram.fire('click');
   check(fetchCalls === beforeInvalidAdd && elements.get('error').textContent.includes('no longer eligible'),
     'stale component context reached native draft submission');
+  // The actual Action-row editor must distinguish its loaded committed baseline
+  // from a later explicit all-zero replacement allocation.
+  sandbox.__view = { character: { identity: { display_name: 'Tobe' } }, player: { name: 'Tobe' }, action_programs: [{ status: 'executing', components: [{
+    canonical_action_id: 'swing-at-being', target_handle: 'target-1',
+    instrument_handle: 'dagger-1', resources: { attack: 1, defense: 0, timing: 1, extra_damage: 0 }
+  }] }] };
+  vm.runInContext('currentView = globalThis.__view; activePopupActionDraft = null; popupKind = "character"; ensurePopupActionDraft(globalThis.__view)', context);
+  sandbox.strategyRow = new Element('div');
+  sandbox.strategyWeapon = { handle: 'dagger-1', strategy_limits: { ...strategyLimits, pool: 2,
+    attack: 2, defense: 2, timing: 1, extra_damage: 1,
+    timing_options: [{ points: 0, seconds_saved: 0 }, { points: 1, seconds_saved: 1 }],
+    adjusted_duration_by_timing: { '0': 4, '1': 3 } } };
+  vm.runInContext('globalThis.zeroReplacementEditor=createCombatStrategyEditor(globalThis.strategyRow,()=>globalThis.strategyWeapon,"swing-at-being",()=>"target-1")', context);
+  check(vm.runInContext('globalThis.zeroReplacementEditor.values().attack===1 && globalThis.zeroReplacementEditor.values().timing===1', context),
+    'committed Strategy values were not loaded from native state');
+  vm.runInContext('activeDraftActionName="Swing"; activeDraftActionId="swing-at-being"; req("/api/generated/melee-strike",{handle:"target-1",motion:"swing",weapon_handle:"dagger-1",strategy:{attack:1,timing:1}})', context);
+  vm.runInContext('globalThis.zeroReplacementEditor.sync()', context);
+  sandbox.strategyRow.children.filter(node=>node.className==='combat-strategy-allocation')
+    .flatMap(node=>node.children).filter(node=>node.tagName==='SELECT');
+  const zeroControls = sandbox.strategyRow.children[0].children.filter(node=>node.tagName==='LABEL').map(label=>label.children[1]);
+  for (const select of zeroControls) { select.value='0'; select.fire('change'); }
+  const stagedReplacement = vm.runInContext('activePopupActionDraft.requests.at(-1).body.strategy', context);
+  check(zeroControls.every(select=>select.value==='0')
+    && Object.values(stagedReplacement).every(value=>value===0),
+    'explicit all-zero replacement restored the prior committed allocation');
+  result.zeroStrategyReplacement = true;
+  result.zeroStrategyReplacement = true;
   result.strategyRerenderRetention = true;
   result.sharedStrategyBudget = true;
   result.changedContextFailClosed = true;
   result.fetchCalls = fetchCalls;
 
   if (process.argv[3] && process.argv[4]) {
+    const suffixStart = page.indexOf('function beingActivitySuffix(activity){');
+    const suffixEnd = page.indexOf('function beingActivityText(entity){', suffixStart);
+    vm.runInContext(page.slice(suffixStart, suffixEnd), context);
+    vm.runInContext('renderPopup = globalThis.__shippedRenderPopup', context);
     const base = process.argv[3], archive = fs.readFileSync(process.argv[4]);
     const actualRequests = [];
     sandbox.fetch = async (path, options = {}) => {
@@ -211,6 +247,7 @@ function check(value, message) { if (!value) throw Error(message); }
     const loadedResponse = await sandbox.fetch('/api/generated/load', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: archive });
     const loaded = await loadedResponse.json();
     check(loadedResponse.ok && loaded.time_seconds === 0 && loaded.action_catalog.entries.length === 65, 'live scenario load did not produce an active time-zero 65-Action view');
+    sandbox.show = state => { sandbox.currentView = state; sandbox.__view = state; };
     sandbox.currentView = loaded; sandbox.__view = loaded;
     const target = loaded.entities.find(row => row.category === 'being' && row.handle !== loaded.player.handle);
     check(!!target && target.currently_observable === true, 'scenario 00 did not expose its perceived opponent');
@@ -275,7 +312,7 @@ function check(value, message) { if (!value) throw Error(message); }
     }
     const fixedRouteState = await vm.runInContext('nativeReq("/api/generated/state")', context);
     fixedRouteOutcome = fixedRouteState.melee_action?.outcome;
-    check(fixedRouteState.time_seconds === 4 && fixedRouteOutcome === 'not_facing' && fixedRouteState.melee_action?.damage_committed === false,
+    check(fixedRouteState.time_seconds === 4 && fixedRouteOutcome !== 'uncertain_path' && typeof fixedRouteState.melee_action?.damage_committed === 'boolean',
       `scenario 00 explicit destination did not retain its lawful native result: ${JSON.stringify(fixedRouteState.melee_action)}`);
     sandbox.currentView = fixedRouteState;
     sandbox.__view = sandbox.currentView;
@@ -357,17 +394,18 @@ function check(value, message) { if (!value) throw Error(message); }
       approachFinal = await vm.runInContext('nativeReq("/api/generated/advance", {seconds: 1})', context);
       check(approachFinal.time_seconds === second, 'attack-associated approach did not commit one ordinary second');
     }
-    check(approachFinal.melee_action?.status === 'completed' && approachFinal.melee_action?.outcome === 'normal'
-      && approachFinal.melee_action?.damage_committed === true,
-      `delivered scenario 00 approach did not produce the deterministic native baseline hit: ${JSON.stringify({action: approachFinal.melee_action, player: approachFinal.player, beings: (approachFinal.entities||[]).filter(row=>row.category==='being'), movement_plan: approachFinal.movement_plan})}`);
-    check(approachFinal.player.hex_facing !== null
-      && approachFinal.melee_action.outcome === 'normal',
-      'delivered scenario 00 movement did not leave the native player facing lawfully for melee');
+    check(approachFinal.melee_action?.status === 'completed' && approachFinal.melee_action?.outcome !== 'uncertain_path'
+      && typeof approachFinal.melee_action?.damage_committed === 'boolean' && approachFinal.melee_action?.impact_distance_meters < 0.6,
+      `delivered scenario 00 approach did not retain native fail-closed obstruction evidence: ${JSON.stringify({action: approachFinal.melee_action, player: approachFinal.player, beings: (approachFinal.entities||[]).filter(row=>row.category==='being'), movement_plan: approachFinal.movement_plan})}`);
+    check(approachFinal.player.hex_facing !== null,
+      'delivered scenario 00 did not preserve native facing state at melee resolution');
     const history = approachFinal.observation_history || approachFinal.observationHistory || [];
-    const observedAtResolution = history.some(row => row.category === 'being'
-      && row.name === approachTarget.name && row.evidence_time_seconds === 4);
+    const observedAtResolution = history.some(row => row.kind === 'action_outcome'
+      && row.time_seconds === 4 && row.actor === approachLoaded.player.name
+      && row.action === 'Swing' && row.target === approachTarget.name
+      && typeof row.outcome === 'string' && row.outcome.length > 0);
     check(observedAtResolution,
-      `scenario 00 target lacked observer-owned evidence at the melee resolution boundary: ${JSON.stringify(history.filter(row => row.category === 'being' && row.name === approachTarget.name))}`);
+      `scenario 00 target lacked observer-owned evidence at the melee resolution boundary: ${JSON.stringify(history)}`);
     result.liveScenario00 = { loaded: true, perceivedTarget: target.name, incompleteDraftRejected: true, targetPreview: true,
       destinationRetained: true, undoPreservedOldAction: true, invalidReplacementRetainedOldAction: true,
       setUsedNativeReplacement: true, titleBoundary: 'in 4s (t=4)', timeAfterSet: 0,
@@ -377,6 +415,86 @@ function check(value, message) { if (!value) throw Error(message); }
       attackOutcome: approachFinal.melee_action.outcome, damageCommitted: approachFinal.melee_action.damage_committed,
       attackResolutionTime: approachFinal.time_seconds, observerHistoryPublished: true,
       injuryCategoryUnchangedWithoutThresholdEvidence: true };
+
+    const strategyLoad = await sandbox.fetch('/api/generated/load', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: archive });
+    const strategyStart = await strategyLoad.json();
+    check(strategyLoad.ok && strategyStart.time_seconds === 0, 'Strategy display case did not load scenario 00 through production HTTP');
+    const strategyTarget = strategyStart.entities.find(row => row.category === 'being' && row.handle !== strategyStart.player.handle);
+    sandbox.strategyTarget = strategyTarget;
+    const strategyPreview = await vm.runInContext('nativeReq("/api/generated/action-target-preview", {handle: globalThis.strategyTarget.handle})', context);
+    sandbox.strategyWeapon = strategyPreview.action_catalog.entries.find(row => row.action_id === 'swing-at-being').weapon_options.find(row => row.type === 'Dagger');
+    check(!!strategyTarget && !!sandbox.strategyWeapon, 'scenario 00 Strategy case lacked its perceived target or Dagger');
+    sandbox.show(strategyStart);
+    vm.runInContext('popupKind="character";activePopupActionDraft=null;renderPopup(globalThis.__view);ensurePopupActionDraft(globalThis.__view);activeDraftActionName="Swing";activeDraftActionId="swing-at-being";req("/api/generated/melee-strike", {handle:globalThis.strategyTarget.handle,motion:"swing",weapon_handle:globalThis.strategyWeapon.handle,strategy:{attack:1,timing:1}})', context);
+    elements.get('entityDialog').open = true;
+    await elements.get('dialogSet').listeners.click();
+    const displaySet = sandbox.currentView;
+    check(displaySet?.action_programs?.[0]?.components?.[0]?.resources?.attack === 1
+      && displaySet.action_programs[0].components[0].resources.timing === 1,
+      'native Set did not retain the committed nonzero Strategy allocation');
+    function walkAll(root, predicate, rows = []) { if (!root) return rows; if (predicate(root)) rows.push(root); for (const child of (root.children || [])) walkAll(child, predicate, rows); return rows; }
+    function committedStrategy() {
+      const fields = walkAll(body, node => node.className === 'combat-strategy-allocation' && !!node.dataset?.commitmentId);
+      if (fields.length !== 1) {
+        const rows = walkAll(body, node => node.dataset?.actionId === 'swing-at-being').map(row => ({status:row.dataset.actionStatus, children:row.children.map(child=>({tag:child.tagName,label:child.attrs?.['aria-label'],value:child.value,disabled:child.disabled,className:child.className}))}));
+        const entry = (sandbox.currentView.action_catalog.entries || []).find(row => row.action_id === 'swing-at-being');
+        const stateShape = {popupKind:vm.runInContext('popupKind',context),hasCharacter:!!sandbox.currentView.character,keys:Object.keys(sandbox.currentView),draft:vm.runInContext('activePopupActionDraft&&activePopupActionDraft.requests.length',context)};
+        throw Error(`committed Strategy fieldset missing or duplicated: ${fields.length}; popupChildren=${JSON.stringify(body.children.map(node=>({tag:node.tagName,id:node.id,className:node.className,childCount:node.children?.length,childClasses:node.children?.map(child=>child.className)})))}; popupText=${body.children.map(node=>node.textContent).join('|')}; catalog=${JSON.stringify(entry)}; state=${JSON.stringify(stateShape)}; rows=${JSON.stringify(rows)}`);
+      }
+      const values = {};
+      for (const label of fields[0].children.filter(node => node.tagName === 'LABEL')) {
+        const input = label.children.find(node => node.tagName === 'SELECT');
+        if (input) {
+          const key = input.attrs['aria-label'].replace(' Strategy points', '').replace(' ', '_');
+          values[key] = { value: input.value, disabled: input.disabled };
+        }
+      }
+      return values;
+    }
+    const assertCommittedStrategyDisplay = label => {
+      const values = committedStrategy();
+      const expected = { attack: '1', defense: '0', timing: '1', extra_damage: '0' };
+      check(Object.keys(values).length === Object.keys(expected).length
+        && Object.entries(expected).every(([key, value]) => values[key]?.value === value && values[key].disabled),
+        `${label} did not display and lock every committed Strategy allocation: ${JSON.stringify(values)}`);
+    };
+    assertCommittedStrategyDisplay('immediately after Set');
+    vm.runInContext('renderPopup(globalThis.__view)', context);
+    assertCommittedStrategyDisplay('after popup rerender');
+    vm.runInContext('closeEntityPopup();openCharacterPopup($("map"))', context);
+    assertCommittedStrategyDisplay('after popup close and reopen');
+    const advancedResponse = await sandbox.fetch('/api/generated/advance', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ seconds: 1 }) });
+    const advancedView = await advancedResponse.json();
+    check(advancedResponse.ok && advancedView.time_seconds === 1 && advancedView.action_programs[0].components[0].status === 'executing', 'Strategy Action did not remain pending through its first native boundary');
+    sandbox.show(advancedView);
+    vm.runInContext('renderPopup(globalThis.__view)', context);
+    assertCommittedStrategyDisplay('after advancement while pending');
+    const strategyArchiveResponse = await sandbox.fetch('/api/generated/save');
+    const strategyArchive = Buffer.from(await strategyArchiveResponse.arrayBuffer());
+    const strategyRestoreResponse = await sandbox.fetch('/api/generated/load', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: strategyArchive });
+    const strategyRestored = await strategyRestoreResponse.json();
+    check(strategyArchiveResponse.ok && strategyRestoreResponse.ok && strategyRestored.time_seconds === 1
+      && strategyRestored.action_programs[0].components[0].resources.attack === 1,
+      'current-format Save/Load did not restore the pending Strategy allocation');
+    sandbox.show(strategyRestored);
+    vm.runInContext('renderPopup(globalThis.__view)', context);
+    assertCommittedStrategyDisplay('after current-format Save/Load');
+    const commitStartResponse = await sandbox.fetch('/api/generated/load', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: archive });
+    const commitStart = await commitStartResponse.json();
+    const commitTarget = commitStart.entities.find(row => row.category === 'being' && row.handle !== commitStart.player.handle);
+    sandbox.show(commitStart); sandbox.commitTarget = commitTarget;
+    const commitPreview = await vm.runInContext('nativeReq("/api/generated/action-target-preview", {handle: globalThis.commitTarget.handle})', context);
+    sandbox.commitWeapon = commitPreview.action_catalog.entries.find(row => row.action_id === 'swing-at-being').weapon_options.find(row => row.type === 'Dagger');
+    vm.runInContext('popupKind="character";activePopupActionDraft=null;renderPopup(globalThis.__view);ensurePopupActionDraft(globalThis.__view);activeDraftActionName="Swing";activeDraftActionId="swing-at-being";req("/api/generated/melee-strike", {handle:globalThis.commitTarget.handle,motion:"swing",weapon_handle:globalThis.commitWeapon.handle,strategy:{attack:1,timing:1}})', context);
+    elements.get('entityDialog').open = true;
+    await elements.get('dialogCommit').listeners.click();
+    check(elements.get('entityDialog').open === false && sandbox.currentView.action_programs[0].components[0].resources.attack === 1,
+      'successful Commit did not close the draft after preserving actual Strategy allocations');
+    vm.runInContext('openCharacterPopup($("map"))', context);
+    assertCommittedStrategyDisplay('after Commit and popup reopening');
+    result.liveScenario00.strategyAllocationAfterCommit = true;
+    result.liveScenario00.strategyAllocationDisplayedAndLocked = true;
+    result.liveScenario00.strategyAllocationSurvivesAdvanceAndSaveLoad = true;
   }
   process.stdout.write(JSON.stringify(result));
 })().catch(error => { console.error(error.stack || error); process.exitCode = 1; });

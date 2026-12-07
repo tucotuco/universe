@@ -187,6 +187,17 @@ class EvaluationSnapshot:
              if entity.data.get('parent_container_id') is None),
             exclude_ids=(first, second))
 
+    def melee_physical_path(self, first, second):
+        """Use represented Being geometry for ordinary Being melee only."""
+        distance = self.distance(first, second)
+        if distance is None or distance == 0:
+            return None
+        return trace_physical_path(self.entity(first).position, self.entity(second).position,
+            ((key, self.entity(key)) for key in self.participant_ids
+             if self.entity(key).category == 'being'
+             and self.entity(key).data.get('parent_container_id') is None),
+            exclude_ids=(first, second))
+
     def melee_status(self, action):
         from arena_hex_map import layout_from_encounter_map
         from action_calculations import melee_hex_path_status
@@ -195,10 +206,10 @@ class EvaluationSnapshot:
             source = self.entity(action.actor_id).position
             target = self.entity(action.target_id).position
             return melee_hex_path_status(source, target, action.data['reach'],
-                self.physical_path(action.actor_id, action.target_id), layout,
+                self.melee_physical_path(action.actor_id, action.target_id), layout,
                 self.entity(action.actor_id).data.get('hex_facing'))
         distance = self.distance(action.actor_id, action.target_id)
-        path = self.physical_path(action.actor_id, action.target_id) if distance is not None and 0 < distance <= action.data['reach'] else None
+        path = self.melee_physical_path(action.actor_id, action.target_id) if distance is not None and 0 < distance <= action.data['reach'] else None
         return melee_path_status(distance, action.data['reach'], path)
 
 

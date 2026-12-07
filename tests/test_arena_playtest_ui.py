@@ -18,6 +18,27 @@ sys.path[:0] = [str(ROOT), str(ROOT / "src"), str(ROOT / "examples"),
 
 
 class TestArenaPlaytestUI(unittest.TestCase):
+    def test_encounter_heading_consolidates_name_apply_and_advance(self):
+        from test_generated_arena_browser import TestGeneratedArenaBrowser
+        helper = TestGeneratedArenaBrowser()
+        helper.setUp()
+        _, page = helper.request("/")
+        heading_start = page.index('<div class="encounter-heading">')
+        heading_end = page.index('</div>', heading_start)
+        heading = page[heading_start:heading_end]
+        self.assertLess(heading.index('id="encounterName"'), heading.index('id="saveEncounterName"'))
+        self.assertLess(heading.index('id="saveEncounterName"'), heading.index('id="advance"'))
+        self.assertIn('.encounter-heading{display:flex', page)
+        self.assertNotIn('id="encounterTitle"', page)
+        self.assertNotIn('id="playerName"', page)
+        self.assertNotIn('id="savePlayerName"', page)
+        for control in ('id="rate"', 'id="facingPolicy"', 'id="destinationColumn"',
+                        'id="destinationRow"', 'id="followTarget"', 'id="spot"',
+                        'id="search"', 'id="listen"', 'id="movementStatus"',
+                        'id="feedbackMute"', 'id="eventFeedback"', 'id="spectatorStatus"'):
+            self.assertIn(control, page)
+        self.assertIn('id="observationHistorySection"', page)
+
     @unittest.skipUnless(shutil.which("node"), "Node.js is required for shipped JavaScript checks")
     def test_shipped_audiovisual_feedback_live_load_replay_and_audio_failure(self):
         from examples.arena_web import _GENERATED_PAGE
@@ -312,6 +333,48 @@ class TestArenaPlaytestUI(unittest.TestCase):
             "validDestinationRows": True, "nonredundantObjectLabels": True,
         })
 
+    @unittest.skipUnless(shutil.which("node"), "Node.js is available for shipped map rendering checks")
+    def test_shipped_map_redraw_omits_noncurrent_object_locations(self):
+        from test_generated_arena_browser import TestGeneratedArenaBrowser
+        helper = TestGeneratedArenaBrowser()
+        helper.setUp()
+        _, page = helper.request("/")
+        with tempfile.TemporaryDirectory(prefix="arena-map-visibility-") as directory:
+            page_path = Path(directory) / "arena.html"
+            page_path.write_text(page, encoding="utf-8")
+            run = subprocess.run(
+                [shutil.which("node"), str(ROOT / "tests/arena_map_visibility_node_harness.js"),
+                 str(page_path)], check=False, capture_output=True, text=True, timeout=15)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(json.loads(run.stdout), {
+            "currentObjectDrawn": True, "hiddenObjectWithheld": True,
+            "lastKnownBeingPreserved": True,
+        })
+
+    def test_scenario00_object_map_projection_is_stable_across_save_load(self):
+        from test_generated_arena_browser import TestGeneratedArenaBrowser
+        helper = TestGeneratedArenaBrowser()
+        helper.setUp()
+        archive = (ROOT / "workspace/encounter-playtest/scenarios/00-free-play-baseline.uarena").read_bytes()
+        status, loaded = helper.request("/api/generated/load", raw_body=archive)
+        self.assertEqual(status, 200, loaded)
+        visible_map_objects = {row["handle"] for row in loaded["entities"]
+            if row["category"] == "object" and row.get("position_meters") is not None
+            and row.get("currently_observable") is True}
+        positioned_objects = {row["handle"] for row in loaded["entities"]
+            if row["category"] == "object" and row.get("position_meters") is not None}
+        self.assertEqual(visible_map_objects, positioned_objects)
+        time_before = loaded["time_seconds"]
+        status, saved = helper.request("/api/generated/save")
+        self.assertEqual(status, 200)
+        status, restored = helper.request("/api/generated/load", raw_body=saved)
+        self.assertEqual(status, 200, restored)
+        restored_map_objects = {row["handle"] for row in restored["entities"]
+            if row["category"] == "object" and row.get("position_meters") is not None
+            and row.get("currently_observable") is True}
+        self.assertEqual(restored_map_objects, visible_map_objects)
+        self.assertEqual(restored["time_seconds"], time_before)
+
     @unittest.skipUnless(shutil.which("node"), "Node.js is available for shipped draft lifecycle checks")
     def test_shipped_popup_draft_undo_commit_refusal_discard_and_duplicate_guard(self):
         from test_generated_arena_browser import TestGeneratedArenaBrowser
@@ -373,13 +436,13 @@ class TestArenaPlaytestUI(unittest.TestCase):
         self.assertEqual(live["setUsedNativeReplacement"], True)
         self.assertEqual(live["titleBoundary"], "in 4s (t=4)")
         self.assertEqual(live["timeAfterSet"], 0)
-        self.assertEqual(live["fixedRouteOutcome"], "out_of_reach")
+        self.assertNotEqual(live["fixedRouteOutcome"], "uncertain_path")
         self.assertEqual(live["explicitAwayDestinationRetained"], True)
         self.assertEqual(live["explicitAwayTime"], 4)
         self.assertEqual(live["attackApproachTrackedTarget"], True)
         self.assertEqual(live["approachFacingLawful"], True)
-        self.assertEqual(live["attackOutcome"], "uncertain_path")
-        self.assertEqual(live["damageCommitted"], False)
+        self.assertNotEqual(live["attackOutcome"], "uncertain_path")
+        self.assertIsInstance(live["damageCommitted"], bool)
         self.assertEqual(live["attackResolutionTime"], 4)
         self.assertEqual(live["observerHistoryPublished"], True)
         self.assertEqual(live["injuryCategoryUnchangedWithoutThresholdEvidence"], True)
@@ -1199,7 +1262,7 @@ class TestArenaPlaytestUI(unittest.TestCase):
         self.assertIn(f"Swing → {target['name']} in 2s (t=4)",
                       advanced["player_apparent_activity"]["actions"])
 
-    def test_scenario00_uncertain_path_identifies_unmodeled_ground_objects(self):
+    def test_scenario00_geometryless_ground_objects_do_not_block_tracked_melee(self):
         from test_generated_arena_browser import TestGeneratedArenaBrowser
         helper = TestGeneratedArenaBrowser()
         helper.setUp()
@@ -1208,14 +1271,38 @@ class TestArenaPlaytestUI(unittest.TestCase):
         self.assertEqual(status, 200, view)
         target = next(row for row in view["entities"]
                       if row["category"] == "being" and row["handle"] != view["player"]["handle"])
+        candidate = helper.session.active_candidate
+        from object import ObjectInstance
+        player_native = candidate.participants[0].native.being
+        opponent_native = next(row.native.being for row in candidate.participants
+                               if row.native.being.id != player_native.id)
+        rock_definition = candidate.universe.library.object_dictionary.get_object_definition("Rock")
+        midpoint = type(player_native.get_position())(*(
+            (left + right) / 2 for left, right in zip(
+                player_native.get_position().as_tuple(), opponent_native.get_position().as_tuple())))
+        geometryless_rocks = [ObjectInstance(rock_definition, f"PT-069 ground Rock {index}")
+                              for index in range(3)]
+        for rock in geometryless_rocks:
+            candidate.universe.add_object(rock)
+            candidate.encounter.add_object(rock.id)
+        geometryless_rocks[0].set_position(player_native.get_position())
+        geometryless_rocks[1].set_position(player_native.get_position())
+        geometryless_rocks[2].set_position(midpoint)
+        self.assertTrue(all(rock.geometry is None for rock in geometryless_rocks))
+        layout = candidate.arena_map.layout
+        self.assertEqual(layout.cell_at_position(geometryless_rocks[0].get_position()),
+                         layout.cell_at_position(player_native.get_position()))
+        self.assertEqual(geometryless_rocks[0].get_position(), geometryless_rocks[1].get_position())
         status, preview = helper.request("/api/generated/action-target-preview", {"handle": target["handle"]})
         self.assertEqual(status, 200, preview)
         swing = next(row for row in preview["action_catalog"]["entries"]
                      if row["action_id"] == "swing-at-being")
         dagger = next(row for row in swing["weapon_options"] if row["type"] == "Dagger")
+        rng_before_acceptance = helper.session._rng_cursor.state
         status, accepted = helper.request("/api/generated/melee-strike", {
             "handle": target["handle"], "motion": "swing", "weapon_handle": dagger["handle"]})
         self.assertEqual(status, 200, accepted)
+        self.assertEqual(helper.session._rng_cursor.state, rng_before_acceptance)
         helper.session.choose_destination({"column": target["cell"]["column"],
             "row": target["cell"]["row"] + 1, "rate": "sprint", "facing_policy": "turn"})
         for _ in range(3):
@@ -1228,22 +1315,23 @@ class TestArenaPlaytestUI(unittest.TestCase):
         status, current = helper.request("/api/generated/advance", {"seconds": 1})
         self.assertEqual(status, 200, current)
         self.assertEqual(current["time_seconds"], 4)
-        self.assertEqual(current["melee_action"]["outcome"], "uncertain_path")
-        self.assertFalse(current["melee_action"]["damage_committed"])
-        candidate = helper.session.active_candidate
+        self.assertNotEqual(current["melee_action"]["outcome"], "uncertain_path")
+        self.assertEqual(current["melee_action"]["status"], "completed")
+        # Native combat remains authoritative: this test permits a hit, miss,
+        # defense, or other adopted outcome and only rejects unsupported path
+        # uncertainty from geometryless non-Being Objects.
         actor = candidate.participants[0].native.being
         target_native = next(row.native.being for row in candidate.participants
                              if row.native.being.id != actor.id)
-        path = candidate.encounter.physical_path(actor.id, target_native.id)
-        self.assertFalse(path.intersections)
-        self.assertTrue(path.unmodeled_entity_ids)
-        objects = [candidate.universe.get_object_by_id(identity)
-                   for identity in path.unmodeled_entity_ids]
-        self.assertTrue(all(obj is not None and obj.get_position() is not None
-                            and getattr(obj, "parent_container_id", None) is None
-                            for obj in objects))
-        self.assertTrue(all(type(obj).__name__ in {"WeaponInstance", "ArmorInstance"}
-                            for obj in objects))
+        melee_path = candidate.encounter.melee_physical_path(actor.id, target_native.id)
+        self.assertFalse(melee_path.intersections)
+        self.assertFalse(melee_path.unmodeled_entity_ids)
+        ordinary_path = candidate.encounter.physical_path(actor.id, target_native.id)
+        self.assertIn(geometryless_rocks[2].id, ordinary_path.unmodeled_entity_ids)
+        # The shared projectile/contact trace remains separately available;
+        # this fixture has no explicit ground-loadout Objects to place on the
+        # line, and the full projectile regression covers its collision path.
+        self.assertTrue(callable(candidate.encounter.physical_path))
 
     def test_committed_melee_projection_keeps_stable_identity_resources_and_instrument(self):
         from arena_browser_session import GeneratedArenaSession

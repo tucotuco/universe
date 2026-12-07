@@ -301,6 +301,45 @@ class TestArenaGroundObjects(unittest.TestCase):
         self.assertEqual(initial["map"]["width_cells"], 10)
         self.assertEqual(final["map"]["width_cells"], 10)
 
+    def test_multiple_geometryless_ground_objects_share_being_hex_and_allow_movement(self):
+        session = GeneratedArenaSession(root_seed_factory=lambda: 20261107,
+                                        ground_loadout_profile=PROFILE)
+        session.generate(GENERATE)
+        candidate = session.active_candidate
+        being = candidate.participants[0].native.being
+        start = being.get_position()
+        layout = candidate.arena_map.layout
+        ground = [candidate.universe.get_object_by_id(row.native_object_id)
+                  for row in candidate.ground_objects]
+        self.assertGreaterEqual(len(ground), 2)
+        for item in ground[:2]:
+            item.set_position(start)
+            self.assertIsNone(item.geometry)
+        self.assertEqual(ground[0].get_position(), ground[1].get_position())
+        self.assertEqual(layout.cell_at_position(ground[0].get_position()),
+                         layout.cell_at_position(start))
+
+        from movement_intent import _movement_hexes
+        origin = layout.cell_at_position(start)
+        other_being_cells = {layout.cell_at_position(part.native.being.get_position())
+                             for part in candidate.participants
+                             if part.native.being.id != being.id}
+        choices = []
+        for address in layout.addresses():
+            try:
+                route = _movement_hexes(start, layout.center_position(address, z=start.z), layout) - {origin}
+            except Exception:
+                continue
+            if not route.intersection(other_being_cells):
+                choices.append(address)
+        destination = max(choices, key=lambda cell: math.dist(
+            start.as_tuple(), layout.center_position(cell, z=start.z).as_tuple()))
+        state = session.choose_destination({"column": destination.column,
+            "row": destination.row, "rate": "walk", "facing_policy": "turn"})
+        self.assertEqual(state["movement_plan"]["destination_cell"],
+                         {"column": destination.column, "row": destination.row})
+        self.assertEqual(candidate.encounter.time, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

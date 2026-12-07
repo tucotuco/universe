@@ -164,10 +164,10 @@ class MeleeStrike(Action):
         target = encounter.get_being(self.target_id).get_position()
         layout = layout_from_encounter_map(encounter.map)
         if layout is not None:
-            path = encounter.physical_path(self.actor_id, self.target_id)
+            path = encounter.melee_physical_path(self.actor_id, self.target_id)
             facing = encounter.get_being(self.actor_id).hex_facing
             return melee_hex_path_status(source, target, self.reach, path, layout, facing)
-        path = (encounter.physical_path(self.actor_id, self.target_id)
+        path = (encounter.melee_physical_path(self.actor_id, self.target_id)
                 if distance is not None and 0 < distance <= self.reach else None)
         return melee_path_status(distance, self.reach, path)
 
@@ -311,7 +311,7 @@ class MeleeStrike(Action):
                         continue
                 reach = max(distances)
                 distance = math.dist(source.as_tuple(),destination.as_tuple())
-                path = encounter.physical_path(opponent.id,actor.id)
+                path = encounter.melee_physical_path(opponent.id,actor.id)
                 status = (melee_hex_path_status(source,destination,reach,path,layout,facing)[0]
                           if layout is not None else melee_path_status(distance,reach,path)[0])
                 if status == 'in_reach':

@@ -483,11 +483,11 @@ class Action(Event):
             if layout is None:
                 from action_calculations import melee_path_status
                 status, _ = melee_path_status(distance, self.reach,
-                    encounter.physical_path(self.actor_id,self.target_id))
+                    encounter.melee_physical_path(self.actor_id,self.target_id))
             else:
                 from action_calculations import melee_hex_path_status
                 status, _ = melee_hex_path_status(actor.get_position(),target.get_position(),
-                    self.reach,encounter.physical_path(self.actor_id,self.target_id),layout,
+                    self.reach,encounter.melee_physical_path(self.actor_id,self.target_id),layout,
                     actor.hex_facing)
             if status != 'in_reach':
                 raise ValueError(f'Stun/Subdue target is not in supported melee reach: {status}')
