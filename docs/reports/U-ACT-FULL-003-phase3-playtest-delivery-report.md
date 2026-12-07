@@ -1,10 +1,18 @@
 # U-ACT-FULL-003 Phase 3 — consolidated engineering report
 
-**Status:** Engineering closeout is complete; human interface and playtest review remains **OWNER VERIFY**. U-ACT-FULL-003 overall is **NOT YET ACCEPTED** pending that owner review. This is not Phase 2 reassessment or additional Action development. All 65 canonical Action IDs and accepted bounded DONE scopes are preserved. No push or NPC Generator repository modification occurred.
+**Status:** The current popup-state-and-attack-replacement assignment is **ENGINEERING COMPLETE** and returned to **OWNER VERIFY**. U-ACT-FULL-003 overall remains **NOT YET ACCEPTED** pending owner acceptance. PT-058, PT-059, PT-061 and PT-062 were reopened by owner observations; PT-069 adds the replacement/outcome investigation. All 65 canonical Action IDs and bounded DONE scopes are preserved. No push or NPC Generator repository modification occurred.
 
 ## Assignment and current state
 
-The current assignment is the owner-directed Universe integration with the current independent NPC Generator plus completion and verification of PT-058–PT-068 in the original tactical-interaction-and-feedback assignment. The Arena now generates and loads against the current public Generator API, and the final production scenario package and complete integration suite pass. Engineering work returns to the OWNER VERIFY boundary.
+The current assignment checksum is `69c9367d56d5eacca2d29562413d283744d3a6df7e3a7d0ab23de7559cdff45f`, verified before work and after the assignment-directory audit. The prior current-Generator integration and PT-058–PT-068 remain the accepted R82 baseline; this update does not alter NPC Generator integration or reopen unrelated requirements.
+
+## Current owner findings — PT-058, PT-059, PT-061, PT-062 and PT-069
+
+- **Reopened shared Strategy selectors:** The shipped-JavaScript strategy regression exposed a zero-allocation replacement defect: when all four Strategy controls were deliberately changed to zero, the client treated zero as “uninitialized” and restored the committed allocations. The fallback was removed. The editor now seeds values once from native committed resources, then preserves explicit zero edits. The current full suite and focused scenario replacement test verify shared-budget handling, rerender, and all-zero replacement; native validation remains authoritative.
+- **Native committed projection:** The source projection uses canonical commitment identity, target/instrument identity, resources, remaining duration and absolute boundary from current native `action_programs`. It keeps a committed attack visible alongside movement. The production-route shipped-JavaScript integration harness exercises these states; the fresh Chrome page did not load the delivered archive, so no real-browser popup replacement claim is made. Both designation editors remain observer-owned in the shipped DOM harness and route tests.
+- **PT-069 outcome investigation:** The owner’s historical trace cannot be reconstructed exactly because the Save, replacement allocation, intervening time and explicit movement settings were not supplied. On the delivered scenario 00, the fixed independent route resolves `out_of_reach` at impact distance about 1.8288 m, with no damage. The target-tracked attack-associated approach turns lawfully and resolves at t=4 as `uncertain_path`, with no damage; native path diagnostics identify uncontained ground Object identities with unsupported physical geometry. This is the existing fail-closed uncertainty boundary, not a facing failure. A separate controlled replacement records the old Action cancellation reason `replaced`; its interruption is the lawful replacement outcome. Neither branch justifies forcing a hit or changing combat rules. No `not_facing` outcome appears in these reproduced scenario-00 branches.
+- **Browser evidence boundary:** The CUA browser inspected a locally served Arena page but could not upload the delivered archive: the file chooser was not exposed by the in-app browser, and native Chrome control was unavailable. No pointer-driven live-browser scenario-00 walkthrough is claimed. The exact delivered archive was loaded through the production HTTP route while the actual shipped JavaScript ran in the strict Node integration harness. Human visual/pointer review remains OWNER VERIFY.
+- **Current-source verification:** The final supported full integration suite passed 2,668 tests with zero failures/errors. Fresh production delivery passed 17/17 scenarios, and the permanent structural gate passed. Raw output paths, focused results, and the diagnostic root-directory invocation are recorded in the current execution closeout below.
 
 ### Problems corrected
 
@@ -32,7 +40,7 @@ All **17** current-format starts were regenerated from the final Arena implement
 - **Focused integration:** current Generator adapter and native Being construction; Arena initialization and deterministic same-input generation; current format Save/Load; strict schema and observer privacy; shipped-JavaScript feedback, Set/Undo/Commit, selector, hover and DOM integrity; additional weapon Draw/attack/Drop/Regrip/pending Save/Load; and the production scenario-00 controls.
 - **Delivery:** production Generate/Save/Load/Save for all 17 starts after the last source change, plus fresh-server delivery regression for 17/17.
 - **Static/source checks:** `compileall`, actual shipped inline JavaScript `node --check`, harness `node --check`, and `git diff --check` pass.
-- **Full regression:** the final full integration run from `tests/`, using the current Generator and absolute `PYTHONPATH`, completed with **2,665 tests, zero failures and zero errors** in **2,617.783 seconds**. The preceding complete run surfaced one nondeterministic legacy exertion-test assertion: ability 20 is checked with strict `>` against a random d20, so a roll of 20 correctly fails. The test now pins the die to 19 and passes independently; no simulation code or rule changed. Complete raw output from the superseded one-failure and earlier diagnostic runs remains in local temporary artifacts named `uact-pt058-full-integration-final-final.log` and `uact-pt058-full-integration-final-correct-cwd.log`; neither is presented as the final successful run.
+- **Prior full regression (R82+ baseline only):** an earlier run completed with **2,665 tests, zero failures and zero errors** in **2,617.783 seconds**. This is historical evidence and is not offered as verification of the currently reopened criteria. The current assignment's full run is recorded separately after completion.
 - **Permanent gate:** `python tools/check_uact_delivery.py --report` is run at final boundary. The gate verifies 65 canonical IDs/statuses, timing/report structure, retained bounded scopes, original archive hashes, and core persistence/R63 invariants; it supplements, and does not replace, functional verification.
 
 ### Current Generator and Arena realization evidence
@@ -41,10 +49,12 @@ The read-only sibling inspection confirmed that the current public API is suppli
 
 ## Execution record
 
-- Authoritative assignment: [tactical interaction and feedback](../assignments/U-ACT-FULL-003-phase3-tactical-interaction-and-feedback.md); SHA-256 `d7b33e7f4e509f90d3564ee06322bdaa7339dde8a3e8393401ec3a2240b97da0`, verified before implementation and again at session resumption. Its contents remain verbatim.
+### Historical R82 execution record
+
+- Authoritative assignment: [tactical interaction and feedback](../assignments/archive/U-ACT-FULL-003-phase3-tactical-interaction-and-feedback.md); SHA-256 `d7b33e7f4e509f90d3564ee06322bdaa7339dde8a3e8393401ec3a2240b97da0`, verified before implementation and again at session resumption. Its contents remain verbatim.
 - Repository root, branch `main`, entry HEAD `779160f678525c77b5f16fa3ec0e3d507d053358`. The worktree/index contained pre-existing staged, unstaged, moved, deleted, and untracked files; they were preserved without reset, clean, stash, or whole-index staging. The shared index was left untouched through an isolated temporary index.
-- Code checkpoint at task entry: `779160f678525c77b5f16fa3ec0e3d507d053358`.
-- Engineering closeout commits: `b1e7eb486c051761abcb55616984d3e9f8be37b8`
+- Historical code checkpoint (abbreviated): `779160f67852`.
+- Historical closeout commit (abbreviated): `b1e7eb486c05`.
 - Start: `2026-12-05T17:37:49-03:00` | End: `2026-12-05T19:54:11-03:00` | Elapsed: `PT2H16M22S`.
 - Prior resumed session start: `2026-12-05T16:02:18-03:00`; its active duration is not recoverable from its durable checkpoint.
 - Assignment-directory cleanup was already present in the entry worktree; original assignment files were preserved verbatim. No full report archive or unnecessary test output was added to the repository.
@@ -52,8 +62,51 @@ The read-only sibling inspection confirmed that the current public API is suppli
 
 ## Acceptance matrix and remaining boundary
 
-The [atomic requirements closure matrix](U-ACT-FULL-003-phase3-requirements-closure-matrix.md) retains PT-001–PT-057 as coordinator-accepted R82 baseline without asserting historical test output as new evidence, and records per-criterion current evidence for PT-058–PT-068. The canonical Action matrix remains 65 DONE (bounded), 0 PARTIAL, 0 OPEN and 0 BLOCKED. There is no remaining owner rule or engineering dependency for this assignment. The only requested next step after engineering completion is owner verification of actual browser layout/pointer interaction, audible playback and gameplay feel.
+The [atomic requirements closure matrix](U-ACT-FULL-003-phase3-requirements-closure-matrix.md) retains PT-001–PT-057 as coordinator-accepted R82 baseline without treating historical evidence as current. It preserves PT-058–PT-068 baseline records and adds current reopened-criteria evidence for PT-058/059/061/062 and PT-069. The canonical Action matrix remains 65 DONE (bounded), 0 PARTIAL, 0 OPEN and 0 BLOCKED. Current engineering acceptance is complete; actual presentation and pointer review remain human review.
 
-**Regression disposition:** corrected one nondeterministic legacy test fixture; the final complete integration suite passed 2,665/2,665 with zero failures and errors. Earlier diagnostic output remains preserved and is superseded as stated above.
+## Assignment-directory archival audit
 
-**Termination status:** COMPLETE. Engineering work and verification are complete; owner-facing browser, pointer, audible-playback and gameplay review remains OWNER VERIFY. No push occurred.
+The sole active top-level assignment is the checksum-verified popup-state-and-attack-replacement assignment. The following 20 superseded U-ACT assignments and completed U-GEO-DOC-001/U-OPS-001 documentation assignments were moved to `docs/assignments/archive/`. The SHA-256 values below match the originals captured before the move. The U-ACT moves record supersession only and do not declare those individual assignment scopes accepted. U-GEO-DOC-001 and U-OPS-001 have their separate completion reports and were archived at this requested audit boundary.
+
+| Archived original | SHA-256 |
+|---|---|
+| `U-ACT-FULL-003-ADOPTED-RULES-INTEGRATION-2026-11-23.md` | `0a6de1efc5cda46fb63625ed9e77e2be70dcbfee28332f7dfd541a5a8ba015e1` |
+| `U-ACT-FULL-003-ARENA-PLAYABILITY-AND-ENCOUNTER-CONSOLIDATION.md` | `fd26e6d188dd153e86110b474e0a6fa13e0ac7d4f5633f5d184421376b7301b0` |
+| `U-ACT-FULL-003-PHYSICAL-PROJECTILE-COMPLETION.md` | `736a9b96709d68cdb4d13e140abe7a56cc7293b8f3f203d023d9e75baa82f1ed` |
+| `U-ACT-FULL-003-PHYSICAL-PROJECTILE-REVISION.md` | `417890b113cfb1c5e96f021beefecb272e1ad5b8e1a81f0d42dc2453e1268abb` |
+| `U-ACT-FULL-003-R74-completion.md` | `faedc52418432acc8b24203573c11a1c08438dd3735b70f403a733e2b0fed696` |
+| `U-ACT-FULL-003-action-reconciliation.md` | `066318a5c8e3dc155bd9f55e92d45aa9f7f5cf7d2395e0e315cdd0e0456dc091` |
+| `U-ACT-FULL-003-phase3-action-selection-and-commit.md` | `d80616362e227eb9cbfc7a96b69248a53397c7bb4c93fe94250e82e83cb313b4` |
+| `U-ACT-FULL-003-phase3-availability-and-delay.md` | `6afdf6c55be1476c3e8480ed785dc995b0d99a8f1092492f517f70dcb1d3df63` |
+| `U-ACT-FULL-003-phase3-final-engineering-closure.md` | `782dc37db486e254d900909ef2e783f760629b07002f48b954ca62df79c15ef1` |
+| `U-ACT-FULL-003-phase3-gameplay-integration.md` | `abbf190055f062f9bb95aa4e0dcecd8a88ee028ff14ef41084f6fb15f5e89f90` |
+| `U-ACT-FULL-003-phase3-intent-driven-movement.md` | `6c2e47c394ec4409560b554568267b441dfa9764306babe5fbe628fb4b2fdec1` |
+| `U-ACT-FULL-003-phase3-interface-refinement.md` | `26aa51fe28ff8c5dea9a2566aeedddb20d859ee169bea5e4be2e423b1e4e1773` |
+| `U-ACT-FULL-003-phase3-observation-and-movement.md` | `d688f7f795acd06d69cd8675f80d3750b943f8e10c14a2d1b8514286b7ad1a88` |
+| `U-ACT-FULL-003-phase3-owner-playtesting.md` | `dfc3d8c2b20cd28b688a2472f559821a14623a1c8a60f03d3d5bb3b56f12e463` |
+| `U-ACT-FULL-003-phase3-requirements-closure.md` | `7802b506ab865bf47b709995eac4f0580a18bcc21b588b77121705663bd44b1f` |
+| `U-ACT-FULL-003-phase3-tactical-controls-and-observation.md` | `edabd0274d14340470ac4ad3351f4170e2bdbd49d083d563986a1f0d8600930f` |
+| `U-ACT-FULL-003-phase3-tactical-interaction-and-feedback.md` | `d7b33e7f4e509f90d3564ee06322bdaa7339dde8a3e8393401ec3a2240b97da0` |
+| `U-ACT-FULL-003-phase3-targeting-and-throw.md` | `744ec21ed0ef11bd4378d3a9b13a18df7e4e58314c77284e93d383012907dba1` |
+| `U-GEO-DOC-001.md` | `42d6a783c5945137dcd0619ac14648d1d1fd9ac318d2f989954d57bdc81e0c74` |
+| `U-OPS-001-OPERATING-CONTRACT.md` | `4828810484846f85317db3e3ba02d76b9eb29c6027f2229fe443fbd29e6d5326` |
+
+Maintained assignment, task, report, design and operative-rule references now point at the archive path. The original assignment bodies were excluded from link edits. The matrix, current assignment, archive README and this report retain original provenance and hash evidence. The entry worktree had other user changes in staged and unstaged state; no wholesale index operation was used.
+
+**Historical R82 regression disposition:** 2,665 tests passed with zero failures and errors; this is prior-baseline evidence only.
+
+**Historical R82 termination status:** COMPLETE for that preceding assignment. See the current assignment closeout below for current execution evidence.
+
+## Current assignment closeout — popup state and attack replacement
+
+- **Assignment provenance:** `docs/assignments/U-ACT-FULL-003-phase3-popup-state-and-attack-replacement.md`; SHA-256 `69c9367d56d5eacca2d29562413d283744d3a6df7e3a7d0ab23de7559cdff45f`, verified unchanged at closeout. The original assignment remains at its authoritative path. The preceding assignment/archive audit retained originals verbatim and matched recorded hashes.
+- **Checkpoint:** repository root (the current Universe checkout), branch `main`, entry HEAD `3269c14b43d0dc090cf55ba81977fc47310abdd6`. At resumption the shared index/worktree contained extensive pre-existing staged, unstaged, moved, deleted and untracked work. No reset, clean, stash, wholesale staging or shared-index replacement was performed; current task changes were committed through an isolated index. No push occurred.
+- **Code checkpoint at task entry:** `3269c14b43d0dc090cf55ba81977fc47310abdd6`.
+- **Engineering closeout commits:** `aa870389471bbbf06869afe452ee95afc826b479`, `adc2d508518578b0e6cd9b5fa2a409a36ee86528`.
+- **Timing:** first assignment execution began `2026-12-07T00:30:59-03:00`; its exact end and active duration were not recoverable from the continuation checkpoint. This resumed execution began `2026-12-07T01:18:46-03:00`; its end/duration are recorded in the final response and permanent timing record after the last commit.
+- **Focused verification:** 5/5 focused regressions passed, including actual shipped JavaScript + production route scenario-00 Set/Undo/Commit and an attack replacement branch with Attack 1/Timing 1 replaced by all-zero Strategy. The replacement preserved native cancellation reason `replaced`, re-associated the lawful movement plan to the new commitment, did not advance time or consume RNG, and restored deterministically through current-format Save/Load.
+- **Full integration:** from `src`, command `PYTHONPATH=..:../examples ../.venv/bin/python -m unittest discover -s ../tests -p 'test_*.py' -v` passed **2,668 tests, zero failures and zero errors** in **3,258.827 seconds**. Complete output is retained in a local temporary artifact, `uact-full-regression-final-green.log`. A prior diagnostic invocation from repository-root cwd was invalid for legacy relative paths and produced 5 failures/160 errors; output is retained separately as `uact-full-regression-final.log`. It is superseded by the supported-cwd run. The supported-cwd predecessor's four failures were stale assertions requiring committed Action IDs to remain hidden; PT-061 expressly requires those stable IDs in the current projection. Those four expectations were corrected to require canonical Action identity while retaining native Being identity privacy; the final 2,668-test run passed.
+- **Scenario package:** `test_playtest_scenario_delivery` passed for **17/17** current-format archives against a freshly launched production server; each Load preserved active time zero and each immediate Save was byte-identical. Raw output is retained outside the repository as `uact-scenario-delivery-final.log`. Source/fingerprint did not change after archive regeneration, so no regeneration was necessary in this assignment.
+- **Structural and static checks:** `python tools/check_uact_delivery.py --report` passed all 65 Action IDs/statuses, DONE sentinels, timing/report structure, sole active program, R63/history invariants, and seven original archive hashes. `compileall`, `git diff --check`, and changed-file checks passed. The full integration suite exercised the actual shipped-JavaScript production route harness.
+- **Outcome investigation:** controlled replacement proves the observed interrupted action is cancellation on replacement. The scenario-00 fixed destination branch legitimately ends `out_of_reach`; its tracked-approach branch ends fail-closed as `uncertain_path` because ground Objects lack adopted geometry/clearance. Neither reproduced branch yields `not_facing`. The historical owner `not_facing` event cannot be attributed without its missing Save and exact Strategy, movement, and advancement inputs. No attack outcome was forced, and no combat rule was changed.
+- **Termination status:** COMPLETE. All independently executable assignment criteria are verified. Return boundary: OWNER VERIFY for the human gameplay/presentation review; this does not claim owner acceptance of U-ACT-FULL-003. Current changes are local only; no push.

@@ -1,7 +1,7 @@
 # Adopted Encounter mechanics — Revision 74
 
 **Owner decision date:** 2026-11-27
-**Status:** Adopted by the rules owner through `docs/assignments/U-ACT-FULL-003-R74-completion.md`. This supplement supersedes conflicting earlier provisions only on the subjects below. Numerical Pull and siege-engine profiles are provisional gameplay calibration.
+**Status:** Adopted by the rules owner through `docs/assignments/archive/U-ACT-FULL-003-R74-completion.md`. This supplement supersedes conflicting earlier provisions only on the subjects below. Numerical Pull and siege-engine profiles are provisional gameplay calibration.
 
 ## 1. Unarmed Parry and Break weapon
 

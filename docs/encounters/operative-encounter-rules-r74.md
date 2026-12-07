@@ -3376,7 +3376,7 @@ The native implementation is **partial**: release dispersion, underdraw, represe
 # Adopted Encounter Action reconciliation — Revision 73
 
 **Owner decision date:** 2026-11-27
-**Status:** Adopted by the rules owner through `docs/assignments/U-ACT-FULL-003-action-reconciliation.md`. This supplement changes Action identity, catalog scope, and the listed operation distinctions. It does not authorize mechanics or numerical values absent from the adopted rules.
+**Status:** Adopted by the rules owner through `docs/assignments/archive/U-ACT-FULL-003-action-reconciliation.md`. This supplement changes Action identity, catalog scope, and the listed operation distinctions. It does not authorize mechanics or numerical values absent from the adopted rules.
 
 ## 1. Current Encounter Action identities
 
@@ -3420,7 +3420,7 @@ R73 supplements R72 and controls only the Action scope/identity decisions above.
 # Adopted Encounter mechanics — Revision 74
 
 **Owner decision date:** 2026-11-27
-**Status:** Adopted by the rules owner through `docs/assignments/U-ACT-FULL-003-R74-completion.md`. This supplement supersedes conflicting earlier provisions only on the subjects below. Numerical Pull and siege-engine profiles are provisional gameplay calibration.
+**Status:** Adopted by the rules owner through `docs/assignments/archive/U-ACT-FULL-003-R74-completion.md`. This supplement supersedes conflicting earlier provisions only on the subjects below. Numerical Pull and siege-engine profiles are provisional gameplay calibration.
 
 ## 1. Unarmed Parry and Break weapon
 
