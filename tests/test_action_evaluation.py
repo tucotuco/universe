@@ -4366,7 +4366,7 @@ class TestActionEvaluation(unittest.TestCase):
         self.assertTrue(all(group.counts()['humans'] > 0 for group in groups))
         self.assertEqual([group.materialized_count for group in groups], [0, 0])
 
-    def test_geometryless_object_is_excluded_from_melee_but_retained_in_generic_physical_path(self):
+    def test_melee_ignores_geometryless_objects_but_retains_modeled_geometry(self):
         import json
         from object import ObjectDefinition, ObjectInstance
 
@@ -4398,6 +4398,19 @@ class TestActionEvaluation(unittest.TestCase):
         self.assertEqual(action._status(self.enc), ('in_reach', 1.5))
         self.assertIn(obstacle.id,
                       physical_snapshot.physical_path(self.a.id, self.b.id).unmodeled_entity_ids)
+
+        from spatial.geometry import AxisAlignedBox
+        modeled = ObjectInstance(
+            ObjectDefinition('modeled obstacle', .2, .2, .2, 1, 0, 0, 1),
+            name='Modeled physical obstacle')
+        modeled.set_position(CartesianPosition(.75, 0, 0))
+        modeled.set_geometry(AxisAlignedBox(.1, .1, .1))
+        self.world.add_object(modeled)
+        self.enc.add_object(modeled.id)
+        modeled_snapshot = capture_snapshot(self.enc, 4, _objective=True)
+        self.assertEqual(modeled_snapshot.melee_status(modeled_snapshot.actions[action.id]),
+                         ('blocked', 1.5))
+        self.assertEqual(action._status(self.enc), ('blocked', 1.5))
 
     def test_defense_metadata_and_equipment_detached(self):
         attack=self.strike()

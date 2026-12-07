@@ -580,9 +580,9 @@ class Encounter(Event):
     def melee_physical_path(self, source_being_id, target_being_id):
         """Trace ordinary Being-to-Being strike geometry.
 
-        Ordinary melee uses the participating Beings' modeled geometry. A
-        non-Being Object's hex occupancy or absent geometry is not an adopted
-        clearance model and therefore cannot make a strike path uncertain.
+        Ordinary melee uses participating Being geometry and any explicitly
+        modeled non-Being geometry. A geometryless non-Being Object's hex
+        occupancy cannot make a strike path uncertain.
         Keep ``physical_path`` unchanged for projectile and Object-contact
         resolution, whose adopted collision scopes are distinct.
         """
@@ -593,11 +593,13 @@ class Encounter(Event):
         start, end = source.get_position(), target.get_position()
         if start is None or end is None or start == end:
             return None
-        candidates = ((entity_id, being)
-                      for entity_id in self.being_list
-                      for being in (self.get_being(entity_id),)
-                      if being is not None
-                      and getattr(being, "parent_container_id", None) is None)
+        candidates = ((entity_id, entity)
+                      for entity_id in self.entity_ids()
+                      for entity in (self.get_entity(entity_id),)
+                      if entity is not None
+                      and getattr(entity, "parent_container_id", None) is None
+                      and (entity_id in self.being_list
+                           or getattr(entity, "geometry", None) is not None))
         return trace_physical_path(start, end, candidates,
                                    exclude_ids=(source_being_id, target_being_id))
 

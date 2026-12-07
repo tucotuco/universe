@@ -188,14 +188,15 @@ class EvaluationSnapshot:
             exclude_ids=(first, second))
 
     def melee_physical_path(self, first, second):
-        """Use represented Being geometry for ordinary Being melee only."""
+        """Use Being and explicitly modeled Object geometry for melee."""
         distance = self.distance(first, second)
         if distance is None or distance == 0:
             return None
         return trace_physical_path(self.entity(first).position, self.entity(second).position,
             ((key, self.entity(key)) for key in self.participant_ids
-             if self.entity(key).category == 'being'
-             and self.entity(key).data.get('parent_container_id') is None),
+             if self.entity(key).data.get('parent_container_id') is None
+             and (self.entity(key).category == 'being'
+                  or self.entity(key).geometry is not None)),
             exclude_ids=(first, second))
 
     def melee_status(self, action):
