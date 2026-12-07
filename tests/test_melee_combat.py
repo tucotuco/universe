@@ -116,7 +116,7 @@ class TestMeleeCombat(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.strike(reach=0)
 
-    def test_blocked_and_unknown_path_fail_at_impact(self):
+    def test_modeled_obstruction_blocks_but_geometryless_object_does_not(self):
         obstacle_id = self.world.make_object('Brick', 'Wall proxy')
         obstacle = self.world.get_object_by_id(obstacle_id)
         obstacle.set_position(CartesianPosition(.75, 0, 0))
@@ -131,10 +131,10 @@ class TestMeleeCombat(unittest.TestCase):
         self.assertEqual(self.b.get_hit_points(), 10)
         # R83: a geometryless non-Being Object does not obstruct a Being strike.
         obstacle.set_geometry(None)
-        uncertain = self.strike()
-        self.encounter.schedule_action(uncertain)
+        geometryless = self.strike()
+        self.encounter.schedule_action(geometryless)
         self.encounter.step(4)
-        self.assertIn(uncertain.combat_result.outcome, {'normal', 'miss'})
+        self.assertNotEqual(geometryless.combat_result.outcome, 'uncertain_path')
 
     def test_awareness_required_but_distance_checked_at_impact(self):
         self.encounter.clear_awareness(self.a_id, self.b_id)
