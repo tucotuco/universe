@@ -10,7 +10,7 @@ The canonical Action matrix remains **65 DONE (bounded), 0 PARTIAL, 0 OPEN, 0 BL
 
 ## Action closures and adopted decisions
 
-All 65 canonical bounded Action scopes remain DONE. This assignment re-opened only the explicit PT-058/059/061/062/069 findings and added PT-073–PT-083 criteria; it does not reopen unrelated bounded scopes. The adopted north-zero clockwise facing convention, attack-associated approach override, R83 geometryless-ground-Object rule, observer-owned evidence boundary, diagnostic-only Cheat exception, and current Action/Strategy commitment lifecycle remain operative. No new owner decision is required.
+All 65 canonical bounded Action scopes remain DONE. This assignment re-opened only the explicit PT-058/059/061/062/069 findings and added PT-073–PT-083 criteria; it does not reopen unrelated bounded scopes. The adopted north-zero clockwise facing convention, attack-associated approach override, R83 geometryless-ground-Object rule, observer-owned evidence boundary, diagnostic-only Cheat exception, current Action/Strategy commitment lifecycle, and mean-corrected lognormal siege launch-energy distribution with 2% relative standard deviation remain operative. No new owner decision is required.
 
 ## Consolidated owner playtest delivery
 
@@ -68,8 +68,8 @@ The seven original projectile playtest archives remain byte-identical under the 
 
 Execution termination status: **COMPLETE** (engineering assignment complete; OWNER VERIFY boundary).
 
-Start: `2026-12-08T01:43:43-03:00` | End: `PENDING FINAL CLOSEOUT` | Elapsed: `PENDING FINAL CLOSEOUT`
+Start: `2026-12-08T01:43:43-03:00` | End: `2026-12-08T05:44:14-03:00` | Elapsed: `PT4H31S`
 
-Code checkpoint at task entry: `590796dfbc8035808e9cbff7369ed8284db215c`
+Code checkpoint at task entry: `590796dfbc8035808e9cbff7369ed8284db215c7`
 
-Engineering closeout commits: `be1f0f46d591e84b4dd30f1111ee18dc728b9360`, `5d3225c164caebfcf48a0c43e590acb065b1563f`
+Engineering closeout commits: `be1f0f46d591e84b4dd30f1111ee18dc728b9360`, `5d3225c164caebfcf48a0c43e590acb065b1563f`, `6f0dea6af68857d938fe48b142b5d97739f2e5eb`
