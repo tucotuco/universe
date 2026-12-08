@@ -8,6 +8,14 @@ The authoritative assignment is [sustained gameplay and resolution transparency]
 
 The canonical Action matrix remains **65 DONE (bounded), 0 PARTIAL, 0 OPEN, 0 BLOCKED**. PT-001–PT-057 prior accepted rows remain historical baseline evidence; the current matrix identifies current-source evidence for reopened PT-058/059/061/062/069 and new PT-073–PT-083 criteria. See the [atomic acceptance matrix](U-ACT-FULL-003-phase3-requirements-closure-matrix.md) and [65-Action coverage matrix](../encounters/action-implementation-coverage.md).
 
+## Action closures and adopted decisions
+
+All 65 canonical bounded Action scopes remain DONE. This assignment re-opened only the explicit PT-058/059/061/062/069 findings and added PT-073–PT-083 criteria; it does not reopen unrelated bounded scopes. The adopted north-zero clockwise facing convention, attack-associated approach override, R83 geometryless-ground-Object rule, observer-owned evidence boundary, diagnostic-only Cheat exception, and current Action/Strategy commitment lifecycle remain operative. No new owner decision is required.
+
+## Consolidated owner playtest delivery
+
+The current-format Arena package contains 17 delivered starts. All 17 were loaded and immediately saved byte-identically by a freshly launched production server after final source changes. Scenario 00 reached 120 seconds through the shipped JavaScript and production HTTP routes, including the second-63 progression and pending-Run Save/Load branch. Its final archive SHA-256 is `7dcc57739aa7bc47be77616839b602db148e1fabe22f23b39b81b38085400e62`. The seven historical projectile archives remain byte-identical under the structural gate. The owner-facing human review boundary covers visual presentation, pointer behavior, subjective sound, and gameplay feel; no real-browser upload or human sensory review is claimed.
+
 ## Findings, corrections, and limits
 
 ### PT-069 / PT-073 — ordinary attack-associated approach
@@ -54,7 +62,7 @@ The seven original projectile playtest archives remain byte-identical under the 
 - Separate final-source production scenario delivery, run from the repository root with the current NPC Generator on `PYTHONPATH`: `PYTHONPATH=src:../npc-generator:examples:tests python -m unittest test_playtest_scenario_delivery.TestPlaytestScenarioDelivery.test_all_delivered_starts_load_and_round_trip_on_fresh_production_server -v`. Result: **17/17 starts loaded and immediately round-tripped byte-identically**, one delivery regression passed in 18.172 seconds. Complete raw output is preserved in local task artifacts outside the repository.
 - Focused correction reruns: frozen receipt fields, no-roll metadata, and current-Generator child-process continuation: **3/3 passed**. Earlier focused sustained test: **4/4 passed**, including scenario-00 Set/Undo/Commit and 120-second progression.
 - Static checks: `compileall`, `py_compile src/location.py`, both JavaScript harness `node --check` invocations, and `git diff --check` passed.
-- `python tools/check_uact_delivery.py --report`: final structural closeout gate is run after the task-register/report count reconciliation below. The gate supplements functional tests; it verifies the canonical 65 Action statuses, timing, accepted bounded sentinels, original archive hashes, and core persistence/R63 invariants.
+- `python tools/check_uact_delivery.py --report`: final structural closeout gate passed after task-register/report reconciliation. It verifies the canonical 65 Action statuses, timing, accepted bounded sentinels, original archive hashes, and core persistence/R63 invariants.
 
 ## Execution record
 
@@ -64,4 +72,4 @@ Start: `2026-12-08T01:43:43-03:00` | End: `PENDING FINAL CLOSEOUT` | Elapsed: `P
 
 Code checkpoint at task entry: `590796dfbc8035808e9cbff7369ed8284db215c`
 
-Engineering closeout commits: `be1f0f46d591e84b4dd30f1111ee18dc728b9360`
+Engineering closeout commits: `be1f0f46d591e84b4dd30f1111ee18dc728b9360`, `5d3225c164caebfcf48a0c43e590acb065b1563f`
