@@ -125,7 +125,7 @@ _OUTCOMES = {
     'grappling': frozenset(('touched_required','touch_required','size_category_unknown','size_limit','wrong_position','out_of_reach','not_facing','blocked','uncertain_path','mass_unknown',
         'unavailable','failed','success','success_pending_displacement','yielded','tower_shield_restricted','shield_unavailable','grip_lost','no_control','not_held','holder_unavailable','hand_unavailable','contested','custody_conflict','capacity_exceeded')),
 }
-_METADATA = {'combat': ('distance',), 'melee': ('distance','relative_charge_speed_yd_s'), 'object_strike': ('distance',), 'disarm': ('distance','margin','maximum_landing_hexes'), 'defense': (), 'run': ('displacement',),
+_METADATA = {'combat': ('distance','resolution_parameters'), 'melee': ('distance','relative_charge_speed_yd_s','resolution_parameters'), 'object_strike': ('distance','resolution_parameters'), 'disarm': ('distance','margin','maximum_landing_hexes','resolution_parameters'), 'defense': ('resolution_parameters',), 'run': ('displacement',),
              'in_situ': (),
              'spot': ('path_status', 'roll', 'discovery_dc', 'spotting_dc_adjustment',
                       'search_dc_adjustment', 'listen_dc_adjustment',
@@ -133,16 +133,34 @@ _METADATA = {'combat': ('distance',), 'melee': ('distance','relative_charge_spee
                       'objective_key', 'evidence_kind', 'visible_count'),
              'observe_group': ('skill_level_used', 'roll', 'observation_id', 'objective_key'),
              'history_request': ('account_id', 'objective_key', 'newly_constructed'),
-             'pickup': (), 'drop': (), 'ready_weapon': (), 'shield_equipment': (), 'ready_preparation': (), 'delay': (), 'grappling': ('contact_kind',), 'pull': ()}
+             'pickup': (), 'drop': (), 'ready_weapon': (), 'shield_equipment': (), 'ready_preparation': (), 'delay': (), 'grappling': ('contact_kind','resolution_parameters'), 'pull': ('resolution_parameters',)}
 _METADATA['throw'] = ('release_speed_yd_s', 'impact_time', 'accuracy_model', 'dispersion_sigma_degrees', 'dispersion_angle_degrees', 'dispersion_heading_degrees', 'dispersion_quantile_d100')
 _METADATA['experimental_archery'] = ('effective_energy_j', 'projectile_mass_kg', 'launch_speed_m_s', 'impact_time')
 _METADATA['shoot'] = ('effective_energy_j', 'projectile_mass_kg', 'launch_speed_m_s', 'range_dc_adjustment', 'impact_time', 'accuracy_total', 'accuracy_dc', 'accuracy_success', 'accuracy_outcome', 'failure_margin', 'miss_direction', 'accuracy_model', 'dispersion_sigma_degrees', 'dispersion_angle_degrees', 'dispersion_heading_degrees', 'underdraw_fraction', 'dispersion_quantile_d100', 'underdraw_quantile_d100', 'energy_quantile_d100')
 _METADATA['end_run'] = ('rolls','initiator_total','occupant_total','reason','exit_distance_m')
+# Every finalized Action receipt may carry the draws already made by the one
+# authoritative evaluation stream. An empty tuple means that the Action was
+# resolved without randomness; it never causes or authorizes a new draw.
+_METADATA = {family: tuple(keys) + ('random_draws',)
+             for family, keys in _METADATA.items()}
 
 
 def _require(condition, reason):
     if not condition:
         raise SettlementIntegrityError(reason)
+
+
+def _valid_random_draw(draw):
+    """Validate exact die rolls and the two native zero-based RNG operations."""
+    if (type(draw) is not tuple or len(draw) != 3
+            or type(draw[0]) is not str or not draw[0]
+            or type(draw[1]) is not int or draw[1] < 1
+            or type(draw[2]) is not int):
+        return False
+    purpose, size, value = draw
+    if purpose == 'shield_choice_index' or purpose.startswith('grip_release:'):
+        return 0 <= value < size
+    return 1 <= value <= size
 
 
 def _identity(value):
@@ -420,17 +438,19 @@ def _copy_proposal(proposal, actions, entities):
     _require(len(set(targets)) == len(targets) and all(k in entities for k in targets), 'invalid affected Target reference')
     metadata = freeze(_tuple(proposal.metadata))
     _require(all(type(pair) is tuple and len(pair) == 2 and type(pair[0]) is str for pair in metadata), 'invalid outcome metadata')
+    domain_metadata = tuple(pair for pair in metadata
+        if pair[0] not in ('random_draws', 'resolution_parameters'))
     if action.family == 'combat' and action.data.get('event_type') == 'touch':
         touch_outcomes = {'touched', 'missed', 'unable_to_act', 'unplaced', 'out_of_reach', 'unsupported_reach', 'unsupported_object', 'blocked', 'uncertain_path'}
         _require(proposal.outcome in touch_outcomes
                  and not proposal.effects and not proposal.defenses,
                  'Touch must resolve only its adopted contact result')
         if proposal.outcome in ('unplaced', 'unable_to_act'):
-            _require(metadata == (), 'unplaced Touch must not claim a distance')
+            _require(domain_metadata == (), 'unplaced Touch must not claim a distance')
         else:
-            _require(len(metadata) == 1 and metadata[0][0] == 'distance',
+            _require(len(domain_metadata) == 1 and domain_metadata[0][0] == 'distance',
                      'Touch must record only its bounded target distance')
-            _number(metadata[0][1], nonnegative=True)
+            _number(domain_metadata[0][1], nonnegative=True)
     if action.family == 'melee' and action.data.get('event_type') == 'feint':
         _require(proposal.outcome in ('success', 'failure', 'unable_to_act', 'target_down',
                     'weapon_unavailable', 'unplaced', 'out_of_reach', 'not_facing',
@@ -438,22 +458,22 @@ def _copy_proposal(proposal, actions, entities):
                  and not proposal.effects,
                  'Feint must resolve its non-damaging attack contract')
         if proposal.outcome == 'unplaced':
-            _require(metadata == (), 'unplaced Feint must not claim a distance')
+            _require(domain_metadata == (), 'unplaced Feint must not claim a distance')
         else:
-            _require(len(metadata) == 1 and metadata[0][0] == 'distance',
+            _require(len(domain_metadata) == 1 and domain_metadata[0][0] == 'distance',
                      'Feint must record only its bounded target distance')
-            _number(metadata[0][1], nonnegative=True)
+            _number(domain_metadata[0][1], nonnegative=True)
     if action.family == 'melee' and action.data.get('event_type') == 'coup de grace':
         _require(proposal.outcome in ('critical', 'fatal', 'ineligible_target',
                     'unable_to_act', 'target_down', 'weapon_unavailable', 'unplaced',
                     'out_of_reach', 'not_facing', 'blocked', 'uncertain_path',
                     'parried', 'dodged'), 'unsupported Coup de grace outcome')
         if proposal.outcome == 'unplaced':
-            _require(metadata == (), 'unplaced Coup de grace must not claim a distance')
+            _require(domain_metadata == (), 'unplaced Coup de grace must not claim a distance')
         else:
-            _require(len(metadata) == 1 and metadata[0][0] == 'distance',
+            _require(len(domain_metadata) == 1 and domain_metadata[0][0] == 'distance',
                      'Coup de grace must record only its bounded target distance')
-            _number(metadata[0][1], nonnegative=True)
+            _number(domain_metadata[0][1], nonnegative=True)
         if proposal.outcome == 'ineligible_target':
             _require(not proposal.effects and not proposal.defenses,
                      'ineligible Coup de grace has no effects')
@@ -526,6 +546,16 @@ def _copy_proposal(proposal, actions, entities):
     for key, value in metadata:
         if key == 'relative_charge_speed_yd_s':
             _number(value, nonnegative=True)
+        elif key == 'random_draws':
+            _require(type(value) is tuple and all(map(_valid_random_draw, value)),
+                     'invalid native Action random-draw trace')
+        elif key == 'resolution_parameters':
+            _require(type(value) is tuple and all(
+                type(item) is tuple and len(item) == 2
+                and type(item[0]) is str and bool(item[0])
+                and (item[1] is None or type(item[1]) in
+                     (str, bool, int, float))
+                for item in value), 'invalid native Action calculation parameters')
     effects = tuple(_effect(e) for e in _tuple(proposal.effects))
     defenses = tuple(_effect(d) for d in _tuple(proposal.defenses))
     _require(all(type(d) is DefenseEffect for d in defenses), 'non-defense dependency')

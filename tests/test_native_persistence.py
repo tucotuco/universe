@@ -301,271 +301,6 @@ print(json.dumps({'encounter':encounter.id,
         self.assertEqual(child_state["initial_rng"], native_history._plain(origin))
         self.assertEqual(child_state["current_rng"], native_history._plain(rng.state))
 
-    def test_current_arena_v13_converts_to_current_native_save(self):
-        """A current /13 Arena artifact enters the strict current /2 native Save."""
-        from arena_browser_session import GeneratedArenaSession
-
-        session = GeneratedArenaSession(root_seed_factory=lambda: 20261116)
-        session.generate({"starting_experience": "10000", "width_cells": "5",
-                          "height_cells": "5"})
-        session.choose_run()
-        session.advance_one_second()
-        legacy_wire = session.save_encounter_bytes()
-        world, encounter, rng = load_legacy_arena_save(legacy_wire)
-        self.assertIs(world.event_history[encounter.id], encounter)
-        self.assertIsNotNone(encounter.arena_activation)
-        activation = encounter.arena_activation.to_dict()
-        awareness = {key: tuple(sorted(value))
-                     for key, value in sorted(encounter.awareness.items())}
-        ledgers = {being_id: world.get_object_by_id(being_id)._arena_perception_ledger
-                   for being_id in encounter.being_list}
-        history_log = native_history.capture(encounter)
-        history_query = native_history.NativeHistoryQuery(history_log)
-        for being_id, ledger in ledgers.items():
-            for boundary in range(encounter.last_processed_boundary + 1):
-                expected = {}
-                for row in ledger._history:
-                    if row.visibility_boundary <= boundary:
-                        expected[row.entity_id] = native_history._plain(row)
-                self.assertEqual(history_query.observer_knowledge_at(
-                    boundary, being_id), expected)
-        self.assertEqual(history_query.observer_knowledge_at(
-            encounter.last_processed_boundary, "not-an-observer"), {})
-        corrupt_history = json.loads(json.dumps(history_log))
-        owner_id = next(iter(corrupt_history["observer_knowledge"]["initial"]))
-        entity_id = next(iter(corrupt_history["observer_knowledge"]["initial"][owner_id]))
-        corrupt_history["observer_knowledge"]["initial"][owner_id][entity_id][
-            "fields"]["observer_id"] = "forged-observer"
-        with self.assertRaisesRegex(native_history.NativeHistoryRejected,
-                                    "observer evidence owner"):
-            native_history.validate(native_history._seal(
-                {key: value for key, value in corrupt_history.items()
-                 if key != "sha256"}))
-        native_wire = export_save(encounter)
-        restored_world, restored_encounter, restored_rng = load_save(native_wire)
-        self.assertEqual(export_save(restored_encounter), native_wire)
-        self.assertEqual(restored_world.id, world.id)
-        self.assertEqual(restored_encounter.id, encounter.id)
-        self.assertEqual(restored_encounter.arena_activation.to_dict(), activation)
-        self.assertEqual({key: tuple(sorted(value)) for key, value in
-                          sorted(restored_encounter.awareness.items())}, awareness)
-        self.assertEqual(restored_rng.state, rng.state)
-        for being_id, ledger in ledgers.items():
-            restored = restored_world.get_object_by_id(being_id)._arena_perception_ledger
-            self.assertIsNotNone(restored)
-            self.assertEqual(restored.observer_id, ledger.observer_id)
-            self.assertEqual(restored._history, ledger._history)
-        restored_log = native_history.current_recording(restored_encounter)
-        restored_query = native_history.NativeHistoryQuery(restored_log)
-        for being_id, ledger in ledgers.items():
-            for boundary in range(restored_encounter.last_processed_boundary + 1):
-                expected = {}
-                for row in ledger._history:
-                    if row.visibility_boundary <= boundary:
-                        expected[row.entity_id] = native_history._plain(row)
-                self.assertEqual(restored_query.observer_knowledge_at(
-                    boundary, being_id), expected)
-
-    def test_arena_observer_knowledge_appends_only_committed_evidence_changes(self):
-        from arena_browser_session import GeneratedArenaSession
-
-        session = GeneratedArenaSession(root_seed_factory=lambda: 20261116)
-        session.generate({"starting_experience": "10000", "width_cells": "5",
-                          "height_cells": "5"})
-        session.choose_run()
-        encounter = session._active.encounter
-        # Attach before the first commit, then let the ordinary native
-        # publisher create boundary evidence and append it on the next turn.
-        export_save(encounter)
-        moving_target_id = encounter.being_list[1]
-        encounter.step(1, velocities={moving_target_id: (0.1, 0.0, 0.0)})
-        self.assertTrue(any(row.visibility_boundary == 1
-                            for row in encounter.get_being(
-                                encounter.being_list[0])._arena_perception_ledger._history))
-        actor_id = encounter.being_list[0]
-        encounter.schedule_action(DelayAction(
-            encounter, actor_id, start_time=encounter.time,
-            id="arena-observer-history-second-boundary"))
-        encounter.step(1)
-        log = native_history.current_recording(encounter)
-        self.assertEqual(log["schema"], native_history.SCHEMA)
-        reader = native_history.NativeHistoryQuery(log)
-        for boundary in range(encounter.last_processed_boundary + 1):
-            for observer_id in encounter.being_list:
-                expected = {}
-                ledger = encounter.get_being(observer_id)._arena_perception_ledger
-                for evidence in ledger._history:
-                    if evidence.visibility_boundary <= boundary:
-                        expected[evidence.entity_id] = native_history._plain(evidence)
-                self.assertEqual(reader.observer_knowledge_at(
-                    boundary, observer_id), expected)
-
-    def test_native_save_reconstructs_arena_perception_from_committed_history(self):
-        """Committed Arena evidence is stored once and restores in a fresh process."""
-        import os
-        from arena_browser_session import GeneratedArenaSession
-        from native_graph_snapshot import (decode as decode_graph,
-                                           encode as encode_graph)
-
-        session = GeneratedArenaSession(root_seed_factory=lambda: 20261116)
-        session.generate({"starting_experience": "10000", "width_cells": "5",
-                          "height_cells": "5"})
-        session.choose_run()
-        encounter = session._active.encounter
-        initial_wire = export_save(encounter)
-        initial_graph_wire = base64.b64decode(
-            json.loads(initial_wire)["graph_b64"], validate=True)
-        self.assertIn(b"arena.perception_ledger", initial_graph_wire)
-        self.assertNotIn(b"arena.perception_ledger_from_history/1",
-                         initial_graph_wire)
-
-        moving_target_id = encounter.being_list[1]
-        encounter.step(1, velocities={moving_target_id: (0.1, 0.0, 0.0)})
-        actor_id = encounter.being_list[0]
-        encounter.schedule_action(DelayAction(
-            encounter, actor_id, start_time=encounter.time,
-            id="native-arena-perception-history-continuation"))
-        encounter.step(1)
-        saved_wire = export_save(encounter)
-        saved_value = json.loads(saved_wire)
-        saved_graph_wire = base64.b64decode(
-            saved_value["graph_b64"], validate=True)
-        saved_graph = decode_graph(saved_graph_wire, native=True)
-        saved_nodes = next(row[1] for row in saved_graph[1] if row[0] == "nodes")
-        self.assertFalse(any(tag == "arena_perception.ArenaPerceptionLedger"
-                             for _ref, tag, _content in saved_nodes))
-        self.assertIn(b"arena.perception_ledger_from_history/1", saved_graph_wire)
-        def find_compacted_recipe(value):
-            if type(value) is tuple:
-                if (len(value) == 5 and value[0] == "native-recipe"
-                        and value[2] == "arena.perception_ledger_from_history/1"):
-                    return value
-                for item in value:
-                    found = find_compacted_recipe(item)
-                    if found is not None:
-                        return found
-            return None
-        compact_recipe = find_compacted_recipe(saved_graph)
-        self.assertIsNotNone(compact_recipe)
-        compact_observer_id = compact_recipe[3][1]
-        compact_current, compact_order = compact_recipe[4]
-        self.assertTrue(compact_order)
-        for label, forged_order in (
-                ("duplicate", compact_order + (compact_order[0],)),
-                ("dangling", (("missing-native-entity", compact_order[0][1]),))):
-            with self.subTest(recipe_order=label):
-                def mutate_recipe(value):
-                    if type(value) is tuple:
-                        if (len(value) == 5 and value[0] == "native-recipe"
-                                and value[2] == "arena.perception_ledger_from_history/1"
-                                and value[3][1] == compact_observer_id):
-                            return (*value[:4], (compact_current, forged_order))
-                        return tuple(mutate_recipe(item) for item in value)
-                    return value
-                forged_graph_wire = encode_graph(
-                    mutate_recipe(saved_graph), native=True)
-                forged_save = dict(saved_value)
-                forged_save["graph_b64"] = base64.b64encode(
-                    forged_graph_wire).decode("ascii")
-                unsigned = {key: value for key, value in forged_save.items()
-                            if key != "sha256"}
-                forged_save["sha256"] = hashlib.sha256(
-                    native_persistence._canonical(unsigned)).hexdigest()
-                forged_wire = native_persistence._canonical(forged_save)
-                with self.assertRaises(NativeSaveRejected):
-                    load_save(forged_wire)
-        from checkpoint_arena_perception import encode_arena_perception_ledger
-        def full_perception_graph(value):
-            if type(value) is tuple:
-                if (len(value) == 5 and value[0] == "native-recipe"
-                        and value[2] == "arena.perception_ledger_from_history/1"):
-                    owner_id = value[3][1]
-                    observer = encounter.universe.get_object_by_id(owner_id)
-                    return (*value[:2], "arena.perception_ledger", value[3],
-                        encode_arena_perception_ledger(
-                            observer._arena_perception_ledger, observer=observer,
-                            encounter=encounter,
-                            registry=encounter.universe.object_registry.object_instances))
-                return tuple(full_perception_graph(item) for item in value)
-            return value
-        full_graph_wire = encode_graph(
-            full_perception_graph(saved_graph), native=True)
-        self.assertLess(len(saved_graph_wire), len(full_graph_wire))
-
-        expected_world_id = encounter.universe.id
-        expected_encounter_id = encounter.id
-        expected_being_ids = list(encounter.being_list)
-        expected_time = encounter.time
-        expected_rng = encounter.rng.state if hasattr(encounter, "rng") else None
-        expected_history = hashlib.sha256(native_history.encode(
-            native_history.current_recording(encounter))).hexdigest()
-        expected_ledgers = {
-            being_id: native_history._plain(encode_arena_perception_ledger(
-                encounter.get_being(being_id)._arena_perception_ledger,
-                observer=encounter.get_being(being_id), encounter=encounter,
-                registry=encounter.universe.object_registry.object_instances))
-            for being_id in encounter.being_list
-        }
-
-        action_id = "native-arena-perception-history-continuation-2"
-        encounter.schedule_action(DelayAction(
-            encounter, actor_id, start_time=encounter.time,
-            id=action_id))
-        encounter.step(1)
-        expected = {
-            "world_id": expected_world_id,
-            "encounter_id": expected_encounter_id,
-            "being_ids": expected_being_ids,
-            "loaded_time": expected_time,
-            "loaded_rng": expected_rng,
-            "loaded_history": expected_history,
-            "loaded_ledgers": expected_ledgers,
-            "time": encounter.time,
-            "rng": native_history._plain(native_persistence.rng_owner_for(encounter).state),
-            "history": hashlib.sha256(native_history.encode(
-                native_history.current_recording(encounter))).hexdigest(),
-            "action_id": action_id,
-            "observer_knowledge": native_history.NativeHistoryQuery(
-                native_history.current_recording(encounter)).observer_knowledge_at(
-                    encounter.last_processed_boundary),
-        }
-        child = r'''import hashlib,json,sys
-import native_history
-from activities import DelayAction
-from checkpoint_arena_perception import encode_arena_perception_ledger
-from native_persistence import load_path,export_save,rng_owner_for
-world,enc,rng=load_path(sys.argv[1]); saved=open(sys.argv[1],'rb').read()
-assert export_save(enc)==saved
-being_ids=list(enc.being_list)
-ledgers={key:native_history._plain(encode_arena_perception_ledger(
- enc.get_being(key)._arena_perception_ledger,observer=enc.get_being(key),
- encounter=enc,registry=world.object_registry.object_instances)) for key in being_ids}
-loaded={'world_id':world.id,'encounter_id':enc.id,'being_ids':being_ids,
- 'loaded_time':enc.time,'loaded_rng':None,
- 'loaded_history':hashlib.sha256(native_history.encode(
- native_history.current_recording(enc))).hexdigest(),'loaded_ledgers':ledgers}
-actor_id=being_ids[0];action_id='native-arena-perception-history-continuation-2'
-enc.schedule_action(DelayAction(enc,actor_id, start_time=enc.time,id=action_id));enc.step(1)
-print(json.dumps({**loaded,'time':enc.time,'rng':native_history._plain(
- rng_owner_for(enc).state),'history':hashlib.sha256(native_history.encode(
- native_history.current_recording(enc))).hexdigest(),'action_id':action_id,
- 'observer_knowledge':native_history.NativeHistoryQuery(
- native_history.current_recording(enc)).observer_knowledge_at(
- enc.last_processed_boundary)},sort_keys=True))'''
-        # The public RNG owner state is a tuple; compare it as the same JSON fact.
-        expected["loaded_rng"] = None
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "native-arena-perception.json"
-            path.write_bytes(saved_wire)
-            result = subprocess.run(
-                [sys.executable, "-B", "-c", child, str(path)], cwd=directory,
-                env={**os.environ,
-                     "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
-                text=True, capture_output=True, check=False, timeout=60)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout),
-                         json.loads(json.dumps(expected)))
-
     def test_obsolete_arena_v10_v11_saves_are_rejected_by_native_consumer(self):
         from native_persistence import NativeSaveRejected, load_legacy_arena_save
         for filename, version in (
@@ -574,84 +309,37 @@ print(json.dumps({**loaded,'time':enc.time,'rng':native_history._plain(
             with self.subTest(version=version):
                 wire=(ROOT/'tests/fixtures/arena'/filename).read_bytes()
                 with self.assertRaisesRegex(NativeSaveRejected,
-                        'unsupported legacy Arena save schema'):
+                        'unsupported legacy Arena Save'):
                     load_legacy_arena_save(wire)
 
-    def test_current_arena_v13_reads_through_native_graph_api(self):
-        """The current Arena consumer still restores and continues natively."""
+    def test_current_arena_v14_restores_only_through_strict_arena_reader(self):
+        """Current /14 Arena Saves restore; retired native migration rejects them."""
         from arena_browser_session import GeneratedArenaSession
+        from native_persistence import NativeSaveRejected, load_legacy_arena_save
 
-        current = GeneratedArenaSession(root_seed_factory=lambda: 20261116)
-        current.generate({"starting_experience": "10000", "width_cells": "5",
-                         "height_cells": "5"})
-        current.choose_run()
-        current.advance_one_second()
-        candidate = current.active_candidate
-        run_action = next(action for action in candidate.universe.event_history.values()
-                          if type(action).__name__ == "RunAction")
-        actor_id = run_action.actor_id
-        continuation = (candidate.encounter, candidate.universe, current._rng_cursor,
-                        actor_id, run_action.id)
-        cases = [("v13", current.save_encounter_bytes(), continuation)]
-        script = r'''import json,sys
-import hashlib
-import native_history
-from native_persistence import load_legacy_arena_save
-world,enc,rng=load_legacy_arena_save(open(sys.argv[1],'rb').read())
-assert world.event_history.get(enc.id) is enc
-assert enc.universe is world
-continued=False
-if len(sys.argv)==4:
- actor=world.get_object_by_id(sys.argv[2]); action=world.get_event_by_id(sys.argv[3])
- assert actor.id==action.actor_id and action.resolution is not None
- enc.step(1)
- continued=True
-assert not (set(__import__('sys').modules) & {
- 'arena_browser_session','arena_server','npcgen'})
-if continued:
- assert native_history.NativeHistoryQuery(native_history.capture(enc)).schedule_at(0) is None
-print(json.dumps({'universe':world.id,'encounter':enc.id,
- 'boundary':enc.last_processed_boundary,'time':enc.time,
- 'registry':len(world.object_registry.object_instances),'continued':continued,
- 'action_outcome':None if not continued else action.resolution.outcome,
- 'actor_position':None if not continued else actor.get_position().as_tuple(),
- 'rng':None if not continued else rng.state},sort_keys=True))'''
-        import os
-        for label, wire, control in cases:
-            with self.subTest(version=label), tempfile.TemporaryDirectory() as directory:
-                source = Path(directory) / f"{label}.uarena"
-                source.write_bytes(wire)
-                arguments = [sys.executable, "-B", "-c", script, str(source)]
-                expected = None
-                if control is not None:
-                    control_encounter, control_world, control_rng, control_actor, control_action = control
-                    control_encounter.step(1)
-                    expected = {
-                        "universe": control_world.id,
-                        "encounter": control_encounter.id,
-                        "boundary": control_encounter.last_processed_boundary,
-                        "time": control_encounter.time,
-                        "registry": len(control_world.object_registry.object_instances),
-                        "continued": True,
-                        "action_outcome": control_world.get_event_by_id(control_action).resolution.outcome,
-                        "actor_position": control_world.get_object_by_id(control_actor).get_position().as_tuple(),
-                        "rng": control_rng.state,
-                    }
-                    arguments.extend((control_actor, control_action))
-                result = subprocess.run(
-                    arguments, cwd=ROOT,
-                    env={**os.environ,
-                         "PYTHONPATH": f"{NPCGEN_PATH}:{ROOT / 'src'}:{ROOT / 'examples'}"},
-                    text=True, capture_output=True, check=False, timeout=60)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                restored = json.loads(result.stdout)
-                self.assertTrue(restored["universe"])
-                self.assertTrue(restored["encounter"])
-                self.assertGreater(restored["registry"], 0)
-                if expected is None:
-                    self.assertFalse(restored["continued"])
-                else:
-                    self.assertEqual(restored, json.loads(json.dumps(expected)))
+        source = GeneratedArenaSession(root_seed_factory=lambda: 20261116)
+        source.generate({"starting_experience": "10000", "width_cells": "5",
+                         "height_cells": "5", "opponent_strategy": "none"})
+        from activities import DelayAction
+        candidate = source.active_candidate
+        player_id = candidate.participants[0].native.being.id
+        candidate.encounter.schedule_action(DelayAction(
+            candidate.encounter, player_id, start_time=0))
+        wire = source.save_encounter_bytes()
+        with self.assertRaisesRegex(NativeSaveRejected, "unsupported legacy Arena Save"):
+            load_legacy_arena_save(wire)
+
+        restored = GeneratedArenaSession()
+        restored.load_encounter_bytes(wire)
+        self.assertEqual(restored.active_candidate.encounter.time, 0)
+        source.advance_one_second()
+        restored.advance_one_second()
+        left = source.active_candidate
+        right = restored.active_candidate
+        self.assertEqual(left.encounter.time, right.encounter.time)
+        self.assertEqual(left.participants[0].native.being.get_position(),
+                         right.participants[0].native.being.get_position())
+        self.assertEqual(source._rng_cursor.state, restored._rng_cursor.state)
 
     def test_fresh_process_restores_pending_action_and_continues_natively(self):
         demo = encounter_delta_headless.build_demo(until=4)

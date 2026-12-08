@@ -1844,6 +1844,18 @@ class _ProvisionalRandom:
         self.rng.setstate(state)
         self.trace = []
         self.action_id = None
+        self.calculation_rows = {}
+
+    def record_calculation(self, subject_id, *, dice, ability=0, skill=0,
+                           situational=0, total=None, label='opposed check'):
+        """Retain operands already used by a native check without drawing again."""
+        self.calculation_rows.setdefault(self.action_id, []).append({
+            'subject_id': subject_id, 'dice': tuple(dice), 'ability': ability,
+            'skill': skill, 'situational': situational,
+            'total': sum(dice) + ability + skill + situational
+                if total is None else total,
+            'label': label,
+        })
 
     def roll(self, dice):
         sides = int(dice.removeprefix('1d').split('+')[0])
@@ -2394,6 +2406,7 @@ def _defense(snapshot, action, rng):
     eligible = False
     success = False
     effects = ()
+    resolution_parameters = {}
     if (_helpless(actor) or (kind == 'parry' and
             (action.instrument_id not in actor.data['held']
              or snapshot.entity(action.instrument_id).hp <= 0))):
@@ -2445,14 +2458,39 @@ def _defense(snapshot, action, rng):
                 attack_rank = attacker.data['weapon_skills'].get(weapon.data['original_type'], 0) or 0
                 defense_priority = action.data.get('multiple_action_priority', 0) or 0
                 attack_priority = strike.data.get('multiple_action_priority', 0) or 0
-                success = defense_succeeds(rng.roll('1d20'), rank,
-                    actor.data['strategy']['defense'] - defense_priority,
-                    rng.roll('1d20'), attack_rank,
-                    attacker.data['strategy']['attack'] - attack_priority)
+                defense_roll = rng.roll('1d20')
+                attack_roll = rng.roll('1d20')
+                defense_allocation = actor.data['strategy']['defense']
+                attack_allocation = strike.data['strategy']['attack']
+                defense_total = (defense_roll + rank + defense_allocation
+                    - defense_priority)
+                attack_total = (attack_roll + attack_rank + attack_allocation
+                    - attack_priority)
+                success = defense_succeeds(defense_roll, rank,
+                    defense_allocation - defense_priority,
+                    attack_roll, attack_rank,
+                    attack_allocation - attack_priority)
+                resolution_parameters = {
+                    'defender_roll': defense_roll,
+                    'defender_skill_rank': rank,
+                    'defender_strategy': defense_allocation,
+                    'defender_priority_penalty': defense_priority,
+                    'defender_total': defense_total,
+                    'attacker_roll': attack_roll,
+                    'attacker_skill_rank': attack_rank,
+                    'attacker_strategy': attack_allocation,
+                    'attacker_priority_penalty': attack_priority,
+                    'attacker_total': attack_total,
+                    'defense_margin': defense_total-attack_total,
+                    'defense_succeeded': success,
+                }
             outcome = ('deflected' if kind == 'parry' else 'evaded') if success else 'failed'
             effects = (PracticeEffect(action.id, actor.id, skill, 10),)
     dependency = DefenseEffect(action.id, strike.id, kind, eligible, success)
-    return ActionProposal(action.id, actor.id, (attacker.id,), outcome, effects, (dependency,))
+    metadata = (() if not resolution_parameters else (('resolution_parameters',
+        tuple(sorted(resolution_parameters.items())),),))
+    return ActionProposal(action.id, actor.id, (attacker.id,), outcome, effects,
+                          (dependency,), metadata)
 
 
 def _combat(snapshot, action, rng, dependencies, *, pole_set_charge=False,
@@ -2482,6 +2520,7 @@ def _combat(snapshot, action, rng, dependencies, *, pole_set_charge=False,
                     'two_handed_design': False})
     effects = []
     meta = []
+    resolution_parameters = {}
     attempted = False
     outcome = None
     charge_extra_damage = 0
@@ -2489,6 +2528,7 @@ def _combat(snapshot, action, rng, dependencies, *, pole_set_charge=False,
         if len(row) > 6 and row[6] in ('pin_top', 'pin_bottom'))
     if action.family == 'combat' and action.data['event_type'] == 'touch':
         distance = snapshot.distance(actor.id, target.id)
+        resolution_parameters = {}
         object_target = target.category != 'being'
         parent_id = target.data.get('parent_container_id') if object_target else None
         protector = snapshot.entities.get(parent_id) if parent_id is not None else None
@@ -2540,23 +2580,60 @@ def _combat(snapshot, action, rng, dependencies, *, pole_set_charge=False,
                     check = actor_busy or actor_moving or target_moving
                     if not check:
                         outcome = 'touched'
+                        resolution_parameters.update({
+                            'touch_check_performed': False,
+                            'touch_check_reason': 'willing_contact_without_action_or_motion',
+                        })
                     else:
                         dice_count = 4 if actor_moving and target_moving else 3
                         dexterity = actor.data['abilities'].get('DEX', 10)
-                        total = sum(rng.roll('1d6') for _ in range(dice_count))
+                        dice = tuple(rng.roll('1d6') for _ in range(dice_count))
+                        total = sum(dice)
                         outcome = 'touched' if total <= dexterity else 'missed'
+                        resolution_parameters.update({
+                            'touch_check_performed': True,
+                            'touch_check_kind': 'willing_contact_dexterity',
+                            'touch_dice': ','.join(str(value) for value in dice),
+                            'touch_total': total,
+                            'touch_dexterity': dexterity,
+                            'touch_comparison': 'total <= Dexterity',
+                            'touch_succeeded': outcome == 'touched',
+                        })
                 else:
                     defender = protector if object_target else target
                     if defender is None or defender.category != 'being':
                         return ActionProposal(action.id, actor.id, (target.id,),
                             'unsupported_object', metadata=())
-                    attack_total = (rng.roll('1d20') + actor.data['strategy']['attack']
-                                    - (action.data.get('multiple_action_priority', 0) or 0))
-                    defense_total = rng.roll('1d20') + defender.data['strategy']['defense']
+                    attack_roll = rng.roll('1d20')
+                    priority = action.data.get('multiple_action_priority', 0) or 0
+                    attack_strategy = actor.data['strategy']['attack']
+                    defense_roll = rng.roll('1d20')
+                    defense_strategy = defender.data['strategy']['defense']
+                    attack_total = attack_roll + attack_strategy - priority
+                    defense_total = defense_roll + defense_strategy
                     outcome = 'touched' if attack_total > defense_total else 'missed'
-        metadata = () if distance is None else (('distance', distance),)
+                    resolution_parameters.update({
+                        'touch_check_performed': True,
+                        'touch_check_kind': 'opposed_attack_and_defense',
+                        'attacker_roll': attack_roll,
+                        'attacker_strategy': attack_strategy,
+                        'attacker_priority_penalty': priority,
+                        'attacker_total': attack_total,
+                        'defender_roll': defense_roll,
+                        'defender_strategy': defense_strategy,
+                        'defender_total': defense_total,
+                        'touch_margin': attack_total - defense_total,
+                        'touch_comparison': 'attacker total > defender total',
+                        'touch_succeeded': outcome == 'touched',
+                    })
+        metadata = []
+        if distance is not None:
+            metadata.append(('distance', distance))
+        if resolution_parameters:
+            metadata.append(('resolution_parameters', tuple(sorted(
+                resolution_parameters.items()))))
         return ActionProposal(action.id, actor.id, (target.id,), outcome,
-            (), (), metadata)
+            (), (), tuple(metadata))
     if action.family == 'melee':
         status, distance = snapshot.melee_status(action)
         meta.append(('distance', distance))
@@ -2673,30 +2750,84 @@ def _combat(snapshot, action, rng, dependencies, *, pole_set_charge=False,
                     actor.data['weapon_skills'].get(weapon.obj_type, 0))
                 armor_check_penalty = (actor.data.get('armor_check_penalty', 0)
                     if action.data.get('event_type') == 'stun' else 0)
-                return attack_hits(roll - block_penalty - yield_penalty,
-                    skill_bonus
-                    + actor.data['strategy']['attack'] - priority_penalty - offhand_penalty
+                action_attack_strategy = action.data['strategy']['attack']
+                attack_total = (skill_bonus
+                    + action_attack_strategy - priority_penalty - offhand_penalty
                     - armor_check_penalty
                     - buckler_penalty
                     + feint_bonus + pin_bonus
                     + (2 if action.data.get('charge') is True and not charge_intercepted else 0)
-                    + (2 if pole_set_charge else 0),
-                    target_defense + parry_bonus, dc - adjustment)
+                    + (2 if pole_set_charge else 0))
+                defense_total = target_defense + parry_bonus
+                roll_total = roll - block_penalty - yield_penalty
+                effective_dc = dc - adjustment
+                resolution_parameters.update({
+                    'attack_roll_after_block_and_yield': roll_total,
+                    'attacker_skill_rank': skill_bonus,
+                    'attack_strategy': action_attack_strategy,
+                    'attack_effective_total': attack_total,
+                    'multiple_action_priority_penalty': priority_penalty,
+                    'offhand_penalty': offhand_penalty,
+                    'armor_check_penalty': armor_check_penalty,
+                    'buckler_penalty': buckler_penalty,
+                    'feint_bonus': feint_bonus, 'pin_bonus': pin_bonus,
+                    'charge_bonus': (2 if action.data.get('charge') is True
+                        and not charge_intercepted else 0),
+                    'pole_set_charge_bonus': 2 if pole_set_charge else 0,
+                    'defender_base_strategy': target.data.get('strategy', {}).get('defense', 0),
+                    'parry_bonus': parry_bonus,
+                    'defender_effective_total': defense_total,
+                    'fatigue_ability_adjustment': adjustment,
+                    'effective_difficulty': effective_dc,
+                    'attack_defense_margin': (roll_total + attack_total
+                        - defense_total - effective_dc),
+                })
+                return attack_hits(roll_total, attack_total, defense_total,
+                    effective_dc)
             if action.family == 'melee' and action.data['event_type'] == 'feint':
                 skill = ((actor.data['skills'].get('unarmed combat', 0) or 0)
                     if action.instrument_id is None else
                     (actor.data['weapon_skills'].get(weapon.obj_type, 0) or 0))
                 if skill <= (0 if action.instrument_id is None else 1):
                     outcome = 'weapon_unavailable'
+                    resolution_parameters.update({
+                        'feint_check_performed': False,
+                        'feint_skill_rank': skill,
+                        'feint_skill_requirement': (0 if action.instrument_id is None else 2),
+                    })
                 else:
                     adjustment = actor.data['fatigue_adjustments'][actor.data['fatigue_level']]['ability_adjustment']
-                    outcome = ('success' if adjustment is not None
-                               and hits(rng.roll('1d20'), snapshot.difficulty) else 'failure')
+                    roll = rng.roll('1d20')
+                    succeeded = adjustment is not None and hits(roll, snapshot.difficulty)
+                    outcome = 'success' if succeeded else 'failure'
+                    resolution_parameters.update({
+                        'feint_check_performed': True,
+                        'feint_skill_rank': skill,
+                        'feint_fatigue_ability_adjustment': adjustment,
+                        'feint_roll': roll,
+                        'feint_success': succeeded,
+                    })
+                if resolution_parameters:
+                    meta.append(('resolution_parameters', tuple(sorted(
+                        resolution_parameters.items()))))
                 return ActionProposal(action.id, actor.id, (target.id,), outcome,
-                                      (), tuple(dependencies), (('distance', distance),))
+                                      (), tuple(dependencies), tuple(meta))
             def save(being, dc):
-                return saving_throw(rng.roll('1d20'), dc,
-                    saving_throw_experience_modifier(experience_level(being.data['experience'])))
+                roll = rng.roll('1d20')
+                modifier = saving_throw_experience_modifier(
+                    experience_level(being.data['experience']))
+                success = saving_throw(roll, dc, modifier)
+                index = 1 + resolution_parameters.get('saving_throw_count', 0)
+                resolution_parameters['saving_throw_count'] = index
+                prefix = f'saving_throw_{index}_'
+                resolution_parameters[prefix + 'subject'] = (
+                    'defender' if being.id == target.id else
+                    'attacker' if being.id == actor.id else 'other Being')
+                resolution_parameters[prefix + 'roll'] = roll
+                resolution_parameters[prefix + 'difficulty'] = dc
+                resolution_parameters[prefix + 'experience_modifier'] = modifier
+                resolution_parameters[prefix + 'success'] = success
+                return success
             coup_de_grace = (action.family == 'melee'
                              and action.data['event_type'] == 'coup de grace')
             attack_roll = [None]
@@ -2705,6 +2836,11 @@ def _combat(snapshot, action, rng, dependencies, *, pole_set_charge=False,
                     return ActionProposal(action.id, actor.id, (target.id,),
                         'ineligible_target', (), tuple(dependencies), (('distance', distance),))
                 outcome = 'critical'
+                resolution_parameters.update({
+                    'automatic_critical': True,
+                    'attack_roll_required': False,
+                    'target_helpless_at_snapshot': True,
+                })
             else:
                 def combat_roll(dice):
                     value = rng.roll(dice)
@@ -2846,17 +2982,30 @@ def _combat(snapshot, action, rng, dependencies, *, pole_set_charge=False,
                 pole_extra_damage = math.floor((pole_charge_speed - 4.0) / 2.0)
             else:
                 pole_extra_damage = 0
+            damage_multiplier = (1.5 if action.family == 'melee'
+                and action.data.get('two_handed') is True
+                and ('DTSMLHGC'.index(weapon.data.get('size'))
+                     <= 'DTSMLHGC'.index(actor.data.get('size_code')))
+                and weapon.data.get('two_handed_design') is not True else 1.0)
+            ordinary_dice = 2 if pole_set_charge else 1
+            extra_added = (action.data['strategy']['extra_damage']
+                + (0 if charge_intercepted else charge_extra_damage)
+                + pole_extra_damage)
+            resolution_parameters.update({
+                'weapon_damage_die_sides': potential,
+                'weapon_damage_penetration': penetration,
+                'extra_damage_added': extra_added,
+                'ordinary_damage_dice': ordinary_dice,
+                'weapon_damage_multiplier': damage_multiplier,
+                'critical_damage_uses_second_die': outcome == 'critical',
+                'damage_recipient_is_declared_target': recipient.id == target.id,
+            })
             damage_path(damage_outcome,
                 potential,
-                action.data['strategy']['extra_damage']
-                + (0 if charge_intercepted else charge_extra_damage) + pole_extra_damage,
+                extra_added,
                 rng.roll, shield, armor, body,
-                damage_dice=2 if pole_set_charge else 1,
-                weapon_damage_multiplier=(1.5 if action.family == 'melee'
-                    and action.data.get('two_handed') is True
-                    and ('DTSMLHGC'.index(weapon.data.get('size'))
-                         <= 'DTSMLHGC'.index(actor.data.get('size_code')))
-                    and weapon.data.get('two_handed_design') is not True else 1.0))
+                damage_dice=ordinary_dice,
+                weapon_damage_multiplier=damage_multiplier)
             if action.data.get('event_type') == 'subdue' and outcome in ('normal','critical'):
                 body_amount = sum(effect.amount for effect in effects
                     if type(effect) is DamageEffect and effect.target_id == recipient.id
@@ -2882,6 +3031,8 @@ def _combat(snapshot, action, rng, dependencies, *, pole_set_charge=False,
                     and effect.component in ('body', 'critical_bypass'))
                 if target.hp - damage_dealt > -10:
                     saved = save(target, 10 + damage_dealt)
+                    resolution_parameters['coup_damage_dealt'] = damage_dealt
+                    resolution_parameters['coup_fortitude_success'] = saved
                     if not saved:
                         outcome = 'fatal'
                         effects.append(FatalEffect(action.id, target.id))
@@ -2904,6 +3055,9 @@ def _combat(snapshot, action, rng, dependencies, *, pole_set_charge=False,
             effect.target_id for effect in effects if hasattr(effect, 'target_id'))))
         return ActionProposal(action.id, actor.id, affected, outcome, tuple(effects),
                               tuple(dependencies), tuple(meta))
+    if resolution_parameters:
+        meta.append(('resolution_parameters', tuple(sorted(
+            resolution_parameters.items()))))
     if attempted and action.family == 'melee' and action.data.get('event_type') != 'stun':
         effects.append(PracticeEffect(action.id, actor.id, weapon.data['original_type'], 10))
     affected = tuple(dict.fromkeys((target.id,) + tuple(e.target_id for e in effects if hasattr(e, 'target_id'))))
@@ -2953,6 +3107,7 @@ def _grapple_capacity_and_bonus(snapshot, actor, target):
 
 def _grapple_roll(rng, being, *, escape=False, strength_only=False, bonus=0):
     skills = being.data.get('skills', {})
+    skill_modifier = 0
     if strength_only:
         score = being.data['abilities'].get('STR', 10)
         modifier = (score - 10) // 2
@@ -2963,12 +3118,50 @@ def _grapple_roll(rng, being, *, escape=False, strength_only=False, bonus=0):
         improved = next((value for name, value in skills.items()
                          if name.casefold() == 'improved grapple'), 0) or 0
         modifier += improved
+        skill_modifier += improved
         if escape:
-            modifier += next((value for name, value in skills.items()
-                              if name.casefold() == 'escape artist'), 0) or 0
-    modifier -= being.data.get('armor_check_penalty', 0) or 0
+            escape_rank = next((value for name, value in skills.items()
+                                if name.casefold() == 'escape artist'), 0) or 0
+            modifier += escape_rank
+            skill_modifier += escape_rank
+    armor_penalty = being.data.get('armor_check_penalty', 0) or 0
+    modifier -= armor_penalty
     dice = tuple(rng.roll('1d6') for _ in range(3))
-    return sum(dice) + modifier + bonus
+    total = sum(dice) + modifier + bonus
+    if hasattr(rng, 'record_calculation'):
+        ability_modifier = modifier + armor_penalty - skill_modifier
+        rng.record_calculation(being.id, dice=dice,
+            ability=ability_modifier, skill=skill_modifier,
+            situational=bonus - armor_penalty,
+            total=total, label=('Strength contest' if strength_only
+                else 'Grapple contest'))
+    return total
+
+
+def _attach_contest_calculation(proposal, action, rng):
+    """Bind already-used contest operands to the immutable Action receipt."""
+    rows = getattr(rng, 'calculation_rows', {}).get(action.id, ())
+    if not rows:
+        return proposal
+    values = dict(next((pair[1] for pair in proposal.metadata
+                        if pair[0] == 'resolution_parameters'), ()))
+    for index, row in enumerate(rows, 1):
+        subject = ('actor' if row['subject_id'] == action.actor_id else
+                   'target' if row['subject_id'] == action.target_id else 'other')
+        prefix = f'contest_{index}_'
+        values.update({
+            prefix + 'label': row['label'],
+            prefix + 'subject': subject,
+            prefix + 'dice_values': ','.join(str(value) for value in row['dice']),
+            prefix + 'ability_modifier': row['ability'],
+            prefix + 'skill_modifier': row['skill'],
+            prefix + 'situational_modifier': row['situational'],
+            prefix + 'total': row['total'],
+        })
+    metadata = tuple(pair for pair in proposal.metadata
+                     if pair[0] != 'resolution_parameters')
+    metadata += (('resolution_parameters', tuple(sorted(values.items()))),)
+    return replace(proposal, metadata=metadata)
 
 
 def _represented_extra_legs(being):
@@ -3299,15 +3492,24 @@ def _grappling(snapshot, action, rng, dependencies=()):
                 return ActionProposal(action.id, actor.id, (target.id,), 'shield_unavailable')
             shield_rank = actor.data['weapon_skills'].get(shield_type, 0) or 0
             shield_bonus = 2 if shield_rank > 1 else 1
-        actor_total=(sum(rng.roll('1d6') for _ in range(3))
-                     +(actor_size-10)//2+(actor_dex-10)//2
-                     +max(0,size_modifier)+shield_bonus
-                     +_represented_extra_legs(actor)-priority_penalty
-                     +(1 if (action.data.get('charge_continuation') is True
-                             or action.data.get('bull_rush_continuation') is True) else 0))
-        target_total=(sum(rng.roll('1d6') for _ in range(3))
-                      +(target_size-10)//2+(target_dex-10)//2
-                      +max(0,-size_modifier)+_represented_extra_legs(target))
+        actor_dice = tuple(rng.roll('1d6') for _ in range(3))
+        target_dice = tuple(rng.roll('1d6') for _ in range(3))
+        actor_ability = (actor_size-10)//2+(actor_dex-10)//2
+        actor_situational = (max(0,size_modifier)+shield_bonus
+            +_represented_extra_legs(actor)-priority_penalty
+            +(1 if (action.data.get('charge_continuation') is True
+                    or action.data.get('bull_rush_continuation') is True) else 0))
+        target_ability = (target_size-10)//2+(target_dex-10)//2
+        target_situational = (max(0,-size_modifier)
+            +_represented_extra_legs(target))
+        actor_total = sum(actor_dice)+actor_ability+actor_situational
+        target_total = sum(target_dice)+target_ability+target_situational
+        rng.record_calculation(actor.id, dice=actor_dice,
+            ability=actor_ability, situational=actor_situational,
+            total=actor_total, label='Overrun contest')
+        rng.record_calculation(target.id, dice=target_dice,
+            ability=target_ability, situational=target_situational,
+            total=target_total, label='Overrun contest')
         if actor_total<=target_total:
             return ActionProposal(action.id,actor.id,(target.id,),'failed')
         if action.data.get('charge_continuation') is True:
@@ -3365,15 +3567,24 @@ def _grappling(snapshot, action, rng, dependencies=()):
                 return ActionProposal(action.id,actor.id,(target.id,),'shield_unavailable')
             shield_rank=actor.data['weapon_skills'].get(shield_type,0) or 0
             shield_bonus=2 if shield_rank>1 else 1
-        actor_total=(sum(rng.roll('1d6') for _ in range(3))
-                     +(actor.data['abilities'].get('STR',10)-10)//2
-                     +4*max(0,difference)+shield_bonus
-                     +_represented_extra_legs(actor)-priority_penalty
-                     +(2 if action.data.get('charge_continuation') is True else
-                       1 if action.data.get('bull_rush_continuation') is True else 0))
-        target_total=(sum(rng.roll('1d6') for _ in range(3))
-                      +(target.data['abilities'].get('STR',10)-10)//2
-                      +4*max(0,-difference)+_represented_extra_legs(target))
+        actor_dice = tuple(rng.roll('1d6') for _ in range(3))
+        target_dice = tuple(rng.roll('1d6') for _ in range(3))
+        actor_ability = (actor.data['abilities'].get('STR',10)-10)//2
+        actor_situational = (4*max(0,difference)+shield_bonus
+            +_represented_extra_legs(actor)-priority_penalty
+            +(2 if action.data.get('charge_continuation') is True else
+              1 if action.data.get('bull_rush_continuation') is True else 0))
+        target_ability = (target.data['abilities'].get('STR',10)-10)//2
+        target_situational = (4*max(0,-difference)
+            +_represented_extra_legs(target))
+        actor_total = sum(actor_dice)+actor_ability+actor_situational
+        target_total = sum(target_dice)+target_ability+target_situational
+        rng.record_calculation(actor.id, dice=actor_dice,
+            ability=actor_ability, situational=actor_situational,
+            total=actor_total, label='Bull Rush contest')
+        rng.record_calculation(target.id, dice=target_dice,
+            ability=target_ability, situational=target_situational,
+            total=target_total, label='Bull Rush contest')
         if actor_total <= target_total:
             termination = (BullRushTerminationEffect(action.id, actor.id, target.id),)
             return ActionProposal(action.id,actor.id,(target.id,),'failed',
@@ -3501,8 +3712,16 @@ def _grappling(snapshot, action, rng, dependencies=()):
             attacker_modifier+=2
         defender_ability=action.data.get('trip_defender_ability')
         defender_modifier=(target.data['abilities'].get(defender_ability,10)-10)//2+4*(order.index(t_size)-order.index(a_size))
-        attacker=sum(rng.roll('1d6') for _ in range(3))+attacker_modifier-priority_penalty
-        defender=sum(rng.roll('1d6') for _ in range(3))+defender_modifier
+        attacker_dice = tuple(rng.roll('1d6') for _ in range(3))
+        defender_dice = tuple(rng.roll('1d6') for _ in range(3))
+        attacker_situational = -priority_penalty
+        attacker=sum(attacker_dice)+attacker_modifier+attacker_situational
+        defender=sum(defender_dice)+defender_modifier
+        rng.record_calculation(actor.id, dice=attacker_dice,
+            ability=attacker_modifier, situational=attacker_situational,
+            total=attacker, label='Trip contest')
+        rng.record_calculation(target.id, dice=defender_dice,
+            ability=defender_modifier, total=defender, label='Trip contest')
         if attacker<=defender:
             return ActionProposal(action.id,actor.id,(target.id,),'failed',metadata=metadata)
         effects.append(GrappleStateEffect(action.id,target.id,actor.id,action.id,
@@ -3768,11 +3987,27 @@ def _object_strike(snapshot, action, rng):
             'gargantuan': -3, 'colossal': -4}.get(target.data.get('size_category'))
         if size_adjustment is None or type(holder.data.get('strategy', {}).get('defense')) is not int:
             return ActionProposal(action.id, actor.id, (target.id,), 'unsupported_object', metadata=metadata)
+    resolution_parameters = {}
     def hits(roll, dc):
-        attack = skill + actor.data['strategy']['attack'] - priority_penalty + size_adjustment
+        attack_strategy = action.data['strategy']['attack']
+        attack = skill + attack_strategy - priority_penalty + size_adjustment
         defense = holder.data['strategy']['defense'] if attended else 0
-        return attack_hits(roll, attack, defense,
-                           dc + (5 if attended else 0) - adjustment)
+        effective_dc = dc + (5 if attended else 0) - adjustment
+        resolution_parameters.update({
+            'attack_roll': roll,
+            'attacker_skill_rank': skill,
+            'attack_strategy': attack_strategy,
+            'multiple_action_priority_penalty': priority_penalty,
+            'target_size_adjustment': size_adjustment,
+            'attacker_fatigue_adjustment': adjustment,
+            'attended_target': attended,
+            'defender_strategy': defense,
+            'base_attack_dc': dc,
+            'effective_attack_dc': effective_dc,
+            'attack_total': attack,
+            'attack_margin': roll + attack - defense - effective_dc,
+        })
+        return attack_hits(roll, attack, defense, effective_dc)
     def attended_save(dc):
         return (attended and saving_throw(rng.roll('1d20'), dc,
             saving_throw_experience_modifier(experience_level(holder.data['experience']))))
@@ -3793,6 +4028,16 @@ def _object_strike(snapshot, action, rng):
             raw[0] = math.floor(1.5 * raw[0])
         amount = raw[0] - hardness if raw[0] > hardness else 0
         effects = (DamageEffect(action.id, target.id, amount, 'object'),)
+        resolution_parameters.update({
+            'weapon_damage_die_sides': potential,
+            'extra_damage_allocation': action.data['strategy']['extra_damage'],
+            'raw_damage_before_hardness': raw[0],
+            'target_hardness': hardness,
+            'object_damage': amount,
+            'critical': outcome == 'critical',
+        })
+    metadata = tuple(metadata) + (('resolution_parameters',
+        tuple(sorted(resolution_parameters.items()))),)
     return ActionProposal(action.id, actor.id, (target.id,), outcome,
                           effects, metadata=metadata)
 
@@ -3855,12 +4100,28 @@ def _disarm(snapshot, action, rng):
             target_categories = target_weapon.data.get('weapon_categories', ())
             if 'Swords' not in target_categories and target_weapon.data.get('size') != 'T':
                 disarm_bonus = 2
-    attacker_total=(rng.roll('1d20')+skill+actor.data['strategy']['attack']
+    attacker_roll = rng.roll('1d20')
+    attacker_total=(attacker_roll+skill+action.data['strategy']['attack']
                     +disarm_bonus-priority_penalty-adjustment)
     grappled=any(row[2]==defender.id for row in snapshot.grapple_controls)
-    defender_total=rng.roll('1d20')+defender.data['strategy']['defense']+(0 if grappled else 5)
+    defender_roll = rng.roll('1d20')
+    defender_strategy = defender.data['strategy']['defense']
+    defender_ungrappled_bonus = 0 if grappled else 5
+    defender_total=defender_roll+defender_strategy+defender_ungrappled_bonus
     margin=attacker_total-defender_total
     metadata.extend((('margin',margin),('maximum_landing_hexes',max(0,margin//3))))
+    metadata.append(('resolution_parameters', tuple(sorted((
+        ('attacker_roll', attacker_roll), ('attacker_skill_rank', skill),
+        ('attacker_strategy', action.data['strategy']['attack']),
+        ('disarm_weapon_bonus', disarm_bonus),
+        ('multiple_action_priority_penalty', priority_penalty),
+        ('attacker_fatigue_adjustment', adjustment),
+        ('attacker_total', attacker_total),
+        ('defender_roll', defender_roll),
+        ('defender_strategy', defender_strategy),
+        ('defender_ungrappled_bonus', defender_ungrappled_bonus),
+        ('defender_total', defender_total), ('contest_margin', margin),
+    )))))
     if margin<=0:
         return ActionProposal(action.id,actor.id,(defender.id,),'failure',metadata=tuple(metadata))
     if defender.position is None:
@@ -5084,6 +5345,7 @@ def evaluate_snapshot(snapshot, action_ids=None):
     pull_batch = None
     for action in ordered:
         rng.action_id = action.id
+        rng.calculation_rows[action.id] = []
         if action.lifecycle == 'cancelled':
             proposal = ActionProposal(action.id, action.actor_id,
                 () if action.target_id is None else (action.target_id,), 'interrupted')
@@ -5195,6 +5457,8 @@ def evaluate_snapshot(snapshot, action_ids=None):
             proposal = _siege_shoot(snapshot, action, rng)
         else:
             proposal = _activity(snapshot, action, rng)
+        if action.family == 'grappling':
+            proposal = _attach_contest_calculation(proposal, action, rng)
         if (action.lifecycle == 'pending' and action.instrument_id is not None
                 and action.family not in ('ready_preparation', 'ready_weapon', 'delay')):
             instrument = snapshot.entity(action.instrument_id)
@@ -5235,7 +5499,9 @@ def evaluate_snapshot(snapshot, action_ids=None):
             rerolled=[]
             for action in group:
                 rng.action_id=action.id
-                rerolled.append(_grappling(snapshot,action,rng))
+                rng.calculation_rows[action.id] = []
+                rerolled.append(_attach_contest_calculation(
+                    _grappling(snapshot,action,rng), action, rng))
             successes=[proposal for proposal in rerolled if proposal.outcome=='success']
             signatures=[]
             for proposal in successes:
@@ -5281,6 +5547,19 @@ def evaluate_snapshot(snapshot, action_ids=None):
                                for old in strike_proposal.defenses)
         by_id[strike_id] = replace(strike_proposal, defenses=attack_effects)
     proposals = [by_id[proposal.action_id] for proposal in proposals]
+    # Preserve the one already-authorized random stream as compact native
+    # receipt data. This neither draws again nor changes RNG order/outcomes.
+    # Deterministic Actions need no receipt entry; their native outcome and
+    # effects are the complete no-roll resolution record.
+    draws_by_action = {}
+    for draw in rng.trace:
+        if draw.action_id is not None:
+            draws_by_action.setdefault(draw.action_id, []).append(
+                (draw.purpose, draw.sides, draw.value))
+    proposals = [replace(proposal, metadata=proposal.metadata +
+        (('random_draws', tuple(draws_by_action[proposal.action_id])),))
+        if proposal.action_id in draws_by_action else proposal
+        for proposal in proposals]
     return bind_evaluation_result(snapshot, tuple(proposals), tuple(rng.trace), rng.rng.getstate())
 
 

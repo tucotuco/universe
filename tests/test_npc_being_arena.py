@@ -77,7 +77,14 @@ class TestNpcBeingArena(unittest.TestCase):
         self.assertEqual(result["action_id"], arena.strike.id)
         self.assertEqual(result["boundary"], arena.strike.end_time)
         self.assertEqual(result["outcome"], "normal")
-        self.assertEqual(result["metadata"], {"distance": 0.75})
+        self.assertEqual(result["metadata"]["distance"], 0.75)
+        parameters = dict(result["metadata"]["resolution_parameters"])
+        self.assertEqual(parameters["attack_defense_margin"],
+                         parameters["attack_roll_after_block_and_yield"]
+                         + parameters["attack_effective_total"]
+                         - parameters["defender_effective_total"]
+                         - parameters["effective_difficulty"])
+        self.assertTrue(result["metadata"]["random_draws"])
         self.assertEqual(result["causal_damage"], {"body": 4})
         self.assertEqual(result["target_hp_after"], 6)
         self.assertEqual(result["native_receipt_boundaries"], (1, 2, 3, 4))
@@ -122,7 +129,8 @@ class TestNpcBeingArena(unittest.TestCase):
         initial_rng = arena.rng.state
         result = arena.resolve_one_thrust()
         self.assertEqual(result["outcome"], "out_of_reach")
-        self.assertEqual(result["metadata"], {"distance": 1.5})
+        self.assertEqual(result["metadata"]["distance"], 1.5)
+        self.assertEqual(result["metadata"].get("random_draws", ()), ())
         self.assertEqual(result["causal_damage"], {})
         self.assertEqual(result["target_hp_after"], 10)
         self.assertEqual(arena.rng.state, initial_rng)
@@ -138,7 +146,8 @@ class TestNpcBeingArena(unittest.TestCase):
         self.assertAlmostEqual(moving_into_reach.opponent.get_position().x, 0.75)
         entered = moving_into_reach.advance_to_commit()
         self.assertEqual(entered["outcome"], "normal")
-        self.assertEqual(entered["metadata"], {"distance": 0.75})
+        self.assertEqual(entered["metadata"]["distance"], 0.75)
+        self.assertTrue(entered["metadata"]["random_draws"])
         self.assertEqual(entered["target_hp_after"], 6)
 
         moving_out_of_reach = build_arena(target_distance_meters=0.75)
@@ -148,7 +157,8 @@ class TestNpcBeingArena(unittest.TestCase):
         self.assertAlmostEqual(moving_out_of_reach.opponent.get_position().x, 1.5)
         exited = moving_out_of_reach.advance_to_commit()
         self.assertEqual(exited["outcome"], "out_of_reach")
-        self.assertEqual(exited["metadata"], {"distance": 1.5})
+        self.assertEqual(exited["metadata"]["distance"], 1.5)
+        self.assertEqual(exited["metadata"].get("random_draws", []), [])
         self.assertEqual(exited["target_hp_after"], 10)
 
     def test_full_precision_position_is_preserved_at_each_committed_boundary(self):
@@ -171,7 +181,8 @@ class TestNpcBeingArena(unittest.TestCase):
 
         result = arena.advance_to_commit()
         self.assertEqual(result["outcome"], "normal")
-        self.assertEqual(result["metadata"], {"distance": 0.75})
+        self.assertEqual(result["metadata"]["distance"], 0.75)
+        self.assertTrue(result["metadata"]["random_draws"])
         self.assertEqual(result["target_hp_after"], 6)
 
 

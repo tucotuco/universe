@@ -558,7 +558,18 @@ class TestActionEvaluation(unittest.TestCase):
         self.assertEqual((committed.facts.outcome, committed.facts.target_ids),
                          ('touched', (self.b.id,)))
         self.assertFalse(committed.facts.effects)
-        self.assertEqual(committed.facts.metadata, (('distance', .2),))
+        touch_metadata = dict(committed.facts.metadata)
+        self.assertEqual(touch_metadata['distance'], .2)
+        self.assertEqual([row[2] for row in touch_metadata['random_draws']], [15, 10])
+        touch_calculation = dict(touch_metadata['resolution_parameters'])
+        self.assertEqual(touch_calculation['touch_check_kind'],
+                         'opposed_attack_and_defense')
+        self.assertEqual((touch_calculation['attacker_roll'],
+                          touch_calculation['attacker_total'],
+                          touch_calculation['defender_roll'],
+                          touch_calculation['defender_total'],
+                          touch_calculation['touch_margin']),
+                         (15, 15, 10, 10, 5))
 
     def test_willing_touch_during_another_action_uses_dex_check_without_multiple_action(self):
         self.b.set_position(CartesianPosition(.2, 0, 0))
@@ -1168,7 +1179,13 @@ class TestActionEvaluation(unittest.TestCase):
         self.enc.schedule_action(trip)
         values=iter([6,6,6,1,1,1])
         with patch.object(_ProvisionalRandom,'roll',roll): self.enc.step(2)
-        self.assertEqual(self.enc.inspect_committed(3).action(trip.id).facts.outcome,'success')
+        receipt=self.enc.inspect_committed(3).action(trip.id)
+        self.assertEqual(receipt.facts.outcome,'success')
+        parameters=dict(dict(receipt.facts.metadata)['resolution_parameters'])
+        self.assertEqual(parameters['contest_1_dice_values'],'6,6,6')
+        self.assertEqual(parameters['contest_1_total'],18)
+        self.assertEqual(parameters['contest_2_dice_values'],'1,1,1')
+        self.assertEqual(parameters['contest_2_total'],3)
         self.assertEqual(self.b.get_posture(),'lying')
 
     def test_native_overrun_standing_same_hex_contest_commits_prone_without_displacement(self):
@@ -1186,7 +1203,12 @@ class TestActionEvaluation(unittest.TestCase):
             ctx.trace.append(RandomDraw(ctx.action_id,dice,int(dice.split('d')[1]),value))
             return value
         with patch.object(_ProvisionalRandom,'roll',roll): self.enc.step(4)
-        self.assertEqual(self.enc.inspect_committed(4).action(overrun.id).facts.outcome,'success')
+        receipt=self.enc.inspect_committed(4).action(overrun.id)
+        self.assertEqual(receipt.facts.outcome,'success')
+        parameters=dict(dict(receipt.facts.metadata)['resolution_parameters'])
+        self.assertEqual(parameters['contest_1_label'],'Overrun contest')
+        self.assertEqual(parameters['contest_1_dice_values'],'6,6,6')
+        self.assertEqual(parameters['contest_1_total'],18)
         self.assertEqual(self.b.get_posture(),'lying')
         self.assertEqual(self.a.get_position(),CartesianPosition(0,0,0))
         self.assertEqual(self.b.get_position(),CartesianPosition(.2,0,0))
@@ -1283,6 +1305,10 @@ class TestActionEvaluation(unittest.TestCase):
         with patch.object(_ProvisionalRandom,'roll',roll): self.enc.step(1)
         result=self.enc.inspect_committed(1).action(rush.id)
         self.assertEqual(result.facts.outcome,'success_pending_displacement')
+        parameters=dict(dict(result.facts.metadata)['resolution_parameters'])
+        self.assertEqual(parameters['contest_1_label'],'Bull Rush contest')
+        self.assertEqual(parameters['contest_1_total'],18)
+        self.assertEqual(parameters['contest_2_total'],3)
         self.assertEqual((self.a.get_position(),self.b.get_position()),before)
 
     def test_r77_bull_rush_conserves_axial_momentum_and_moves_coupled_pair(self):
@@ -2199,6 +2225,7 @@ class TestActionEvaluation(unittest.TestCase):
         action = Action(self.world, 0, 1, 'strike object', self.a.id,
             target.id, self.w1)
         action.object_motion = 'swing'
+        action.strategy = Strategy(attack=2)
         from melee_combat import effective_melee_reach_meters
         action.reach = effective_melee_reach_meters(self.a.current, weapon.current)
         action.end_time = max(1, math.ceil(
@@ -2213,6 +2240,10 @@ class TestActionEvaluation(unittest.TestCase):
         with patch.object(_ProvisionalRandom, 'roll', roll):
             self.enc.step(action.end_time)
         receipt = self.enc.inspect_committed(action.end_time).action(action.id)
+        parameters = dict(dict(receipt.facts.metadata)['resolution_parameters'])
+        self.assertEqual(parameters['attack_strategy'], 2)
+        self.assertEqual(parameters['attack_total'], 2)
+        self.assertTrue(dict(receipt.facts.metadata)['random_draws'])
         object_damage = next(effect.amount for effect in receipt.facts.effects
             if type(effect) is DamageEffect and effect.component == 'object')
         self.assertGreater(object_damage, 0)
@@ -2505,6 +2536,11 @@ class TestActionEvaluation(unittest.TestCase):
         with patch.object(_ProvisionalRandom,'roll',roll):self.enc.step(action.end_time)
         receipt=self.enc.inspect_committed(action.end_time).action(action.id)
         self.assertEqual(receipt.facts.outcome,'landing_choice_pending')
+        parameters=dict(dict(receipt.facts.metadata)['resolution_parameters'])
+        self.assertEqual(parameters['attacker_roll'],20)
+        self.assertEqual(parameters['defender_roll'],1)
+        self.assertEqual(parameters['contest_margin'],
+            parameters['attacker_total']-parameters['defender_total'])
         from weapon import NATIVE_PENDING_DISARM_LANDING_TAG
         self.assertIn(NATIVE_PENDING_DISARM_LANDING_TAG,self.world.get_object_by_id(self.w3).current.tags)
         from atomic_publication import disarm_landing_options,choose_disarm_landing
@@ -2985,7 +3021,17 @@ class TestActionEvaluation(unittest.TestCase):
         feint = self.enc.inspect_committed(duration).action(action.id)
         self.assertEqual(feint.facts.outcome, 'success')
         self.assertFalse(feint.facts.effects)
-        self.assertEqual(feint.facts.metadata, (('distance', .2),))
+        feint_metadata = dict(feint.facts.metadata)
+        self.assertEqual(feint_metadata['distance'], .2)
+        self.assertEqual(len(feint_metadata['random_draws']), 1)
+        feint_calculation = dict(feint_metadata['resolution_parameters'])
+        self.assertEqual(feint_calculation['feint_roll'], 20)
+        self.assertEqual(feint_calculation['feint_success'], True)
+        self.assertEqual(feint_calculation['attack_defense_margin'],
+                         feint_calculation['attack_roll_after_block_and_yield']
+                         + feint_calculation['attack_effective_total']
+                         - feint_calculation['defender_effective_total']
+                         - feint_calculation['effective_difficulty'])
         self.enc.difficulty_class = 15
         strike = self.strike()
         strike.feint_source_action_id = action.id
@@ -3134,6 +3180,16 @@ class TestActionEvaluation(unittest.TestCase):
             self.enc.step(math.ceil(weapon.Tt()))
         receipt = self.enc.inspect_committed(math.ceil(weapon.Tt())).action(action.id)
         self.assertEqual(receipt.facts.outcome, 'critical')
+        metadata = dict(receipt.facts.metadata)
+        parameters = dict(metadata['resolution_parameters'])
+        self.assertTrue(parameters['automatic_critical'])
+        self.assertFalse(parameters['attack_roll_required'])
+        self.assertTrue(parameters['critical_damage_uses_second_die'])
+        self.assertEqual(parameters['coup_fortitude_success'], True)
+        self.assertEqual(parameters['saving_throw_1_difficulty'],
+                         10 + parameters['coup_damage_dealt'])
+        self.assertEqual([draw[2] for draw in metadata['random_draws']],
+                         [2, 3, 20])
         self.assertTrue(any(type(effect).__name__ == 'DamageEffect'
                             and effect.component == 'critical_bypass'
                             for effect in receipt.facts.effects))
@@ -3150,8 +3206,31 @@ class TestActionEvaluation(unittest.TestCase):
             self.enc.step(math.ceil(fatal.end_time) - self.enc.time)
         fatal_receipt = self.enc.inspect_committed(math.ceil(fatal.end_time)).action(fatal.id)
         self.assertEqual(fatal_receipt.facts.outcome, 'fatal')
+        fatal_parameters = dict(dict(fatal_receipt.facts.metadata)[
+            'resolution_parameters'])
+        self.assertFalse(fatal_parameters['coup_fortitude_success'])
+        self.assertEqual(fatal_parameters['saving_throw_1_roll'], 1)
         self.assertTrue(any(type(effect).__name__ == 'FatalEffect'
                             for effect in fatal_receipt.facts.effects))
+
+    def test_coup_de_grace_uses_lawful_native_timing_allocation(self):
+        from states import StatesList
+        self.b.set_position(CartesianPosition(.2, 0, 0))
+        states = StatesList()
+        states.load_states(str(ROOT / 'src/config/states.tsv'))
+        self.b.stun(states)
+        self.a.current.skills.weapon_skills['Dagger'] = 1
+        self.enc.enable_transactional_progression(quiescent=True)
+        weapon = self.world.get_object_by_id(self.w1)
+        from melee_combat import effective_melee_reach_meters
+        action = Action(self.world, 0, 1, 'coup de grace',
+                        self.a.id, self.b.id, self.w1, strategy=Strategy(timing=1))
+        action.coup_motion = 'thrust'
+        action.reach = effective_melee_reach_meters(self.a.current, weapon.current)
+        action.end_time = max(1, weapon.Tt() - action.strategy.timing_adjustment())
+        prepared = self.enc.prepare_action(action)
+        self.assertEqual(prepared.end_time - prepared.start_time,
+                         max(1, weapon.Tt() - 1))
 
     def test_coup_and_helpless_targets_already_scheduled_attack_resolve_simultaneously(self):
         from states import StatesList
@@ -3267,6 +3346,14 @@ class TestActionEvaluation(unittest.TestCase):
                 snapshot = replace(s, rng_state=initial)
                 p = evaluate_snapshot(snapshot).proposals[0]
                 self.assertEqual(random.getstate(), initial)
+                if seed == 0:
+                    native_metadata = dict(p.metadata)
+                    parameters = dict(native_metadata['resolution_parameters'])
+                    self.assertIn('attacker_skill_rank', parameters)
+                    self.assertIn('effective_difficulty', parameters)
+                    self.assertEqual(parameters['weapon_damage_die_sides'],
+                        self.world.get_object_by_id(self.w1).current.attacks['S']['d'])
+                    self.assertTrue(native_metadata['random_draws'])
                 for entity in (self.a, self.b, self.world.get_object_by_id(self.b.get_armor_id())):
                     entity.current.hit_points = 100
                 action.combat_result = None; action.hit_type = None
@@ -3281,6 +3368,22 @@ class TestActionEvaluation(unittest.TestCase):
                         self.assertEqual(100 - entity.hit_points(), amount)
         finally:
             random.setstate(before_rng)
+
+    def test_melee_uses_committed_action_attack_strategy_not_being_default(self):
+        action = self.strike()
+        action.strategy = Strategy(attack=2)
+        self.a.strategy = Strategy()
+        self.b.strategy = Strategy()
+        self.schedule(action)
+        proposal = self.scripted(self.snapshot(), [10, 1]).proposals[0]
+        parameters = dict(dict(proposal.metadata)['resolution_parameters'])
+        self.assertEqual(parameters['attack_strategy'], 2)
+        self.assertEqual(parameters['attack_effective_total'], 2)
+        self.assertEqual(parameters['attack_defense_margin'],
+            parameters['attack_roll_after_block_and_yield']
+            + parameters['attack_effective_total']
+            - parameters['defender_effective_total']
+            - parameters['effective_difficulty'])
 
     def test_common_snapshot_two_strikes_no_effect_leak(self):
         one, two = self.strike(), self.strike(self.w2); self.schedule(one, two)
@@ -3345,6 +3448,11 @@ class TestActionEvaluation(unittest.TestCase):
         self.schedule(attack,defense)
         ps = self.scripted(self.snapshot(), [1,20,15,3]).proposals
         self.assertEqual(ps[0].outcome,'failed')
+        defense_parameters=dict(dict(ps[0].metadata)['resolution_parameters'])
+        self.assertEqual(defense_parameters['defender_roll'],1)
+        self.assertEqual(defense_parameters['attacker_roll'],20)
+        self.assertEqual(defense_parameters['defense_margin'],
+            defense_parameters['defender_total']-defense_parameters['attacker_total'])
         self.assertTrue(any(isinstance(e,PracticeEffect) for e in ps[0].effects))
         self.assertEqual(ps[1].outcome,'normal')
 

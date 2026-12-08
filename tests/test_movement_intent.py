@@ -28,6 +28,9 @@ class TestNativeMovementIntent(unittest.TestCase):
     def setUp(self):
         self.session = GeneratedArenaSession(root_seed_factory=lambda: 20261107)
         self.session.generate({"starting_experience": "0", "width_cells": "5", "height_cells": "5"})
+        # Movement-only unit tests must not acquire an unrelated autonomous
+        # opponent Action from the Arena browser default.
+        self.session._opponent_strategy = "none"
         self.candidate = self.session.active_candidate
         self.encounter = self.candidate.encounter
         self.player = self.candidate.participants[0].native.being
@@ -37,6 +40,13 @@ class TestNativeMovementIntent(unittest.TestCase):
         self.layout = ArenaHexLayout.rectangle(5, 5)
         self.player.set_position(self.layout.center_position(HexAddress(0, 0)))
         self.opponent.set_position(self.layout.center_position(HexAddress(4, 4)))
+        # These unit tests assert movement rules against a fixed able adult
+        # baseline. Current Generator output is preserved by production
+        # initialization, but generated HP/STR are not premises of these tests.
+        self.player.set_hit_points(100)
+        self.opponent.set_hit_points(100)
+        self.player.set_ability("STR", 13)
+        self.player.set_ability("FIT", 14)
         self.rng = self.session._rng_cursor
         self.assertEqual(self.rng.state, random.Random(self.candidate.root_seed).getstate())
         self.global_rng = random.getstate()
@@ -91,10 +101,13 @@ class TestNativeMovementIntent(unittest.TestCase):
         self.assertEqual(self.encounter.time, 0)
 
     def test_movement_passes_through_geometryless_ground_object_cell_under_pt030(self):
-        self.activate_run_observer()
+        self.encounter.activate_arena_from_pristine_state(
+            self.player.id, rng_owner=self.session._rng_cursor,
+            activation_kind="generated_session_state")
         origin, obstruction, destination = (HexAddress(1, 2), HexAddress(2, 2),
                                             HexAddress(3, 2))
         self.player.set_position(self.layout.center_position(origin))
+        self.player.set_hex_facing(3)
         self.opponent.set_position(self.layout.center_position(HexAddress(4, 4)))
         object_id = self.candidate.universe.make_object("Rock", "unmodeled route rock")
         rock = self.candidate.universe.get_object_by_id(object_id)
@@ -173,7 +186,7 @@ class TestNativeMovementIntent(unittest.TestCase):
         self.assertEqual(refused.exception.code, "blocked_path")
         self.assertEqual(self.encounter.time, 0)
 
-    def test_simultaneous_movers_cannot_claim_one_destination_hex(self):
+    def test_simultaneous_movers_stop_before_one_shared_destination_hex_and_commit_time(self):
         self.activate_run_observer()
         common = HexAddress(2, 2)
         starts = (HexAddress(1, 2), HexAddress(3, 1))
@@ -189,14 +202,17 @@ class TestNativeMovementIntent(unittest.TestCase):
             direction="forward", concurrent_demanding_action=False) for actor in actors}
         before = (self.encounter.time, tuple(actor.get_position() for actor in actors),
                   self.rng.state)
-        with self.assertRaises(MovementIntentRefusal) as refused:
-            self.encounter.step(1, movement_intents=intents,
-                                movement_conditions=conditions)
-        self.assertEqual(refused.exception.code, "conflicting_routes")
-        self.assertEqual((self.encounter.time, tuple(actor.get_position() for actor in actors),
-                          self.rng.state), before)
+        result = self.encounter.step(1, movement_intents=intents,
+                                     movement_conditions=conditions)
+        self.assertEqual(self.encounter.time, 1)
+        self.assertEqual(result.movement_outcomes, tuple(
+            (actor.id, "occupied_next_hex") for actor in sorted(actors, key=lambda row: row.id)))
+        self.assertTrue(all(actor.get_position() != destination for actor in actors))
+        cells = [self.layout.cell_at_position(actor.get_position()) for actor in actors]
+        self.assertEqual(len(cells), len(set(cells)))
+        self.assertEqual(self.rng.state, before[2])
 
-    def test_three_simultaneous_movers_contending_for_one_hex_are_refused_atomically(self):
+    def test_three_simultaneous_movers_stop_before_one_shared_hex_and_commit_time(self):
         self.activate_run_observer()
         third_id = self.candidate.universe.make_being("Human", "Third movement contender")
         third = self.candidate.universe.get_object_by_id(third_id)
@@ -210,6 +226,8 @@ class TestNativeMovementIntent(unittest.TestCase):
             actor.set_hit_points(100)
             actor.set_hex_facing(0)
             actor.set_posture("standing")
+        from arena_perception import initialize_arena_perception
+        initialize_arena_perception(self.encounter)
         intents = tuple(MovementIntent(actor.id, destination, "sprint",
             f"three-way-contest:{actor.id}", 1) for actor in actors)
         conditions = {actor.id: MovementRateConditions(
@@ -217,12 +235,15 @@ class TestNativeMovementIntent(unittest.TestCase):
             direction="forward", concurrent_demanding_action=False) for actor in actors}
         before = (self.encounter.time, tuple(actor.get_position() for actor in actors),
                   self.rng.state, random.getstate())
-        with self.assertRaises(MovementIntentRefusal) as refused:
-            self.encounter.step(1, movement_intents=intents,
-                                movement_conditions=conditions)
-        self.assertEqual(refused.exception.code, "conflicting_routes")
-        self.assertEqual((self.encounter.time, tuple(actor.get_position() for actor in actors),
-                          self.rng.state, random.getstate()), before)
+        result = self.encounter.step(1, movement_intents=intents,
+                                     movement_conditions=conditions)
+        self.assertEqual(self.encounter.time, 1)
+        self.assertEqual(result.movement_outcomes, tuple(
+            (actor.id, "occupied_next_hex") for actor in sorted(actors, key=lambda row: row.id)))
+        self.assertTrue(all(actor.get_position() != destination for actor in actors))
+        cells = [self.layout.cell_at_position(actor.get_position()) for actor in actors]
+        self.assertEqual(len(cells), len(set(cells)))
+        self.assertEqual((self.rng.state, random.getstate()), before[2:])
 
     def conditions(self, *, demanding=False):
         # Explicit test-only rate premises. ``demanding`` is an authored
@@ -754,7 +775,9 @@ class TestNativeMovementIntent(unittest.TestCase):
                        "search_available", "arena_strategies", "listen_available",
                        "observation_history", "authored_scenario_id", "encounter_mode",
                        "discovery_actions", "spectator_projection",
-                       "manual_controls_available", "disarm_landing_choice"}
+                       "cheat_mode",
+                       "manual_controls_available", "disarm_landing_choice",
+                       "audiovisual_events"}
         for projection in (public_before, public_after):
             encoded = repr(projection)
             self.assertEqual(set(projection), public_keys)
@@ -804,7 +827,7 @@ class TestNativeMovementIntent(unittest.TestCase):
         self.assertEqual(self.rng.state, random.Random(self.candidate.root_seed).getstate())
         self.assertEqual(random.getstate(), self.global_rng)
 
-    def test_simultaneous_attempt_to_pass_through_each_others_occupied_cell_is_refused_atomically(self):
+    def test_simultaneous_attempt_to_pass_through_each_others_occupied_cell_stops_and_commits_time(self):
         self.activate_run_observer()
         first, second = HexAddress(1, 2), HexAddress(2, 2)
         first_position, second_position = (self.layout.center_position(first),
@@ -826,13 +849,15 @@ class TestNativeMovementIntent(unittest.TestCase):
         before = (self.player.get_position(), self.player.hex_facing,
                   self.opponent.get_position(), self.opponent.hex_facing,
                   self.rng.state, random.getstate(), self.encounter.time)
-        with self.assertRaises(MovementIntentRefusal) as refused:
-            self.encounter.step(1, movement_intents=intents,
-                                movement_conditions=conditions)
-        self.assertIn(refused.exception.code, ("occupied_path", "conflicting_routes"))
-        self.assertEqual((self.player.get_position(), self.player.hex_facing,
-                          self.opponent.get_position(), self.opponent.hex_facing,
-                          self.rng.state, random.getstate(), self.encounter.time), before)
+        result = self.encounter.step(1, movement_intents=intents,
+                                     movement_conditions=conditions)
+        self.assertEqual(self.encounter.time, 1)
+        self.assertEqual(result.movement_outcomes, tuple(
+            (actor_id, "occupied_next_hex")
+            for actor_id in sorted((self.player.id, self.opponent.id))))
+        self.assertNotEqual(self.player.get_position(), second_position)
+        self.assertNotEqual(self.opponent.get_position(), first_position)
+        self.assertEqual((self.rng.state, random.getstate()), before[4:6])
 
     def test_two_actor_movement_rolls_back_as_one_publication(self):
         action = self.activate_run_observer()

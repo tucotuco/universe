@@ -8,12 +8,14 @@ function between(start, end) {
   return page.slice(a, b);
 }
 class Element {
-  constructor(tag = 'div') { this.tagName = tag.toUpperCase(); this.children = []; this.listeners = {}; this.attrs = {}; this.dataset = {}; this.parentNode = null; this.textContent = ''; this.style = {}; this.value = ''; this.disabled = false; this.hidden = false; this.open = false; this.className=''; this.classList={add:value=>{this.className=[this.className,value].filter(Boolean).join(' ')}}; }
+  constructor(tag = 'div') { this.tagName = tag.toUpperCase(); this.children = []; this.listeners = {}; this.attrs = {}; this.dataset = {}; this.parentNode = null; this.textContent = ''; this.style = {}; this._value = ''; this.disabled = false; this.hidden = false; this.open = false; this.className=''; this.classList={add:value=>{this.className=[this.className,value].filter(Boolean).join(' ')}}; }
+  get value() { if (this.tagName === 'SELECT') return this.children.some(child => String(child.value) === this._value) ? this._value : ''; return this._value; }
+  set value(value) { const next = String(value); this._value = this.tagName === 'SELECT' && !this.children.some(child => String(child.value) === next) ? '' : next; }
   get lastChild() { return this.children.length ? this.children[this.children.length - 1] : null; }
-  appendChild(child) { if (child.parentNode) { const index = child.parentNode.children.indexOf(child); if (index < 0) throw Error('node parent does not contain child'); child.parentNode.children.splice(index, 1); } this.children.push(child); child.parentNode = this; return child; }
+  appendChild(child) { if (child.parentNode) { const index = child.parentNode.children.indexOf(child); if (index < 0) throw Error('node parent does not contain child'); child.parentNode.children.splice(index, 1); } this.children.push(child); child.parentNode = this; if (this.tagName === 'SELECT' && this._value === '' && this.children.length === 1) this._value = String(child.value); return child; }
   append(...children) { for (const child of children) this.appendChild(child); }
   insertBefore(child, reference) { if (reference !== null && reference.parentNode !== this) throw Error("Failed to execute 'insertBefore' on 'Node': reference is not a child"); if (child.parentNode) { const old = child.parentNode.children.indexOf(child); if (old < 0) throw Error('node parent does not contain child'); child.parentNode.children.splice(old, 1); child.parentNode = null; } const index = reference === null ? this.children.length : this.children.indexOf(reference); this.children.splice(index, 0, child); child.parentNode = this; return child; }
-  replaceChildren(...children) { for (const child of this.children) child.parentNode = null; this.children = []; for (const child of children) this.appendChild(child); }
+  replaceChildren(...children) { for (const child of this.children) child.parentNode = null; this.children = []; if (this.tagName === 'SELECT') this._value = ''; for (const child of children) this.appendChild(child); }
   setAttribute(name, value) { this.attrs[name] = String(value); }
   getAttribute(name) { return this.attrs[name]; }
   addEventListener(type, fn) { const prior = this.listeners[type]; this.listeners[type] = prior ? (...args) => { prior(...args); return fn(...args); } : fn; }
@@ -60,7 +62,7 @@ function check(value, message) { if (!value) throw Error(message); }
   sandbox.__view = view;
 
   vm.runInContext('popupKind = \"character\"; ensurePopupActionDraft(globalThis.__view)', context);
-  vm.runInContext(`activePopupActionDraft.targets = { first: 'opening-target' }; activePopupActionDraft.parameters = { rate: 'walk' }; activePopupActionDraft.opening = { requests: [], targets: { first: 'opening-target' }, parameters: { rate: 'walk' } };`, context);
+  vm.runInContext(`activePopupActionDraft.targets = { first: 'opening-target' }; activePopupActionDraft.parameters = { rate: 'walk' }; activePopupActionDraft.opening = { requests: [], targets: { first: 'opening-target' }, parameters: { rate: 'walk' }, designation: null };`, context);
 
   vm.runInContext("req('/api/generated/delay',{})", context);
   check(fetchCalls === 0, 'draft selection made a native request');
@@ -362,11 +364,13 @@ function check(value, message) { if (!value) throw Error(message); }
     const approachPreview = await vm.runInContext('nativeReq("/api/generated/action-target-preview", {handle: globalThis.liveTarget.handle})', context);
     const approachSwing = approachPreview.action_catalog.entries.find(row => row.action_id === 'swing-at-being');
     sandbox.liveWeapon = approachSwing.weapon_options.find(row => row.type === 'Dagger');
-    vm.runInContext('activePopupActionDraft = null; popupKind = "character"; ensurePopupActionDraft(globalThis.__view); activeDraftActionName = "Swing"; activeDraftActionId = "swing-at-being"; req("/api/generated/melee-strike", {handle: globalThis.liveTarget.handle, motion: "swing", weapon_handle: globalThis.liveWeapon.handle})', context);
+    vm.runInContext('activePopupActionDraft = null; popupKind = "character"; ensurePopupActionDraft(globalThis.__view); activeDraftActionName = "Swing"; activeDraftActionId = "swing-at-being"; req("/api/generated/melee-strike", {handle: globalThis.liveTarget.handle, motion: "swing", weapon_handle: globalThis.liveWeapon.handle, strategy:{attack:1,defense:0,timing:0,extra_damage:0}})', context);
     elements.get('entityDialog').open = true;
     await elements.get('dialogCommit').listeners.click();
     const approachSet = actualRequests.filter(row => row.path === '/api/generated/action-program').at(-1)?.response;
-    check(approachSet?.time_seconds === 0 && approachSet.movement_plan?.destination_kind === 'target', 'Set did not retain native target-tracked attack approach');
+    check(approachSet?.time_seconds === 0 && approachSet.movement_plan?.destination_kind === 'target'
+      && approachSet.action_programs?.[0]?.components?.[0]?.resources?.attack === 1,
+      'Set did not retain target-tracked approach and nonzero Action-owned attack allocation');
     // The native target-tracked route correctly stops at the occupied-hex
     // boundary. Use the ordinary movement selector to flank into the target's
     // adjacent hex while the already committed Swing continues.
@@ -406,6 +410,16 @@ function check(value, message) { if (!value) throw Error(message); }
       && typeof row.outcome === 'string' && row.outcome.length > 0);
     check(observedAtResolution,
       `scenario 00 target lacked observer-owned evidence at the melee resolution boundary: ${JSON.stringify(history)}`);
+    sandbox.__view = approachFinal;
+    vm.runInContext('renderObservationHistory(globalThis.__view)', context);
+    const historyRoot = elements.get('observationHistory');
+    const calculationSummary = walk(historyRoot, node => node.tagName === 'SUMMARY'
+      && node.textContent === 'Native resolution detail');
+    const collect = (node, predicate, rows = []) => { if (!node) return rows; if (predicate(node)) rows.push(node); for (const child of node.children || []) collect(child, predicate, rows); return rows; };
+    const calculationItems = collect(historyRoot, node => node.tagName === 'LI');
+    check(calculationSummary && calculationItems.some(node => node.textContent.startsWith('Attack total:'))
+      && calculationItems.some(node => node.textContent.includes('unavailable in ordinary observer evidence')),
+      'shipped Observation History omitted receipt-backed arithmetic or did not label a hidden operand unavailable');
     result.liveScenario00 = { loaded: true, perceivedTarget: target.name, incompleteDraftRejected: true, targetPreview: true,
       destinationRetained: true, undoPreservedOldAction: true, invalidReplacementRetainedOldAction: true,
       setUsedNativeReplacement: true, titleBoundary: 'in 4s (t=4)', timeAfterSet: 0,
@@ -414,6 +428,9 @@ function check(value, message) { if (!value) throw Error(message); }
       attackApproachTrackedTarget: true, approachFacingLawful: true,
       attackOutcome: approachFinal.melee_action.outcome, damageCommitted: approachFinal.melee_action.damage_committed,
       attackResolutionTime: approachFinal.time_seconds, observerHistoryPublished: true,
+      nativeCalculationRendered: true,
+      attackAllocation: approachSet.action_programs[0].components[0].resources.attack,
+      calculationPresentation: calculationItems.map(node => node.textContent),
       injuryCategoryUnchangedWithoutThresholdEvidence: true };
 
     const strategyLoad = await sandbox.fetch('/api/generated/load', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: archive });
@@ -495,6 +512,131 @@ function check(value, message) { if (!value) throw Error(message); }
     result.liveScenario00.strategyAllocationAfterCommit = true;
     result.liveScenario00.strategyAllocationDisplayedAndLocked = true;
     result.liveScenario00.strategyAllocationSurvivesAdvanceAndSaveLoad = true;
+
+    if (process.argv[5]) {
+      const coupArchive = fs.readFileSync(process.argv[5]);
+      const coupLoadResponse = await sandbox.fetch('/api/generated/load', {
+        method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: coupArchive });
+      let coupView = await coupLoadResponse.json();
+      check(coupLoadResponse.ok && coupView.time_seconds === 0,
+        'helpless-target Coup fixture did not load through production HTTP');
+      const coupTarget = coupView.entities.find(row => row.category === 'being'
+        && row.handle !== coupView.player.handle);
+      check(!!coupTarget, 'Coup fixture lacks its perceived opposing Being');
+
+      // Put an ordinary pending Swing on the same helpless target using the
+      // production Action-program validator. The actual shipped popup then
+      // stages and replaces it with Coup de grace.
+      sandbox.coupTarget = coupTarget;
+      sandbox.show(coupView);
+      vm.runInContext('popupKind="character";activePopupActionDraft=null;ensurePopupActionDraft(globalThis.__view)', context);
+      await vm.runInContext('previewPopupActionTarget("swing-at-being",globalThis.coupTarget.handle)', context);
+      const swingPreview = vm.runInContext(
+        'actionTargetProjectionCache.get(actionTargetCacheKey("swing-at-being",globalThis.coupTarget.handle))', context);
+      const coupDagger = swingPreview?.weapon_options?.find(item => item.type === 'Dagger');
+      check(swingPreview?.status === 'available' && !!coupDagger,
+        'native Swing replacement setup lacks a currently eligible held Dagger');
+      const swingResponse = await sandbox.fetch('/api/generated/melee-strike', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ handle: coupTarget.handle,
+          motion: 'swing', weapon_handle: coupDagger.handle }) });
+      coupView = await swingResponse.json();
+      check(swingResponse.ok && coupView.melee_action?.status === 'executing',
+        `native pending Swing fixture was not accepted: ${JSON.stringify(coupView.melee_action)}`);
+      sandbox.coupTarget = coupView.entities.find(row => row.handle === coupTarget.handle);
+      sandbox.show(coupView);
+      vm.runInContext('currentView=globalThis.__view', context);
+      vm.runInContext('popupKind="character";activePopupActionDraft=null;openCharacterPopup($("map"))', context);
+      const coupTargetSelector = walk(body, node => node.tagName === 'SELECT'
+        && node.attrs['aria-label'] === 'Coup de grace target');
+      check(!!coupTargetSelector,
+        'actual shipped Coup target selector did not include the perceived Being');
+      coupTargetSelector.value = coupTarget.handle;
+      coupTargetSelector.fire('change');
+      for (let attempt = 0; attempt < 100; attempt++) {
+        const ready = walkAll(body,node=>node.dataset?.actionId==='coup-de-grace')
+          .some(node=>node.dataset.actionStatus==='available'&&!node.hidden);
+        if (ready) break;
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      const coupEntry = vm.runInContext(
+        'actionTargetProjectionCache.get(actionTargetCacheKey("coup-de-grace",globalThis.coupTarget.handle))', context);
+      check(coupEntry?.status === 'available' && coupEntry.motions?.length,
+        `native target preview did not offer Coup de grace: ${JSON.stringify(coupEntry)}`);
+      const coupRow = walk(body, node => node.className === 'action-row'
+        && node.dataset?.actionId === 'coup-de-grace');
+      const coupButton = walk(coupRow, node => node.tagName === 'BUTTON' && node.id === 'actionCoupDeGrace');
+      const coupMotion = walk(coupRow, node => node.tagName === 'SELECT'
+        && node.attrs['aria-label'] === 'Coup de grace weapon motion');
+      const coupTiming = walk(coupRow, node => node.tagName === 'SELECT'
+        && node.attrs['aria-label']?.toLowerCase().includes('timing Strategy points'.toLowerCase()));
+      const coupRows = walkAll(body,node=>node.dataset?.actionId==='coup-de-grace')
+        .map(node=>({status:node.dataset.actionStatus,hidden:node.hidden,text:node.textContent,
+          children:node.children.map(child=>({tag:child.tagName,id:child.id,
+            label:child.attrs?.['aria-label'],disabled:child.disabled,value:child.value}))}));
+      check(!!coupButton && !coupButton.disabled && !!coupMotion && !!coupTiming,
+        `actual shipped Coup row, motion selector, or native Strategy selectors were not rendered; flags=${JSON.stringify({button:!!coupButton,motion:!!coupMotion,timing:!!coupTiming})}; target=${JSON.stringify({value:coupTargetSelector.value,options:coupTargetSelector.children.map(node=>node.value),draft:vm.runInContext('activePopupActionDraft.targets["coup-de-grace"]',context),currentTime:vm.runInContext('currentView?.time_seconds',context),observable:vm.runInContext('currentView?.entities?.find(row=>row.handle===globalThis.coupTarget.handle)?.currently_observable',context)})}; rows=${JSON.stringify(coupRows)}; entry=${JSON.stringify(coupEntry)}`);
+      coupMotion.value = 'thrust'; coupMotion.fire('change');
+      coupTiming.value = '1'; coupTiming.fire('change');
+      check(coupTiming.value === '1',
+        `Coup Timing selector did not retain its native one-point choice: ${coupTiming.value}`);
+      await coupButton.fire('click');
+      await tick();
+      check(vm.runInContext('activePopupActionDraft.requests.length === 1'
+        + ' && activePopupActionDraft.requests[0].action_id === "coup-de-grace"', context),
+        'actual Coup click did not stage exactly one native Coup request');
+      const beforeCoupSet = actualRequests.filter(row => row.path === '/api/generated/action-program').length;
+      await elements.get('dialogSet').listeners.click();
+      const coupSetRoute = actualRequests.filter(row => row.path === '/api/generated/action-program')
+        .slice(beforeCoupSet).at(-1);
+      check(coupSetRoute?.status === 200 && coupSetRoute.body.replace_pending === true
+        && coupSetRoute.body.components.length === 1
+        && coupSetRoute.body.components[0].kind === 'coup-de-grace'
+        && coupSetRoute.body.components[0].strategy.timing === 1,
+        `Coup Set did not make one timed replacement declaration: ${JSON.stringify(coupSetRoute)}`);
+      const coupComponents = coupSetRoute.response.action_programs?.flatMap(program => program.components) || [];
+      sandbox.__view = coupSetRoute.response;
+      vm.runInContext('currentView=globalThis.__view', context);
+      check(coupComponents.length === 1
+        && coupComponents[0].canonical_action_id === 'coup-de-grace'
+        && coupComponents[0].resources.timing === 1,
+        `Coup Set produced duplicate or lost committed components: ${JSON.stringify(coupComponents)}`);
+      check((coupSetRoute.response.action_programs || []).flatMap(program => program.components || [])
+          .every(component => component.canonical_action_id !== 'swing-at-being')
+        && coupComponents[0].target_handle === coupTarget.handle,
+        'replacing the pending Swing retained the old live commitment');
+      check(elements.get('dialogTitle').textContent.includes('Coup de grace')
+        && !elements.get('dialogTitle').textContent.includes('(select an action)'),
+        `Coup commitment left a stale title: ${elements.get('dialogTitle').textContent}`);
+      const afterFirstSetCount = actualRequests.filter(row => row.path === '/api/generated/action-program').length;
+      await elements.get('dialogSet').listeners.click();
+      await elements.get('dialogSet').listeners.click();
+      check(actualRequests.filter(row => row.path === '/api/generated/action-program').length === afterFirstSetCount,
+        'repeated Set appended or resubmitted the already committed Coup');
+      await elements.get('dialogCommit').listeners.click();
+      check(elements.get('entityDialog').open === false
+        && actualRequests.filter(row => row.path === '/api/generated/action-program').length === afterFirstSetCount,
+        'Commit after Coup Set duplicated a component instead of closing the committed popup');
+
+      const coupSaveResponse = await sandbox.fetch('/api/generated/save');
+      const coupSave = Buffer.from(await coupSaveResponse.arrayBuffer());
+      const coupRestoreResponse = await sandbox.fetch('/api/generated/load', {
+        method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: coupSave });
+      const coupRestored = await coupRestoreResponse.json();
+      const restoredCoup = coupRestored.action_programs?.flatMap(program => program.components || []) || [];
+      check(coupSaveResponse.ok && coupRestoreResponse.ok && restoredCoup.length === 1
+        && restoredCoup[0].canonical_action_id === 'coup-de-grace'
+        && restoredCoup[0].resources.timing === 1,
+        'Coup pending declaration or allocation did not survive current-format Save/Load');
+      result.coupThroughShippedPopup = {
+        nativeFixture: 'current-format helpless target; generated source seed 20261208',
+        priorAction: 'Swing replaced atomically', actionProgramComponents: restoredCoup.length,
+        canonicalActionId: restoredCoup[0].canonical_action_id,
+        timingAllocation: restoredCoup[0].resources.timing,
+        repeatedSetAndCommitDuplicated: false, title: elements.get('dialogTitle').textContent,
+        currentFormatSaveLoad: true
+      };
+    }
   }
   process.stdout.write(JSON.stringify(result));
 })().catch(error => { console.error(error.stack || error); process.exitCode = 1; });

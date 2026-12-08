@@ -14,6 +14,14 @@ ROOT=Path(__file__).resolve().parents[1]
 NPCGEN_PATH = os.environ.get("NPCGEN_PATH", "")
 sys.path.insert(0,str(ROOT));sys.path.insert(0,str(ROOT/'examples'));sys.path.insert(0,str(ROOT/'src'))
 
+
+def _continuation_environment():
+    child_env = dict(os.environ)
+    paths = (NPCGEN_PATH, child_env.get('PYTHONPATH', ''),
+             str(ROOT/'tests'), str(ROOT/'src'), str(ROOT/'examples'))
+    child_env['PYTHONPATH'] = os.pathsep.join(path for path in paths if path)
+    return child_env
+
 from physical_contact import active_object_grip_state
 from arena_browser_session import GeneratedArenaSession
 from arena_browser_session import ArenaBrowserRequestError
@@ -220,8 +228,7 @@ class TestNativeObjectWrest(unittest.TestCase):
                 "print(json.dumps({'time':v['time_seconds'],'outcome':action.resolution.outcome,"
                 "'object_id':oid,'owner':o.parent_container_id}))")
             wrest_path=Path(directory)/'object-wrested.json'
-            child_env=dict(os.environ)
-            child_env['PYTHONPATH']=os.pathsep.join((NPCGEN_PATH,str(ROOT/'tests'),str(ROOT/'src'),str(ROOT/'examples')))
+            child_env=_continuation_environment()
             restored=subprocess.run([sys.executable,'-c',continuation,str(grip_path),object_id,str(wrest_path)],
                 cwd=ROOT,env=child_env,check=False,capture_output=True,text=True,timeout=60)
             self.assertEqual(restored.returncode,0,restored.stderr)
@@ -449,8 +456,7 @@ class TestNativeObjectWrest(unittest.TestCase):
                 "assert o.id==oid and o.parent_container_id==min(sys.argv[3],sys.argv[4]); "
                 "assert sum(w.get_object_by_id(x).current.body_parts.get('left hand')==oid "
                 "for x in e.being_list)==2")
-            child_env=dict(os.environ)
-            child_env['PYTHONPATH']=os.pathsep.join((NPCGEN_PATH,str(ROOT/'tests'),str(ROOT/'src'),str(ROOT/'examples')))
+            child_env=_continuation_environment()
             restored=subprocess.run([sys.executable,'-c',verify,str(path),object_id,actor.id,third.id],
                 cwd=ROOT,env=child_env,check=False,capture_output=True,text=True,timeout=60)
             self.assertEqual(restored.returncode,0,restored.stderr)

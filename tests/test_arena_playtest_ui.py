@@ -18,6 +18,143 @@ sys.path[:0] = [str(ROOT), str(ROOT / "src"), str(ROOT / "examples"),
 
 
 class TestArenaPlaytestUI(unittest.TestCase):
+    def test_progression_diagnostic_is_specific_and_excludes_native_identity(self):
+        from arena_browser_session import _safe_native_progression_diagnostic
+        failure = RuntimeError("candidate rejected")
+        failure.__cause__ = ValueError(
+            "lifecycle Action registry/owner mismatch "
+            "(registry_key_matches=True, parent_matches=False; action=secret-id)")
+        diagnostic = _safe_native_progression_diagnostic(failure)
+        self.assertEqual(diagnostic,
+            "lifecycle_action_owner_mismatch registry_key_matches=true parent_matches=false")
+        self.assertNotIn("secret-id", diagnostic)
+
+    def test_resolution_history_uses_native_receipt_and_exact_hp_only_in_cheat_mode(self):
+        from arena_browser_session import GeneratedArenaSession
+        session = GeneratedArenaSession(root_seed_factory=lambda: 20261208)
+        view = session.generate({"starting_experience": "10000", "width_cells": "10",
+            "height_cells": "5", "equipment_mode": "equipped",
+            "opponent_strategy": "none", "encounter_mode": "player_vs_arena",
+            "root_seed": "20261208", "size_categories": {"player": None,
+            "opponent": None}})
+        candidate = session.active_candidate
+        player = candidate.participants[0].native.being
+        player.set_weapon_skill_level(candidate.universe.get_weapon_dictionary(),
+            "Dagger", 1)
+        view = session.public_view()
+        entry = next(row for row in view["action_catalog"]["entries"]
+            if row["action_id"] == "swing-at-being")
+        target = entry["target_options"][0]
+        weapon = next(row for row in target["weapon_options"]
+            if row["type"] == "Dagger")
+        session.choose_melee_strike({"handle": target["handle"], "motion": "swing",
+            "weapon_handle": weapon["handle"], "strategy": {"attack": 1}})
+        while candidate.encounter.time < 20:
+            view = session.advance_one_second()
+            if view["melee_action"] and view["melee_action"]["status"] == "completed":
+                break
+        self.assertEqual(view["melee_action"]["status"], "completed")
+        ordinary = next(row for row in view["observation_history"]
+            if row.get("kind") == "action_outcome"
+            and row.get("action") == "Swing")
+        self.assertEqual(ordinary["calculation"]["status"], "available")
+        self.assertNotIn("diagnostic_targets", ordinary["calculation"])
+        self.assertNotIn("declaration_inputs", ordinary["calculation"])
+        self.assertNotIn("diagnostic_action_id", ordinary)
+        facts = dict((item["name"], item["value"])
+            for item in ordinary["calculation"]["native_facts"])
+        self.assertIn("resolution_parameters", facts)
+        parameters = dict(facts["resolution_parameters"])
+        self.assertFalse(any(key.startswith("defender_") for key in parameters))
+        self.assertIn("defender_base_strategy",
+            ordinary["calculation"]["unavailable_facts"])
+        self.assertNotIn("defender_base_strategy", parameters)
+        before_time = candidate.encounter.time
+        before_rng = session._rng_cursor.state
+        diagnostic = session.choose_cheat_mode({"enabled": True})
+        detailed = next(row for row in diagnostic["observation_history"]
+            if row.get("kind") == "action_outcome" and row.get("action") == "Swing")
+        self.assertTrue(diagnostic["cheat_mode"])
+        self.assertTrue(detailed["diagnostic_action_id"])
+        self.assertTrue(detailed["calculation"]["diagnostic_targets"])
+        self.assertTrue(detailed["calculation"]["diagnostic_context"])
+        self.assertIsNotNone(detailed["calculation"]["declaration_inputs"])
+        self.assertEqual(detailed["calculation"]["unavailable_facts"], [])
+        self.assertEqual(candidate.encounter.time, before_time)
+        self.assertEqual(session._rng_cursor.state, before_rng)
+
+    def test_player_designation_commits_with_or_without_action_atomically(self):
+        from arena_browser_session import ArenaBrowserRequestError, GeneratedArenaSession
+        session = GeneratedArenaSession(root_seed_factory=lambda: 20261208)
+        view = session.generate({"starting_experience": "10000", "width_cells": "10",
+            "height_cells": "5", "equipment_mode": "equipped",
+            "opponent_strategy": "none", "encounter_mode": "player_vs_arena",
+            "root_seed": "20261208", "size_categories": {"player": None,
+            "opponent": None}})
+        candidate = session.active_candidate
+        player = candidate.participants[0].native.being
+        handle = view["player"]["handle"]
+        start_time, start_rng = candidate.encounter.time, session._rng_cursor.state
+        base_actions = len(candidate.universe.event_history)
+
+        name_only = session.choose_action_program({"components": [],
+            "designation": {"handle": handle, "name": "Tobe owner label"}})
+        self.assertEqual(name_only["player"]["name"], "Tobe owner label")
+        self.assertEqual(name_only["action_programs"], [])
+        self.assertEqual((candidate.encounter.time, session._rng_cursor.state,
+                          len(candidate.universe.event_history)),
+                         (start_time, start_rng, base_actions))
+
+        # A native refusal must not partially publish a designation edit.
+        with self.assertRaises(ArenaBrowserRequestError):
+            session.choose_action_program({"components": [{"kind": "delay",
+                "handle": "invalid"}], "designation": {"handle": handle,
+                "name": "Must not commit"}})
+        self.assertEqual(session.public_view()["player"]["name"], "Tobe owner label")
+        self.assertEqual(len(candidate.encounter._choice_book._choices), 0)
+
+        combined = session.choose_action_program({"components": [{"kind": "delay"}],
+            "designation": {"handle": handle, "name": "Tobe committed label"}})
+        self.assertEqual(combined["player"]["name"], "Tobe committed label")
+        self.assertEqual(len(combined["action_programs"]), 1)
+        self.assertEqual(combined["action_programs"][0]["components"][0]["name"], "Delay")
+        self.assertEqual(candidate.encounter.time, start_time)
+        self.assertEqual(session._rng_cursor.state, start_rng)
+
+        wire = session.save_encounter_bytes()
+        restored = GeneratedArenaSession()
+        loaded = restored.load_encounter_bytes(wire)
+        self.assertEqual(loaded["player"]["name"], "Tobe committed label")
+        self.assertEqual(restored.save_encounter_bytes(), wire)
+
+        cleared = session.choose_action_program({"components": [],
+            "designation": {"handle": handle, "name": "  "}})
+        self.assertEqual(cleared["player"]["name"], player.name)
+        self.assertEqual(candidate.encounter.time, start_time)
+
+    def test_incremental_action_receipt_projection_matches_full_inspection(self):
+        from arena_browser_session import GeneratedArenaSession
+        from encounter_inspection import (inspect_committed_boundary_actions,
+            inspect_encounter)
+        session = GeneratedArenaSession(root_seed_factory=lambda: 314159)
+        view = session.generate({"starting_experience": "10000", "width_cells": "12",
+            "height_cells": "10", "equipment_mode": "equipped",
+            "opponent_strategy": "none", "encounter_mode": "player_vs_arena",
+            "root_seed": "314159", "size_categories": {"player": None, "opponent": None}})
+        target = next(row for row in view["entities"] if row["category"] == "being")
+        session.choose_melee_strike({"handle": target["handle"], "motion": "swing",
+            "strategy": {"attack": 0, "defense": 0, "timing": 0, "extra_damage": 0}})
+        for _ in range(4):
+            view = session.advance_one_second()
+        encounter = session.active_candidate.encounter
+        full = inspect_encounter(encounter)
+        delta = inspect_committed_boundary_actions(encounter)
+        expected = {key: value for key, value in full.actions.items()
+                    if value.resolved_boundary == encounter.last_processed_boundary}
+        self.assertEqual(dict(delta), expected)
+        self.assertEqual(session._action_history_cache_boundary, encounter.last_processed_boundary)
+        self.assertEqual(set(session._action_history_cache), set(full.actions))
+
     def test_encounter_heading_consolidates_name_apply_and_advance(self):
         from test_generated_arena_browser import TestGeneratedArenaBrowser
         helper = TestGeneratedArenaBrowser()
@@ -403,9 +540,27 @@ class TestArenaPlaytestUI(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "Node.js is available for the shipped-interface/native-route integration")
     def test_scenario00_shipped_set_undo_commit_against_live_production_routes(self):
         from arena_web import make_handler
+        from arena_browser_session import GeneratedArenaSession
         from test_generated_arena_browser import TestGeneratedArenaBrowser
         helper = TestGeneratedArenaBrowser()
         helper.setUp()
+        # A separate, lawful current-format fixture makes the actual Coup row
+        # selectable without changing the delivered scenario or forcing an
+        # outcome. Helplessness is established by the existing native state
+        # transition, and the archive is then loaded over the same production
+        # HTTP route as the owner's supplied scenario.
+        from states import StatesList
+        coup_fixture = GeneratedArenaSession(root_seed_factory=lambda: 20261208)
+        coup_fixture.generate({"starting_experience": "10000", "width_cells": "10",
+            "height_cells": "5", "equipment_mode": "equipped",
+            "opponent_strategy": "none", "encounter_mode": "player_vs_arena",
+            "root_seed": "20261208", "size_categories": {"player": None,
+            "opponent": None}})
+        coup_target = coup_fixture.active_candidate.participants[1].native.being
+        states = StatesList()
+        states.load_states(str(ROOT / "src/config/states.tsv"))
+        coup_target.stun(states)
+        coup_archive = coup_fixture.save_encounter_bytes()
         server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(helper.session))
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
@@ -414,10 +569,13 @@ class TestArenaPlaytestUI(unittest.TestCase):
             with tempfile.TemporaryDirectory(prefix="arena-live-workflow-") as directory:
                 page_path = Path(directory) / "arena.html"
                 page_path.write_text(page, encoding="utf-8")
+                coup_path = Path(directory) / "helpless-coup-fixture.uarena"
+                coup_path.write_bytes(coup_archive)
                 run = subprocess.run(
                     [shutil.which("node"), str(ROOT / "tests/arena_action_draft_node_harness.js"),
                      str(page_path), f"http://127.0.0.1:{server.server_port}/",
-                     str(ROOT / "workspace/encounter-playtest/scenarios/00-free-play-baseline.uarena")],
+                     str(ROOT / "workspace/encounter-playtest/scenarios/00-free-play-baseline.uarena"),
+                     str(coup_path)],
                     check=False, capture_output=True, text=True, timeout=45)
         finally:
             server.shutdown()
@@ -426,6 +584,7 @@ class TestArenaPlaytestUI(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         result = json.loads(run.stdout)
         live = result["liveScenario00"]
+        print("SCENARIO00_INTERFACE_EVIDENCE " + json.dumps(live, sort_keys=True))
         self.assertEqual(live["loaded"], True)
         self.assertEqual(live["perceivedTarget"], "Tobe (Arena)")
         self.assertEqual(live["incompleteDraftRejected"], True)
@@ -446,6 +605,13 @@ class TestArenaPlaytestUI(unittest.TestCase):
         self.assertEqual(live["attackResolutionTime"], 4)
         self.assertEqual(live["observerHistoryPublished"], True)
         self.assertEqual(live["injuryCategoryUnchangedWithoutThresholdEvidence"], True)
+        coup = result["coupThroughShippedPopup"]
+        self.assertEqual(coup["priorAction"], "Swing replaced atomically")
+        self.assertEqual(coup["actionProgramComponents"], 1)
+        self.assertEqual(coup["canonicalActionId"], "coup-de-grace")
+        self.assertEqual(coup["timingAllocation"], 1)
+        self.assertEqual(coup["repeatedSetAndCommitDuplicated"], False)
+        self.assertEqual(coup["currentFormatSaveLoad"], True)
 
     @unittest.skipUnless(sys.platform == "darwin" and shutil.which("swift"),
                          "JavaScriptCore via Swift is available on macOS only")

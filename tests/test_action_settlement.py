@@ -17,7 +17,8 @@ from action_evaluation import (ActionProposal, DamageEffect, FatalEffect, Protec
     PracticeEffect, AwarenessEffect, DefenseEffect, EffectIdentity, IdentifiedEffect,
     bind_evaluation_result, capture_snapshot, evaluate_snapshot, UnsupportedEvaluation,
     _ProvisionalRandom, RandomDraw)
-from action_settlement import reconcile_boundary, SettlementIntegrityError
+from action_settlement import (_valid_random_draw, reconcile_boundary,
+    SettlementIntegrityError)
 from activities import RunAction, SpotAction
 from encounter import Encounter
 from library import Library
@@ -30,6 +31,18 @@ from universe import Universe
 
 
 class TestActionSettlement(unittest.TestCase):
+    def test_native_draw_validator_preserves_die_and_zero_based_rng_domains(self):
+        self.assertTrue(_valid_random_draw(('1d6', 6, 1)))
+        self.assertTrue(_valid_random_draw(('1d20', 20, 20)))
+        self.assertFalse(_valid_random_draw(('1d6', 6, 0)))
+        self.assertFalse(_valid_random_draw(('1d6', 6, 7)))
+        self.assertTrue(_valid_random_draw(('shield_choice_index', 3, 0)))
+        self.assertTrue(_valid_random_draw(('shield_choice_index', 3, 2)))
+        self.assertFalse(_valid_random_draw(('shield_choice_index', 3, 3)))
+        self.assertTrue(_valid_random_draw(('grip_release:grip/1/2', 2 ** 53, 0)))
+        self.assertFalse(_valid_random_draw(('grip_release:grip/1/2', 2 ** 53,
+                                             2 ** 53)))
+
     def setUp(self):
         self.world = Universe('Candidate', library=Library(config_dir=str(ROOT / 'src/config')))
         self.a = self.world.get_object_by_id(self.world.make_being('Human', 'A'))
