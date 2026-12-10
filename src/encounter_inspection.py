@@ -1061,3 +1061,81 @@ def inspect_encounter(encounter, boundary=None, *, receipt=None):
             tuple(timeline), effects, _objective_views(selected_objectives,selected_use), tuple(selected_use), selected_recipients,
             selected_meta.participants,selected_meta.schedule,
             disarm_landings=tuple(row for row in issued_landings if row.boundary<=boundary)))
+
+
+def inspect_committed_boundary_actions(encounter, boundary=None):
+    """Authenticate and detach Action facts from one committed boundary.
+
+    This is the incremental display path for consumers that already retain
+    previously inspected rows. Full persistence/export validation continues
+    to use :func:`inspect_encounter`, which authenticates the complete chain.
+    """
+    from encounter import Encounter
+    from universe import Universe
+    import atomic_publication as publication
+    from interval_staging import _guard_methods, _ACTIONS
+    from action_evaluation import ActionProposal
+    if type(encounter) is not Encounter:
+        raise InspectionRejected('native Encounter inspection required')
+    world = object.__getattribute__(encounter, '__dict__').get('universe')
+    if type(world) is not Universe:
+        raise InspectionRejected('native Universe inspection required')
+    _idle(encounter)
+    with publication.coordinated_access(world):
+        _idle(encounter)
+        _guard_methods()
+        ed = native_data(encounter, (Encounter,))
+        wd = native_data(world, (Universe,))
+        _require(encounter.universe is world and wd['event_history'].get(encounter.id) is encounter,
+                 'Encounter ownership identity changed')
+        history = ed.get('_atomic_interval_history')
+        _require(type(history) is list and bool(history), 'no committed transactional boundary')
+        boundary = history[-1].boundary if boundary is None else boundary
+        _require(type(boundary) is int and boundary == history[-1].boundary
+                 and boundary == encounter.last_processed_boundary == encounter.time,
+                 'incremental inspection requires the latest complete boundary')
+        receipt = history[-1]
+        _require(type(receipt) is publication.PublishedInterval
+                 and receipt.encounter_id == encounter.id and receipt.committed,
+                 'unreviewed committed boundary')
+        issued = publication._COMMITTED_RECEIPTS.get(id(receipt))
+        _require(issued is not None and issued[0]() is receipt and issued[1]() is encounter,
+                 'forged/uncommitted receipt')
+        copied = detached(receipt)
+        _require(fingerprint(copied) == issued[2], 'committed receipt altered')
+        meta = copied.inspection
+        _require(type(meta) is CommittedBoundaryRecord and meta.end == boundary
+                 and tuple(meta.actions) == copied.action_ids
+                 and tuple(meta.effects) == copied.effect_ids,
+                 'incomplete committed boundary coverage')
+        actions = {}
+        for action_id, (declaration, facts) in meta.actions.items():
+            action = wd['event_history'].get(action_id)
+            data = native_data(action, _ACTIONS)
+            _require(data['id'] == action_id and data['parent_event_id'] == encounter.id
+                     and type(data.get('resolution')) is ActionProposal
+                     and detached(data['resolution']) == facts,
+                     'Action identity/result changed')
+            _require(tuple(data.get('_atomic_effect_ids', ())) == tuple(
+                row.identity for row in meta.effects.values()
+                if row.identity.source_action_id == action_id),
+                'Action effect coverage changed')
+            own = tuple(row for row in meta.effects.values()
+                        if row.identity.source_action_id == action_id)
+            damage = {}
+            fatal = []
+            lifecycle = []
+            for row in own:
+                effect = row.effect
+                if type(effect) is DamageEffect:
+                    components = damage.setdefault(effect.target_id, {})
+                    components[effect.component] = components.get(effect.component, 0) + effect.amount
+                elif type(effect) is FatalEffect:
+                    fatal.append(effect.target_id)
+                elif type(effect).__name__ == 'LifecycleEffect':
+                    lifecycle.append(effect)
+            _require(len(lifecycle) == 1 and data.get('_atomic_lifecycle') == lifecycle[0],
+                     'Action lifecycle changed')
+            actions[action_id] = ActionInspection(declaration, facts, own, freeze(damage),
+                tuple(fatal), lifecycle[0])
+        return MappingProxyType(actions)

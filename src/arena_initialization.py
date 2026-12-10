@@ -282,9 +282,11 @@ def initialize_two_being_arena(starting_experience: int, width_cells: int, heigh
         position = native.being.get_position()
         placements.append(ArenaPlacement(role, native.being.id, column, row, position))
 
+    # R78 recommends a base attack DC of 15.  Keep this as native Encounter
+    # state so authored scenario archives and ordinary generated Arenas agree.
     encounter = Encounter(world, difficulty_class=0, start_time=0, name="Arena",
                           map=encounter_map_descriptor(layout),
-                          arena_activation_enabled=True)
+                          arena_activation_enabled=True, attack_dc=15)
     for native in (first, second):
         encounter.add_being(native.being.id)
 

@@ -116,7 +116,7 @@ class TestQuarantinedRunIdentityBinding(unittest.TestCase):
             library = Library(config_dir=str(ROOT / 'src' / 'config'))
             world = Universe('individualized checkpoint binding', library=library)
             beings = [generate_npcgen_arena_being(world, seed=seed,
-                starting_experience=10000, cost_modifiers='character').being
+                starting_experience=10000).being
                 for seed in seeds]
             for seed, being in zip(seeds, beings):
                 being.name = f'Generated {seed}'
@@ -587,7 +587,7 @@ print(json.dumps({'action':r.historical.action_identity_ids[0],
             world.add_object(being)
         awareness = awareness or tuple((logical_id, ()) for logical_id in ids)
         state = rng_state if rng_state is not None else random.Random(7).getstate()
-        plan = _QuarantinedPostBoundaryPlan(world, 'factory-encounter', 0, time, 10,
+        plan = _QuarantinedPostBoundaryPlan(world, 'factory-encounter', 0, time, 10, 15,
             'Quarantined test', None, None, None, None, True, ids, awareness, RNGCursor(state))
         if add_book:
             world._choice_books.append(object())

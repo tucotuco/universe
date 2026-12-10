@@ -29,7 +29,7 @@ class Exertion():
           "normal":{"light":600, "medium":300, "heavy":150 }, 
           "walk":{"light":600, "medium":300, "heavy":150 }, 
           "above normal":{"light":300, "medium":150, "heavy":45 }, 
-          "husstle":{"light":300, "medium":150, "heavy":45 }, 
+          "hustle":{"light":300, "medium":150, "heavy":45 },
           "jog":{"light":60, "medium":30, "heavy":15 }, 
           "swim":{"light":30, "medium":15, "heavy":1 }, 
           "run":{"light":30, "medium":15, "heavy":1 }, 
@@ -40,7 +40,7 @@ class Exertion():
         # tests) also use full activity names. Accept both spellings without
         # changing which activity name the caller selected.
         for alias, canonical in {
-            "hustle": "above normal",  # "husstle" remains accepted for compatibility
+            "hustle": "above normal",
             "jogging": "jog",
             "swimming": "swim",
             "running": "run",

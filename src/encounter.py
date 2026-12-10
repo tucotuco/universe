@@ -122,6 +122,7 @@ class _QuarantinedPostBoundaryPlan:
     start_time: int
     time: int
     difficulty_class: int | float
+    attack_dc: int
     name: str
     event_type: object
     location: object
@@ -150,10 +151,13 @@ class Encounter(Event):
                  cancelled_action_list=None, initiated=False,
                  map=None, awareness=None, initiation=None, local_frame=None,
                  fatigue_frame_history=None, _post_boundary_token=None,
-                 arena_activation_enabled=False):
+                 arena_activation_enabled=False, attack_dc=15):
         Event.__init__(self, universe, start_time, end_time, 
                  event_type, location, name, parent_event_id, id)
         self.difficulty_class = convert_to_dc(difficulty_class)
+        if type(attack_dc) is not int or not 0 <= attack_dc <= 30:
+            raise ValueError('Encounter attack DC must be an integer from 0 through 30')
+        self.attack_dc = attack_dc
         self.initiated = initiated
         self.arena_activation_enabled = bool(arena_activation_enabled)
         self.arena_activation = None
@@ -316,6 +320,7 @@ class Encounter(Event):
                 finished_action_list=[], cancelled_action_list=[],
                 initiated=plan.initiated, awareness=awareness,
                 fatigue_frame_history=[],
+                attack_dc=plan.attack_dc,
                 _post_boundary_token=_QUARANTINED_POST_BOUNDARY_TOKEN)
             world.add_event(encounter)
             encounter._assert_timeline()
@@ -324,6 +329,7 @@ class Encounter(Event):
                  and encounter.universe is world
                  and encounter.start_time == 0 and encounter.time == plan.time
                  and encounter.last_processed_boundary == plan.time
+                 and encounter.attack_dc == plan.attack_dc
                  and encounter._coordinator_time == plan.time
                  and encounter._interval_start == plan.time
                  and encounter.active_boundary is None
@@ -386,6 +392,7 @@ class Encounter(Event):
             "parent_event_id": self.parent_event_id,
             "location": self.location,
             "difficulty_class": self.difficulty_class,
+            "attack_dc": self.attack_dc,
             "initiated": self.initiated,
             "time": self.time,
             "boundary_state": self.boundary_state,
@@ -1484,6 +1491,8 @@ class Encounter(Event):
                 'fault': None if self.boundary_fault is None else dict(self.boundary_fault)}
 
     def _assert_timeline(self):
+        if type(self.attack_dc) is not int or not 0 <= self.attack_dc <= 30:
+            raise BoundaryInvariantError('Encounter attack DC must be an integer from 0 through 30')
         if self.boundary_fault is not None:
             if self.boundary_fault.get('kind') == 'atomic_publication':
                 raise BoundaryInvariantError('Atomic publication stopped: ' + self.boundary_fault['rollback']
@@ -1818,7 +1827,10 @@ class Encounter(Event):
                 self._pending_schedule()
                 if action.end_time != nominal_end:
                     raise BoundaryInvariantError('Due Action deadline changed during dispatch')
-                resolution = action.resolve(self.difficulty_class)
+                from melee_combat import MeleeStrike
+                resolution_dc = (self.attack_dc if isinstance(action, MeleeStrike)
+                                 else self.difficulty_class)
+                resolution = action.resolve(resolution_dc)
                 if isinstance(resolution, ActionResolution):
                     # Preflight the entire award set before updating any skill.
                     # A resolver returning None retains legacy, no-award behavior.

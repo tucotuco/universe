@@ -77,11 +77,11 @@ vm.runInContext(page.slice(start, end), context);
 const cell = { column: 0, row: 0 };
 const state = () => ({
   time_seconds: 4,
-  player: { handle: 'player', name: 'Player', cell, position_meters: { x: 0, y: 0, z: 0 }, hex_facing: 2, posture: 'standing' },
+  player: { handle: 'player', name: 'Player', hp_current: 20, hp_maximum: 22, cell, position_meters: { x: 0, y: 0, z: 0 }, hex_facing: 2, posture: 'standing' },
   character: { identity: { native_type: 'Human' }, condition: { observed_injury: null }, movement: { observed_motion_interval: null } },
   player_apparent_activity: { actions: [], movement_category: null },
   entities: [
-    { handle: 'being-visible', category: 'being', name: 'Tobe (Arena)', type: 'Human', currently_observable: true, cell, hex_facing: 3, posture: 'standing', injury_category: 'slightly wounded', evidence_time_seconds: 4 },
+    { handle: 'being-visible', category: 'being', name: 'Tobe (Arena)', type: 'Human', currently_observable: true, cell, hex_facing: 3, posture: 'standing', injury_category: 'slightly wounded', hp_current: 1, hp_maximum: 10, evidence_time_seconds: 4 },
     { handle: 'object-ground', category: 'object', name: 'Rock', type: 'Rock', currently_observable: true, cell, present_state: 'present' },
     { handle: 'object-held', category: 'object', name: 'Dagger', type: 'Dagger', currently_observable: true, owner_cell: cell, custody_label: 'held in right hand by Tobe (Arena)' },
     { handle: 'being-hidden', category: 'being', name: 'HIDDEN-OBJECTIVE-SENTINEL', type: 'Human', currently_observable: false, cell },
@@ -95,12 +95,13 @@ context.updateMapBeingHover(pointer);
 if (body.children.length !== 1) throw new Error('hover did not create one tooltip');
 let tooltip = body.children[0];
 let text = tooltip.textContent;
-for (const phrase of ['Hex (0, 0)', 'Player', 'Tobe (Arena)', 'Rock', 'Dagger', 'held in right hand by Tobe (Arena)']) {
+for (const phrase of ['Hex (0, 0)', 'Player', 'HP 20/22', 'Tobe (Arena)', 'Rock', 'Dagger', 'held in right hand by Tobe (Arena)']) {
   if (!text.includes(phrase)) throw new Error(`hex hover omitted ${phrase}: ${text}`);
 }
 if (text.includes('HIDDEN-OBJECTIVE-SENTINEL') || text.includes('STALE-HIDDEN-OBJECT')) {
   throw new Error('hex hover disclosed noncurrent observer evidence');
 }
+if (text.includes('HP 1/10')) throw new Error('hex hover disclosed exact non-player HP');
 if (tooltip.parentNode !== body) throw new Error('tooltip parent was not the document body');
 const injuryStatus = tooltip.children.find(child => child.className === 'injury-status');
 if (!injuryStatus || !injuryStatus.children.some(child => child.className === 'injury-bar' && child.attrs['aria-label'] === 'Observed injury: slightly wounded')) throw new Error('perceived Being hover omitted its categorical injury bar');

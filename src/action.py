@@ -1472,15 +1472,9 @@ class Action(Event):
             print("Ojo, eh! This shouldn't happen. roll_hits() has no actor.")
             return False
 
-        # Get the attacker's attack level
-        actor_strategy = self.get_actor_strategy()
-        aal = 0
-        # Weapon skills are indexed by weapon *type*, not instance identifier.
-        instrument = self.get_instrument()
-        if isinstance(instrument, WeaponInstance):
-            aal += actor.get_weapon_skill_level(instrument.current.obj_type)
-        if actor_strategy is not None:
-            aal += actor_strategy.attack 
+        # Weapon/combat skills contributed to the Strategy pool at declaration.
+        # R78 prohibits adding those ranks again to the resolved attack roll.
+        aal = self.strategy.attack
 
         # Get the defender's defense level
         target_strategy = self.get_target_strategy()

@@ -530,36 +530,9 @@ def _load_v1_save(wire):
 
 
 def load_legacy_arena_save(wire):
-    """Strictly read a current generated-Arena /13 archive as native state.
-
-    This compatibility entry point delegates archive/version validation to the
-    existing portable reader, then uses the closed graph restorer. It does not
-    create an Arena session or import the browser/server or npcgen. New writes
-    should use :func:`export_save`; this reader never modifies its input.
-    """
-    if type(wire) is not bytes or not wire or len(wire) > MAX_BYTES:
-        raise NativeSaveRejected(
-            "legacy native Save is empty or exceeds the portable size limit")
-    try:
-        from arena_persistence import decode as decode_legacy
-        from native_graph_snapshot import restore as restore_graph
-        decoded = decode_legacy(wire)
-        schema = (decoded.get("schema")
-                  or decoded.get("manifest", {}).get("save_schema"))
-        if schema != "universe.generated-arena-save/13":
-            raise NativeSaveRejected(
-                "unsupported legacy Arena Save; expected current /13 format")
-        world, encounter, rng_owner = restore_graph(
-            decoded["decoded_native"], native=False)
-        if (encounter.universe is not world
-                or world.event_history.get(encounter.id) is not encounter):
-            raise NativeSaveRejected("legacy native roots or Encounter identity differ")
-        return world, encounter, rng_owner
-    except NativeSaveRejected:
-        raise
-    except Exception as exc:
-        raise NativeSaveRejected(
-            f"legacy generated-Arena Save restoration refused: {exc}") from exc
+    """Reject retired generated-Arena formats without migration."""
+    raise NativeSaveRejected(
+        "unsupported legacy Arena Save; load a current generated-Arena /14 Save")
 
 
 def write_save(encounter, path, *, recipient_bindings=()):

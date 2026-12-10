@@ -265,17 +265,15 @@ def validate_arena_movement_paths(prepared, snapshot):
     from dataclasses import replace
     rows = list(prepared)
     routes = {}
-    movers = {row.intent.actor_id for row in rows}
-    stationary_being_cells = set()
+    occupied_being_cells = set()
     if layout is not None:
         for identity in snapshot.participant_ids:
-            if identity in movers:
-                continue
             entity = snapshot.entity(identity)
             if entity.category == "being" and entity.position is not None:
                 cell = layout.cell_at_position(entity.position)
                 if cell is not None:
-                    stationary_being_cells.add(cell)
+                    occupied_being_cells.add(cell)
+    route_rows = {}
     for index, row in enumerate(rows):
         end = (row.intent.destination
                if row.arrival_time_seconds is not None
@@ -283,10 +281,10 @@ def validate_arena_movement_paths(prepared, snapshot):
                    row.start_position.x + row.velocity_meters_per_second[0],
                    row.start_position.y + row.velocity_meters_per_second[1],
                    row.start_position.z + row.velocity_meters_per_second[2]))
-        if layout is not None and stationary_being_cells:
+        if layout is not None and occupied_being_cells:
             start_cell = layout.cell_at_position(row.start_position)
             first_block = None
-            for cell in stationary_being_cells:
+            for cell in occupied_being_cells:
                 if cell == start_cell:
                     continue
                 center = layout.center_position(cell, z=row.start_position.z)
@@ -309,7 +307,56 @@ def validate_arena_movement_paths(prepared, snapshot):
                                       blocked_by_occupied_hex=True)
                 end = clipped
                 row = rows[index]
-        routes[row.intent.actor_id] = (row.start_position, end)
+        route_rows[row.intent.actor_id] = (index, row, row.start_position, end)
+
+    # Resolve competing one-second paths as occupied-hex obstructions. Every
+    # route was proposed from the same pre-movement snapshot, so a Being does
+    # not vacate its starting hex early for another route. If two paths still
+    # touch a common reference hex, stop each just before entering it. This
+    # commits lawful partial progress and time without overlap, passage,
+    # inferred body geometry, or a force/collision response model.
+    blocked_fractions = {}
+    if layout is not None:
+        route_cells = {}
+        route_intervals = {}
+        actor_ids = sorted(route_rows)
+        for actor_id in actor_ids:
+            _index, _row, start, end = route_rows[actor_id]
+            origin = layout.cell_at_position(start)
+            cells = _movement_hexes(start, end, layout)
+            route_cells[actor_id] = (origin, cells)
+            for cell in cells - {origin}:
+                center = layout.center_position(cell, z=start.z)
+                interval = _segment_hex_interval(start, end, center,
+                                                 layout.vertex_offsets_meters)
+                if interval is not None:
+                    route_intervals[(actor_id, cell)] = interval
+        for left_index, actor_id in enumerate(actor_ids):
+            origin, cells = route_cells[actor_id]
+            for other_id in actor_ids[left_index + 1:]:
+                other_origin, other_cells = route_cells[other_id]
+                shared = (cells - {origin}) & (other_cells - {other_origin})
+                for cell in sorted(shared, key=lambda value: (value.column, value.row)):
+                    for identity in (actor_id, other_id):
+                        interval = route_intervals.get((identity, cell))
+                        if interval is None:
+                            continue
+                        fraction = max(0.0, interval[0] - 1e-8)
+                        blocked_fractions[identity] = min(
+                            blocked_fractions.get(identity, 1.0), fraction)
+    for actor_id, fraction in blocked_fractions.items():
+        index, row, start, end = route_rows[actor_id]
+        clipped = CartesianPosition(
+            start.x + (end.x-start.x)*fraction,
+            start.y + (end.y-start.y)*fraction,
+            start.z + (end.z-start.z)*fraction)
+        velocity = tuple(b-a for a,b in zip(start.as_tuple(), clipped.as_tuple()))
+        rows[index] = replace(row, velocity_meters_per_second=velocity,
+                              arrival_time_seconds=None,
+                              blocked_by_occupied_hex=True)
+        route_rows[actor_id] = (index, rows[index], start, clipped)
+    routes = {actor_id: (start, end)
+              for actor_id, (_index, _row, start, end) in route_rows.items()}
     terminal_object_cells = {}
     for row in prepared:
         if layout is None:

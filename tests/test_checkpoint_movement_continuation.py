@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import json
+import math
 import os
 import subprocess
 import sys
@@ -139,7 +140,13 @@ class NativeMovementContinuationTests(unittest.TestCase):
         candidate = session.active_candidate
         player = candidate.participants[0].native.being
         self.assertGreater(player.current.hit_points, 0)
-        destination = candidate.arena_map.layout.address_for_index(0)
+        layout = candidate.arena_map.layout
+        destination = max(
+            (address for address in layout.addresses()
+             if address != layout.cell_at_position(player.get_position())),
+            key=lambda address: math.dist(
+                layout.center_position(address, z=player.get_position().z).as_tuple(),
+                player.get_position().as_tuple()))
         session.choose_destination({'column': destination.column,
             'row': destination.row, 'rate': 'walk', 'facing_policy': 'turn'})
         accepted = session._movement_plan

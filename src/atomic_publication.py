@@ -2263,7 +2263,11 @@ def publish_interval_candidate(encounter,candidate,*,ownership=None,rng_state=No
     issued=_ISSUED_CANDIDATES.get(id(candidate))
     if type(candidate) is not IntervalCandidate or issued is None or issued() is not candidate:
         raise PublicationRejected('foreign, consumed or non-issued interval candidate')
-    validate_interval_candidate(encounter,candidate,rng_state=rng_state,rng_owner=rng_owner)
+    # Build the detached inverse plan first, then validate once immediately
+    # before the first write. _make_plan is read-only; validating both before
+    # and after it repeated the full authoritative read-set walk (including
+    # append-only history identity fences) without closing an additional
+    # mutation window. The post-application consistency check below remains.
     plan,receipt=_make_plan(encounter,candidate,rng_owner)
     from encounter_inspection import fingerprint
     receipt_fingerprint=fingerprint(receipt)

@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'src'))
 import test_observer_lifecycle_proposals as observers
 from interval_staging import (validate_interval_candidate, IntervalIntegrityError,
-    StaleInterval, UnsupportedEvaluation)
+    StaleInterval, UnsupportedEvaluation, _semantic)
 from observer_proposals import capture_observer_context, build_supported_candidate
 from action_evaluation import EvaluationIntegrityError
 from action_choice import Reservation
@@ -29,6 +29,19 @@ from realization import ImpossibleRealization, Fact
 
 
 class TestIntervalStaging(unittest.TestCase):
+    def test_semantic_digest_projection_reuses_shared_frozen_substructure(self):
+        shared = ('native', MappingProxyType({'value': (1, 2, 3)}))
+        projected = _semantic((shared, shared))
+        self.assertEqual(projected[0], projected[1])
+        self.assertEqual(projected[0][1], (('value', (1, 2, 3)),))
+
+    def test_closed_method_guard_detects_runtime_hook_changes(self):
+        from interval_staging import _guard_methods
+        _guard_methods()
+        with patch.object(Encounter, 'step', lambda *args, **kwargs: None):
+            with self.assertRaisesRegex(UnsupportedEvaluation, 'Encounter.step'):
+                _guard_methods()
+
     def setUp(self):
         self.f=observers.TestObserverLifecycleProposals();self.f.setUp()
         self.world,self.enc=self.f.world,self.f.enc

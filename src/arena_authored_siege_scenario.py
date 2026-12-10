@@ -114,16 +114,16 @@ def author_scenario(candidate, scenario_id):
             continue
         role_index = crew_index - 2
         identity = universe.get_object_by_id(player.native.being.id)
-        engine_identity = player.native.engine_identity
+        generator_context = player.native.generator_context
         native = None
         from npcgen_arena_adapter import ArenaNPCRefusal
         for attempt in range(MAX_ATTEMPTS_PER_ROLE):
-            seed = _seed(candidate.root_seed, engine_identity,
+            seed = _seed(candidate.root_seed, generator_context,
                 'r74-siege-crew-v1', role_index, attempt)
             try:
                 native = prepare_npcgen_arena_being(universe, seed=seed,
                     starting_experience=candidate.starting_experience,
-                    cost_modifiers='character', arena_ready_equipment=False)
+                    runtime_context=generator_context)
                 break
             except ArenaNPCRefusal as exc:
                 if exc.code not in _RETRYABLE_CODES:

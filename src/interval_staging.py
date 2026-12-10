@@ -83,8 +83,14 @@ _METHODS.update({(cls,name):inspect.getattr_static(cls,name,None) for cls in _CL
 
 
 def _guard_methods():
+    # These are ordinary Python classes from the closed native data model.
+    # Resolve descriptors directly through their MRO dictionaries: static
+    # lookup on every class member is needlessly expensive when the closed
+    # check is repeated for each Action during sustained progression.
     for (cls, name), expected in _METHODS.items():
-        if inspect.getattr_static(cls, name, None) is not expected:
+        actual = next((base.__dict__[name] for base in cls.__mro__
+                       if name in base.__dict__), None)
+        if actual is not expected:
             raise UnsupportedEvaluation(f'unreviewed {cls.__name__}.{name} interval hook')
 
 
@@ -959,20 +965,36 @@ def _digest(value):
     return hashlib.sha256(repr(value).encode()).hexdigest()
 
 
-def _semantic(value):
-    """Check/digest detached native proposal data, including hidden source views."""
+def _semantic(value, _memo=None):
+    """Check/digest detached native proposal data, including hidden source views.
+
+    Interval candidates are immutable DAGs: queue and receipt projections may
+    share the same frozen substructure. Memoizing by object identity for this
+    one traversal avoids re-walking those aliases without caching a digest or
+    weakening later candidate-integrity validation.
+    """
+    memo = {} if _memo is None else _memo
     if value is None or type(value) in (str, int, float, bool):
         return value
+    identity = id(value)
+    if identity in memo:
+        return memo[identity]
     if type(value) is tuple:
-        return tuple(_semantic(v) for v in value)
-    if type(value) is MappingProxyType:
-        return tuple((_semantic(k), _semantic(v)) for k, v in value.items())
-    if type(value) in (set, frozenset):
-        return tuple(sorted((_semantic(v) for v in value), key=repr))
-    if is_dataclass(value) and type(value).__dataclass_params__.frozen:
-        return (type(value).__module__, type(value).__name__, tuple((f.name, _semantic(getattr(value, f.name)))
-            for f in fields(value) if not (type(value) is IntervalCandidate and f.name == 'integrity_token')))
-    raise UnsupportedEvaluation('opaque or mutable value escaped interval staging')
+        result = tuple(_semantic(v, memo) for v in value)
+    elif type(value) is MappingProxyType:
+        result = tuple((_semantic(k, memo), _semantic(v, memo))
+                       for k, v in value.items())
+    elif type(value) in (set, frozenset):
+        result = tuple(sorted((_semantic(v, memo) for v in value), key=repr))
+    elif is_dataclass(value) and type(value).__dataclass_params__.frozen:
+        result = (type(value).__module__, type(value).__name__, tuple(
+            (f.name, _semantic(getattr(value, f.name), memo))
+            for f in fields(value) if not
+            (type(value) is IntervalCandidate and f.name == 'integrity_token')))
+    else:
+        raise UnsupportedEvaluation('opaque or mutable value escaped interval staging')
+    memo[identity] = result
+    return result
 
 
 def _read_set(encounter):
@@ -1206,7 +1228,13 @@ def _preflight(encounter, boundary):
             action=wd['event_history'].get(aid)
             if type(action) not in _ACTIONS:raise UnsupportedEvaluation('missing or unsupported lifecycle Action reference')
             data=object.__getattribute__(action,'__dict__')
-            _require(data['id']==aid and data['parent_event_id']==ed['id'], 'lifecycle Action registry/owner mismatch')
+            if data['id'] != aid or data['parent_event_id'] != ed['id']:
+                # Preserve a useful terminal diagnostic without returning
+                # Action identity or objective-state detail to the player.
+                raise IntervalIntegrityError(
+                    'lifecycle Action registry/owner mismatch '
+                    f'(registry_key_matches={data["id"] == aid}, '
+                    f'parent_matches={data["parent_event_id"] == ed["id"]})')
     _require(not set(ed['finished_action_list']).intersection(ed['cancelled_action_list']), 'conflicting terminal lifecycle')
     # Family/type preflight precedes native schedule validation or any getters.
     action_refs = [wd['event_history'].get(aid) for aid in ed['pending_action_list']+ed['cancelled_action_list']]

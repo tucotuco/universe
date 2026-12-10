@@ -18,16 +18,21 @@ let movementRefusal = CommandLine.arguments.count == 6 ? read(CommandLine.argume
 let drawOnly = CommandLine.arguments.count == 7 && CommandLine.arguments[6] == "draw-only"
 let meleeOnly = CommandLine.arguments.count == 8 && CommandLine.arguments[7] == "melee-only"
 let controlsOnly = CommandLine.arguments.last == "controls-only"
-guard let start = html.range(of: "<script>"),
+let loadOnly = CommandLine.arguments.last == "load-only"
+guard let bootstrapStart = html.range(of: "<script>"),
+      let bootstrapEnd = html.range(of: "</script>", range: bootstrapStart.upperBound..<html.endIndex),
+      let start = html.range(of: "<script>", range: bootstrapEnd.upperBound..<html.endIndex),
       let end = html.range(of: "</script>", range: start.upperBound..<html.endIndex) else {
     fputs("generated page has no inline script\n", stderr)
     exit(2)
 }
+let bootstrapScript = String(html[bootstrapStart.upperBound..<bootstrapEnd.lowerBound])
 let pageScript = String(html[start.upperBound..<end.lowerBound])
 
 let context = JSContext()!
+var evaluationStage = "prelude"
 context.exceptionHandler = { _, exception in
-    fputs("JavaScript error: \(exception?.toString() ?? "unknown")\n", stderr)
+    fputs("JavaScript error during \(evaluationStage): \(exception?.toString() ?? "unknown")\n", stderr)
 }
 let prelude = #"""
 var __elements = Object.create(null);
@@ -44,7 +49,7 @@ function __element(id){
       disabled:false,textContent:'',listeners:Object.create(null),clientWidth:800,clientHeight:520,
       children:[],parentNode:null,style:{},get lastChild(){return this.children.at(-1)||null},files:[],clickCount:0,pickerCount:0,dataset:Object.create(null),replaceChildren(...items){for(const child of [...this.children])__detach(child);items.forEach(e=>__append(this,e))},appendChild(e){return __append(this,e)},append(...items){items.forEach(e=>__append(this,e))},insertBefore(e,before){return __insertBefore(this,e,before)},remove(){__detach(this)},querySelector(s){return __queryAll(this,s)[0]||null},querySelectorAll(s){return __queryAll(this,s)},
       addEventListener(name,fn){this.listeners[name]=fn},setAttribute(name,value){this[name]=value},showModal(){this.open=true},close(){this.open=false;if(this.listeners.close)this.listeners.close()},focus(){this.focused=true},getContext(){return __canvasContext},
-      click(){this.clickCount++;if(this.onclick)return this.onclick()},showPicker(){this.pickerCount++},
+      click(){this.clickCount++;if(this.disabled)return;if(this.onclick)return this.onclick();if(this.listeners.click)return this.listeners.click({type:'click',target:this,currentTarget:this,isTrusted:true})},dispatchEvent(event){const listener=this.listeners[event.type];if(listener)return listener({...event,target:event.target||this,currentTarget:this});return true},showPicker(){this.pickerCount++},
       getBoundingClientRect(){return {left:0,top:0}}};
     __elements[id]=e;
   }
@@ -54,8 +59,10 @@ var document={getElementById:__element,createElementNS:function(namespace,tag){r
 function __find(root,id){if(root.id===id||root.className===id)return root;for(const child of root.children||[]){const found=__find(child,id);if(found)return found}return null}
 function __findHandle(root,handle){if(root.dataset&&root.dataset.handle===handle)return root;for(const child of root.children||[]){const found=__findHandle(child,handle);if(found)return found}return null}
 function __text(root){return [root.textContent||'',...(root.children||[]).map(__text)].join(' ')}
-var window={devicePixelRatio:1,listeners:Object.create(null),addEventListener:function(name,fn){this.listeners[name]=fn}};
-var __serverState={state:'empty'};
+var window={devicePixelRatio:1,listeners:Object.create(null),addEventListener:function(name,fn){(this.listeners[name]||(this.listeners[name]=[])).push(fn)}};
+function __dispatchWindow(name,event){for(const listener of window.listeners[name]||[])listener(event)}
+var __serverState={state:'empty',load_available:true};
+var __loadMode='success';
 var __initialView=__INITIAL_VIEW__;
 var __targetCell=__TARGET_CELL__;
 var __pickedUpView=__PICKED_UP_VIEW__;
@@ -93,7 +100,12 @@ function fetch(path,options={}){
     __movementRefusalUsed=true;
     return Promise.resolve({ok:false,json:()=>Promise.resolve(__movementRefusal)});
   }
-  if(path==='/api/generated/generate')__serverState=JSON.parse(JSON.stringify(__initialView));
+  if(path==='/api/generated/load'){
+    if(__loadMode==='network')return Promise.reject(Error('file read failed: simulated browser file-body read error'));
+    if(__loadMode==='http')return Promise.resolve({ok:false,status:422,json:()=>Promise.resolve({error:'Saved Arena file was refused: native inventory compatibility mismatch'})});
+    __serverState=JSON.parse(JSON.stringify(__initialView));
+  }
+  else if(path==='/api/generated/generate')__serverState=JSON.parse(JSON.stringify(__initialView));
   else if(path==='/api/generated/destination'){
     const m=__serverState.map, b=body;
     const x=m.origin_offset_meters[0]+b.column*m.column_step_meters;
@@ -195,9 +207,49 @@ let preparedPrelude = prelude
     .replacingOccurrences(of: "__MOVEMENT_REFUSAL__", with: movementRefusal)
     .replacingOccurrences(of: "__DRAW_ONLY__", with: drawOnly ? "true" : "false")
     .replacingOccurrences(of: "__MELEE_ONLY__", with: meleeOnly ? "true" : "false")
+evaluationStage = "prelude"
 context.evaluateScript(preparedPrelude)
+evaluationStage = "startup diagnostic bootstrap"
+context.evaluateScript(bootstrapScript)
+evaluationStage = "shipped page initialization"
 context.evaluateScript(pageScript)
-let scenario = controlsOnly ? #"""
+let scenario = loadOnly ? #"""
+globalThis.__done=false;globalThis.__failure='';globalThis.__result='';
+(async()=>{
+  await Promise.resolve();
+  const button=__element('loadFile'),input=__element('saveFileInput');
+  if(button.disabled)throw Error('Load Encounter is disabled in the shipped empty-state view');
+  if(typeof button.listeners.click!=='function')throw Error('Load Encounter click listener did not initialize');
+  __dispatchWindow('error',{message:'simulated JavaScript initialization error'});
+  if(!__element('error').textContent.includes('Arena JavaScript error: simulated JavaScript initialization error'))throw Error('JavaScript failure was not visible');
+  input.showPicker=()=>{throw Error('simulated picker restriction')};
+  input.click=()=>{throw Error('simulated fallback restriction')};
+  await button.click();
+  if(!__element('error').textContent.includes('Could not open the Encounter file chooser: simulated fallback restriction'))throw Error('file chooser failure was silent');
+  input.showPicker=()=>{input.pickerCount++};
+  input.click=()=>{input.clickCount++};
+  const before=JSON.stringify(__serverState);
+  await button.click();
+  if(input.pickerCount!==1&&input.clickCount!==1)throw Error('real button click did not open the file chooser');
+  input.files=[];
+  await input.dispatchEvent({type:'change'});
+  if(JSON.stringify(__serverState)!==before||__calls.some(call=>call.path==='/api/generated/load'))throw Error('canceling file selection changed the current state or sent a Load request');
+  await button.click();
+  if(input.pickerCount!==2&&input.clickCount!==2)throw Error('second real button click did not open the file chooser');
+  input.files=[{size:123,name:'00-free-play-baseline.uarena'}];
+  await input.dispatchEvent({type:'change'});
+  const request=__calls.find(call=>call.path==='/api/generated/load');
+  if(!request||request.method!=='POST'||request.body.size!==123||request.headers['Content-Type']!=='application/octet-stream')throw Error('selected file did not initiate the native Load request');
+  if(__serverState.state!=='active'||!__element('generateSection').hidden||__element('encounterSection').hidden)throw Error('successful Load did not activate Encounter controls');
+  if(__element('error').textContent!=='Encounter loaded. Native state and observer evidence restored.')throw Error('successful Load did not show its visible completion status');
+  const activeState=JSON.stringify(__serverState);
+  __loadMode='http';await button.click();input.files=[{size:123,name:'invalid.uarena'}];await input.dispatchEvent({type:'change'});
+  if(JSON.stringify(__serverState)!==activeState||!__element('error').textContent.includes('Encounter Load failed: Saved Arena file was refused: native inventory compatibility mismatch'))throw Error('native/HTTP Load refusal was not visible or altered the current state');
+  __loadMode='network';await button.click();input.files=[{size:123,name:'read-error.uarena'}];await input.dispatchEvent({type:'change'});
+  if(JSON.stringify(__serverState)!==activeState||!__element('error').textContent.includes('Encounter Load failed: file read failed: simulated browser file-body read error'))throw Error('file read/network failure was not visible or altered the current state');
+  globalThis.__result=JSON.stringify({pickerActivations:input.pickerCount+input.clickCount,loadRequest:request.path,loadMethod:request.method,contentType:request.headers['Content-Type'],cancelPreservedState:true,active:__serverState.state==='active',javascriptErrorVisible:true,pickerErrorVisible:true,nativeErrorVisible:true,fileReadErrorVisible:true,error:__element('error').textContent});
+})().then(()=>globalThis.__done=true).catch(e=>{globalThis.__failure=String(e);globalThis.__done=true});
+"""# : controlsOnly ? #"""
 globalThis.__done=false;globalThis.__failure='';globalThis.__result='';
 (async()=>{
   await Promise.resolve();
@@ -481,6 +533,7 @@ globalThis.__done=false;globalThis.__failure='';globalThis.__result='';
 })().then(()=>globalThis.__done=true).catch(e=>{globalThis.__failure=String(e);globalThis.__done=true});
 """#
 
+evaluationStage = "load interaction"
 context.evaluateScript(scenario)
 let deadline = Date().addingTimeInterval(8)
 while context.globalObject?.forProperty("__done")?.toBool() != true && Date() < deadline {

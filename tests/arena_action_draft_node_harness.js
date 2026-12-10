@@ -51,6 +51,20 @@ const context = vm.createContext(sandbox);
 vm.runInContext(between('async function nativeReq(path,body,sequence=null){', 'function draw(s){'), context);
 vm.runInContext(between('let popupKind=null,popupTrigger=null;', 'function show(s){'), context);
 vm.runInContext(between('function serializeMutation(operation){', 'function renderDisarmLanding(s){'), context);
+const observationSection = page.indexOf('id="observationHistorySection"');
+const objectiveRealitySection = page.indexOf('id="diagnosticDetails"');
+check(observationSection >= 0 && objectiveRealitySection > observationSection,
+  'Objective Reality diagnostic section must follow player Observation History');
+check(page.includes('id="saveCalculationLedger"')
+  && page.includes('href="/api/generated/calculation-ledger"')
+  && page.includes('download="universe-arena-calculation-ledger.txt"'),
+  'separate Calculation Ledger download control is missing');
+vm.runInContext(between('function formatWholeSeconds(value){', 'const INJURY_BAR_CATEGORIES='), context);
+vm.runInContext(between('function historyEntryText(e){', 'function renderObservationHistory'), context);
+check(vm.runInContext("historyEntryText({kind:'action_outcome',time_seconds:1.6,actor:'A',action:'Swing',outcome:'miss'})", context)
+  .startsWith('t=2 s'), 'shipped Observation History must display whole-second timestamps');
+check(vm.runInContext("historyEntryText({kind:'observation',time_seconds:1.6,name:'B',changes:['movement'],observed_motion_interval:[1.6,2.4,0,0,0],currently_observable:true})", context)
+  .includes('moving during 2–2 s'), 'shipped movement evidence must display whole-second interval endpoints');
 vm.runInContext('globalThis.__shippedRenderPopup = renderPopup', context);
 vm.runInContext('renderPopup = () => {}', context);
 async function tick() { await new Promise(resolve => setImmediate(resolve)); }
@@ -215,6 +229,16 @@ function check(value, message) { if (!value) throw Error(message); }
   sandbox.strategyRow.children.filter(node=>node.className==='combat-strategy-allocation')
     .flatMap(node=>node.children).filter(node=>node.tagName==='SELECT');
   const zeroControls = sandbox.strategyRow.children[0].children.filter(node=>node.tagName==='LABEL').map(label=>label.children[1]);
+  check(zeroControls[2].children.map(option=>option.textContent).join('|')
+    === 'No reduction (0 points)|−1s (1 point)',
+    'individual Action Timing selector did not show seconds saved and point cost');
+  check(zeroControls[0].children.map(option=>option.value).join(',')==='0,1'
+    && zeroControls[3].children.map(option=>option.value).join(',')==='0',
+    'individual Action Strategy selectors did not share the native two-point budget');
+  zeroControls[0].value='0';zeroControls[0].fire('change');
+  check(zeroControls[3].children.map(option=>option.value).join(',')==='0,1',
+    'released Action allocation did not immediately make Extra damage points available');
+  zeroControls[0].value='1';zeroControls[0].fire('change');
   for (const select of zeroControls) { select.value='0'; select.fire('change'); }
   const stagedReplacement = vm.runInContext('activePopupActionDraft.requests.at(-1).body.strategy', context);
   check(zeroControls.every(select=>select.value==='0')
@@ -341,11 +365,18 @@ function check(value, message) { if (!value) throw Error(message); }
     let awayBlockedAt = null;
     let awayRefusalState = null;
     let awayFinal = awaySet;
+    const awayEvidence = [];
     for (let second = 1; second <= 4; second++) {
       try {
         const advanced = await vm.runInContext('nativeReq("/api/generated/advance", {seconds: 1})', context);
         awayFinal = advanced;
         check(advanced.time_seconds === second, 'away-case Advance did not commit one ordinary second');
+        const targetNow = advanced.entities.find(row => row.handle === target.handle);
+        awayEvidence.push({time: second, player_position_m: advanced.player.position_meters,
+          target_position_m: targetNow?.position_meters, player_facing: advanced.player.hex_facing,
+          target_facing: targetNow?.hex_facing, movement_outcome: advanced.movement_outcome,
+          action_status: advanced.melee_action?.status, action_outcome: advanced.melee_action?.outcome,
+          impact_distance_m: advanced.melee_action?.impact_distance_meters});
       } catch (error) {
         awayBlockedAt = second;
         awayRefusalState = await vm.runInContext('nativeReq("/api/generated/state")', context);
@@ -411,26 +442,37 @@ function check(value, message) { if (!value) throw Error(message); }
     check(observedAtResolution,
       `scenario 00 target lacked observer-owned evidence at the melee resolution boundary: ${JSON.stringify(history)}`);
     sandbox.__view = approachFinal;
-    vm.runInContext('renderObservationHistory(globalThis.__view)', context);
+    vm.runInContext('renderObserverStreams(globalThis.__view)', context);
     const historyRoot = elements.get('observationHistory');
-    const calculationSummary = walk(historyRoot, node => node.tagName === 'SUMMARY'
-      && node.textContent === 'Native resolution detail');
+    elements.get('calculationLedgerDetails').open = true;
+    vm.runInContext('drawCalculationLedgerRows()', context);
+    const calculationRoot = elements.get('calculationLedger');
+    const calculationSummary = walk(calculationRoot, node => node.tagName === 'SUMMARY'
+      && node.textContent === 'Optional textual native calculation ledger');
     const collect = (node, predicate, rows = []) => { if (!node) return rows; if (predicate(node)) rows.push(node); for (const child of node.children || []) collect(child, predicate, rows); return rows; };
-    const calculationItems = collect(historyRoot, node => node.tagName === 'LI');
-    check(calculationSummary && calculationItems.some(node => node.textContent.startsWith('Attack total:'))
-      && calculationItems.some(node => node.textContent.includes('unavailable in ordinary observer evidence')),
-      'shipped Observation History omitted receipt-backed arithmetic or did not label a hidden operand unavailable');
+    const calculationItems = collect(calculationRoot, node => node.tagName === 'LI');
+    // Native DOM textContent includes descendants; this harness stores only
+    // explicitly assigned text on each node, so flatten the real tree here.
+    const textContent = node => String(node?.textContent || '')
+      + (node?.children || []).map(textContent).join('');
+    const actionLedgerText = calculationItems.map(textContent).find(text => text.includes('Modified attack roll:')) || '';
+    check(actionLedgerText.includes('Effective attack DC:')
+      && actionLedgerText.includes('Objective HP — Tobe (Arena):')
+      && actionLedgerText.includes('Objective HP — Tobe:')
+      && !actionLedgerText.includes('Effective difficulty:'),
+      `shipped separate calculation ledger omitted receipt-backed attack/HP facts or repeated an equivalent DC alias: ${JSON.stringify({items:calculationItems.map(textContent), children:calculationRoot.children.map(textContent), ledger:approachFinal.calculation_ledger?.length, rows:vm.runInContext('calculationLedgerRows.length',context)})}`);
     result.liveScenario00 = { loaded: true, perceivedTarget: target.name, incompleteDraftRejected: true, targetPreview: true,
       destinationRetained: true, undoPreservedOldAction: true, invalidReplacementRetainedOldAction: true,
       setUsedNativeReplacement: true, titleBoundary: 'in 4s (t=4)', timeAfterSet: 0,
       fixedRouteOutcome, explicitAwayDestinationRetained: true, explicitAwayBlockedAt: awayBlockedAt,
       explicitAwayTime: awayFinal.time_seconds, explicitAwayOutcome: awayFinal.melee_action?.outcome,
+      explicitAwayEvidence: awayEvidence,
       attackApproachTrackedTarget: true, approachFacingLawful: true,
       attackOutcome: approachFinal.melee_action.outcome, damageCommitted: approachFinal.melee_action.damage_committed,
       attackResolutionTime: approachFinal.time_seconds, observerHistoryPublished: true,
       nativeCalculationRendered: true,
       attackAllocation: approachSet.action_programs[0].components[0].resources.attack,
-      calculationPresentation: calculationItems.map(node => node.textContent),
+      calculationPresentation: calculationItems.map(textContent),
       injuryCategoryUnchangedWithoutThresholdEvidence: true };
 
     const strategyLoad = await sandbox.fetch('/api/generated/load', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: archive });
@@ -450,7 +492,7 @@ function check(value, message) { if (!value) throw Error(message); }
       && displaySet.action_programs[0].components[0].resources.timing === 1,
       'native Set did not retain the committed nonzero Strategy allocation');
     function walkAll(root, predicate, rows = []) { if (!root) return rows; if (predicate(root)) rows.push(root); for (const child of (root.children || [])) walkAll(child, predicate, rows); return rows; }
-    function committedStrategy() {
+    function committedStrategy(label) {
       const fields = walkAll(body, node => node.className === 'combat-strategy-allocation' && !!node.dataset?.commitmentId);
       if (fields.length !== 1) {
         const rows = walkAll(body, node => node.dataset?.actionId === 'swing-at-being').map(row => ({status:row.dataset.actionStatus, children:row.children.map(child=>({tag:child.tagName,label:child.attrs?.['aria-label'],value:child.value,disabled:child.disabled,className:child.className}))}));
@@ -458,18 +500,25 @@ function check(value, message) { if (!value) throw Error(message); }
         const stateShape = {popupKind:vm.runInContext('popupKind',context),hasCharacter:!!sandbox.currentView.character,keys:Object.keys(sandbox.currentView),draft:vm.runInContext('activePopupActionDraft&&activePopupActionDraft.requests.length',context)};
         throw Error(`committed Strategy fieldset missing or duplicated: ${fields.length}; popupChildren=${JSON.stringify(body.children.map(node=>({tag:node.tagName,id:node.id,className:node.className,childCount:node.children?.length,childClasses:node.children?.map(child=>child.className)})))}; popupText=${body.children.map(node=>node.textContent).join('|')}; catalog=${JSON.stringify(entry)}; state=${JSON.stringify(stateShape)}; rows=${JSON.stringify(rows)}`);
       }
+      const actionRow = walkAll(body, node => node.dataset?.actionId === 'swing-at-being')[0];
+      const actionButton = actionRow?.children.find(node => node.tagName === 'BUTTON');
+      check(actionRow?.className.includes('is-committed') && !!actionRow.dataset.commitmentId
+        && actionButton?.className.includes('selected'),
+        `${label} did not highlight the committed Action row: ${JSON.stringify({row:actionRow?.className, commitment:actionRow?.dataset?.commitmentId, button:actionButton?.className})}`);
       const values = {};
       for (const label of fields[0].children.filter(node => node.tagName === 'LABEL')) {
         const input = label.children.find(node => node.tagName === 'SELECT');
         if (input) {
-          const key = input.attrs['aria-label'].replace(' Strategy points', '').replace(' ', '_');
+          const ariaLabel = input.attrs['aria-label'];
+          const key = ariaLabel.startsWith('Timing') ? 'timing'
+            : ariaLabel.replace(' allocation', '').replaceAll(' ', '_').toLowerCase();
           values[key] = { value: input.value, disabled: input.disabled };
         }
       }
       return values;
     }
     const assertCommittedStrategyDisplay = label => {
-      const values = committedStrategy();
+      const values = committedStrategy(label);
       const expected = { attack: '1', defense: '0', timing: '1', extra_damage: '0' };
       check(Object.keys(values).length === Object.keys(expected).length
         && Object.entries(expected).every(([key, value]) => values[key]?.value === value && values[key].disabled),
@@ -512,6 +561,155 @@ function check(value, message) { if (!value) throw Error(message); }
     result.liveScenario00.strategyAllocationAfterCommit = true;
     result.liveScenario00.strategyAllocationDisplayedAndLocked = true;
     result.liveScenario00.strategyAllocationSurvivesAdvanceAndSaveLoad = true;
+
+    const exactArchive = fs.readFileSync(process.argv[6] || process.argv[4]);
+    const exactLoadResponse = await sandbox.fetch('/api/generated/load', {
+      method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: exactArchive });
+    let exact = await exactLoadResponse.json();
+    check(exactLoadResponse.ok && exact.time_seconds === 0,
+      'exact owner-sequence scenario 00 Load failed');
+    const exactTarget = exact.entities.find(row => row.category === 'being'
+      && row.handle !== exact.player.handle);
+    const exactTargetInitialPosition = exactTarget?.position_meters;
+    sandbox.exactTarget = exactTarget;
+    const exactPreview = await vm.runInContext(
+      'nativeReq("/api/generated/action-target-preview", {handle: globalThis.exactTarget.handle})',
+      context);
+    const exactEntry = exactPreview.action_catalog.entries.find(row => row.action_id === 'swing-at-being');
+    const exactWeapon = exactEntry.weapon_options.find(row => row.type === 'Dagger');
+    check(!!exactWeapon && exactEntry.status === 'available',
+      'exact owner-sequence Swing at Being was unavailable');
+    sandbox.exactWeapon = exactWeapon;
+    sandbox.show(exact);
+    vm.runInContext('activePopupActionDraft=null;popupKind="character";renderPopup(globalThis.__view);ensurePopupActionDraft(globalThis.__view);activeDraftActionName="Swing";activeDraftActionId="swing-at-being";req("/api/generated/melee-strike", {handle:globalThis.exactTarget.handle,motion:"swing",weapon_handle:globalThis.exactWeapon.handle,strategy:{attack:1,timing:1}})', context);
+    elements.get('entityDialog').open = true;
+    await elements.get('dialogSet').listeners.click();
+    const exactSet = sandbox.currentView;
+    check(exactSet.time_seconds === 0 && exactSet.action_programs[0].components[0].resources.attack === 1
+      && exactSet.action_programs[0].components[0].resources.timing === 1,
+      'exact owner-sequence Set did not preserve Attack 1 / Timing -1');
+    await elements.get('dialogCommit').listeners.click();
+    check(elements.get('entityDialog').open === false && sandbox.currentView.time_seconds === 0,
+      'exact owner-sequence Commit advanced time or failed to close');
+    const exactEvidence = [];
+    let previousPlayerPosition = exact.player.position_meters;
+    let previousTargetPosition = exactTarget.position_meters;
+    for (let second = 1; second <= 3; second++) {
+      const opponentIntent = await (await sandbox.fetch('/__test/opponent-intent')).json();
+      const response = await sandbox.fetch('/api/generated/advance', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({seconds: 1,
+          history_cursor: exact.observation_history_cursor,
+          calculation_cursor: exact.calculation_ledger_cursor,
+          feedback_cursor: exact.audiovisual_events_cursor}) });
+      exact = await response.json();
+      check(response.ok && exact.time_seconds === second,
+        `exact owner-sequence Advance failed at t=${second}: ${JSON.stringify(exact)}`);
+      check(!Array.isArray(exact.observation_history)
+        && !Array.isArray(exact.calculation_ledger)
+        && !Array.isArray(exact.audiovisual_events)
+        && Array.isArray(exact.observation_history_delta)
+        && Array.isArray(exact.calculation_ledger_delta)
+        && Array.isArray(exact.audiovisual_events_delta),
+        `normal advancement retransmitted accumulated streams instead of returning deltas at t=${second}`);
+      const targetNow = exact.entities.find(row => row.handle === exactTarget.handle);
+      const p = exact.player.position_meters, q = targetNow.position_meters;
+      const liveComponent = exact.action_programs?.flatMap(program => program.components || [])[0];
+      const plan = exact.movement_plan;
+      exactEvidence.push({time: second, player_position_m: p, target_position_m: q,
+        player_actual_delta_m: {x:p.x-previousPlayerPosition.x,y:p.y-previousPlayerPosition.y,z:p.z-previousPlayerPosition.z},
+        target_actual_delta_m: {x:q.x-previousTargetPosition.x,y:q.y-previousTargetPosition.y,z:q.z-previousTargetPosition.z},
+        player_cell: exact.player.cell, target_cell: targetNow.cell,
+        player_facing: exact.player.hex_facing, target_facing: targetNow.hex_facing,
+        player_intended_target_cell: plan?.destination_cell || null,
+        player_intended_rate: plan?.rate || null,
+        player_facing_policy: plan?.facing_policy || null,
+        opponent_intended: opponentIntent,
+        opponent_controller_state: exact.opponent_activity,
+        center_distance_m: Math.hypot(p.x-q.x, p.y-q.y, p.z-q.z),
+        dagger_reach_m: exact.melee_action?.reach_meters,
+        movement_outcome: exact.movement_outcome,
+        committed: liveComponent?.status || exact.melee_action?.status || 'not-listed',
+        attack_allocation: liveComponent?.resources?.attack ?? null,
+        timing_allocation: liveComponent?.resources?.timing ?? null,
+        action_outcome: exact.melee_action?.outcome,
+        seconds_remaining: liveComponent?.seconds_remaining ?? 0});
+      previousPlayerPosition = p;
+      previousTargetPosition = q;
+    }
+    result.liveScenario00.exactOwnerSequence = exactEvidence;
+    check(exactEvidence.every(row => JSON.stringify(row.player_cell) !== JSON.stringify(row.target_cell)),
+      `reach-limited approach violated exclusive Being hex occupancy: ${JSON.stringify(exactEvidence)}`);
+    check(exactEvidence[2].center_distance_m <= exactEvidence[2].dagger_reach_m + 1e-9
+      && exactEvidence[2].action_outcome === 'miss'
+      && exactEvidence[2].committed === 'completed',
+      `exact owner sequence did not enter ordinary native combat resolution by t=3 with its autonomous opponent enabled: ${JSON.stringify(exactEvidence)}`);
+    check(exactEvidence[0].movement_outcome === 'blocked_occupied_hex'
+      && exactEvidence[1].center_distance_m <= exactEvidence[1].dagger_reach_m + 1e-9
+      && exactEvidence.some(row => row.target_actual_delta_m.x !== 0 || row.target_actual_delta_m.y !== 0),
+      `delivered-scene occupancy/controller interaction did not match the reproduced trace: ${JSON.stringify(exactEvidence)}`);
+    result.liveScenario00.exactOwnerSettlement = {
+      time: exact.time_seconds,
+      outcome: exact.melee_action.outcome,
+      impact_distance_m: exact.melee_action.impact_distance_meters,
+      reach_m: exact.melee_action.reach_meters,
+      movement_outcome: exact.movement_outcome,
+      attack_allocation: exactEvidence[2].attack_allocation,
+      timing_allocation: exactEvidence[2].timing_allocation};
+    const saveBeforeLedger = await (await sandbox.fetch('/api/generated/save')).arrayBuffer();
+    const ledgerResponse = await sandbox.fetch('/api/generated/calculation-ledger');
+    const exportedLedger = await ledgerResponse.text();
+    const saveAfterLedger = await (await sandbox.fetch('/api/generated/save')).arrayBuffer();
+    check(ledgerResponse.ok && ledgerResponse.headers.get('Content-Disposition')
+      === 'attachment; filename="universe-arena-calculation-ledger.txt"'
+      && exportedLedger.startsWith('Universe Arena Calculation Ledger\n')
+      && exportedLedger.includes('Swing')
+      && exportedLedger.includes('t=3 s')
+      && exportedLedger.includes('Effective attack DC')
+      && !exportedLedger.includes('diagnostic_action_id')
+      && !exportedLedger.includes(exactTarget.handle)
+      && Buffer.compare(Buffer.from(saveBeforeLedger), Buffer.from(saveAfterLedger)) === 0
+      && (await ledgerResponse.headers.get('Content-Type')).startsWith('text/plain'),
+      'separate calculation-ledger download did not preserve the Arena Save or include the Swing receipt operands');
+    result.liveScenario00.calculationLedgerDownload = true;
+
+    // Repeat the same target-tracked melee Action from the delivered scene.
+    // This exercises the native approach after the target's autonomous motion
+    // has changed its position and bearing, without forcing a hit result.
+    sandbox.show(exact);
+    sandbox.exactTarget = exactTarget;
+    sandbox.exactWeapon = exactWeapon;
+    vm.runInContext('openCharacterPopup($("map"));activePopupActionDraft=null;ensurePopupActionDraft(globalThis.__view);activeDraftActionName="Swing";activeDraftActionId="swing-at-being";req("/api/generated/melee-strike", {handle:globalThis.exactTarget.handle,motion:"swing",weapon_handle:globalThis.exactWeapon.handle,strategy:{attack:1,timing:1}})', context);
+    elements.get('entityDialog').open = true;
+    await elements.get('dialogSet').listeners.click();
+    await elements.get('dialogCommit').listeners.click();
+    let repeated = sandbox.currentView;
+    check(repeated.time_seconds === 3 && repeated.movement_plan?.target_handle === exactTarget.handle,
+      'repeated Swing did not retain an attack-associated approach to the same observed target');
+    const repeatedEvidence = [];
+    for (let second = 4; second <= 6; second++) {
+      repeated = await (await sandbox.fetch('/api/generated/advance', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({seconds:1, history_cursor:repeated.observation_history_cursor,
+          calculation_cursor:repeated.calculation_ledger_cursor,
+          feedback_cursor:repeated.audiovisual_events_cursor})})).json();
+      const targetNow = repeated.entities.find(row => row.handle === exactTarget.handle);
+      const p = repeated.player.position_meters, q = targetNow.position_meters;
+      repeatedEvidence.push({time:second, player_position_m:p, target_position_m:q,
+        player_cell:repeated.player.cell,target_cell:targetNow.cell,
+        player_facing:repeated.player.hex_facing,target_facing:targetNow.hex_facing,
+        distance_m:Math.hypot(p.x-q.x,p.y-q.y,p.z-q.z),
+        reach_m:repeated.melee_action?.reach_meters,
+        movement_outcome:repeated.movement_outcome,
+        target_tracked:repeated.movement_plan?.target_handle===exactTarget.handle,
+        outcome:repeated.melee_action?.outcome,
+        status:repeated.melee_action?.status});
+    }
+    result.liveScenario00.repeatedTargetTrackedAttack = repeatedEvidence;
+    check(repeated.time_seconds === 6 && repeated.melee_action?.status === 'completed'
+      && repeated.melee_action?.outcome !== 'out_of_reach'
+      && repeated.melee_action?.outcome !== 'not_facing',
+      `repeated target-tracked Swing failed despite the delivered opponent remaining accessible: ${JSON.stringify(repeatedEvidence)}`);
 
     if (process.argv[5]) {
       const coupArchive = fs.readFileSync(process.argv[5]);
@@ -569,7 +767,8 @@ function check(value, message) { if (!value) throw Error(message); }
       const coupMotion = walk(coupRow, node => node.tagName === 'SELECT'
         && node.attrs['aria-label'] === 'Coup de grace weapon motion');
       const coupTiming = walk(coupRow, node => node.tagName === 'SELECT'
-        && node.attrs['aria-label']?.toLowerCase().includes('timing Strategy points'.toLowerCase()));
+        && node.attrs['aria-label']?.startsWith('Timing (')
+        && node.attrs['aria-label']?.endsWith(' allocation'));
       const coupRows = walkAll(body,node=>node.dataset?.actionId==='coup-de-grace')
         .map(node=>({status:node.dataset.actionStatus,hidden:node.hidden,text:node.textContent,
           children:node.children.map(child=>({tag:child.tagName,id:child.id,

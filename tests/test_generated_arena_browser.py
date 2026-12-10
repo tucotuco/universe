@@ -124,6 +124,44 @@ class TestGeneratedArenaBrowser(unittest.TestCase):
         self.assertEqual(status, 409)
         self.assertIn("Saved Arena file was refused", loaded["error"])
 
+    @unittest.skipUnless(sys.platform == "darwin" and shutil.which("swift"),
+                         "JavaScriptCore via Swift is available on macOS only")
+    def test_scenario00_shipped_load_button_click_cancel_and_successful_selection(self):
+        """Exercise the shipped event registration and chooser-to-Load UI path."""
+        _, page = self.request("/")
+        archive = (ROOT / "workspace/encounter-playtest/scenarios/00-free-play-baseline.uarena").read_bytes()
+        status, loaded_view = self.request("/api/generated/load", raw_body=archive)
+        self.assertEqual(status, 200, loaded_view)
+        with tempfile.TemporaryDirectory(prefix="arena-load-button-js-") as directory:
+            page_path = Path(directory) / "page.html"
+            state_path = Path(directory) / "scenario00-view.json"
+            cell_path = Path(directory) / "target-cell.json"
+            pickup_path = Path(directory) / "pickup-view.json"
+            page_path.write_text(page, encoding="utf-8")
+            state_path.write_text(json.dumps(loaded_view), encoding="utf-8")
+            cell_path.write_text(json.dumps({"column": 0, "row": 0}), encoding="utf-8")
+            pickup_path.write_text(json.dumps(loaded_view), encoding="utf-8")
+            module_cache = Path(tempfile.gettempdir()) / "universe-arena-jsc-module-cache"
+            module_cache.mkdir(parents=True, exist_ok=True)
+            harness = ROOT / "tests" / "arena_browser_js_harness.swift"
+            run = subprocess.run(
+                [shutil.which("swift"), "-module-cache-path", str(module_cache),
+                 str(harness), str(page_path), str(state_path), str(cell_path),
+                 str(pickup_path), "null", "load-only"],
+                check=False, capture_output=True, text=True, timeout=60)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        result = json.loads(run.stdout)
+        self.assertEqual(result["loadRequest"], "/api/generated/load")
+        self.assertEqual(result["loadMethod"], "POST")
+        self.assertEqual(result["contentType"], "application/octet-stream")
+        self.assertTrue(result["cancelPreservedState"])
+        self.assertTrue(result["active"])
+        for diagnostic in ("javascriptErrorVisible", "pickerErrorVisible",
+                           "nativeErrorVisible", "fileReadErrorVisible"):
+            self.assertTrue(result[diagnostic], diagnostic)
+        self.assertTrue(result["error"].startswith(
+            "Encounter Load failed: file read failed:"))
+
     def test_generate_defaults_and_obsolete_archive_rejection_on_production_http_server(self):
         server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(self.session))
         worker = threading.Thread(target=server.serve_forever, daemon=True)
@@ -2183,6 +2221,15 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
         self.assertEqual(self.request("/api/generated/advance", {"seconds": 1})[0], 200)
         self.assertEqual(player.hex_facing, 6)
         self.assertEqual(player.get_position(), start)
+        # The UI-facing selector must preserve the legitimate zero value and
+        # a noncardinal heading across successive native boundaries as well.
+        for heading in (3, 0):
+            status, composed = self.request("/api/generated/action-program", {"components": [
+                {"kind": "in-situ-position", "action": "change facing", "value": heading}]})
+            self.assertEqual(status, 200, composed)
+            self.assertEqual(self.request("/api/generated/advance", {"seconds": 1})[0], 200)
+            self.assertEqual(player.hex_facing, heading)
+            self.assertEqual(player.get_position(), start)
         self.assertEqual(self.request("/api/generated/in-situ-position", {
             "action": "change posture", "value": "standing"})[0], 200)
         self.assertEqual(self.request("/api/generated/advance", {"seconds": 1})[0], 200)
@@ -3173,7 +3220,7 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
         self.assertIn("Combat Strategy allocation",page)
         self.assertIn("allocation.values())",page)
         self.assertIn("/api/generated/object-strike",page)
-        self.assertIn("function submitCoupDeGrace(handle,motion)",page)
+        self.assertIn("function submitCoupDeGrace(handle,motion,strategy=null)",page)
         self.assertIn("/api/generated/coup-de-grace",page)
         self.assertIn("function submitBreakWeapon(handle,unarmed=false)",page)
         self.assertIn("/api/generated/break-weapon",page)
@@ -3343,9 +3390,39 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
             self.assertIn("at resolution",rows[name]["reason"])
             self.assertTrue(rows[name]["weapon_options"])
 
+    def test_cheat_mode_is_opt_in_read_only_and_hidden_again_when_disabled(self):
+        self.session=GeneratedArenaSession(root_seed_factory=lambda:20261107)
+        normal=self.session.generate({"starting_experience":"10000","width_cells":"10",
+            "height_cells":"5","equipment_mode":"equipped","opponent_strategy":"none",
+            "encounter_mode":"player_vs_arena","root_seed":"20261107",
+            "size_categories":{"player":None,"opponent":None}})
+        before_time=self.session.active_candidate.encounter.time
+        before_rng=self.session._rng_cursor.state
+        self.assertNotIn("diagnostic",normal)
+        self.assertNotIn("diagnostic",self.session.public_view())
+        status,enabled=self.request("/api/generated/cheat-mode",{"enabled":True})
+        self.assertEqual(status,200,enabled)
+        self.assertTrue(enabled["cheat_mode"])
+        self.assertIn("diagnostic",enabled)
+        self.assertGreater(len(enabled["diagnostic"]["inventory"]),0)
+        inventory=enabled["diagnostic"]["inventory"]
+        self.assertTrue(all("custody" in row and "observer_evidence" in row
+                            for row in inventory))
+        self.assertTrue(any(item["kind"] == "held"
+                            for row in inventory for item in row["custody"]))
+        self.assertTrue(all(item["kind"] != "ground"
+                            for row in inventory if row["type"] == "BeingInstance"
+                            for item in row["custody"]))
+        self.assertEqual(self.session.active_candidate.encounter.time,before_time)
+        self.assertEqual(self.session._rng_cursor.state,before_rng)
+        status,disabled=self.request("/api/generated/cheat-mode",{"enabled":False})
+        self.assertEqual(status,200,disabled)
+        self.assertFalse(disabled["cheat_mode"])
+        self.assertNotIn("diagnostic",disabled)
+
     def test_coup_de_grace_uses_browser_choice_and_pending_native_save_load(self):
         page=self.request("/")[1]
-        self.assertIn("function submitCoupDeGrace(handle,motion)",page)
+        self.assertIn("function submitCoupDeGrace(handle,motion,strategy=null)",page)
         profile=json.loads((ROOT/"tests/fixtures/arena/empty.json").read_text())
         self.session=GeneratedArenaSession(root_seed_factory=lambda:20261108,
             ground_loadout_profile=profile)
@@ -3356,6 +3433,9 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
         candidate=self.session.active_candidate
         target=candidate.participants[1].native.being
         player=candidate.participants[0].native.being
+        encounter, universe = candidate.encounter, candidate.universe
+        player.set_skill_level(universe.get_skill_dictionary(), "armed combat", 1)
+        player.set_weapon_skill_level(universe.get_weapon_dictionary(), "Dagger", 1)
         from dataclasses import replace
         from spatial.state import CartesianPosition
         origin=player.get_position()
@@ -3375,13 +3455,22 @@ print(json.dumps({'time':c.encounter.time,'object_id':a.id,
         self.assertEqual(self.request("/api/generated/advance",{"seconds":1})[0],200)
         handle=self.session._view_handles[target.id]
         inspected=self.request("/api/generated/inspect",{"handle":handle})
-        self.assertEqual(inspected[0],200)
+        self.assertEqual(inspected[0],200,inspected)
         row=next(item for item in inspected[1]["action_catalog"]["entries"]
                  if item["name"]=="coup de grace")
         self.assertEqual(row["status"],"available",row["reason"])
-        status,accepted=self.request("/api/generated/coup-de-grace",{
-            "handle":handle,"motion":"thrust"})
-        self.assertEqual(status,200,accepted)
+        base_swing = next(item["duration_seconds"] for item in row["motions"]
+                          if item["motion"] == "swing")
+        self.assertEqual(self.request("/api/generated/coup-de-grace",{
+            "handle":handle,"motion":"swing","strategy":{"timing":1,
+                "attack":0,"defense":0,"extra_damage":0}})[0],200)
+        action = next(member.action for record in encounter._choice_book._choices.values()
+                      for member in record.members if member.action.event_type == "coup de grace")
+        self.assertEqual(action.end_time-action.start_time, max(1,base_swing-1))
+        self.assertEqual(action.strategy.timing,1)
+        self.assertIn("function createCombatStrategyEditor", page)
+        self.assertIn("const selectedMotion=()=>action.motions?.find", page)
+        accepted=self.session.public_view()
         self.assertEqual(accepted["coup_de_grace_action"]["status"],"executing")
         save=self.session.save_encounter_bytes()
         restored=GeneratedArenaSession(root_seed_factory=lambda:2)

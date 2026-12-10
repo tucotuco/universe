@@ -3385,10 +3385,79 @@ class TestActionEvaluation(unittest.TestCase):
             - parameters['defender_effective_total']
             - parameters['effective_difficulty'])
 
+    def test_attack_roll_uses_strategy_once_against_native_encounter_dc(self):
+        self.enc.difficulty_class = 15
+        self.a.current.skills.weapon_skills['Dagger'] = 2
+        action = self.strike()
+        action.strategy = Strategy(attack=1)
+        self.schedule(action)
+        snapshot = self.snapshot()
+
+        hit = self.scripted(snapshot, [14, 1]).proposals[0]
+        hit_parameters = dict(dict(hit.metadata)['resolution_parameters'])
+        self.assertEqual(hit.outcome, 'normal')
+        self.assertEqual(hit_parameters['attacker_skill_rank'], 2)
+        self.assertEqual(hit_parameters['attack_strategy'], 1)
+        self.assertEqual(hit_parameters['base_attack_dc'], 15)
+        self.assertEqual(hit_parameters['circumstantial_attack_dc_adjustment'], 0)
+        self.assertEqual(hit_parameters['effective_attack_dc'], 15)
+        self.assertEqual(hit_parameters['final_modified_attack_roll'], 15)
+        self.assertTrue(hit_parameters['attack_roll_succeeds'])
+        self.assertEqual(hit_parameters['attack_defense_margin'], 0)
+        self.assertEqual(len(dict(hit.metadata)['random_draws']), 2)
+
+        above = self.scripted(snapshot, [15, 1]).proposals[0]
+        above_parameters = dict(dict(above.metadata)['resolution_parameters'])
+        self.assertEqual(above.outcome, 'normal')
+        self.assertEqual(above_parameters['final_modified_attack_roll'], 16)
+        self.assertEqual(above_parameters['effective_attack_dc'], 15)
+
+        miss = self.scripted(snapshot, [13]).proposals[0]
+        self.assertEqual(miss.outcome, 'miss')
+        self.assertEqual(len(dict(miss.metadata)['random_draws']), 1)
+        self.assertFalse(any(type(effect).__name__ == 'DamageEffect'
+                             for effect in miss.effects))
+
+    def test_multi_type_armor_uses_one_coherent_penetration_profile(self):
+        from action_calculations import (armor_impact, armor_penetration_profile,
+            armor_penetration_comparison, armor_penetration_selection_reason)
+        studded = {"P": {"h": 5, "d": 1}, "S": {"h": 1, "d": 3}}
+        self.assertEqual(armor_penetration_profile(studded, "P,S", 2), ("P", 5, 1))
+        self.assertEqual(armor_impact(2, studded, "P,S"), (0, 1))
+        clothing = {"P": {"h": 4, "d": 0}, "S": {"h": 0, "d": 0}}
+        self.assertEqual(armor_penetration_profile(clothing, "P,S", 2), ("S", 0, 0))
+        self.assertEqual(armor_impact(2, clothing, "P,S"), (2, 2))
+        equal_wearer = {"P": {"h": 5, "d": 2}, "S": {"h": 0, "d": 4}}
+        self.assertEqual(armor_penetration_profile(equal_wearer, "P,S", 2),
+                         ("S", 0, 4))
+        self.assertEqual(armor_impact(2, equal_wearer, "P,S"), (2, 0))
+        tied = {"P": {"h": 3, "d": 2}, "S": {"h": 3, "d": 2}}
+        self.assertEqual(armor_penetration_profile(tied, "P,S", 2), ("P", 3, 2))
+        self.assertEqual(armor_penetration_profile(tied, "S,P", 2), ("S", 3, 2))
+        comparison = armor_penetration_comparison(equal_wearer, "P,S", 2)
+        self.assertEqual(comparison[0][3:5], (0, 0))
+        self.assertEqual(comparison[1][3:5], (0, 2))
+        self.assertEqual(armor_penetration_selection_reason(
+            armor_penetration_comparison(tied, "S,P", 2)),
+            "identical consequences; first applicable authored weapon-motion type")
+
+        armor = self.armor(self.b)
+        armor.current.defenses = studded
+        action = self.strike(); self.schedule(action)
+        proposal = self.scripted(self.snapshot(), [15, 2]).proposals[0]
+        parameters = dict(dict(proposal.metadata)["resolution_parameters"])
+        self.assertEqual(parameters["armor_selected_penetration"], "P")
+        self.assertIn("P: wearer=1, armor=0", parameters["armor_penetration_comparison"])
+        self.assertIn("S: wearer=0, armor=1", parameters["armor_penetration_comparison"])
+        self.assertEqual(parameters["armor_penetration_selection_reason"],
+                         "maximum damage passed to wearer")
+        self.assertEqual(len(dict(proposal.metadata)["random_draws"]), 2,
+                         "penetration comparison must not draw additional RNG")
+
     def test_common_snapshot_two_strikes_no_effect_leak(self):
         one, two = self.strike(), self.strike(self.w2); self.schedule(one, two)
         armor = self.armor(self.b); s = self.snapshot()
-        result = self.scripted(s, [15, 4, 15, 4])
+        result = self.scripted(s, [15, 4, 18, 4])
         first, second = result.proposals
         self.assertEqual([(x.component,x.amount) for x in first.effects if isinstance(x,DamageEffect)],
                          [(x.component,x.amount) for x in second.effects if isinstance(x,DamageEffect)])

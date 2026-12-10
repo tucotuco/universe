@@ -75,7 +75,7 @@ class TestExertion(unittest.TestCase):
         # spellings used elsewhere in these tests.
         for short_name, expected_seconds in (
             ("jog", 60), ("swim", 30), ("run", 30), ("sprint", 1),
-            ("husstle", 300), ("hustle", 300),
+            ("hustle", 300),
         ):
             with self.subTest(activity=short_name):
                 self.exertion_tracker.set_activity_level(short_name)

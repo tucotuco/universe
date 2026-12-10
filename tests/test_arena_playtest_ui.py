@@ -29,59 +29,262 @@ class TestArenaPlaytestUI(unittest.TestCase):
             "lifecycle_action_owner_mismatch registry_key_matches=true parent_matches=false")
         self.assertNotIn("secret-id", diagnostic)
 
-    def test_resolution_history_uses_native_receipt_and_exact_hp_only_in_cheat_mode(self):
+    def test_objective_calculation_ledger_is_complete_and_separate_from_observation_history(self):
         from arena_browser_session import GeneratedArenaSession
-        session = GeneratedArenaSession(root_seed_factory=lambda: 20261208)
-        view = session.generate({"starting_experience": "10000", "width_cells": "10",
-            "height_cells": "5", "equipment_mode": "equipped",
-            "opponent_strategy": "none", "encounter_mode": "player_vs_arena",
-            "root_seed": "20261208", "size_categories": {"player": None,
-            "opponent": None}})
+        from test_generated_arena_browser import TestGeneratedArenaBrowser
+        helper = TestGeneratedArenaBrowser()
+        helper.setUp()
+        session = helper.session
+        archive = (ROOT / "workspace/encounter-playtest/scenarios/00-free-play-baseline.uarena").read_bytes()
+        status, view = helper.request("/api/generated/load", raw_body=archive)
+        self.assertEqual(status, 200, view)
+        self.assertEqual(view["attack_dc"], 15)
         candidate = session.active_candidate
+        self.assertEqual(candidate.encounter.difficulty_class, 0,
+                         "Attack DC configuration must not replace unrelated Encounter DC")
         player = candidate.participants[0].native.being
-        player.set_weapon_skill_level(candidate.universe.get_weapon_dictionary(),
-            "Dagger", 1)
-        view = session.public_view()
-        entry = next(row for row in view["action_catalog"]["entries"]
-            if row["action_id"] == "swing-at-being")
-        target = entry["target_options"][0]
-        weapon = next(row for row in target["weapon_options"]
-            if row["type"] == "Dagger")
-        session.choose_melee_strike({"handle": target["handle"], "motion": "swing",
-            "weapon_handle": weapon["handle"], "strategy": {"attack": 1}})
-        while candidate.encounter.time < 20:
-            view = session.advance_one_second()
-            if view["melee_action"] and view["melee_action"]["status"] == "completed":
-                break
-        self.assertEqual(view["melee_action"]["status"], "completed")
-        ordinary = next(row for row in view["observation_history"]
-            if row.get("kind") == "action_outcome"
+        opponent = candidate.participants[1].native.being
+        initial_hp = {player.id: player.get_hit_points(),
+                      opponent.id: opponent.get_hit_points()}
+        self.assertEqual((player.STR(), player.DEX(),
+                          player.get_skill_level("armed combat") or 0,
+                          player.get_weapon_skill_level("Dagger") or 0),
+                         (13, 12, 0, 0))
+        self.assertEqual(initial_hp[player.id], 22)
+        initial_object_rows = [row for row in view["observation_history"]
+            if row.get("category") == "object" and "first_observed" in row.get("changes", ())]
+        self.assertEqual([row["identity_label"] for row in initial_object_rows],
+                         ["Object 1", "Object 2", "Object 3", "Object 4"])
+        self.assertEqual(len({row["handle"] for row in initial_object_rows}), 4)
+        self.assertEqual([row["name"] for row in initial_object_rows],
+                         ["Dagger", "Studded leather armor", "Dagger", "Studded leather armor"])
+        self.assertEqual([row["equipment_status"] for row in initial_object_rows],
+                         ["held in right hand", "worn", "held in right hand", "worn"])
+        self.assertEqual([row["possessor_name"] for row in initial_object_rows],
+                         [view["player"]["name"], view["player"]["name"],
+                          "Tobe (Arena)", "Tobe (Arena)"])
+        initial_player_position = player.get_position()
+        initial_opponent_position = opponent.get_position()
+        self.assertAlmostEqual(math.dist(initial_player_position.as_tuple(),
+            initial_opponent_position.as_tuple()), 2.419275, places=5)
+
+        def set_swing(view):
+            entry = next(row for row in view["action_catalog"]["entries"]
+                if row["action_id"] == "swing-at-being")
+            target = entry["target_options"][0]
+            weapon = next(row for row in target["weapon_options"]
+                if row["type"] == "Dagger")
+            limits = weapon["strategy_limits"]
+            self.assertEqual((limits["pool"], limits["extra_damage"]), (2, 1))
+            self.assertEqual(limits["extra_damage_basis"], {
+                "skill_name": "Armed combat", "skill_level": 0,
+                "strength_modifier": 1, "maximum": 1})
+            status, committed = helper.request("/api/generated/action-program", {
+                "components": [{"kind": "melee", "motion": "swing",
+                    "handle": target["handle"], "weapon_handle": weapon["handle"],
+                    "strategy": {"attack": 1, "timing": 1}}]})
+            self.assertEqual(status, 200, committed)
+            self.assertEqual(committed["action_programs"][0]["components"][0]["resources"],
+                {"attack": 1, "defense": 0, "timing": 1, "extra_damage": 0})
+            return committed
+
+        first = set_swing(view)
+        for boundary in range(1, 4):
+            status, view = helper.request("/api/generated/advance", {"seconds": 1})
+            self.assertEqual(status, 200, view)
+            self.assertEqual(view["time_seconds"], boundary)
+            if boundary == 1:
+                self.assertEqual(tuple(round(value, 6) for value in player.get_position().as_tuple()),
+                    (2.586853, 1.280160, 0.0))
+                self.assertEqual(tuple(round(value, 6) for value in opponent.get_position().as_tuple()),
+                    (3.959468, 0.914400, 0.0))
+                self.assertEqual((player.hex_facing, opponent.hex_facing), (3, 9))
+                self.assertEqual(candidate.arena_map.layout.cell_at_position(
+                    player.get_position()).column, 2)
+                self.assertEqual(candidate.arena_map.layout.cell_at_position(
+                    opponent.get_position()).column, 5)
+                self.assertGreater(candidate.encounter.distance_between_beings(
+                    player.id, opponent.id), 1.179041)
+            elif boundary == 2:
+                self.assertEqual(tuple(round(value, 6) for value in opponent.get_position().as_tuple()),
+                    (3.431539, 0.914400, 0.0))
+                self.assertEqual((player.hex_facing, opponent.hex_facing), (3, 9))
+                self.assertEqual(candidate.arena_map.layout.cell_at_position(
+                    opponent.get_position()).column, 4)
+                self.assertLess(candidate.encounter.distance_between_beings(
+                    player.id, opponent.id), 1.179041)
+            else:
+                self.assertEqual(tuple(round(value, 6) for value in player.get_position().as_tuple()),
+                    (2.586853, 1.280160, 0.0))
+                self.assertEqual((player.hex_facing, opponent.hex_facing), (3, 9))
+        own_outcome_at_3 = next(row for row in view["observation_history"]
+            if row.get("kind") == "action_outcome" and row.get("time_seconds") == 3
             and row.get("action") == "Swing")
-        self.assertEqual(ordinary["calculation"]["status"], "available")
-        self.assertNotIn("diagnostic_targets", ordinary["calculation"])
-        self.assertNotIn("declaration_inputs", ordinary["calculation"])
-        self.assertNotIn("diagnostic_action_id", ordinary)
-        facts = dict((item["name"], item["value"])
-            for item in ordinary["calculation"]["native_facts"])
+        self.assertEqual(own_outcome_at_3["outcome"], "miss")
+        self.assertEqual(own_outcome_at_3["damage"], [])
+        self.assertEqual(own_outcome_at_3["actor"], player.name)
+        # Observation History records the observer's event-time designation,
+        # which is distinct from the target's native generated name.
+        self.assertEqual(own_outcome_at_3["target"], "Tobe (Arena)")
+        first_calculation = next(row["calculation"] for row in view["calculation_ledger"]
+            if row.get("action") == "Swing" and row.get("time_seconds") == 3)
+        self.assertEqual([(draw["sides"], draw["value"]) for draw in first_calculation["draws"]],
+                         [(20, 4)])
+        self.assertEqual(first_calculation["timing"], {
+            "points": 1, "seconds_saved": 1, "base_seconds": 4,
+            "actual_seconds": 3})
+        first_facts = dict((item["name"], item["value"])
+                           for item in first_calculation["native_facts"])
+        first_parameters = dict(first_facts["resolution_parameters"])
+        self.assertEqual(first_parameters["base_attack_dc"], 15)
+        self.assertEqual(first_parameters["effective_attack_dc"], 15)
+        self.assertEqual(first_parameters["circumstantial_attack_dc_adjustment"], 0)
+        self.assertEqual(first_parameters["attack_strategy"], 1)
+        self.assertEqual(first_parameters["defender_base_strategy"], 0)
+        self.assertEqual(first_parameters["defender_effective_total"], 0)
+        self.assertEqual(first_parameters["attacker_skill_rank"], 0)
+        self.assertEqual(first_parameters["final_modified_attack_roll"], 5)
+        self.assertFalse(first_parameters["attack_roll_succeeds"])
+        self.assertEqual(first_parameters["attack_defense_margin"], -10)
+        self.assertEqual(first_parameters["attack_effective_total"], 1)
+        self.assertEqual(len(first_calculation["draws"]), 1,
+                         "a miss must not draw weapon damage")
+
+        second = set_swing(view)
+        self.assertEqual(second["time_seconds"], 3)
+        for boundary in range(4, 7):
+            status, view = helper.request("/api/generated/advance", {"seconds": 1})
+            self.assertEqual(status, 200, view)
+            self.assertEqual(view["time_seconds"], boundary)
+        player_swings = [row for row in view["observation_history"]
+            if row.get("kind") == "action_outcome" and row.get("action") == "Swing"]
+        self.assertEqual([row["time_seconds"] for row in player_swings], [3.0, 6.0])
+        self.assertEqual(player_swings[1]["outcome"], "miss")
+        self.assertEqual(player_swings[1]["damage"], [])
+        second_calculation = next(row["calculation"] for row in view["calculation_ledger"]
+            if row.get("action") == "Swing" and row.get("time_seconds") == 6)
+        self.assertEqual([(draw["sides"], draw["value"]) for draw in second_calculation["draws"]],
+                         [(20, 9)])
+        second_facts = dict((item["name"], item["value"])
+                           for item in second_calculation["native_facts"])
+        second_parameters = dict(second_facts["resolution_parameters"])
+        self.assertEqual(second_parameters["final_modified_attack_roll"], 10)
+        self.assertEqual(second_parameters["attack_defense_margin"], -5)
+        self.assertEqual(player.get_hit_points(), initial_hp[player.id] - 4,
+                         "native opponent critical contributes body plus bypass damage")
+        incoming = [row for row in view["observation_history"]
+            if row.get("kind") == "action_outcome" and row.get("time_seconds") == 6
+            and row.get("actor") == "Tobe (Arena)" and row.get("action") == "Thrust"]
+        self.assertEqual(len(incoming), 1, "visible opponent Action that changed Player HP was omitted")
+        incoming_damage = {part["category"]: part["components"] for part in incoming[0]["damage"]}
+        self.assertEqual(incoming_damage["being"]["body"], 1)
+        self.assertEqual(incoming_damage["being"]["critical_bypass"], 3)
+        incoming_calculation = next(row["calculation"] for row in view["calculation_ledger"]
+            if row.get("action") == "Thrust" and row.get("time_seconds") == 6)
+        incoming_resolution = next(fact["value"] for fact in incoming_calculation["native_facts"]
+            if fact["name"] == "resolution_parameters")
+        incoming_parameters = dict(incoming_resolution)
+        self.assertEqual(incoming_parameters["attack_strategy"], 0)
+        self.assertEqual(incoming_parameters["defender_base_strategy"], 0)
+        self.assertEqual(incoming_parameters["attack_effective_total"], 0)
+        self.assertEqual(incoming_parameters["defender_effective_total"], 0)
+        self.assertEqual(incoming_parameters["circumstantial_attack_dc_adjustment"], 0)
+        self.assertEqual(incoming_parameters["base_attack_dc"], 15)
+        self.assertEqual(incoming_parameters["effective_attack_dc"], 15)
+        self.assertEqual(incoming_parameters["final_modified_attack_roll"], 17)
+        self.assertTrue(incoming_parameters["attack_roll_succeeds"])
+        self.assertEqual(incoming_parameters["attack_defense_margin"], 2)
+        armor_receipt = [row for row in incoming_calculation["native_effects"]
+            if row.get("target") == "Studded leather armor"]
+        self.assertEqual([(row.get("kind"), row.get("hardness"),
+                           row.get("stopping_power"), row.get("penetration_type"),
+                           row.get("incoming"), row.get("passed"), row.get("amount"))
+                          for row in armor_receipt],
+                         [("protection", 5, 1, "P", 2, 1, None),
+                          ("damage", None, None, None, None, None, 0)])
+        feedback = [row for row in view["audiovisual_events"] if row["time_seconds"] in (3.0, 6.0)]
+        self.assertFalse(any(row["action"] == "Swing" and row["time_seconds"] == 3
+                             for row in feedback))
+        self.assertTrue(any(row["action"] == "Thrust" and "player_hit" in row["cues"]
+                            for row in feedback))
+
+        continued = GeneratedArenaSession(root_seed_factory=lambda: 8877)
+        restored_view = continued.load_encounter_bytes(session.save_encounter_bytes())
+        self.assertEqual(restored_view["attack_dc"], 15)
+        self.assertEqual(restored_view["time_seconds"], 6)
+        self.assertEqual(continued.active_candidate.encounter.difficulty_class, 0)
+
+        # Every later HP delta must match a receipt-backed body contribution;
+        # this catches unreported exertion, recovery or extra hidden attacks.
+        last_hp = {row.native.being.id: row.native.being.get_hit_points()
+                   for row in candidate.participants}
+        for boundary in range(7, 13):
+            status, view = helper.request("/api/generated/advance", {"seconds": 1})
+            self.assertEqual(status, 200, view)
+            if boundary == 7:
+                continued_view = continued.advance_one_second()
+                self.assertEqual(continued_view["time_seconds"], view["time_seconds"])
+                self.assertEqual(continued._rng_cursor.state, session._rng_cursor.state)
+                self.assertEqual([(p.native.being.get_position(), p.native.being.get_hit_points())
+                    for p in continued.active_candidate.participants],
+                    [(p.native.being.get_position(), p.native.being.get_hit_points())
+                    for p in candidate.participants])
+            inspection = session._action_history_cache
+            current_hp = {row.native.being.id: row.native.being.get_hit_points()
+                          for row in candidate.participants}
+            for identity, before in last_hp.items():
+                delta = before - current_hp[identity]
+                receipt_damage = sum(
+                    sum(components.get(part, 0) for part in ("body", "critical_bypass"))
+                    for receipt in inspection.values()
+                    if receipt.resolved_boundary == boundary
+                    for target_id, components in receipt.damage_by_target.items()
+                    if target_id == identity)
+                self.assertEqual(delta, receipt_damage,
+                    f"unattributed native HP change at t={boundary} for {identity}")
+            last_hp = current_hp
+
+        self.assertNotIn("calculation", own_outcome_at_3)
+        self.assertEqual(first_calculation["status"], "available")
+        self.assertTrue(first_calculation["diagnostic_targets"])
+        self.assertIsNotNone(first_calculation["declaration_inputs"])
+        facts = first_facts
         self.assertIn("resolution_parameters", facts)
         parameters = dict(facts["resolution_parameters"])
-        self.assertFalse(any(key.startswith("defender_") for key in parameters))
-        self.assertIn("defender_base_strategy",
-            ordinary["calculation"]["unavailable_facts"])
-        self.assertNotIn("defender_base_strategy", parameters)
+        self.assertTrue(any(key.startswith("defender_") for key in parameters))
+        self.assertEqual(first_calculation["unavailable_facts"], [])
         before_time = candidate.encounter.time
         before_rng = session._rng_cursor.state
+        before_ledger_count = len(view["calculation_ledger"])
         diagnostic = session.choose_cheat_mode({"enabled": True})
-        detailed = next(row for row in diagnostic["observation_history"]
-            if row.get("kind") == "action_outcome" and row.get("action") == "Swing")
+        detailed = next(row for row in diagnostic["calculation_ledger"]
+            if row.get("action") == "Thrust" and row.get("time_seconds") == 6)
         self.assertTrue(diagnostic["cheat_mode"])
-        self.assertTrue(detailed["diagnostic_action_id"])
         self.assertTrue(detailed["calculation"]["diagnostic_targets"])
         self.assertTrue(detailed["calculation"]["diagnostic_context"])
         self.assertIsNotNone(detailed["calculation"]["declaration_inputs"])
         self.assertEqual(detailed["calculation"]["unavailable_facts"], [])
+        self.assertEqual([(draw["sides"], draw["value"])
+                          for draw in detailed["calculation"]["draws"]],
+                         [(20, 20), (20, 17), (4, 2), (4, 3)])
+        text = session.save_calculation_ledger_bytes().decode("utf-8")
+        action_lines = [line for line in text.splitlines() if line[:1].isdigit()
+            and ". [t=" in line]
+        self.assertEqual(len(action_lines), len(diagnostic["calculation_ledger"]))
+        self.assertTrue(all("\n" not in line for line in action_lines))
+        self.assertTrue(any("penetration type P" in line
+                            and "hardness 5; stopping power 1" in line
+                            and "body damage 1" in line
+                            and "critical_bypass damage 3" in line
+                            and "Studded leather armor armor damage 0" in line
+                            for line in action_lines))
+        self.assertTrue(any("Timing cost 1 point(s); saved 1 s from 4 s base" in line
+                            for line in action_lines))
+        self.assertFalse(any("resolution_parameters" in line for line in action_lines))
         self.assertEqual(candidate.encounter.time, before_time)
         self.assertEqual(session._rng_cursor.state, before_rng)
+        self.assertEqual(len(diagnostic["calculation_ledger"]), before_ledger_count,
+                         "Cheat mode must not duplicate or rebuild the objective ledger")
 
     def test_player_designation_commits_with_or_without_action_atomically(self):
         from arena_browser_session import ArenaBrowserRequestError, GeneratedArenaSession
@@ -165,7 +368,19 @@ class TestArenaPlaytestUI(unittest.TestCase):
         heading = page[heading_start:heading_end]
         self.assertLess(heading.index('id="encounterName"'), heading.index('id="saveEncounterName"'))
         self.assertLess(heading.index('id="saveEncounterName"'), heading.index('id="advance"'))
+        self.assertNotIn('>Encounter name<', heading)
+        self.assertIn('aria-label="Encounter name"', heading)
+        self.assertIn('class="attack-dc-input"', heading)
         self.assertIn('.encounter-heading{display:flex', page)
+        self.assertNotIn('Local generated Arena.', page)
+        self.assertLess(page.index('id="observationHistorySection"'), page.index('id="cheatMode"'))
+        self.assertIn('function formatMeters(value){return Number(value).toFixed(2)}', page)
+        self.assertIn('universe-arena-strategy-preference', page)
+        self.assertIn('Player Being designation', page)
+        self.assertIn('Save designation', page)
+        self.assertIn('Pause preserves this Action commitment', page)
+        self.assertIn('tracked_coup=(action.event_type=="coup de grace")',
+                      (ROOT / 'src/arena_browser_session.py').read_text())
         self.assertNotIn('id="encounterTitle"', page)
         self.assertNotIn('id="playerName"', page)
         self.assertNotIn('id="savePlayerName"', page)
@@ -175,15 +390,176 @@ class TestArenaPlaytestUI(unittest.TestCase):
                         'id="feedbackMute"', 'id="eventFeedback"', 'id="spectatorStatus"'):
             self.assertIn(control, page)
         self.assertIn('id="observationHistorySection"', page)
+        self.assertIn("case '/api/generated/action-program':return undefined;", page)
+        self.assertIn('cleanNativeActionProgramPayload(payload)', page)
+        self.assertIn('delete item.identity;delete item.action_id', page)
+        self.assertIn("context==='progression'&&!liveFeedbackIds.has(event.event_id)", page)
+        self.assertIn('declaration_inputs?.target_id', page)
+        self.assertIn("distance:'Distance to target'", page)
+        self.assertIn('player.native.being.name or \"You\"', (ROOT / 'src/arena_browser_session.py').read_text())
+        self.assertIn('connected browser output', page)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is required for shipped JavaScript checks")
+    def test_runtime_attack_dc_change_applies_to_pending_action_and_persists(self):
+        from test_generated_arena_browser import TestGeneratedArenaBrowser
+        helper = TestGeneratedArenaBrowser(); helper.setUp()
+        archive = (ROOT / "workspace/encounter-playtest/scenarios/00-free-play-baseline.uarena").read_bytes()
+        status, view = helper.request("/api/generated/load", raw_body=archive)
+        self.assertEqual(status, 200, view)
+        entry = next(row for row in view["action_catalog"]["entries"]
+                     if row["action_id"] == "swing-at-being")
+        target = entry["target_options"][0]
+        weapon = next(row for row in target["weapon_options"] if row["type"] == "Dagger")
+        status, view = helper.request("/api/generated/action-program", {"components": [{
+            "kind": "melee", "motion": "swing", "handle": target["handle"],
+            "weapon_handle": weapon["handle"], "strategy": {"attack": 1, "timing": 1}}]})
+        self.assertEqual(status, 200, view)
+        status, view = helper.request("/api/generated/advance", {"seconds": 1})
+        self.assertEqual(status, 200, view)
+        before_time = view["time_seconds"]
+        before_rng = helper.session._rng_cursor.state
+        before_pending = tuple(helper.session.active_candidate.encounter.pending_action_list)
+        status, changed = helper.request("/api/generated/attack-dc", {"value": 0})
+        self.assertEqual(status, 200, changed)
+        self.assertEqual(changed["attack_dc"], 0)
+        self.assertEqual(changed["attack_dc_change"], {
+            "sequence": 1, "time_seconds": 1, "previous_value": 15, "value": 0})
+        self.assertEqual(helper.session.active_candidate.encounter.time, before_time)
+        self.assertEqual(helper.session._rng_cursor.state, before_rng)
+        self.assertEqual(tuple(helper.session.active_candidate.encounter.pending_action_list), before_pending)
+        status, refused = helper.request("/api/generated/attack-dc", {"value": 31})
+        self.assertEqual(status, 409, refused)
+        self.assertEqual(helper.session.active_candidate.encounter.attack_dc, 0)
+        wire = helper.session.save_native_encounter_bytes()
+        restored = TestGeneratedArenaBrowser(); restored.setUp()
+        status, loaded = restored.request("/api/generated/load", raw_body=wire)
+        self.assertEqual(status, 200, loaded)
+        self.assertEqual(loaded["attack_dc"], 0)
+        self.assertEqual(loaded["attack_dc_events"], changed["attack_dc_events"])
+        while restored.session.active_candidate.encounter.time < 3:
+            status, loaded = restored.request("/api/generated/advance", {"seconds": 1})
+            self.assertEqual(status, 200, loaded)
+        calculations = [row["calculation"] for row in loaded["calculation_ledger"]
+                        if row.get("calculation")]
+        self.assertTrue(calculations)
+        def contains_dc_zero(value):
+            if type(value) is dict:
+                return value.get("base_attack_dc") == 0 or any(contains_dc_zero(item) for item in value.values())
+            if type(value) is list:
+                if len(value) == 2 and value[0] == "base_attack_dc" and value[1] == 0:
+                    return True
+                return any(contains_dc_zero(item) for item in value)
+            return False
+        resolution = next(row for row in calculations if contains_dc_zero(row))
+        self.assertTrue(contains_dc_zero(resolution))
+
+    def test_simultaneous_being_attacks_share_runtime_attack_dc(self):
+        from melee_combat import MeleeStrike
+        from test_generated_arena_browser import TestGeneratedArenaBrowser
+        helper = TestGeneratedArenaBrowser(); helper.setUp()
+        archive = (ROOT / "workspace/encounter-playtest/scenarios/00-free-play-baseline.uarena").read_bytes()
+        status, view = helper.request("/api/generated/load", raw_body=archive)
+        self.assertEqual(status, 200, view)
+        candidate = helper.session.active_candidate
+        first, second = [participant.native.being for participant in candidate.participants]
+        from hex_facing import nearest_facing
+        for actor, target in ((first, second), (second, first)):
+            actor_position, target_position = actor.get_position(), target.get_position()
+            actor.set_hex_facing(nearest_facing((target_position.x - actor_position.x,
+                                                 target_position.y - actor_position.y,
+                                                 target_position.z - actor_position.z)))
+            weapon = next(iter(actor.armed_with(candidate.universe).values()))
+            candidate.encounter.schedule_action(MeleeStrike(candidate.encounter,
+                actor.id, target.id, weapon, motion="swing", reach=3.0))
+        status, _ = helper.request("/api/generated/advance", {"seconds": 1})
+        self.assertEqual(status, 200)
+        status, changed = helper.request("/api/generated/attack-dc", {"value": 0})
+        self.assertEqual(status, 200, changed)
+        for _ in range(3):
+            status, view = helper.request("/api/generated/advance", {"seconds": 1})
+            self.assertEqual(status, 200, view)
+        resolved = [row["calculation"] for row in view["calculation_ledger"]
+                    if row.get("action") == "Swing" and row.get("calculation")]
+        self.assertEqual(len(resolved), 2)
+        def has_dc_zero(value):
+            if type(value) is dict:
+                return any(has_dc_zero(item) for item in value.values())
+            if type(value) is list:
+                return ((len(value) == 2 and value[0] == "base_attack_dc" and value[1] == 0)
+                        or any(has_dc_zero(item) for item in value))
+            return False
+        self.assertTrue(all(has_dc_zero(row) for row in resolved),
+                        "each simultaneous native Being resolution must use current Attack DC 0")
+
+    def test_audio_configuration_is_saved_restored_and_reset_per_scenario(self):
+        from test_generated_arena_browser import TestGeneratedArenaBrowser
+        archive = (ROOT / "workspace/encounter-playtest/scenarios/00-free-play-baseline.uarena").read_bytes()
+        wav_a = (ROOT / "examples/arena_assets/audio/arena-hit.wav").read_bytes()
+        wav_b = (ROOT / "examples/arena_assets/audio/player-below-zero.wav").read_bytes()
+        sessions = []
+        for filename, wav in (("custom Ω.wav", wav_a), ("other.wav", wav_b)):
+            helper = TestGeneratedArenaBrowser(); helper.setUp()
+            self.assertEqual(helper.request("/api/generated/load", raw_body=archive)[0], 200)
+            status, result = helper.request("/api/generated/audio/player_hit", raw_body=wav,
+                headers={"Content-Type": "audio/wav", "X-Arena-Filename": __import__('urllib.parse').parse.quote(filename)})
+            self.assertEqual(status, 200, result)
+            config = result["audio_configuration"]["player_hit"]
+            self.assertEqual(config["filename"], filename)
+            self.assertFalse(config["is_default"])
+            saved = helper.session.save_native_encounter_bytes()
+            restored = TestGeneratedArenaBrowser(); restored.setUp()
+            status, loaded = restored.request("/api/generated/load", raw_body=saved)
+            self.assertEqual(status, 200, loaded)
+            self.assertEqual(restored.session.audio_asset("player_hit"), wav)
+            self.assertEqual(loaded["audio_configuration"]["player_hit"]["sha256"], config["sha256"])
+            status, reset = restored.request("/api/generated/audio/reset/player_hit", payload={})
+            self.assertEqual(status, 200, reset)
+            self.assertTrue(reset["audio_configuration"]["player_hit"]["is_default"])
+            reset_archive = restored.session.save_native_encounter_bytes()
+            reset_copy = TestGeneratedArenaBrowser(); reset_copy.setUp()
+            status, reset_loaded = reset_copy.request("/api/generated/load", raw_body=reset_archive)
+            self.assertEqual(status, 200, reset_loaded)
+            self.assertTrue(reset_loaded["audio_configuration"]["player_hit"]["is_default"])
+            self.assertEqual(reset_copy.session.audio_asset("player_hit"),
+                             (ROOT / "examples/arena_assets/audio/player-hit.wav").read_bytes())
+            sessions.append((filename, saved))
+        a = TestGeneratedArenaBrowser(); a.setUp()
+        b = TestGeneratedArenaBrowser(); b.setUp()
+        self.assertEqual(a.request("/api/generated/load", raw_body=sessions[0][1])[0], 200)
+        self.assertEqual(b.request("/api/generated/load", raw_body=sessions[1][1])[0], 200)
+        self.assertNotEqual(a.session.audio_configuration_view()["player_hit"]["sha256"],
+                            b.session.audio_configuration_view()["player_hit"]["sha256"])
+        status, refused = a.request("/api/generated/audio/player_hit", raw_body=b"RIFFbroken",
+            headers={"Content-Type": "audio/wav", "X-Arena-Filename": "broken.wav"})
+        self.assertEqual(status, 409, refused)
+        self.assertEqual(a.session.audio_asset("player_hit"), wav_a)
+
+    def test_generated_audio_layout_runtime_dc_and_scripts_are_shipped(self):
+        from examples.arena_web import _GENERATED_PAGE
+        self.assertIn(".sound-slot{display:grid", _GENERATED_PAGE)
+        self.assertIn("@media(max-width:700px)", _GENERATED_PAGE)
+        self.assertIn("$('attackDC').value=s.attack_dc", _GENERATED_PAGE)
+        self.assertIn("AudioContext ${context.state}; source started and", _GENERATED_PAGE)
+        self.assertNotIn("preview requested.", _GENERATED_PAGE)
+        self.assertIn("/api/generated/audio/${encodeURIComponent(cue)}", _GENERATED_PAGE)
+        scripts = __import__('re').findall(r"<script[^>]*>(.*?)</script>", _GENERATED_PAGE, __import__('re').S)
+        self.assertTrue(scripts)
+        with tempfile.TemporaryDirectory(prefix="arena-generated-js-check-") as directory:
+            for index, script in enumerate(scripts):
+                path = Path(directory) / f"script-{index}.js"
+                path.write_text(script, encoding="utf-8")
+                result = subprocess.run([shutil.which("node"), "--check", str(path)],
+                    check=False, capture_output=True, text=True, timeout=20)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_shipped_audiovisual_feedback_live_load_replay_and_audio_failure(self):
         from examples.arena_web import _GENERATED_PAGE
         harness = ROOT / "tests" / "arena_feedback_node_harness.js"
         with tempfile.TemporaryDirectory(prefix="arena-feedback-js-") as directory:
             page = Path(directory) / "arena.html"
             page.write_text(_GENERATED_PAGE, encoding="utf-8")
-            result = subprocess.run([shutil.which("node"), str(harness), str(page)],
+            result = subprocess.run([shutil.which("node"), str(harness), str(page),
+                    str(ROOT / "examples" / "arena_assets" / "audio")],
                 check=False, capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
         evidence = json.loads(result.stdout)
@@ -194,6 +570,105 @@ class TestArenaPlaytestUI(unittest.TestCase):
         self.assertTrue(evidence["simulationUnchanged"])
         self.assertTrue(evidence["audioFailureContained"])
         self.assertTrue(evidence["muteWorks"])
+        self.assertTrue(evidence["localDefaultWavs"])
+
+    def test_default_audio_assets_are_allowlisted_local_pcm_routes(self):
+        from test_generated_arena_browser import TestGeneratedArenaBrowser
+        helper = TestGeneratedArenaBrowser(); helper.setUp()
+        for name in ("player-hit.wav", "arena-hit.wav", "player-below-zero.wav",
+                     "arena-below-zero.wav"):
+            status, body = helper.request(f"/assets/audio/{name}")
+            self.assertEqual(status, 200, name)
+            self.assertEqual(body[:4], b"RIFF")
+            self.assertEqual(body[8:12], b"WAVE")
+            self.assertGreater(len(body), 44)
+        status, _ = helper.request("/assets/audio/../secret.wav")
+        self.assertEqual(status, 404)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is available for shipped ledger checks")
+    def test_shipped_calculation_ledger_groups_one_action_with_expandable_facts(self):
+        from examples.arena_web import _GENERATED_PAGE
+        with tempfile.TemporaryDirectory(prefix="arena-ledger-js-") as directory:
+            page = Path(directory) / "arena.html"
+            page.write_text(_GENERATED_PAGE, encoding="utf-8")
+            run = subprocess.run([shutil.which("node"),
+                str(ROOT / "tests/arena_calculation_ledger_node_harness.js"), str(page)],
+                check=False, capture_output=True, text=True, timeout=15)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(json.loads(run.stdout), {"actionRows": 1,
+            "expandableDetails": True, "oneNumberPerAction": True,
+            "objectiveFacts": True, "hierarchicalFormatting": True,
+            "strictDomParenting": True})
+
+    def test_scenario00_native_hit_and_below_zero_events_cover_both_being_roles(self):
+        from test_generated_arena_browser import TestGeneratedArenaBrowser
+        archive = (ROOT / "workspace/encounter-playtest/scenarios/00-free-play-baseline.uarena").read_bytes()
+
+        incoming = TestGeneratedArenaBrowser()
+        incoming.setUp()
+        status, view = incoming.request("/api/generated/load", raw_body=archive)
+        self.assertEqual(status, 200, view)
+        incoming.session.active_candidate.participants[0].native.being.set_hit_points(1)
+        target = next(row for row in view["entities"]
+            if row["category"] == "being" and row["handle"] != view["player"]["handle"])
+        entry = next(row for row in view["action_catalog"]["entries"]
+            if row["action_id"] == "swing-at-being")
+        weapon = next(option for option in entry["target_options"][0]["weapon_options"]
+            if option["type"] == "Dagger")
+        status, view = incoming.request("/api/generated/action-program", {"components": [{
+            "kind": "melee", "motion": "swing", "handle": target["handle"],
+            "weapon_handle": weapon["handle"],
+            "strategy": {"attack": 1, "timing": 1}}]})
+        self.assertEqual(status, 200, view)
+        for _ in range(2):
+            status, view = incoming.request("/api/generated/advance", {"seconds": 1})
+            self.assertEqual(status, 200, view)
+        status, view = incoming.request("/api/generated/advance", {"seconds": 1})
+        self.assertEqual(status, 200, view)
+        for _ in range(3):
+            status, view = incoming.request("/api/generated/advance", {"seconds": 1})
+            self.assertEqual(status, 200, view)
+        cues = {cue for event in view["audiovisual_events"]
+            if event["action"] == "Thrust" for cue in event["cues"]}
+        self.assertTrue({"player_hit", "player_below_zero"}.issubset(cues), cues)
+        incoming_outcome = next(row for row in view["observation_history"]
+            if row.get("kind") == "action_outcome" and row.get("action") == "Thrust")
+        self.assertEqual(incoming_outcome["target"], view["player"]["name"])
+
+        outgoing = TestGeneratedArenaBrowser()
+        outgoing.setUp()
+        status, view = outgoing.request("/api/generated/load", raw_body=archive)
+        self.assertEqual(status, 200, view)
+        candidate = outgoing.session.active_candidate
+        player, opponent = (row.native.being for row in candidate.participants)
+        opponent.set_hit_points(1)
+        status, view = outgoing.request("/api/generated/attack-dc", {"value": 0})
+        self.assertEqual(status, 200, view)
+        target = next(row for row in view["entities"]
+            if row["category"] == "being" and row["handle"] != view["player"]["handle"])
+        status, preview = outgoing.request("/api/generated/action-target-preview",
+            {"handle": target["handle"]})
+        self.assertEqual(status, 200, preview)
+        entry = next(row for row in preview["action_catalog"]["entries"]
+            if row["action_id"] == "swing-at-being")
+        weapon = next(option for option in entry["weapon_options"]
+            if option["type"] == "Dagger")
+        status, view = outgoing.request("/api/generated/action-program", {"components": [{
+            "kind": "melee", "motion": "swing", "handle": target["handle"],
+            "weapon_handle": weapon["handle"],
+            "strategy": {"attack": 1, "extra_damage": 1}}]})
+        self.assertEqual(status, 200, view)
+        for _ in range(4):
+            status, view = outgoing.request("/api/generated/advance", {"seconds": 1})
+            self.assertEqual(status, 200, view)
+        cues = {cue for event in view["audiovisual_events"]
+            if event["action"] == "Swing" for cue in event["cues"]}
+        self.assertTrue({"arena_hit", "arena_below_zero"}.issubset(cues), {
+            "cues": cues, "events": view["audiovisual_events"],
+            "actions": [(row.get("action"), row.get("outcome"))
+                for row in view["observation_history"] if row.get("kind") == "action_outcome"],
+            "calculations": [(row.get("action"), row.get("outcome"))
+                for row in view["calculation_ledger"]]})
 
     def test_unchanged_boundaries_do_not_create_observation_history_rows(self):
         from arena_browser_session import GeneratedArenaSession
@@ -362,8 +837,7 @@ class TestArenaPlaytestUI(unittest.TestCase):
         feedback = [row for row in result["audiovisual_events"]
                     if row["outcome"] == "hit"]
         self.assertEqual(len(feedback), 1)
-        self.assertIn("impact", feedback[0]["cues"])
-        self.assertIn("vocal", feedback[0]["cues"])
+        self.assertIn("arena_hit", feedback[0]["cues"])
         self.assertIn(observed["handle"],
                       [row["handle"] for row in feedback[0]["targets"]])
         target_after = next(row for row in result["entities"]
@@ -489,6 +963,7 @@ class TestArenaPlaytestUI(unittest.TestCase):
         })
 
     def test_scenario00_object_map_projection_is_stable_across_save_load(self):
+        from arena_browser_session import GeneratedArenaSession
         from test_generated_arena_browser import TestGeneratedArenaBrowser
         helper = TestGeneratedArenaBrowser()
         helper.setUp()
@@ -511,6 +986,28 @@ class TestArenaPlaytestUI(unittest.TestCase):
             and row.get("currently_observable") is True}
         self.assertEqual(restored_map_objects, visible_map_objects)
         self.assertEqual(restored["time_seconds"], time_before)
+
+        # Two independent current-format restorations must continue the same
+        # delivered scenario deterministically from its active time-zero state.
+        branch_a, branch_b = GeneratedArenaSession(), GeneratedArenaSession()
+        branch_a.load_encounter_bytes(archive)
+        branch_a.choose_run()
+        pending_checkpoint = branch_a.save_native_encounter_bytes()
+        branch_b.load_encounter_bytes(pending_checkpoint)
+        branch_views = []
+        for branch in (branch_a, branch_b):
+            continued = branch.advance_one_second()
+            self.assertEqual(continued["time_seconds"], 1)
+            target = next(row for row in continued["entities"]
+                if row["category"] == "being" and row["handle"] != continued["player"]["handle"])
+            branch_views.append((continued["player"]["position_meters"],
+                continued["player"]["cell"], target["position_meters"],
+                target["cell"], continued["player"]["hex_facing"],
+                target["hex_facing"], continued["movement_outcome"],
+                tuple(branch.active_candidate.encounter.pending_action_list),
+                tuple(branch.active_candidate.encounter.finished_action_list),
+                branch._rng_cursor.state))
+        self.assertEqual(branch_views[0], branch_views[1])
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is available for shipped draft lifecycle checks")
     def test_shipped_popup_draft_undo_commit_refusal_discard_and_duplicate_guard(self):
@@ -544,6 +1041,9 @@ class TestArenaPlaytestUI(unittest.TestCase):
         from test_generated_arena_browser import TestGeneratedArenaBrowser
         helper = TestGeneratedArenaBrowser()
         helper.setUp()
+        # PT-084 is reproduced from the exact delivered archive with its saved
+        # autonomous opponent controller unchanged. Do not derive a stationary
+        # target fixture for this acceptance path.
         # A separate, lawful current-format fixture makes the actual Coup row
         # selectable without changing the delivered scenario or forcing an
         # outcome. Helplessness is established by the existing native state
@@ -561,7 +1061,24 @@ class TestArenaPlaytestUI(unittest.TestCase):
         states.load_states(str(ROOT / "src/config/states.tsv"))
         coup_target.stun(states)
         coup_archive = coup_fixture.save_encounter_bytes()
-        server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(helper.session))
+        base_handler = make_handler(helper.session)
+        class Scenario00Handler(base_handler):
+            def do_GET(self):
+                if self.path == "/__test/opponent-intent":
+                    candidate = helper.session.active_candidate
+                    decision = helper.session._opponent_decision(candidate, 1)
+                    destination = decision.get("destination")
+                    address = decision.get("address")
+                    payload = {"kind": decision.get("kind"),
+                        "reason": decision.get("reason"),
+                        "destination_m": (None if destination is None else {
+                            "x": destination.x, "y": destination.y, "z": destination.z}),
+                        "destination_cell": (None if address is None else {
+                            "column": address.column, "row": address.row}),
+                        "facing": decision.get("facing")}
+                    return self._send(200, payload)
+                return super().do_GET()
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Scenario00Handler)
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
         try:
@@ -1427,6 +1944,69 @@ class TestArenaPlaytestUI(unittest.TestCase):
         self.assertEqual(advanced["time_seconds"], 2)
         self.assertIn(f"Swing → {target['name']} in 2s (t=4)",
                       advanced["player_apparent_activity"]["actions"])
+
+    def test_scenario00_exposes_observed_unconscious_state_without_opponent_hp(self):
+        from arena_perception import initialize_arena_perception
+        from test_generated_arena_browser import TestGeneratedArenaBrowser
+        helper=TestGeneratedArenaBrowser();helper.setUp()
+        archive=(ROOT/"workspace/encounter-playtest/scenarios/00-free-play-baseline.uarena").read_bytes()
+        status,view=helper.request("/api/generated/load",raw_body=archive)
+        self.assertEqual(status,200,view)
+        candidate=helper.session.active_candidate
+        target=candidate.participants[1].native.being
+        target.set_hit_points(-1)
+        initialize_arena_perception(candidate.encounter)
+        view=helper.session.public_view()
+        observed=next(row for row in view["entities"] if row["handle"]!=view["player"]["handle"] and row["category"]=="being")
+        self.assertEqual(observed["observed_state"],"Unconscious due to injury")
+        self.assertNotIn("hit_points_current",observed)
+        self.assertNotIn("-1",json.dumps(observed))
+        inspected=helper.session.inspect_entity({"handle":observed["handle"]})
+        condition=inspected["selected_being"]["condition"]
+        self.assertEqual(condition["observed_state"],"Unconscious due to injury")
+        self.assertIsNone(condition["hit_points_current"])
+        from examples.arena_web import _GENERATED_PAGE
+        self.assertIn("condition.observed_state?'Observed state':'Observed injury'",_GENERATED_PAGE)
+        self.assertIn("Observed state: '}${observedState}",_GENERATED_PAGE)
+
+    def test_scenario00_coup_de_grace_uses_tracked_approach_without_overriding_explicit_destination(self):
+        from dataclasses import replace
+        from test_generated_arena_browser import TestGeneratedArenaBrowser
+        from states import StatesList
+        helper=TestGeneratedArenaBrowser();helper.setUp()
+        archive=(ROOT/"workspace/encounter-playtest/scenarios/00-free-play-baseline.uarena").read_bytes()
+        status,view=helper.request("/api/generated/load",raw_body=archive)
+        self.assertEqual(status,200,view)
+        candidate=helper.session.active_candidate
+        player,target=(row.native.being for row in candidate.participants)
+        weapon=next(iter(player.armed_with(candidate.universe).values()))
+        from melee_combat import effective_melee_reach_meters
+        p0,t0=player.get_position(),target.get_position()
+        distance=math.dist((p0.x,p0.y,p0.z),(t0.x,t0.y,t0.z))
+        self.assertGreater(distance,effective_melee_reach_meters(player.current,candidate.universe.get_object_by_id(weapon).current))
+        states=StatesList();states.load_states(str(ROOT/"src/config/states.tsv"));target.stun(states)
+        ledger=player._arena_perception_ledger
+        evidence=ledger._current[target.id]
+        refreshed=replace(evidence,position=target.get_position())
+        ledger._current[target.id]=refreshed
+        ledger._history=[refreshed if row.entity_id==target.id else row for row in ledger._history]
+        handle=helper.session._view_handles[target.id]
+        status,accepted=helper.request("/api/generated/coup-de-grace",{
+            "handle":handle,"motion":"swing","strategy":{"attack":0,"defense":0,"timing":0,"extra_damage":0}})
+        self.assertEqual(status,200,accepted)
+        action=next(member.action for choice in candidate.encounter._choice_book._choices.values()
+            for member in choice.members if member.action.event_type=="coup de grace")
+        plan=helper.session._movement_plan
+        self.assertIsNotNone(plan)
+        self.assertEqual(plan.target_id,target.id)
+        self.assertEqual(plan.associated_action_id,action.id)
+        self.assertEqual(plan.facing_policy,"turn")
+        self.assertGreater(action.end_time,action.start_time)
+        self.assertEqual(action.strategy.attack,0)
+        self.assertEqual(helper.request("/api/generated/advance",{"seconds":1})[0],200)
+        self.assertEqual(helper.session._movement_plan.associated_action_id,action.id)
+        p1,t1=player.get_position(),target.get_position()
+        self.assertLess(math.dist((p1.x,p1.y,p1.z),(t1.x,t1.y,t1.z)),distance)
 
     def test_scenario00_geometryless_ground_objects_do_not_block_tracked_melee(self):
         from test_generated_arena_browser import TestGeneratedArenaBrowser

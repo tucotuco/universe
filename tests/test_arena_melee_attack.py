@@ -59,6 +59,26 @@ class TestArenaMeleeAttack(unittest.TestCase):
         self.assertEqual(status, 200, view)
         return view
 
+    def test_scenario00_attack_dc_is_native_configurable_and_persisted(self):
+        view = self.generate(opponent_strategy="none")
+        self.assertEqual(view["attack_dc"], 15)
+        status, changed = self.request("/api/generated/attack-dc", {"value": 0})
+        self.assertEqual(status, 200, changed)
+        self.assertEqual(changed["attack_dc"], 0)
+        saved = self.session.save_encounter_bytes()
+        restored = GeneratedArenaSession(root_seed_factory=lambda: 20261108)
+        restored.load_encounter_bytes(saved)
+        self.assertEqual(restored.public_view()["attack_dc"], 0)
+        for payload in ({"value": True}, {"value": -1}, {"value": 31}, {"value": 1.5}):
+            status, refusal = self.request("/api/generated/attack-dc", payload)
+            self.assertEqual(status, 409, refusal)
+        self.assertEqual(self.request("/api/generated/run", {})[0], 200)
+        status, _view = self.request("/api/generated/advance", {"seconds": 1})
+        self.assertEqual(status, 200)
+        status, refusal = self.request("/api/generated/attack-dc", {"value": 15})
+        self.assertEqual(status, 409, refusal)
+        self.assertEqual(self.session.public_view()["attack_dc"], 0)
+
     def move_to_target_neighbor(self, view):
         candidate = self.session.active_candidate
         player, target = (p.native.being for p in candidate.participants)
@@ -424,29 +444,38 @@ class TestArenaMeleeAttack(unittest.TestCase):
         self.assertEqual(result["melee_action"]["outcome"], "normal")
         self.assertIn("normal after 4 seconds.", result["actionResult"])
 
-    def test_hex_reach_uses_target_occupancy_and_strict_interior_overlap(self):
+    def test_single_hex_melee_reach_remains_center_to_center(self):
         layout = ArenaHexLayout.rectangle(5, 5)
         target = layout.center_position(HexAddress(2, 2))
         rightmost = max(point[0] for point in layout.vertex_offsets_meters)
-        attacker = CartesianPosition(target.x + rightmost + 0.1, target.y, target.z)
+        attacker = CartesianPosition(target.x + 0.1, target.y, target.z)
         path = PhysicalPathResult(attacker, target, (), ())
         status, distance = melee_hex_path_status(attacker, target, 0.2, path, layout, 9)
         self.assertEqual(status, "in_reach")
-        self.assertGreater(distance, 0.2)  # Target reference point is outside reach.
+        self.assertAlmostEqual(distance, 0.1)
         self.assertEqual(melee_hex_path_status(attacker, target, 0.2,
             PhysicalPathResult(attacker, target, (object(),), ()), layout, 9)[0], "blocked")
         self.assertEqual(melee_hex_path_status(attacker, target, 0.2,
             PhysicalPathResult(attacker, target, (), ("unmodeled-ground-object",)),
             layout, 9)[0], "uncertain_path")
 
-        tangent = CartesianPosition(target.x + rightmost + 0.2, target.y, target.z)
+        outside = CartesianPosition(target.x + rightmost + 0.1, target.y, target.z)
+        status, distance = melee_hex_path_status(outside, target, 0.2,
+            PhysicalPathResult(outside, target, (), ()), layout, 9)
+        self.assertEqual(status, "out_of_reach")
+        self.assertAlmostEqual(distance, rightmost + 0.1)
+
+        tangent = CartesianPosition(target.x + 0.2, target.y, target.z)
         tangent_path = PhysicalPathResult(tangent, target, (), ())
-        status, _ = melee_hex_path_status(tangent, target, 0.2, tangent_path, layout, 9)
-        self.assertEqual(status, "out_of_reach")  # Edge/vertex tangency is not penetration.
+        # Use the representable measured distance as the equality threshold;
+        # adding 0.2 to a large world coordinate does not encode exactly 0.2.
+        tangent_reach = math.dist(tangent.as_tuple(), target.as_tuple())
+        status, _ = melee_hex_path_status(tangent, target, tangent_reach, tangent_path, layout, 9)
+        self.assertEqual(status, "in_reach")  # Adopted center-distance equality is reachable.
         inward = CartesianPosition(math.nextafter(tangent.x, target.x),
                                    target.y, target.z)
         inward_path = PhysicalPathResult(inward, target, (), ())
-        status, _ = melee_hex_path_status(inward, target, 0.2, inward_path, layout, 9)
+        status, _ = melee_hex_path_status(inward, target, tangent_reach, inward_path, layout, 9)
         self.assertEqual(status, "in_reach")
         self.assertEqual(melee_hex_path_status(attacker, target, 0.2, path,
                                                 layout, 3)[0], "not_facing")
@@ -454,7 +483,7 @@ class TestArenaMeleeAttack(unittest.TestCase):
         same_cell = CartesianPosition(target.x + 0.1, target.y, target.z)
         same_cell_path = PhysicalPathResult(same_cell, target, (), ())
         self.assertEqual(melee_hex_path_status(same_cell, target, 0.01,
-                                                same_cell_path, layout, 9)[0], "in_reach")
+                                                same_cell_path, layout, 9)[0], "out_of_reach")
 
         address = HexAddress(2, 2)
         neighbor = next(row for row in layout.neighbors(address) if layout.contains(row))
@@ -547,7 +576,9 @@ class TestArenaMeleeAttack(unittest.TestCase):
         # Pick a roll exactly at the unopposed threshold: it fails with the
         # ordinary defense allocation and succeeds when the attacker is behind.
         fatigue = actor.exertion.fatigue_levels[actor.get_fatigue_level()]['ability_adjustment']
-        attack = actor.get_weapon_skill_level(action.get_instrument().current.obj_type) + action.strategy.attack
+        # Weapon skill contributes to the Strategy pool at declaration and
+        # must not be counted again on the ordinary Attack Roll.
+        attack = action.strategy.attack
         roll = 10 - fatigue - attack
         target.hex_facing = target_facing_actor
         self.assertFalse(action.roll_hits(roll, 10))

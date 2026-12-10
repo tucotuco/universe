@@ -3,6 +3,7 @@
 No world access or effects. Callers own the supplied dice/check/save functions.
 """
 import math
+from collections.abc import Mapping
 
 
 def attack_hits(roll, attack, defense, difficulty):
@@ -31,10 +32,76 @@ def hit_outcome(difficulty, roll, hits, target_save, actor_save):
 
 
 def armor_impact(damage, defenses, penetration):
-    """Native least-hardness/least-stopping semantics, independently selected."""
-    hardness = least_armor_defense(defenses, penetration, 'h')
-    stopped = least_armor_defense(defenses, penetration, 'd')
+    """Resolve one coherent penetration profile against the armor.
+
+    Select one coherent type by its actual wearer and armor consequences. The
+    same selected type supplies both hardness and stopping power.
+    """
+    _, hardness, stopped = armor_penetration_profile(
+        defenses, penetration, incoming_damage=damage)
     return max(0, damage - hardness), max(0, damage - stopped)
+
+
+def armor_penetration_profile(defenses, penetration, incoming_damage=0):
+    """Return the profile maximizing (wearer damage, armor damage), then order.
+
+    ``penetration`` is already in authored weapon-motion order. Candidate
+    consequences are evaluated without mutation on the same incoming damage.
+    """
+    candidates = []
+    for kind in penetration.split(','):
+        values = defenses.get(kind)
+        if not isinstance(values, Mapping) or any(type(values.get(key)) not in (int, float)
+                or values[key] < 0 for key in ('h', 'd')):
+            return None, 0, 0
+        hardness, stopped = values['h'], values['d']
+        wearer_damage = max(0, incoming_damage - stopped)
+        armor_damage = max(0, incoming_damage - hardness)
+        candidates.append({
+            'type': kind, 'hardness': hardness, 'stopping_power': stopped,
+            'wearer_damage': wearer_damage, 'armor_damage': armor_damage,
+        })
+    if not candidates:
+        return None, 0, 0
+    # max() is stable: the first authored candidate wins an exact tie.
+    selected = max(candidates, key=lambda row: (
+        row['wearer_damage'], row['armor_damage']))
+    return selected['type'], selected['hardness'], selected['stopping_power']
+
+
+def armor_penetration_comparison(defenses, penetration, incoming_damage):
+    """Return immutable-friendly evidence for the adopted consequence rule."""
+    candidates = []
+    for index, kind in enumerate(penetration.split(',')):
+        values = defenses.get(kind)
+        if not isinstance(values, Mapping) or any(type(values.get(key)) not in (int, float)
+                or values[key] < 0 for key in ('h', 'd')):
+            return ()
+        candidates.append((kind, values['h'], values['d'],
+            max(0, incoming_damage - values['d']),
+            max(0, incoming_damage - values['h']), index))
+    if not candidates:
+        return ()
+    winner = max(candidates, key=lambda row: (row[3], row[4], -row[5]))
+    return tuple((kind, hardness, stopping, wearer, armor,
+                  'selected' if row == winner else 'compared')
+                 for row in candidates
+                 for kind, hardness, stopping, wearer, armor, index in (row,))
+
+
+def armor_penetration_selection_reason(comparison):
+    """Describe which adopted priority selected the winning profile."""
+    if not comparison:
+        return 'no applicable penetration comparison'
+    best_wearer = max(row[3] for row in comparison)
+    wearer_ties = tuple(row for row in comparison if row[3] == best_wearer)
+    if len(wearer_ties) == 1:
+        return 'maximum damage passed to wearer'
+    best_armor = max(row[4] for row in wearer_ties)
+    armor_ties = tuple(row for row in wearer_ties if row[4] == best_armor)
+    if len(armor_ties) == 1:
+        return 'maximum armor durability damage among equal wearer damage'
+    return 'identical consequences; first applicable authored weapon-motion type'
 
 
 def shield_impact(damage, size, roll):
@@ -156,10 +223,31 @@ def melee_hex_occupancy_path_status(source, target, reach, path, layout):
 
 
 def melee_hex_path_status(source, target, reach, path, layout, facing=None):
-    """Resolve Being melee targetability by occupied hex, then facing."""
+    """Resolve ordinary single-hex Being melee from center to center.
+
+    The Arena hex is an occupancy and presentation reference, not a body
+    footprint. Revision 62 explicitly retains center-to-center reach for
+    ordinary single-hex Beings; the target's occupied hex is allowed in the
+    strike path, but its polygon must not replace the adopted distance test.
+    """
     from spatial.state import CartesianPosition
+    import math
     from hex_facing import FacingSector, classify_vector, validate_facing
-    status, distance = melee_hex_occupancy_path_status(source,target,reach,path,layout)
+    if (not isinstance(source, CartesianPosition)
+            or not isinstance(target, CartesianPosition)):
+        return 'unplaced', None
+    if layout.cell_at_position(target) is None:
+        return 'unplaced', math.dist(source.as_tuple(), target.as_tuple())
+    distance = math.dist(source.as_tuple(), target.as_tuple())
+    status = 'unplaced' if distance == 0 else (
+        'out_of_reach' if distance > reach else 'in_reach')
+    if status == 'in_reach':
+        if path is None:
+            status = 'unplaced'
+        elif path.intersections:
+            status = 'blocked'
+        elif path.unmodeled_entity_ids:
+            status = 'uncertain_path'
     if status != 'in_reach':
         return status, distance
     if facing is None:

@@ -681,7 +681,8 @@ def reconstruct_initial_run_spot(decoded):
         event_type=graph.data(enc_fields['event_type']), location=graph.data(enc_fields['location']),
         name=scalar_field(encounter_ref, enc_fields, 'name'),
         parent_event_id=graph.data(enc_fields['parent_event_id']), id=data[2],
-        initiated=scalar_field(encounter_ref, enc_fields, 'initiated'))
+        initiated=scalar_field(encounter_ref, enc_fields, 'initiated'),
+        attack_dc=scalar_field(encounter_ref, enc_fields, 'attack_dc'))
     source_choice_book = graph.raw_ref(enc_fields['_choice_book'])
     _need(graph.nodes[source_choice_book][0] == 'action_choice.ChoiceBook' and
           graph.raw_ref(graph.fields(source_choice_book)[1]['encounter']) == encounter_ref,
@@ -783,7 +784,7 @@ def reconstruct_initial_run_spot(decoded):
     view = QuarantinedReconstructionView(
         RECONSTRUCTION_SCHEMA, native_world.id, native_world.name, encounter.id,
         encounter.start_time, encounter.end_time, encounter.time,
-        encounter.difficulty_class, tuple(sorted(native_objects)),
+        encounter.difficulty_class, encounter.attack_dc, tuple(sorted(native_objects)),
         tuple(encounter.being_list), tuple(being_views),
         tuple(action_views), freeze_inspection_value(choice_descriptors),
         freeze_inspection_value(tuple(reservations)), rng_record[0], rng_record[1],

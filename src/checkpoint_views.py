@@ -65,6 +65,7 @@ class QuarantinedReconstructionView:
     encounter_end: float | None
     encounter_time: float
     difficulty_class: float
+    attack_dc: int
     logical_ids: tuple
     being_ids: tuple
     beings: tuple

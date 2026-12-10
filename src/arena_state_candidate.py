@@ -41,7 +41,7 @@ _ENCOUNTER_FIELDS = frozenset((
     "_physiology_registry", "_running", "_shield_allocation_choices",
     "_transactional_mode",
     "active_boundary", "awareness", "being_list", "boundary_fault", "cancelled_action_list",
-    "difficulty_class", "end_time", "event_type", "fatigue_frame_history",
+    "attack_dc", "difficulty_class", "end_time", "event_type", "fatigue_frame_history",
     "finished_action_list", "id", "initiated", "initiation", "arena_activation",
     "arena_activation_enabled", "arena_movement_activation", "last_fatigue_frame",
     "last_processed_boundary", "local_frame", "location", "map", "name",
@@ -317,13 +317,14 @@ def _validate_payload(data):
     scenario = data["scenario"]
     expected_scenario = {"universe_id", "universe_name", "library_id", "encounter_id",
                          "start_time_hex", "time_hex",
-                         "committed_boundary", "difficulty_class_hex", "initiated"}
+                         "committed_boundary", "difficulty_class_hex", "attack_dc", "initiated"}
     _require(type(scenario) is dict and set(scenario) == expected_scenario,
              "Arena scenario state is not closed")
     _require(scenario["start_time_hex"] == 0.0.hex()
              and scenario["time_hex"] == 6.0.hex()
              and scenario["committed_boundary"] == 6
              and scenario["difficulty_class_hex"] == 15.0.hex()
+             and scenario["attack_dc"] == 15
              and scenario["initiated"] is True,
              "only the fixed committed six-boundary Arena state is supported")
     for key in ("universe_id", "encounter_id"):
@@ -422,7 +423,7 @@ def _validate_payload(data):
     encounter = data["encounter"]
     expected_encounter = {
         "start_time_hex", "time_hex", "last_processed_boundary", "coordinator_time_hex",
-        "interval_start_hex", "difficulty_class_hex", "initiated", "participant_ids",
+        "interval_start_hex", "difficulty_class_hex", "attack_dc", "initiated", "participant_ids",
         "non_being_object_ids", "pending_action_ids", "finished_action_ids",
         "cancelled_action_ids", "active_boundary", "boundary_fault", "awareness",
         "choice_counter", "choice_ids", "choice_states", "reservations_empty",
@@ -447,6 +448,7 @@ def _validate_payload(data):
              and encounter["interval_start_hex"] == 6.0.hex()
              and encounter["last_processed_boundary"] == 6
              and encounter["difficulty_class_hex"] == 15.0.hex()
+             and encounter["attack_dc"] == 15
              and encounter["initiated"] is True
              and encounter["participant_ids"] == ids
              and encounter["non_being_object_ids"] == []
@@ -905,6 +907,7 @@ def _capture_payload(summary, prefix):
                 "time_hex": float(encounter.time).hex(),
                 "committed_boundary": encounter.last_processed_boundary,
                 "difficulty_class_hex": float(encounter.difficulty_class).hex(),
+                "attack_dc": encounter.attack_dc,
                 "initiated": encounter.initiated,
             }
             bindings = [{
@@ -937,6 +940,7 @@ def _capture_payload(summary, prefix):
                 "coordinator_time_hex": float(encounter._coordinator_time).hex(),
                 "interval_start_hex": float(encounter._interval_start).hex(),
                 "difficulty_class_hex": float(encounter.difficulty_class).hex(),
+                "attack_dc": encounter.attack_dc,
                 "initiated": encounter.initiated,
                 "participant_ids": list(ids),
                 "non_being_object_ids": list(encounter.non_being_object_list),

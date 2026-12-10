@@ -11,7 +11,8 @@ from types import MappingProxyType
 from archery_catalog import siege_engine_profile_for
 
 from action_calculations import (attack_hits, saving_throw, hit_outcome,
-    armor_impact, shield_impact, damage_path, check_succeeds, run_outcome,
+    armor_impact, armor_penetration_profile, shield_impact, damage_path,
+    check_succeeds, run_outcome,
     defense_succeeds, melee_path_status)
 from utils import experience_level, saving_throw_experience_modifier
 from spatial.state import CartesianPosition, SpatialState
@@ -157,6 +158,7 @@ class EvaluationSnapshot:
     motion_velocities_m_s: object = field(default_factory=lambda: MappingProxyType({}))
     pole_weapon_names: frozenset = frozenset()
     shield_allocations: tuple = ()
+    attack_dc: int = 15
 
     def entity(self, identity):
         try:
@@ -1038,6 +1040,7 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
         grapple_controls=controls, object_grips=object_grips,
         pull_object_grips=pull_object_grips,
         moving_ids=tuple(sorted(moving_ids)),
+        attack_dc=freeze(ed['attack_dc']),
         motion_velocities_m_s=MappingProxyType({} if _stage is None else
             {key: freeze(value) for key,value in _stage.motion_velocities_m_s.items()}),
         pole_weapon_names=frozenset(
@@ -2060,7 +2063,7 @@ def resolve_targeted_throw_arrival(snapshot, flight, projectile_id, rng):
                     attack = 'normal'
                 else:
                     attack = hit_outcome(
-                        snapshot.difficulty + flight.range_dc_adjustment,
+                        snapshot.attack_dc + flight.range_dc_adjustment,
                         rng.roll,
                         lambda roll, difficulty: attack_hits(
                             roll, flight.attack_bonus, 0, difficulty),
@@ -2149,11 +2152,12 @@ def resolve_targeted_throw_arrival(snapshot, flight, projectile_id, rng):
                        'colossal': -16}.get(target.data.get('size_category'), 0)
     moving_adjustment = 2 if target.id in snapshot.moving_ids else 0
     source_adjustment = 4 if flight.source_moving else 0
-    dc = (snapshot.difficulty + flight.range_dc_adjustment + posture_adjustment
+    dc = (snapshot.attack_dc + flight.range_dc_adjustment + posture_adjustment
           + size_adjustment + moving_adjustment + source_adjustment)
     target_defense = target.data.get('strategy', {}).get('defense', 0)
     rng.action_id = flight.source_action_id
-    from action_calculations import attack_hits, hit_outcome, saving_throw, armor_impact, shield_impact
+    from action_calculations import (attack_hits, hit_outcome, saving_throw,
+        armor_impact, armor_penetration_profile, shield_impact)
     from utils import experience_level, saving_throw_experience_modifier
     def hits(roll, difficulty):
         return attack_hits(roll, flight.attack_bonus, target_defense, difficulty)
@@ -2751,8 +2755,10 @@ def _combat(snapshot, action, rng, dependencies, *, pole_set_charge=False,
                 armor_check_penalty = (actor.data.get('armor_check_penalty', 0)
                     if action.data.get('event_type') == 'stun' else 0)
                 action_attack_strategy = action.data['strategy']['attack']
-                attack_total = (skill_bonus
-                    + action_attack_strategy - priority_penalty - offhand_penalty
+                # Combat/weapon skill ranks already contributed to the
+                # Strategy pool when the Action was declared.  R78's Attack
+                # Roll procedure forbids adding them again here.
+                attack_total = (action_attack_strategy - priority_penalty - offhand_penalty
                     - armor_check_penalty
                     - buckler_penalty
                     + feint_bonus + pin_bonus
@@ -2761,11 +2767,16 @@ def _combat(snapshot, action, rng, dependencies, *, pole_set_charge=False,
                 defense_total = target_defense + parry_bonus
                 roll_total = roll - block_penalty - yield_penalty
                 effective_dc = dc - adjustment
+                final_attack_roll = roll_total + attack_total
                 resolution_parameters.update({
+                    'base_attack_dc': dc,
+                    'circumstantial_attack_dc_adjustment': -adjustment,
+                    'effective_attack_dc': effective_dc,
                     'attack_roll_after_block_and_yield': roll_total,
                     'attacker_skill_rank': skill_bonus,
                     'attack_strategy': action_attack_strategy,
                     'attack_effective_total': attack_total,
+                    'final_modified_attack_roll': final_attack_roll,
                     'multiple_action_priority_penalty': priority_penalty,
                     'offhand_penalty': offhand_penalty,
                     'armor_check_penalty': armor_check_penalty,
@@ -2779,6 +2790,7 @@ def _combat(snapshot, action, rng, dependencies, *, pole_set_charge=False,
                     'defender_effective_total': defense_total,
                     'fatigue_ability_adjustment': adjustment,
                     'effective_difficulty': effective_dc,
+                    'attack_roll_succeeds': (final_attack_roll - defense_total >= effective_dc),
                     'attack_defense_margin': (roll_total + attack_total
                         - defense_total - effective_dc),
                 })
@@ -2798,7 +2810,7 @@ def _combat(snapshot, action, rng, dependencies, *, pole_set_charge=False,
                 else:
                     adjustment = actor.data['fatigue_adjustments'][actor.data['fatigue_level']]['ability_adjustment']
                     roll = rng.roll('1d20')
-                    succeeded = adjustment is not None and hits(roll, snapshot.difficulty)
+                    succeeded = adjustment is not None and hits(roll, snapshot.attack_dc)
                     outcome = 'success' if succeeded else 'failure'
                     resolution_parameters.update({
                         'feint_check_performed': True,
@@ -2847,7 +2859,7 @@ def _combat(snapshot, action, rng, dependencies, *, pole_set_charge=False,
                     if attack_roll[0] is None and dice == '1d20':
                         attack_roll[0] = value
                     return value
-                outcome = hit_outcome(snapshot.difficulty, combat_roll, hits,
+                outcome = hit_outcome(snapshot.attack_dc, combat_roll, hits,
                     lambda dc: save(target, dc), lambda dc: save(actor, dc))
             stun_success = False
             if action.data.get('event_type') == 'stun' and outcome in ('normal','critical','fatal'):
@@ -2857,7 +2869,7 @@ def _combat(snapshot, action, rng, dependencies, *, pole_set_charge=False,
                 threat = raw is not None and raw >= 20 - ((trained or 0) // 2)
                 immune = (target.data.get('immunities', {}).get('critical hits') is True
                           or target.data.get('immunities', {}).get('critical') is True)
-                eligible = snapshot.difficulty <= 20 and not immune
+                eligible = snapshot.attack_dc <= 20 and not immune
                 if outcome != 'fatal' and threat and eligible:
                     stun_save = saving_throw(rng.roll('1d20'), 20,
                         saving_throw_experience_modifier(experience_level(target.data['experience'])))
@@ -2967,7 +2979,26 @@ def _combat(snapshot, action, rng, dependencies, *, pole_set_charge=False,
                 item = snapshot.entity(aid)
                 if item.category != 'armor':
                     raise EvaluationIntegrityError('armor identity is not armor')
+                from action_calculations import (armor_penetration_comparison,
+                    armor_penetration_selection_reason)
                 dealt, through = armor_impact(damage, item.data['defenses'], penetration)
+                selected_penetration, selected_hardness, selected_stopping = \
+                    armor_penetration_profile(item.data['defenses'], penetration,
+                                              incoming_damage=damage)
+                comparison = armor_penetration_comparison(
+                    item.data['defenses'], penetration, damage)
+                resolution_parameters.update({
+                    'armor_selected_penetration': selected_penetration,
+                    'armor_selected_hardness': selected_hardness,
+                    'armor_selected_stopping_power': selected_stopping,
+                    'armor_penetration_comparison': '; '.join(
+                        f"{kind}: wearer={wearer}, armor={armor}, "
+                        f"hardness={hardness}, stopping={stopping}, {status}"
+                        for kind, hardness, stopping, wearer, armor, status
+                        in comparison),
+                    'armor_penetration_selection_reason':
+                        armor_penetration_selection_reason(comparison),
+                })
                 effects.extend((ProtectionEffect(action.id, aid, 'armor', damage, through, True),
                                 DamageEffect(action.id, aid, dealt, 'armor')))
                 return through
@@ -3885,7 +3916,7 @@ def _object_strike(snapshot, action, rng):
         def hits(roll,dc):
             return attack_hits(roll,skill+actor.data['strategy']['attack']-priority_penalty-opposing_level,0,dc-adjustment)
         outcome=('normal' if opposing_defense else
-            hit_outcome(snapshot.difficulty,rng.roll,hits,lambda dc:True,lambda dc:True))
+            hit_outcome(snapshot.attack_dc,rng.roll,hits,lambda dc:True,lambda dc:True))
         effects=[]
         if outcome in ('normal','critical'):
             own_raw=rng.roll(f'1d{attack_die}')+action.data['strategy']['extra_damage']
@@ -4011,7 +4042,7 @@ def _object_strike(snapshot, action, rng):
     def attended_save(dc):
         return (attended and saving_throw(rng.roll('1d20'), dc,
             saving_throw_experience_modifier(experience_level(holder.data['experience']))))
-    outcome = hit_outcome(snapshot.difficulty, rng.roll, hits,
+    outcome = hit_outcome(snapshot.attack_dc, rng.roll, hits,
                           attended_save if attended else lambda dc: True,
                           lambda dc: True)
     effects = ()

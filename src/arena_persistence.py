@@ -13,16 +13,16 @@ import zlib
 from arena_native_snapshot import encode as encode_native, decode as decode_native
 
 
-SCHEMA = 'universe.generated-arena-save/14'
+SCHEMA = 'universe.generated-arena-save/15'
 MAX_BYTES = 64 * 1024 * 1024
 MAX_NATIVE_STATE_BYTES = 64 * 1024 * 1024
 MAX_ARCHIVE_ENTRIES = 4098
 MAX_ARCHIVE_CONTENT_BYTES = 64 * 1024 * 1024
 _FIELDS = frozenset(('schema','native_state_base64','session','sha256'))
-_ARCHIVE_SCHEMA = 'universe.generated-arena-portable-archive/3'
-_NATIVE_SESSION_SCHEMA = 'universe.generated-arena-native-session/2'
+_ARCHIVE_SCHEMA = 'universe.generated-arena-portable-archive/4'
+_NATIVE_SESSION_SCHEMA = 'universe.generated-arena-native-session/3'
 _NATIVE_SESSION_FIELDS = frozenset((
-    'schema', 'native_state_zlib_base64', 'session', 'sha256'))
+    'schema', 'native_state_zlib_base64', 'session', 'audio_assets', 'sha256'))
 
 
 class ArenaSaveRejected(ValueError):
@@ -123,6 +123,9 @@ def _session_record(session, native_wire):
         'encounter_mode':session._encounter_mode,
         'arena_strategies':list(session._arena_strategies),
         'authored_scenario_id':session._authored_scenario_id,
+        'attack_dc_events':[dict(row) for row in session._attack_dc_events],
+        'audio_configuration':__import__('arena_audio_configuration').configuration_manifest(
+            session._audio_configuration),
     }
 
 
@@ -137,6 +140,10 @@ def encode(session, native_inventory):
         _tree(record)
         entries={'session.json':_canonical(record), 'snapshot.json':snapshot,
                  'definitions.json':definitions}
+        unique_audio={row['sha256']:row['data']
+                      for row in session._audio_configuration.values()}
+        for digest,data in unique_audio.items():
+            entries[f'audio/{digest}.wav']=data
         for index, segment in enumerate(segments):
             entries[f'history/segment-{index:06d}.json']=segment
         _need_archive(len(entries) <= MAX_ARCHIVE_ENTRIES,
@@ -193,12 +200,15 @@ def encode_native_session(session, native_save_wire):
     if len(native_save_wire) > MAX_NATIVE_STATE_BYTES:
         raise ArenaSaveRejected('native Save payload exceeds the Arena file size limit')
     session_record = _session_record(session, native_save_wire)
+    audio_assets = {row['sha256']:base64.b64encode(row['data']).decode('ascii')
+                    for row in session._audio_configuration.values()}
     _tree(session_record)
     body = {
         'schema': _NATIVE_SESSION_SCHEMA,
         'native_state_zlib_base64': base64.b64encode(
             zlib.compress(native_save_wire, level=6)).decode('ascii'),
         'session': session_record,
+        'audio_assets': audio_assets,
     }
     wire = _canonical(dict(body, sha256=hashlib.sha256(_canonical(body)).hexdigest()))
     if len(wire) > MAX_BYTES:
@@ -312,12 +322,29 @@ def _decode_archive(wire):
     segment_names=sorted(name for name in raw if name.startswith('history/'))
     expected_names=[f'history/segment-{index:06d}.json'
                     for index in range(len(segment_names))]
-    fixed_entries={'snapshot.json','session.json'}
-    fixed_entries.add('definitions.json')
+    session=parse('session.json')
+    audio_names=sorted(name for name in raw if name.startswith('audio/'))
+    audio_manifest=session.get('audio_configuration') if type(session) is dict else None
+    try:
+        audio_hashes={row['sha256'] for row in audio_manifest.values()}
+        _need_archive(type(audio_manifest) is dict and len(audio_manifest)==4
+            and all(type(digest) is str and len(digest)==64 for digest in audio_hashes),
+            'Arena audio configuration metadata is malformed')
+    except (AttributeError,KeyError,TypeError) as exc:
+        raise ArenaSaveRejected('Arena audio configuration metadata is malformed') from exc
+    expected_audio_names={f'audio/{digest}.wav' for digest in audio_hashes}
+    fixed_entries={'snapshot.json','session.json','definitions.json'}
     _need_archive(segment_names==expected_names
         and manifest['history_segment_count']==len(segment_names)
-        and set(raw)-{'manifest.json'}==fixed_entries | set(segment_names),
+        and set(audio_names)==expected_audio_names
+        and set(raw)-{'manifest.json'}==fixed_entries | set(segment_names) | expected_audio_names,
         'Arena archive history segments are missing, duplicated or unordered')
+    audio_assets={digest:raw[f'audio/{digest}.wav'] for digest in audio_hashes}
+    try:
+        from arena_audio_configuration import validate_configuration_manifest
+        validate_configuration_manifest(audio_manifest,audio_assets)
+    except (TypeError,ValueError) as exc:
+        raise ArenaSaveRejected(f'Arena audio configuration was refused: {exc}') from exc
     snapshot_wire=raw['snapshot.json']
     definitions_wire=raw['definitions.json']
     snapshot_value=parse('snapshot.json')
@@ -361,9 +388,8 @@ def _decode_archive(wire):
         and metrics['completed_action_roots']==archive_metrics.get('completed_action_roots', 0)
         and metrics['history_segments']==len(segment_names),
         'Arena archive measured content does not match its manifest')
-    session=parse('session.json')
     return {'schema':manifest['save_schema'],'session':session,'decoded_native':inventory,
-            'native_wire':None,'manifest':manifest}
+            'native_wire':None,'manifest':manifest,'audio_assets':audio_assets}
 
 
 def decode(wire):
@@ -383,11 +409,14 @@ def decode(wire):
                 and schema not in (SCHEMA, _NATIVE_SESSION_SCHEMA)):
             raise ArenaSaveRejected(
                 f"unsupported legacy Arena save schema {schema}; expected {SCHEMA} or {_NATIVE_SESSION_SCHEMA}")
+        expected_fields = (_NATIVE_SESSION_FIELDS if type(data) is dict
+                           and data.get('schema') == _NATIVE_SESSION_SCHEMA
+                           else _FIELDS)
         if (type(data) is not dict
                 or (data.get('schema') == _NATIVE_SESSION_SCHEMA
                     and set(data) != _NATIVE_SESSION_FIELDS)
                 or (data.get('schema') != _NATIVE_SESSION_SCHEMA
-                    and (set(data) != _FIELDS or data.get('schema') != SCHEMA))):
+                    and (set(data) != expected_fields or data.get('schema') != SCHEMA))):
             raise ArenaSaveRejected('unknown Arena save schema or field set')
         payload={key:data[key] for key in data if key!='sha256'}
         if type(data['sha256']) is not str or hashlib.sha256(_canonical(payload)).hexdigest()!=data['sha256']:
@@ -430,7 +459,8 @@ def decode(wire):
         'movement_plan_base64','movement_sequence',
         'selected_entity_id','source_beings','ground_objects','ground_loadout_provenance',
         'initial_equipment_provenance','equipment_mode'}
-    required.update(('opponent_strategy', 'authored_scenario_id', 'encounter_mode', 'arena_strategies'))
+    required.update(('opponent_strategy', 'authored_scenario_id', 'encounter_mode',
+                     'arena_strategies', 'attack_dc_events', 'audio_configuration'))
     if type(s) is not dict or set(s)!=required:
         raise ArenaSaveRejected('Arena session metadata has unknown or missing fields')
     for key in ('encounter_name','player_name','player_id','opponent_id'):
@@ -531,7 +561,45 @@ def decode(wire):
         except (TypeError,ValueError,RuntimeError) as exc:
             raise ArenaSaveRejected(
                 f'embedded native Save refused for Arena restoration: {exc}') from exc
-    result={'native_wire':native_wire,'decoded_native':decoded,'session':s}
+    if segmented:
+        audio_assets=data['audio_assets']
+    else:
+        audio_wire=data.get('audio_assets')
+        if type(audio_wire) is not dict:
+            raise ArenaSaveRejected('Arena audio asset table is missing or malformed')
+        audio_assets={}
+        total_audio=0
+        for digest,encoded in audio_wire.items():
+            if type(encoded) is not str:
+                raise ArenaSaveRejected('Arena audio asset encoding is malformed')
+            try:asset=base64.b64decode(encoded,validate=True)
+            except (ValueError,TypeError) as exc:
+                raise ArenaSaveRejected('Arena audio asset encoding is invalid') from exc
+            total_audio+=len(asset)
+            if total_audio>20*1024*1024:
+                raise ArenaSaveRejected('Arena audio assets exceed the aggregate 20 MiB limit')
+            audio_assets[digest]=asset
+        try:
+            from arena_audio_configuration import validate_configuration_manifest
+            validate_configuration_manifest(s['audio_configuration'],audio_assets)
+        except (TypeError,ValueError) as exc:
+            raise ArenaSaveRejected(f'Arena audio configuration was refused: {exc}') from exc
+    events=s['attack_dc_events']
+    if type(events) is not list:
+        raise ArenaSaveRejected('Arena Attack DC event history is malformed')
+    prior_time=-1
+    previous_value=15
+    for index,event in enumerate(events,1):
+        if (type(event) is not dict or set(event)!={'sequence','time_seconds','previous_value','value'}
+                or event['sequence']!=index or type(event['sequence']) is not int
+                or type(event['time_seconds']) is not int or event['time_seconds']<prior_time
+                or type(event['previous_value']) is not int or event['previous_value']!=previous_value
+                or type(event['value']) is not int or not 0<=event['value']<=30):
+            raise ArenaSaveRejected('Arena Attack DC event history is invalid or unordered')
+        prior_time=event['time_seconds']
+        previous_value=event['value']
+    result={'native_wire':native_wire,'decoded_native':decoded,'session':s,
+            'audio_assets':audio_assets}
     if native_roots is not None:
         result['native_roots'] = native_roots
     if segmented:result['manifest']=data['manifest']

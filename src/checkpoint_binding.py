@@ -718,6 +718,7 @@ def bind_quarantined_run_boundary(decoded, projection=None):
     plan = _QuarantinedPostBoundaryPlan(
         native_universe, projection.encounter_id, 0, 1,
         graph.data(encounter_fields['difficulty_class']),
+        graph.data(encounter_fields['attack_dc']),
         graph.data(encounter_fields['name']),
         graph.data(encounter_fields['event_type']),
         graph.data(encounter_fields['location']),
@@ -1225,6 +1226,7 @@ def _materialize_quarantined_movement_native(decoded, projection=None):
                            for key, value in sorted(awareness.items()))
     plan = _QuarantinedPostBoundaryPlan(native_universe, data[2], 0, projection.boundary,
         graph.data(encounter_fields['difficulty_class']),
+        graph.data(encounter_fields['attack_dc']),
         graph.data(encounter_fields['name']), graph.data(encounter_fields['event_type']),
         graph.data(encounter_fields['location']),
         graph.data(encounter_fields['parent_event_id']),

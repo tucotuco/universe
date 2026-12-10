@@ -1,5 +1,6 @@
 import ast
 from dataclasses import replace
+import math
 import os
 from pathlib import Path
 import random
@@ -185,7 +186,7 @@ print(repr(roundtrip))
                           *(value.hex() for value in player.get_position().as_tuple())))
 
         visible = next(row for row in session.public_view()["entities"]
-                       if row["type"] == "Dagger")
+                       if row["handle"] == session._view_handles[item.id])
         session.choose_pickup({"handle": visible["handle"]})
         session.advance_one_second()
         for participant in candidate.participants:
@@ -286,7 +287,13 @@ print(repr(roundtrip))
         self.assertIsNotNone(action_activation)
         self.assertIsNone(encounter.arena_movement_activation)
         origin = candidate.arena_map.layout.cell_at_position(player.get_position())
-        destination = next(a for a in candidate.arena_map.layout.addresses() if a != origin)
+        destination = max(
+            (address for address in candidate.arena_map.layout.addresses()
+             if address != origin),
+            key=lambda address: math.dist(
+                candidate.arena_map.layout.center_position(
+                    address, z=player.get_position().z).as_tuple(),
+                player.get_position().as_tuple()))
         session.choose_destination({"column": destination.column, "row": destination.row,
                                     "rate": "sprint", "facing_policy": "turn"})
         session.advance_one_second()
