@@ -21,3 +21,6 @@ On 2026-11-20, [U-ACT-FULL-003-PLAYABLE-ARCHERY-RULES.md](U-ACT-FULL-003-PLAYABL
 On 2026-11-22, the [U-ACT-FULL-003 playable-delivery and report-archive assignment](U-ACT-FULL-003-PLAYABLE-DELIVERY-AND-REPORT-ARCHIVE.md) was superseded before acceptance by the Arena playability and Encounter consolidation assignment. It is preserved as **SUPERSEDED / NOT ACCEPTED**; its engineering report remains active and unaccepted. The U-ACT-FULL-003 program remains ACTIVE/PARTIAL.
 
 On 2026-12-07, the popup-state-and-attack-replacement assignment superseded the previous top-level assignments for U-ACT-FULL-003 and the closed U-GEO-DOC-001/U-OPS-001 documentation assignments. Their original bytes were moved without rewriting; the current assignment and consolidated report record each SHA-256 and disposition. Archival does not certify acceptance of the superseded U-ACT assignments, and the program remains ACTIVE until coordinator/owner acceptance.
+
+
+On 2026-12-10, the completed PT-107–PT-114 scenario-00 owner-workflow correction assignment was archived verbatim under the arena-preview-1 release-checkpoint assignment. Its SHA-256 is `f74515b753fd45ae00103b90ba3e4f4ef4e3f6749459daa577dd937e9ddeeb51`; the preview assignment remains active pending owner review.

@@ -10,7 +10,7 @@ Revision 61 remains the adopted baseline with the effective supplements listed a
 
 **Historical implementation/adoption packet (R71 now governs adopted items): [Arena hands and equipment](../design/U-ACT-FULL-003-arena-equipment-adoption-packet-2026-11-22.md).
 
-**Historical proposal:** [Proposed physical archery revision and integrated Bows/Ammunition Tables](proposed-archery-revision-2026-11-20.md). R72 supersedes its projectile attack-roll and trajectory mechanics only where explicitly stated. Its unrelated proposed table changes remain unadopted. See the [current Phase 3 report](../reports/U-ACT-FULL-003-phase3-playtest-delivery-report.md) for present delivery status; the archived [physical-projectile revision report](../reports/archive/U-ACT-FULL-003-physical-projectile-revision-report.md) is historical evidence.
+**Historical proposal:** [Proposed physical archery revision and integrated Bows/Ammunition Tables](proposed-archery-revision-2026-11-20.md). R72 supersedes its projectile attack-roll and trajectory mechanics only where explicitly stated. Its unrelated proposed table changes remain unadopted. See the [current Phase 3 report](../reports/U-ACT-FULL-003-phase3-arena-preview-1-release-report.md) for present delivery status; the archived [physical-projectile revision report](../reports/archive/U-ACT-FULL-003-physical-projectile-revision-report.md) is historical evidence.
 
 ## Compact package — latest of each document type
 
