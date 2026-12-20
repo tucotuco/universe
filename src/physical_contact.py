@@ -9,7 +9,8 @@ def _history_effects(being):
     history = object.__getattribute__(being, '__dict__').get('_atomic_target_history')
     if history is None:
         history = []
-    if type(history) is not list:
+    from native_live_history import AppendOnlyHistory
+    if type(history) not in (list, AppendOnlyHistory):
         raise ValueError('native Target history is unavailable for physical contact state')
     rows = []
     for record in history:
@@ -23,50 +24,85 @@ def _history_effects(being):
         row[2].state_id, precedence[row[2].operation], row[1])))
 
 
-def active_contact_state(encounter):
-    """Fold only committed, Target-owned typed effects; no live-state replay."""
-    objects = encounter.universe.object_registry.object_instances
-    grips, controls = {}, {}
+def _apply_contact_rows(projection, target_id, boundary, incoming):
+    grips={row[0]:row for row in projection[0]}
+    controls={row[0]:row for row in projection[1]}
+    rows=[]
+    for identified in incoming:
+        if type(identified) is tuple and len(identified)==2:
+            identity,effect=identified
+        else:
+            effect=getattr(identified,'effect',None)
+            identity=getattr(identified,'identity',None)
+        if type(effect) is GrappleStateEffect:
+            rows.append((boundary,identity,effect))
+    precedence={'establish':0,'transition':1,'maintain':2,'set':3,'release':4}
+    for at,identity,effect in sorted(rows,key=lambda row:(row[0],row[2].kind,
+            row[2].state_id,precedence[row[2].operation],row[1])):
+        if effect.target_id != target_id:
+            raise ValueError('Grapple effect is stored under a different Target')
+        if effect.kind=='posture':continue
+        table=grips if effect.kind=='grip' else controls
+        if effect.operation=='establish':
+            table[effect.state_id]=(effect.state_id,effect.actor_id,effect.target_id,
+                effect.hand,at,effect.next_check)
+            if effect.kind=='control':table[effect.state_id]+=(effect.position or 'standing',)
+        elif effect.operation=='maintain':
+            prior=table.get(effect.state_id)
+            if prior is None:raise ValueError('maintenance effect has no established native state')
+            table[effect.state_id]=(*prior[:5],effect.next_check)
+            if effect.kind=='control':
+                table[effect.state_id]+=(effect.position if effect.position is not None
+                    else (prior[6] if len(prior)>6 else 'standing'),)
+        elif effect.operation=='transition':
+            prior=table.get(effect.state_id)
+            if prior is None or effect.kind!='control' or effect.position is None:
+                raise ValueError('position transition has no established Grapple control')
+            table[effect.state_id]=(*prior[:5],effect.next_check,effect.position)
+        elif effect.operation=='release':table.pop(effect.state_id,None)
+        else:raise ValueError('unknown native Grapple state transition')
+    return (tuple(grips[key] for key in sorted(grips)),
+            tuple(controls[key] for key in sorted(controls)))
+
+
+def _fold_contact_history(encounter):
+    """One-time integrity checked reconstruction at native activation/restore."""
+    projection=((),())
+    objects=encounter.universe.object_registry.object_instances
     for target_id in encounter.being_list:
         being = objects.get(target_id)
         if being is None:
             raise ValueError('Encounter Target identity is missing')
         for boundary, identity, effect in _history_effects(being):
-            if effect.target_id != target_id:
-                raise ValueError('Grapple effect is stored under a different Target')
-            if effect.kind == 'posture':
-                continue
-            table = grips if effect.kind == 'grip' else controls
-            if effect.operation == 'establish':
-                table[effect.state_id] = (effect.state_id, effect.actor_id,
-                    effect.target_id, effect.hand, boundary, effect.next_check)
-                if effect.kind == 'control':
-                    table[effect.state_id] += (effect.position or 'standing',)
-            elif effect.operation == 'maintain':
-                prior = table.get(effect.state_id)
-                if prior is None:
-                    raise ValueError('maintenance effect has no established native state')
-                table[effect.state_id] = (*prior[:5], effect.next_check)
-                if effect.kind == 'control':
-                    table[effect.state_id] += (effect.position if effect.position is not None
-                        else (prior[6] if len(prior)>6 else 'standing'),)
-            elif effect.operation == 'transition':
-                prior = table.get(effect.state_id)
-                if prior is None or effect.kind != 'control' or effect.position is None:
-                    raise ValueError('position transition has no established Grapple control')
-                table[effect.state_id] = (*prior[:5], effect.next_check, effect.position)
-            elif effect.operation == 'release':
-                table.pop(effect.state_id, None)
-            else:
-                raise ValueError('unknown native Grapple state transition')
-    return tuple(grips[key] for key in sorted(grips)), tuple(controls[key] for key in sorted(controls))
+            projection=_apply_contact_rows(projection,target_id,boundary,
+                ((identity,effect),))
+    return projection
+
+
+def active_contact_state(encounter):
+    """Return the indexed live contact state; rebuild only before activation."""
+    from native_live_history import encounter_index
+    cached=encounter_index(encounter,'physical_contact_projection')
+    if cached is not None:return cached
+    return _fold_contact_history(encounter)
+
+
+def advance_contact_state(encounter, target_candidates, boundary):
+    projection=active_contact_state(encounter)
+    for target_id,target in sorted(target_candidates.items()):
+        projection=_apply_contact_rows(projection,target_id,boundary,target.incoming)
+    return projection
 
 
 def active_object_grip_state(encounter):
     """Fold committed Object-owned receipts and retain only exact live custody."""
+    from object import ObjectInstance
+    from being import BeingInstance
     objects=encounter.universe.object_registry.object_instances
     active={}
     for object_id,obj in objects.items():
+        if type(obj) is BeingInstance or not isinstance(obj,ObjectInstance):
+            continue
         history=object.__getattribute__(obj,'__dict__').get('_atomic_target_history',[])
         for record in history:
             state=getattr(record,'state',None)
@@ -110,12 +146,14 @@ def active_pull_object_grip_state(encounter, object_ids=None):
     Each row is ``(object_id, grip_id, puller_id, hand, location_m, boundary)``.
     These receipts are deliberately independent of held-weapon custody/Wrest.
     """
+    from object import ObjectInstance
+    from being import BeingInstance
     objects = encounter.universe.object_registry.object_instances
     active = {}
     candidate_ids = objects if object_ids is None else object_ids
     for object_id in candidate_ids:
         obj = objects.get(object_id)
-        if obj is None:
+        if obj is None or type(obj) is BeingInstance or not isinstance(obj,ObjectInstance):
             continue
         history = object.__getattribute__(obj, '__dict__').get(
             '_atomic_target_history', ())
@@ -198,6 +236,11 @@ def successful_touch(encounter, action_id, actor_id, target_id):
             or action_id not in encounter.finished_action_list
             or action.resolution is None or action.resolution.outcome != 'touched'):
         return False
+    from native_live_history import encounter_index
+    sources = encounter_index(encounter, 'arena_action_sources')
+    latest = None if sources is None else sources.get(('touch', actor_id))
+    if latest == (action.start_time, action.id, 'touched'):
+        return True
     from atomic_publication import PublishedInterval
     records = [r for r in encounter._atomic_interval_history
                if type(r) is PublishedInterval and r.committed
@@ -226,6 +269,11 @@ def trip_contact_kind(encounter, action_id, actor_id, target_id):
         return None
     if not valid:
         return None
+    from native_live_history import encounter_index
+    sources = encounter_index(encounter, 'arena_action_sources')
+    latest = None if sources is None else sources.get(('trip', actor_id, target_id))
+    if latest == (action.end_time, action.id, action.resolution.outcome):
+        return kind
     from atomic_publication import PublishedInterval
     return kind if any(type(record) is PublishedInterval and record.committed
         and record.boundary == action.end_time and action_id in record.action_ids

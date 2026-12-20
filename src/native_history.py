@@ -154,6 +154,9 @@ def _plain(value, depth=0, active=None):
                     [_plain(item, depth + 1, active) for item in value]}
         finally:
             active.remove(identity)
+    from native_live_history import AppendOnlyHistory, HistoryPrefixView
+    if type(value) in (AppendOnlyHistory,HistoryPrefixView):
+        return {"$tuple": [_plain(item,depth+1,active) for item in value]}
     if type(value) in (set, frozenset):
         rows = [_plain(item, depth + 1, active) for item in value]
         rows.sort(key=_canonical)
@@ -554,12 +557,13 @@ def _project_authenticated_boundary(encounter, receipt):
             raise NativeHistoryRejected("new native Target owner differs from its receipt")
         storage = object.__getattribute__(obj, "__dict__").get(
             "_atomic_target_history")
-        if type(storage) is not list:
+        from native_live_history import AppendOnlyHistory
+        if type(storage) not in (list, AppendOnlyHistory):
             raise NativeHistoryRejected("new native Target history is unavailable")
-        row = next((candidate for candidate in reversed(storage)
-                    if type(candidate) is TargetIntervalRecord
-                    and candidate.encounter_id == encounter.id
-                    and candidate.boundary == receipt.boundary), None)
+        # Publication appends a Target row at the boundary represented by
+        # each target anchor, so validate the immutable tail directly instead
+        # of searching the Target's historical prefix on every commit.
+        row = storage[-1] if storage else None
         if (row is None or id(row) != anchor[4]
                 or fingerprint(row) != anchor[5]
                 or type(row.state) is not TargetCandidate
@@ -651,9 +655,10 @@ def _arena_observer_context(encounter, latest_boundary):
             "_arena_perception_ledger")
         if ledger is None:
             continue
+        from native_live_history import AppendOnlyHistory
         if (type(ledger) is not ArenaPerceptionLedger
                 or ledger.observer_id != owner_id
-                or type(ledger._history) is not list):
+                or type(ledger._history) not in (list, AppendOnlyHistory)):
             raise NativeHistoryRejected("Arena perception ledger owner or storage differs")
         ledgers[owner_id] = ledger
 
@@ -2101,13 +2106,17 @@ def _append_committed(log, encounter, *, recorder_owned, cache=None):
         raise NativeHistoryRejected("history belongs to another logical Encounter")
     history = encounter.__dict__.get("_atomic_interval_history")
     expected = log["latest_boundary"] + 1
-    if type(history) is not list or not history:
+    from native_live_history import AppendOnlyHistory
+    if type(history) not in (list, AppendOnlyHistory) or not history:
         raise NativeHistoryRejected("native committed receipt is missing")
     receipt = history[-1]
     if (type(receipt) is not atomic_publication.PublishedInterval
             or receipt.encounter_id != encounter.id or receipt.boundary != expected
             or encounter.time != expected or encounter.last_processed_boundary != expected):
-        raise NativeHistoryRejected("there is no next committed boundary to append")
+        raise NativeHistoryRejected(
+            "there is no next committed boundary to append "
+            f"(expected={expected}, receipt={getattr(receipt, 'boundary', None)}, "
+            f"time={encounter.time}, processed={encounter.last_processed_boundary})")
     issued = atomic_publication._COMMITTED_RECEIPTS.get(id(receipt))
     if (issued is None or issued[0]() is not receipt or issued[1]() is not encounter
             or issued[2] != fingerprint(receipt)):
@@ -2393,7 +2402,13 @@ class NativeHistoryRecorder:
             # Parse that authenticated canonical byte string for a detached
             # caller copy without validating the same immutable log a second
             # time; untrusted input still enters through decode().
-            return json.loads(encode(self._log).decode('ascii'))
+            encoded = encode(self._log)
+            # encode performs the full canonical chain validation required
+            # before a durable Save. A restored older-but-supported history
+            # may now enter the O(1)-prefix recorder path after this explicit
+            # exhaustive validation succeeds.
+            self._full_chain_append = False
+            return json.loads(encoded.decode('ascii'))
 
 
 def has_recorder(encounter):
@@ -2451,15 +2466,11 @@ def record_committed_boundary(encounter, *, initial_schedule=None,
                 updated = _append_committed_from_recorder(
                     recorder._log, encounter, cache)
                 next_cache = cache
-            # Validate every Action boundary. Recorder-owned appends validate
-            # each new authenticated row and its anchors; a full-chain pass at
-            # every 32nd quiet second repeatedly rescanned the same factual
-            # prefix during long preparations. Save/export still validates
-            # the complete history before publication.
+            # Recorder-owned append validation covers the exact new receipt,
+            # Target anchors and cache transition. The full-history validator
+            # remains on explicit Save/export and must not run inside ordinary
+            # publication, where it would rescan the sealed prefix.
             expected = updated["latest_boundary"]
-            if (not recorder._full_chain_append and
-                    encounter.__dict__["_atomic_interval_history"][-1].action_ids):
-                validate(updated)
             if recorder._full_chain_append:
                 recorder._initialize_append_cache(updated)
                 recorder._full_chain_append = False
@@ -2491,6 +2502,11 @@ def record_committed_disarm_landing(encounter):
     """
     with _RECORDER_LOCK:
         recorder = _RECORDERS.get(encounter)
+        if recorder is not None:
+            encounter._choice_book._lan_record(
+                'disarm-history', (encounter, recorder, recorder._log,
+                    recorder._append_cache, recorder._initial_digest, recorder.failure,
+                    _INITIAL_SCHEDULES.get(encounter)))
     if recorder is None:
         return
     try:
@@ -2538,6 +2554,21 @@ def record_committed_disarm_landing(encounter):
         # advanced safely.
         with _RECORDER_LOCK:
             recorder.failure = f"{type(exc).__name__}: {exc}"
+
+
+def _restore_lan_disarm_history(encounter, recorder, log, cache, digest, failure, schedule):
+    """Restore the former recorder pointers without copying log history."""
+    with _RECORDER_LOCK:
+        if _RECORDERS.get(encounter) is not recorder:
+            raise NativeHistoryRejected("LAN Disarm landing recorder changed during resolution")
+        recorder._log = log
+        recorder._append_cache = cache
+        recorder._initial_digest = digest
+        recorder.failure = failure
+        if schedule is None:
+            _INITIAL_SCHEDULES.pop(encounter, None)
+        else:
+            _INITIAL_SCHEDULES[encounter] = schedule
 
 
 def validate(log):

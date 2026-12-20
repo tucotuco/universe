@@ -1,0 +1,1297 @@
+{
+  "excluded_categories": [
+    "docs/assignments/**",
+    "docs/reports/**",
+    "docs/handoffs/**",
+    "TASKS.md",
+    "workspace/encounter-playtest/scenarios/01-16",
+    "workspace/projectile-playtest/**",
+    "untracked or ignored owner data",
+    ".git and caches",
+    "NPC Generator source"
+  ],
+  "format": "universe-arena-release-snapshot-source-manifest-v1",
+  "generated_manifest_self_excluded": true,
+  "generated_release_notes_sha256": "5ec19f6e7c053daedfd1febd0481d39d5b864f3e06bd40b1e8439fba1ba3928a",
+  "implementation_checkpoint": "d8e4e72d36f6d785cc50a3341fdd34a7af0aa9ae",
+  "parent_required": "aa7804ae47bc700d218a98b08f72e671614b2214",
+  "release_tag": "arena-preview-2",
+  "snapshot_files": {
+    "LICENSE": {
+      "git_blob": "261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64",
+      "mode": "100644",
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+    },
+    "README.md": {
+      "git_blob": "37f61f7b5361b0b470dc7f7c2c0735f17b0e0ec7",
+      "mode": "100644",
+      "sha256": "c4b7e3884b42618244eb774f81733055c254f149ba600b9dfd776573b47d0e10"
+    },
+    "docs/history/universe4-authoritative-decisions-2026-10-27.md": {
+      "git_blob": "a4d0758557df43c8b74159270c497aaeee4ce7db",
+      "mode": "100644",
+      "sha256": "65539e8eef0e4a56601f0811ca2c1d262c696fbc7372d17335510f73e749ee44"
+    },
+    "docs/releases/arena-preview-1.md": {
+      "git_blob": "d7839179031ce86be7251b5bd06f13ab1e4fceb2",
+      "mode": "100644",
+      "sha256": "5a106857dda2440da83dbf0a5d4dd38f779f227f569b52894b5fb4819c74174b"
+    },
+    "examples/ai_encounter.py": {
+      "git_blob": "4967544f1572786ae65506130eaec5fac46f2570",
+      "mode": "100644",
+      "sha256": "35d7f885ea3c39b27af4c3cdd2964b3d52333057a5424e4c6c74c5f809e3024a"
+    },
+    "examples/ancestor_reproduction_on_demand.py": {
+      "git_blob": "83756f1595757f16a6807139a5a02c1f38b490cc",
+      "mode": "100644",
+      "sha256": "4311a8c9f9409420b8e2b1318a8ab47003932ec007b57ca875655702bef44ab9"
+    },
+    "examples/arena_assets/audio/ASSET-CREDITS.md": {
+      "git_blob": "654e6762fd189e86fc442304344d4ce41eef9665",
+      "mode": "100644",
+      "sha256": "8063f42683723e0d891cee86c4c2e9cab8b0bc840c08c46cc82623bd6734a411"
+    },
+    "examples/arena_assets/audio/arena-below-zero.wav": {
+      "git_blob": "63e3c173cc0669f4e6936f3a831fd8a1f4b8f06b",
+      "mode": "100644",
+      "sha256": "03873d4bcf566e3b7e5f39697f29c7cc21f80bb6288bd100b9cedd609151ca9a"
+    },
+    "examples/arena_assets/audio/arena-hit.wav": {
+      "git_blob": "d0e29561fee83e28d4e0630dd36cc775c54500fd",
+      "mode": "100644",
+      "sha256": "a54edeffb8a801b527762db669eb84567cf9f07c55248eeca7fc676bfb9065e9"
+    },
+    "examples/arena_assets/audio/player-below-zero.wav": {
+      "git_blob": "a76736e35c0ec5c69b5e6c18ff6bc3297d2f0214",
+      "mode": "100644",
+      "sha256": "02c1728f4a5bb6e97f59ca39131279ae2f6ad08fb0391a3f839da05e2fbf9d19"
+    },
+    "examples/arena_assets/audio/player-hit.wav": {
+      "git_blob": "1a4794c362b75ab08643ee4ecadc2cba23b46384",
+      "mode": "100644",
+      "sha256": "618f22a601b86604f072fede3d8fd000ae809f5c48194baee139adb39d11b51f"
+    },
+    "examples/arena_history_admission.py": {
+      "git_blob": "9197777d52f71a13cab4b12fe54dccc1b0430158",
+      "mode": "100644",
+      "sha256": "86cb2aab48f4ec3e7798a4f3a67aeac6f03d8611f7d70342b0748d236043490b"
+    },
+    "examples/arena_history_prefix.py": {
+      "git_blob": "2295dc59badfbc404b8c587801124f3698824a50",
+      "mode": "100644",
+      "sha256": "92a71c8ac8a3e7214d66c92d4bcb5212a99a90318918e8647c474091febc9765"
+    },
+    "examples/arena_initialization.py": {
+      "git_blob": "7970355c10765574d1f7466b195eef26e531b5c0",
+      "mode": "100644",
+      "sha256": "b510dc9f560b238aa1f22eb50596e01482b41030b6bd0ff9d7b1bede39d71c13"
+    },
+    "examples/arena_lan.py": {
+      "git_blob": "5c04b5d416d23892f547f38e83a020211f82f53b",
+      "mode": "100644",
+      "sha256": "5cb5f4f04c44f9f35923eea1c778e1aff935930233157d8472684c128416c6df"
+    },
+    "examples/arena_profiles/starter-ground-equipment.json": {
+      "git_blob": "8d4b19ab74f7b5843d93d86f7b7180d77a8bd5ac",
+      "mode": "100644",
+      "sha256": "db0b4304518fcf5122a202720727657ba09a8900fd400369832cce9cce694fcd"
+    },
+    "examples/arena_state_admission.py": {
+      "git_blob": "38cd78797ad8ead833600cd4275b14490f57c78c",
+      "mode": "100644",
+      "sha256": "8dc1fa0e9f540e56deaf431e774a3ef6d27c1f193785cef54a14e03fdd897d9b"
+    },
+    "examples/arena_state_candidate.py": {
+      "git_blob": "76eb9ef3efa2e259abcb8b2167dc38ff7378a31e",
+      "mode": "100644",
+      "sha256": "913201d6ccdc17059f2cbd7a972ed31ffd4dd2360bdefbb54e0d92287000634c"
+    },
+    "examples/arena_trusted_continuation.py": {
+      "git_blob": "9b3811b82da436b613c829af996c565c639b2e35",
+      "mode": "100644",
+      "sha256": "dcab817644fc2500d6a056de786ca781a4ed37a073dfefa1c826fbdbea9fb44c"
+    },
+    "examples/arena_web.py": {
+      "git_blob": "6ae40b571372d985cfaee2b274eda3058f530a8d",
+      "mode": "100644",
+      "sha256": "4098d645deb7e746b02af8a77dcde09780b140091fb4521702e8f8cf6371df5e"
+    },
+    "examples/armed_duel.py": {
+      "git_blob": "c5a96b3630b1cf38a9eba8cb2f3985249cd2377a",
+      "mode": "100644",
+      "sha256": "af2968c8c72e22eeb7db3e1290741ad3310e347ff788d10ef367c12a76594066"
+    },
+    "examples/benchmark_r75_generated_siege_history.py": {
+      "git_blob": "816b6dcda80f62360986367512273ddc6479b3a1",
+      "mode": "100644",
+      "sha256": "0080f23e22b40e1b1ed6a9f7b40a64310f99cadd4fa783510d9582339ce564cd"
+    },
+    "examples/benchmark_r75_siege_history.py": {
+      "git_blob": "9d44e69bf58ae2d8d7e54040c2ab2b52681b927a",
+      "mode": "100644",
+      "sha256": "7af5e7e8d34cdd19ee5638a2334a15c850f0e306ae09b714d4a73efb6b80d759"
+    },
+    "examples/conditional_group_refinement.py": {
+      "git_blob": "41a7dceb7bd9302a61da6ada895c34f32de041c1",
+      "mode": "100644",
+      "sha256": "8644248f119afeaedc19d60636ccf07d5bcd83b92f83fedfd3e0d7cc38a2e15e"
+    },
+    "examples/correlated_group_attributes.py": {
+      "git_blob": "b1f5201b17a64ab7ae4a42be244e2c2146e24168",
+      "mode": "100644",
+      "sha256": "9a2d8100157469d495b4168a2a34343dfe8f4961612e81d8e3ce1bd1706b5be8"
+    },
+    "examples/encounter_delta_headless.py": {
+      "git_blob": "d654cf82ffdef03e7d230793160c612925e7cb61",
+      "mode": "100644",
+      "sha256": "19424d9391066862aa9ce6ac5277ff787ce137ff7fcbfbe64f10f59e68024af1"
+    },
+    "examples/evolving_group_composition.py": {
+      "git_blob": "57c7ec7515380f640b97a4eaa8d4c6944b04538b",
+      "mode": "100644",
+      "sha256": "5ec893042ae913e91f3817fc1e5075b77c44c32eeb91be21fa1728c76ab73e2a"
+    },
+    "examples/experimental_archery_native.py": {
+      "git_blob": "7ab22d9dd7c6466806d42282554af2c9b7cf38d9",
+      "mode": "100644",
+      "sha256": "5d7442ddd151a4a925e89751f96f1b64c416253a087cf8553668632f92d031a8"
+    },
+    "examples/first_running_encounter.py": {
+      "git_blob": "c21e56f3520f3a2ad5a7fa5d2d8ef127b196405c",
+      "mode": "100644",
+      "sha256": "51ca65f4025c1ebb4854ec9b43c946b19acc9c8ddc917432eb159668a7cf9736"
+    },
+    "examples/first_spotting_encounter.py": {
+      "git_blob": "56c73b70887a9b59f56d1bbb1e4a43916873913f",
+      "mode": "100644",
+      "sha256": "3f14940c5692ab34e3b6ac3294f1bb140d8b409a485910fd98443f23bf5b9f0e"
+    },
+    "examples/generated_arena_activation.py": {
+      "git_blob": "2d8402faaee1e6b3a63cd2cb0bc5cb1f1f227db9",
+      "mode": "100644",
+      "sha256": "4470e248e6d2f7785301b582c5b4202731edc675c2538953536dd4a766149193"
+    },
+    "examples/generated_arena_browser.py": {
+      "git_blob": "70df2132a5415da99f33d7a281d1641e316a22c4",
+      "mode": "100644",
+      "sha256": "198cdfb5c893cdd047c855d4812ed4333f17a63e937a6c4a53ff089841013ec1"
+    },
+    "examples/generated_arena_destination_movement_blocker.py": {
+      "git_blob": "7040eabca2a3d0f797a8b71767a344434f517f6f",
+      "mode": "100644",
+      "sha256": "c13de06caebc0d66c429625c32fc3e1bf756b5daa74377917d9af0fd48e04bb7"
+    },
+    "examples/generated_arena_spot_geometry.py": {
+      "git_blob": "0a03c492cce1a4b7f60115ce42a4caedb6de1a34",
+      "mode": "100644",
+      "sha256": "499026861121be2dcab311c98042fe723799ffed3edaf7e8eefc7353a68bc444"
+    },
+    "examples/geographical_designer.py": {
+      "git_blob": "706f19cdf73c3e952c2c6c68682bdb8bf73614be",
+      "mode": "100644",
+      "sha256": "680f58cac019bcced77fb8122a5c847b0525fc74918bbeb18393c6353111835d"
+    },
+    "examples/group_aggregate_consequences.py": {
+      "git_blob": "03a23479ba51fc8c9d4f4dd024c855a13ba2f1cc",
+      "mode": "100644",
+      "sha256": "296932fe819b692236900265401b4f35e3578d708fe7c7f7b1b03d70cc2d25b4"
+    },
+    "examples/group_belief_revision.py": {
+      "git_blob": "996029448483ff37e245a9c391a5811d037f7f02",
+      "mode": "100644",
+      "sha256": "5f501ed56b90dd65edaeb111c87bc4f63729eb8c8a264ec14f7f4dc4617b78d3"
+    },
+    "examples/group_inquiry_encounter.py": {
+      "git_blob": "8faddf8ffe9294cb65456b81132f39016c178a9d",
+      "mode": "100644",
+      "sha256": "de9e41b4e0d8aab3a61a2dec5d4ee9837639b85b88b323bccd01fa1613db95d0"
+    },
+    "examples/group_membership_changes.py": {
+      "git_blob": "12693470d5541a791cc72e8355071dc17052d944",
+      "mode": "100644",
+      "sha256": "7b425068f1ebe89e7cbfab419bff6d316c89382199a5797635cb42c79c089d18"
+    },
+    "examples/group_observation_encounter.py": {
+      "git_blob": "6a72faa4f944c5d319d054b224f6f3e24936fd53",
+      "mode": "100644",
+      "sha256": "988c42df5fd233ca84e1e5bc4cad06a1338396790a6d7ad4cd72926a1ba932cd"
+    },
+    "examples/group_spot_world_realization.py": {
+      "git_blob": "c712794fde0192ad07f504077245be5badd48f28",
+      "mode": "100644",
+      "sha256": "6a26ee19fd17bbaba1bde7b89089c65fa820e5fb27bb6c226a4b2c4896ab9919"
+    },
+    "examples/historical_being_realization.py": {
+      "git_blob": "6848e6f00d9720a0d3919ce6b8aa010baffac5f0",
+      "mode": "100644",
+      "sha256": "8593c3ae803613214c4245a236ae9bada819703aeeb6fc7aeea9cd74a85e0255"
+    },
+    "examples/historical_group_realization.py": {
+      "git_blob": "cf9bba2db5900375b7cdef3cc14a07423846376a",
+      "mode": "100644",
+      "sha256": "85b43a12cadebcf895892780266912e5687924030e3510e1bb39b80d7e129af5"
+    },
+    "examples/individual_across_genealogy_population_place.py": {
+      "git_blob": "3ba79994b53db5106cb33d26e0079edbf521f358",
+      "mode": "100644",
+      "sha256": "5ef96870807c3ad9a1c9853c235ebb2fd2cfdfa008f4353afb071397337ecc63"
+    },
+    "examples/inhabited_scene.py": {
+      "git_blob": "523343898587e79ecf7540222133bc6bf99c08b3",
+      "mode": "100644",
+      "sha256": "eac366cfddd650636ebe33c724533446553b677e6db6e6c8a067c36619e7d903"
+    },
+    "examples/inspect_transactional_encounter.py": {
+      "git_blob": "adbf5443068f010d4a4f9bda51ccaaba543d7540",
+      "mode": "100644",
+      "sha256": "b802dd7d08144000e23b12e0b7a688c526150c64c72a90b20673186f8aa12d3f"
+    },
+    "examples/integrated_discovery.py": {
+      "git_blob": "458baaedc85fda84208b8ebac3eb3e5c45401096",
+      "mode": "100644",
+      "sha256": "f6d2033d4c76ceabe653bce84f51ae6b94bcefb64b80f26765bf1572fd75350b"
+    },
+    "examples/integrated_encounter.py": {
+      "git_blob": "3674c7356b4e72288b4541a8ef570e5244033cc3",
+      "mode": "100644",
+      "sha256": "28f29eed0d079ba73b006b07f0f797bab142757a479ce6508e91c310325142bf"
+    },
+    "examples/interactive_discovery.py": {
+      "git_blob": "d4198684c696c2a7d6067125f5bf5964649e2132",
+      "mode": "100644",
+      "sha256": "27817f78726b78ececd2971ec3693b2858f84aea6d05957936feb5ee2f62e5ff"
+    },
+    "examples/late_tributary_designer.py": {
+      "git_blob": "c392a5f627a5f3c928f5ec088ce35bd75f06a751",
+      "mode": "100644",
+      "sha256": "8e51a76bd059192c59e1dec57e90a4a9903e6ce162e059c0b7edef00c2cc4f19"
+    },
+    "examples/legacy_reproduction_what_if.py": {
+      "git_blob": "311a9440602c1cb220f868fbba21606e78259b0d",
+      "mode": "100644",
+      "sha256": "442e5ccfd27ef98d4b42b573ab6da6b20c6dd22fc39f1bbbba840a74c36ce82e"
+    },
+    "examples/live_combat.py": {
+      "git_blob": "28470f82fc61d27a78d2fa030af18f65804ff344",
+      "mode": "100644",
+      "sha256": "8e488939a12854a6a01d9a09d5e4b445ef948e97b139295ed85ef2b41e460cb2"
+    },
+    "examples/multigenerational_reproduction_on_demand.py": {
+      "git_blob": "d2439edad5a25bde8de659a4c7301c44b43d9119",
+      "mode": "100644",
+      "sha256": "e2f837593f3aa2c5b9c76e2a6cf0f8163e3126180b0aa395e946d8a5c0dcfdf0"
+    },
+    "examples/native_headless_resume.py": {
+      "git_blob": "68d54217eefb0dbb11debd9e573fcbf5cb4376b1",
+      "mode": "100644",
+      "sha256": "ffb25402970cca02403278bd8497e78459b7879f3b859200a606fb5bdf08fa14"
+    },
+    "examples/native_persistence_scale.py": {
+      "git_blob": "efdc092f033191d2f984cbd577b3b66febecaa37",
+      "mode": "100644",
+      "sha256": "b90a2264acc63d0094a1e47671220e1dcf7e2524174fc91af91d002c4c65ccec"
+    },
+    "examples/native_throw_arena.py": {
+      "git_blob": "58e5e6c241e45ba01aebb7ef1df0b58b83f0086c",
+      "mode": "100644",
+      "sha256": "6f8a2d0a88a140715e8929c589ed8cab2ea99e781986f3ffe83cd9d66ecb0b00"
+    },
+    "examples/native_throw_concurrent_run.py": {
+      "git_blob": "ef8db69bb75d251bbdd8a2c36ba4ac14b53d7e72",
+      "mode": "100644",
+      "sha256": "0daa9f6f23ab096f1e6bc0dd4b23206159384618b95287214d17c1574c204241"
+    },
+    "examples/native_throw_spot.py": {
+      "git_blob": "230967f277ff0ec78f5460ce6543a67c37ede6bd",
+      "mode": "100644",
+      "sha256": "24ce2abb4239f1450efe7ef2274b2127fb47cf6e21b8c24ab9d2b2e8372c4646"
+    },
+    "examples/nomadic_group_experiment.py": {
+      "git_blob": "0d9379177c6ae562e9049eda8d4c4a0be88709f2",
+      "mode": "100644",
+      "sha256": "70099bd122e548157dadbaeb2160e74f0acd7539207242d3e93b74111d77926a"
+    },
+    "examples/npc_being_arena.py": {
+      "git_blob": "3d3b8412cfb79f193cba1f98530d6e086ad9d37b",
+      "mode": "100644",
+      "sha256": "cd8a3f0e72ce7efbd3fe50acf08d55345e31d21b3a07858940fe694fcf033f64"
+    },
+    "examples/npc_being_arena_web.py": {
+      "git_blob": "e8548bf844dcdc4c2a88f69a4a0532333374040f",
+      "mode": "100644",
+      "sha256": "8b4bf1abae53ab2756e14ee03daaa05a75369fa211c56ba946a08e7b6be04700"
+    },
+    "examples/npc_encounter_arena.py": {
+      "git_blob": "f9c8f41f599b2ceca9b44ba3fe34ac4735ec6651",
+      "mode": "100644",
+      "sha256": "ac8b260b2c110347aaa76d9ec7fdf276539fecd28cd217736d54e013e8efcfda"
+    },
+    "examples/npc_encounter_arena_web.py": {
+      "git_blob": "4b8a406da6d2594fad2bbbcf459b63de496215de",
+      "mode": "100644",
+      "sha256": "4a0f59d7e83bf56033fc4636fce52ad30366360c834004ce1ae4c72a7b2fe27c"
+    },
+    "examples/partial_reproduction_checkpoint_continuation.py": {
+      "git_blob": "a9feb6b2722795ce96b1640a9e3d57ed70745e5c",
+      "mode": "100644",
+      "sha256": "a295e186079b312ac4c639d4026689fc0459b9da6776d931c3e9c8f3231a6228"
+    },
+    "examples/partial_reproduction_group_membership.py": {
+      "git_blob": "cb569b9d35c71a27e9a2ad3ac372fafa3df28d99",
+      "mode": "100644",
+      "sha256": "954dafd7deef20819233cd432d72e8076deef6162fe120d08734e7c8bd9496e5"
+    },
+    "examples/physical_archery_end_to_end.py": {
+      "git_blob": "799cf0792025c2444ae8beec37c3234994c17aa2",
+      "mode": "100644",
+      "sha256": "c641441fedb109ff894878cbb979c4ec846cefbe3a8a1999758364172d6c3be7"
+    },
+    "examples/planetary_designer.py": {
+      "git_blob": "72d755bea36394d0aabb66d99ff18b5cf2742053",
+      "mode": "100644",
+      "sha256": "a17d5830ccf0fd0a6041c5d737279140b93b3450462dcd82470ef104b5fee2a9"
+    },
+    "examples/progressive_statistical_reproduction.py": {
+      "git_blob": "69686c22e963e049c5f4c76786774d95aa74b90a",
+      "mode": "100644",
+      "sha256": "f35481f6f43f374754a8a191050ed891fa60151ffbe6249ea451a733930ce1d1"
+    },
+    "examples/realization_contract_experiment.py": {
+      "git_blob": "18d3aa4265bed554210bf3702eab22f4160542e8",
+      "mode": "100644",
+      "sha256": "12bf7d31bd759f402a56b174066fb334ae015dcae8d68d9c8ba1f339c14f74fc"
+    },
+    "examples/realized_herder_encounter.py": {
+      "git_blob": "36aada53b33dac957325a603ef3b0da74275b956",
+      "mode": "100644",
+      "sha256": "2dd3025ddbbcec72ecb65b42a17747aba2884469d900014c72bda85a96aa4a58"
+    },
+    "examples/reproduction_being_checkpoint_continuation.py": {
+      "git_blob": "1339cd8741b986f029a80f3ca9435de89c0a74a8",
+      "mode": "100644",
+      "sha256": "273406bbc6f215eb1e320d54c5c1b223ad8e6f69ec61ad9566fdd140a44c7cfb"
+    },
+    "examples/reproduction_being_identity_bridge.py": {
+      "git_blob": "2b43bfb4bdc52c17c295962e0108edf95680b3a5",
+      "mode": "100644",
+      "sha256": "d89669d63122286ab93e6b6e79aff0646f60768655d4f2967df14a9d170786e1"
+    },
+    "examples/reproduction_checkpoint_continuation.py": {
+      "git_blob": "b00c53e698c44fba42828590c46bd6329a8c2a78",
+      "mode": "100644",
+      "sha256": "79973a4675a87134fe5214c06678792cde12e5455e44ec8af383535acbe3e99c"
+    },
+    "examples/statistical_reproduction_on_demand.py": {
+      "git_blob": "48d2e1c9491a72e99e903eadb9cccb7b1ba2a535",
+      "mode": "100644",
+      "sha256": "e2bb6b637c3d1fcbb7a3b6d7b00001a45f13f11e986b64c4040002c010ed7992"
+    },
+    "examples/terrain_from_watershed.py": {
+      "git_blob": "bee97cdc74be631b929799d1ec5d202ee0575799",
+      "mode": "100644",
+      "sha256": "ec536bf17656d20762cecd2ab30e1f5827fbd88726124f99cf360c69e3aee5c4"
+    },
+    "examples/transactional_group_member_spot.py": {
+      "git_blob": "7ff8081db7df5a9623010c44e384592c0a219a29",
+      "mode": "100644",
+      "sha256": "ff9f0b294dffe6b8743073367390f698598ff979758b3d2a465d2d705803caae"
+    },
+    "examples/verify_r75_generated_siege_http.py": {
+      "git_blob": "9beeef8e542b1e36d606b23caa8ed17260c30bc8",
+      "mode": "100644",
+      "sha256": "b2fdbd5fafbe0d1e58872c5e5e2419490426283c429867fdeaf1f576e54d3374"
+    },
+    "examples/watershed_designer.py": {
+      "git_blob": "10fcdac7c6ecb5abbd5b41a880f8b058c5e5631d",
+      "mode": "100644",
+      "sha256": "fc21bc1a24ce4a1715c62de89f07140bb0e9d05fb4a87eb3d93173701c2fc635"
+    },
+    "src/__init__.py": {
+      "git_blob": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+      "mode": "100644",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "src/abilities.py": {
+      "git_blob": "02614c5e4ba4e2b8d89c1a094a3267e49b2294dd",
+      "mode": "100755",
+      "sha256": "0719a5baf14fff032080732884d19b0bb6ab2abbac7a5cd87e89610ef986869e"
+    },
+    "src/action.py": {
+      "git_blob": "be41ae5fd5947a08e50aaaa934fdef9670bf2569",
+      "mode": "100755",
+      "sha256": "dc8660b4187ee257100c396b04a11d91257c79b316bc90c582deb253086c737a"
+    },
+    "src/action_calculations.py": {
+      "git_blob": "a34e64e34adc8e7d0468272d26ee035b0529e645",
+      "mode": "100644",
+      "sha256": "2510c497a05ad6ccc512d7e9ebe6990258c28d967575de00da71d1a4c3c88e2b"
+    },
+    "src/action_choice.py": {
+      "git_blob": "80bde0a8723d1933a8db2f2a1c6cd848890bd010",
+      "mode": "100644",
+      "sha256": "d892625f50f695ff8a76c411be4860434e89efc94856404b468968217f9d7169"
+    },
+    "src/action_evaluation.py": {
+      "git_blob": "d866c8e58c1e127c19a36c30e52b34b687090255",
+      "mode": "100644",
+      "sha256": "ba517dda9093b53a6103e5d34c7a26d3f84cf5daf877d82abb2937471789fe9a"
+    },
+    "src/action_settlement.py": {
+      "git_blob": "a0749022badf3292f252a026a578b5f178ecab56",
+      "mode": "100644",
+      "sha256": "a1938be0d7df4f889c00cc54fedc09713a6a74727c651d737dc6f6e9947830f2"
+    },
+    "src/actiondictionary.py": {
+      "git_blob": "773293611447b8379c57e0a18f220b70e16173ac",
+      "mode": "100755",
+      "sha256": "ae0b954ad0677fefa57c8d6ba1b2ab39041f8274eb97312407627c9b21d70709"
+    },
+    "src/activities.py": {
+      "git_blob": "d6a9f4cd48de25f3237700dea206aeab256964d3",
+      "mode": "100644",
+      "sha256": "345e754932344059ace249d05f562e28da9c91df26e28189c86c01b67e610984"
+    },
+    "src/ai_duel.py": {
+      "git_blob": "5dd05ddfff928e6a613a8a1fbd1ebe0476e0524a",
+      "mode": "100644",
+      "sha256": "00ea8fef8293b8cfa0af3a47017e18ea0dd8c0629707cf214c69d3bb85dca910"
+    },
+    "src/ancestor_generation.py": {
+      "git_blob": "6431ec90c293939c5148428060a7f76efa64cff0",
+      "mode": "100644",
+      "sha256": "b84b7ac3c2384a52a06a8ae9a293741ba5001707f9f5e6610c533363caf3725e"
+    },
+    "src/archery_catalog.py": {
+      "git_blob": "358d714e1b67248918307f51dcc293e4a5984fa2",
+      "mode": "100644",
+      "sha256": "dd5e599dab18bcc11c3f16603b23f1ff2130b67e516bbd143149845354ec77f5"
+    },
+    "src/archery_features.py": {
+      "git_blob": "86d05693fc4d76c6869a22a1863cadfc628b3c3b",
+      "mode": "100644",
+      "sha256": "9657104badcfc085b29c58c0d7011b0d0249b92301ca22a0690f8f50b27c7186"
+    },
+    "src/archery_geometry.py": {
+      "git_blob": "bd190d9da0ba446f6468cc764d63f63fbef80e49",
+      "mode": "100644",
+      "sha256": "0265a57dbda8728db032316f3e0517561ed31e036dc2d2e7a604454b71a24fa7"
+    },
+    "src/archery_physics.py": {
+      "git_blob": "fdbf447a7f55b2386d0575d064895860a8dc8932",
+      "mode": "100644",
+      "sha256": "58654f291eaade105faaae29567deaf869d7dfb7e75cfb82af725c624572f657"
+    },
+    "src/arena_audio_configuration.py": {
+      "git_blob": "d5c7c943f58d7649153cb0472488bb4f03030db3",
+      "mode": "100644",
+      "sha256": "f0e50288bce1eb0a2ff4dc11e47ef4022c3b1fc45cd233a8c0a7d9d21bb5b453"
+    },
+    "src/arena_authored_archery_scenario.py": {
+      "git_blob": "7d752a34b32f0f5b25142305aabdd97f12afb7d0",
+      "mode": "100644",
+      "sha256": "1c2da90da960b6c45674563dbc23fbcf054229992a855b977e3aba29f4eaeb6d"
+    },
+    "src/arena_authored_deflect_scenario.py": {
+      "git_blob": "c6e84a984e5bfda93f78ac71e65c26e88a21c1f6",
+      "mode": "100644",
+      "sha256": "f054fb8eb9ffaf696c668565be20ef7a24ddc703a87a56c9b0c5b7f3374abd29"
+    },
+    "src/arena_authored_draw_scenario.py": {
+      "git_blob": "3985ff7bbeffba62d0f778eedf1a531f4343abf9",
+      "mode": "100644",
+      "sha256": "98f995332931f9ddcf59801e2de850153939af5ca568dcfcf9b2ab14097680cd"
+    },
+    "src/arena_authored_pull_scenario.py": {
+      "git_blob": "5d612b57df4042bb664bb0e3ef98e770046b1c4f",
+      "mode": "100644",
+      "sha256": "eaeba218f32c5a234a5b313d5fa16fe6223b1daf9392ec5f7af96b5bbf1d9393"
+    },
+    "src/arena_authored_rope_tug_scenario.py": {
+      "git_blob": "6161943cbb60068f49e5e26282796f1ebcd7b401",
+      "mode": "100644",
+      "sha256": "8e2147427315d856f6832ee285a674ee8d2b72d1d2f39d6f846f916b7904953d"
+    },
+    "src/arena_authored_siege_scenario.py": {
+      "git_blob": "e8f40970bdbdd226cd883051a5c9e2ddbd4a242b",
+      "mode": "100644",
+      "sha256": "f487c6379d6340d17c177a0090bd42fc8f4a0fbfec5f5eb2f28419c10c49e62d"
+    },
+    "src/arena_authored_spot_scenario.py": {
+      "git_blob": "28de5aec86f850236d5d9cd4c5e4eac7b970395a",
+      "mode": "100644",
+      "sha256": "40db1ed30ad5d2a8398c62390f8617155c91ae761f50a539979e77a318eeec50"
+    },
+    "src/arena_browser_session.py": {
+      "git_blob": "6d268da66275162ebdd4b8dfe8c140b8941fe921",
+      "mode": "100644",
+      "sha256": "54328255d9da44402e3c75c3144941106a9ed931950786cd887650501e5b1780"
+    },
+    "src/arena_equipment_labels.py": {
+      "git_blob": "eadeee61364f9a32351a93927f552fa3ab3adbf1",
+      "mode": "100644",
+      "sha256": "9a0dbeb9bd467b7d8acb8750372c9386420dd2a3780c35379f66e8ebf54d7e0b"
+    },
+    "src/arena_ground_objects.py": {
+      "git_blob": "beb2030c91f7a5d3ec5f63d245766f61e23bb035",
+      "mode": "100644",
+      "sha256": "b458accd87c6b6f61bb6468a2acdb29d2a57199ec551a699a6b8bd8d788468f8"
+    },
+    "src/arena_hex_map.py": {
+      "git_blob": "a10177a840564b2efe71e03995a42d085d3c8e4f",
+      "mode": "100644",
+      "sha256": "2da0b9cd0a679a141610b7febb7cfcc4aa4ab3848aa4582a296e2593198f8976"
+    },
+    "src/arena_history_admission.py": {
+      "git_blob": "c9d7208e82dea16e64d4c3d70149de8f6877129d",
+      "mode": "100644",
+      "sha256": "0997c519e72898502dcee1179211ba3c9ae2cfcd2542fbfcd87e455e035be601"
+    },
+    "src/arena_history_prefix.py": {
+      "git_blob": "1498cc6607edad8e3c3a929cc33dedd0aaf6a68b",
+      "mode": "100644",
+      "sha256": "f60b3e67afce1822492391982e34a0dcbed3d742fc691d4d5f2136e8163896d1"
+    },
+    "src/arena_history_segments.py": {
+      "git_blob": "5eb1006bd61a72f982f5cff7535aadb70ab2c529",
+      "mode": "100644",
+      "sha256": "a3fbd0397d7f063f810da56fbbd17f397c855b93bdfc9b1032de64869e2b2f69"
+    },
+    "src/arena_initial_equipment.py": {
+      "git_blob": "5a0294645e68dd5bb8794766b25e217b07147277",
+      "mode": "100644",
+      "sha256": "5da8f31ac292ce70ab6730de0da28ee828fc56fc3b4bdda7f747630635c74a65"
+    },
+    "src/arena_initialization.py": {
+      "git_blob": "2e51f697431d31a0d80fc49cd1d3692aaf4a7195",
+      "mode": "100644",
+      "sha256": "2647c69e9f5845e10c491c5d710dd9c8abda27e3baaf0ea9e9b681b753048db4"
+    },
+    "src/arena_loadout_profiles.py": {
+      "git_blob": "d808178a06a85c9fd1107e140164a6ed3442d197",
+      "mode": "100644",
+      "sha256": "362406b4220af34163a64c9f157c709140c047f43be4b19714af1c726e74f105"
+    },
+    "src/arena_local_checkpoint.py": {
+      "git_blob": "e623da95cacaa1a8e82621492dba0e47992cf854",
+      "mode": "100644",
+      "sha256": "54a809165e0ea96ce3ebb3a967643b6a3b99d8ec724241db3ce3aaec496239cb"
+    },
+    "src/arena_movement_plan_checkpoint.py": {
+      "git_blob": "f19c82615cd52ae50becd4c917fb40480a45da6e",
+      "mode": "100644",
+      "sha256": "32a7944098bedd129d39e6bb7ac515ea57afcb8a4a7730eb8b0414b0a76c4737"
+    },
+    "src/arena_native_snapshot.py": {
+      "git_blob": "c5aab1e174942bf9e9e52d992909f5da8fc92710",
+      "mode": "100644",
+      "sha256": "2a3dfbfdeb21737ee754b05ecf0f9dcc970a25c3754501fc0fc0e8bc2ce9a694"
+    },
+    "src/arena_npc_import.py": {
+      "git_blob": "bbcfb405c49d8e71d2eadd0a7364eeca4e63892d",
+      "mode": "100644",
+      "sha256": "247abb8af396d44c76df2fe45f6aa72997713079c0ea0be9c67c54b88cd28ee0"
+    },
+    "src/arena_perception.py": {
+      "git_blob": "9bde128d8cecd667ee27480c3aa2f5062b327d50",
+      "mode": "100644",
+      "sha256": "4d52b84db723031e9c47c8b91a292c6525de4ebb9cd10be2366549128cb08855"
+    },
+    "src/arena_persistence.py": {
+      "git_blob": "3a83114852c9f598fa2b8c9625e243fb24357ea6",
+      "mode": "100644",
+      "sha256": "c61fc08944012de13504bf80a7f421ee77665fd21af8221b6315e87c4f999d43"
+    },
+    "src/arena_s7_checkpoint.py": {
+      "git_blob": "5dbc89ce2509919385f70b7a776a2b6e219178ec",
+      "mode": "100644",
+      "sha256": "ec2971c64c4ba57844ff7fb19a2015fec4d41d47da99635106221cd53e08234b"
+    },
+    "src/arena_state_activation.py": {
+      "git_blob": "fda77755c6c2f8baa39cf4f468e69ae710c71a40",
+      "mode": "100644",
+      "sha256": "9e6a1ad353c94061341c47c742f6e904d79608ff4dee8bcb2c4b4bd5f1234b29"
+    },
+    "src/arena_state_admission.py": {
+      "git_blob": "2743f2e51632c8132b7c37dcddfc91632dde9d91",
+      "mode": "100644",
+      "sha256": "e8f057209aef57bccbe06b758ac81c9832de2bbaadef840785eb58915d479047"
+    },
+    "src/arena_state_candidate.py": {
+      "git_blob": "7426f160995a9c5b6c223a23c814f0841d32b071",
+      "mode": "100644",
+      "sha256": "e9a9f4054e8c3528d9d93877528a55c8bd372680ef9c21a61c4ca18d9b1b2874"
+    },
+    "src/arena_ui_trace.py": {
+      "git_blob": "3bc3f94d595d6feaf234bbd2f5eab78d73c3b03e",
+      "mode": "100644",
+      "sha256": "008512fd325e483f55d3f36c3d5659aae5fe5a430104f5a15616d00a8e89eef2"
+    },
+    "src/armor.py": {
+      "git_blob": "269c265230f7b82b977515001d499b0b3455d936",
+      "mode": "100644",
+      "sha256": "569f2a1652a532132641fef8e89e2e3bb88c693c39eb47ec92565dbff862782a"
+    },
+    "src/atomic_publication.py": {
+      "git_blob": "8e65df77b7502faf7fb4088798965973f3f71b60",
+      "mode": "100644",
+      "sha256": "e3481a17a1e4cf9e9a1a2343efe6216678b515ced232314c3768dd085f691960"
+    },
+    "src/attention_intent.py": {
+      "git_blob": "48ece6b698566e6e11cd24ca1ba0072dc564ac5b",
+      "mode": "100644",
+      "sha256": "f352391d1b0c191ca6839da2b7b676792a62c194be27be77655276d9e51dee94"
+    },
+    "src/being.py": {
+      "git_blob": "fc4a8bf848fdc7cbbe74014d5ac9df184622a9b0",
+      "mode": "100755",
+      "sha256": "1bb9951649963a5991ab2d77f0c0c4fa1073b011e655aae39d75e13f1e58e0a8"
+    },
+    "src/checkpoint_adapters.py": {
+      "git_blob": "1f32cd25ea528fc726f958fdb933b87ccc5f328b",
+      "mode": "100644",
+      "sha256": "ed755973c44e62f2ffd8bd0d10cc5ada6c5d68ed224186d8516ba818967db54a"
+    },
+    "src/checkpoint_arena_perception.py": {
+      "git_blob": "8675bcd2def84b8bb96525e1b743a1d687133d0a",
+      "mode": "100644",
+      "sha256": "a61baffe5e22037cb9fd2fb4d17f6f179a4b3a3b5ba47000f9b9167027a33812"
+    },
+    "src/checkpoint_binding.py": {
+      "git_blob": "429b622f03718f09a7bace8905579af2802ba1fd",
+      "mode": "100644",
+      "sha256": "ddb9f90a4e38fc844bee0bb0b2e8181d508a0fddf409f12418c356b3a049cf54"
+    },
+    "src/checkpoint_choices.py": {
+      "git_blob": "2355946692e1bd88f79e2a9a57c34fb279166f01",
+      "mode": "100644",
+      "sha256": "3e29f3a3d352dd6c7331369d4135ecc5cc89f6db74d7d1128087d5b55cbf751a"
+    },
+    "src/checkpoint_envelope.py": {
+      "git_blob": "b1b7d37337f404465a331e2c755021cc9a91a2ed",
+      "mode": "100644",
+      "sha256": "5cb84086f636efe4856192360048721abca16cf06d748aa30ed7bc4178f4c210"
+    },
+    "src/checkpoint_fields.py": {
+      "git_blob": "743fe8c85acd36b739fb0da954b635ae49fd815e",
+      "mode": "100644",
+      "sha256": "68e57b5cddfd6c05b3fc469a9237b4164bcc41974b99f1d037ce8b84c99442fa"
+    },
+    "src/checkpoint_identity_reservations.py": {
+      "git_blob": "7af3c3f67aa8477468725d5ed33a2196058052fa",
+      "mode": "100644",
+      "sha256": "20e79e8ea5c0ff14ce4d26d779af56ac46b7fa5311c0db3c72e1726c1b351bb7"
+    },
+    "src/checkpoint_inventory.py": {
+      "git_blob": "ec08d3e65bec033a8d7b06b95f4d664ca7069ea2",
+      "mode": "100644",
+      "sha256": "438ad8ad5aa5cd299acf90dfeb93a8760c6b4a7ffd2e59e2813134419644f655"
+    },
+    "src/checkpoint_node_identity.py": {
+      "git_blob": "8b45b3e65c23df58047d63aa7acfd3c4fba7e52f",
+      "mode": "100644",
+      "sha256": "31aae527c8c21444ff52b6b2d98fb72fb25ff04be50b32ef6f8aad7f999198bb"
+    },
+    "src/checkpoint_projection.py": {
+      "git_blob": "6132764b711084a6220890c67a0073683d291d8d",
+      "mode": "100644",
+      "sha256": "c082cdce3d604f2e4329c7898da56f723646eb7df33782a2f485e450506acb57"
+    },
+    "src/checkpoint_receipts.py": {
+      "git_blob": "0648cdd2d499c0ded713c64556ae092d2ce6f9a6",
+      "mode": "100644",
+      "sha256": "4389ee8029b9d63d5fda6cb73e577fbd3589d2f735fb7288a492207653cb2f27"
+    },
+    "src/checkpoint_reconstruction.py": {
+      "git_blob": "d93c19b25d1a0d6e73e0344ce1fd73dc5660c201",
+      "mode": "100644",
+      "sha256": "1db67621b0c149f642a1154482165c3d2abdde4aca024cdb77f332ef96e6a427"
+    },
+    "src/checkpoint_restore_continuation.py": {
+      "git_blob": "30a7408f5369f3fa94f2fa9aa692f2e315887a11",
+      "mode": "100644",
+      "sha256": "b06d44ca663d82346a68adee1ef1edcc662dba26520adfdf507520ec9b91bdaa"
+    },
+    "src/checkpoint_restore_dependencies.py": {
+      "git_blob": "c3b913b0de54038c024e6e42c0c6cc84ab44ba6a",
+      "mode": "100644",
+      "sha256": "66af05a7639002903bf93c4e606b6de3b91daf0347e29d3c62926a683c4c88b7"
+    },
+    "src/checkpoint_restore_preparation.py": {
+      "git_blob": "fedd076bc4bf4293fe985d05bf45f9fa3d6f1842",
+      "mode": "100644",
+      "sha256": "a292d60916328d36ab8efe3fb49883e8835a3dfc38e064b7d7c30cc5d0229359"
+    },
+    "src/checkpoint_views.py": {
+      "git_blob": "bc2f69097656cd0154e22efe35e1d519ea6d25fe",
+      "mode": "100644",
+      "sha256": "60ece77363cc26edb4f7035ea95eb0ff5d95a9ab4186ad2984e3d67cf48a6691"
+    },
+    "src/checkpoint_wire.py": {
+      "git_blob": "85a343c1300e93c59cc270d85d303f53b32f0435",
+      "mode": "100644",
+      "sha256": "9d0d85d4276cb56b16da1686972622d5239d6776778028082be87444a73eda64"
+    },
+    "src/conditional_attributes.py": {
+      "git_blob": "c35f67b525a70f4643fd9cb47c27952b26a989d3",
+      "mode": "100644",
+      "sha256": "b3c618763890c98800eff6c6e81deb316030922a4d83f7bac9115230672038e5"
+    },
+    "src/config/actions.tsv": {
+      "git_blob": "d83fd4aa9e3ba423fce50d93dd53e20837fa5ea7",
+      "mode": "100644",
+      "sha256": "910d5d3f557b968976c39d622397d9d158878bd8be2cb3eb452bb4ca043039d1"
+    },
+    "src/config/arena_action_inventory.tsv": {
+      "git_blob": "f3547d59b5a2bc6c8fd60d3f8a8dda141a14e16d",
+      "mode": "100644",
+      "sha256": "d4a448c066cf844b5541f9c341f50325f9fe8ef6c9ab75b4fa9d89dc5aa73436"
+    },
+    "src/config/armor_categories.json": {
+      "git_blob": "2b312e1dfbcd8df78cbde8acd4c90fb1b6632b73",
+      "mode": "100644",
+      "sha256": "ce8a2a45297d574a8d9c807f827ba873836c6a6adf9bdb22fd32b458e4c2d3ca"
+    },
+    "src/config/armors.tsv": {
+      "git_blob": "4317823dd3c5801f535c2aa0bbf77e1472f39dab",
+      "mode": "100644",
+      "sha256": "145853b28dfea2fecc6cabf21054f339ddbaf69c13c7a9bf89d1be831f1e3c0c"
+    },
+    "src/config/being_categories.json": {
+      "git_blob": "127e2d3f0ecd77949a8be04a9357e86000558f15",
+      "mode": "100644",
+      "sha256": "463134ad20e98496abb67ea1accdd930a0e9e70059a547f44057b1d79829ed2e"
+    },
+    "src/config/beings.tsv": {
+      "git_blob": "73981ce1f9a417ac35fcd4f4eca810284e57de78",
+      "mode": "100644",
+      "sha256": "0bf9bf30fabcf94f630bd1b5d72cddf2ded5edf487e1b2f5065c1aaffd4c5ebc"
+    },
+    "src/config/object_categories.json": {
+      "git_blob": "388820d7d12fa30efa48b9d0a6c7e6e9d9a0051f",
+      "mode": "100644",
+      "sha256": "1f6ec64cb22df3c1712ca8995f991fee3f710e409bbfbbdfe090e2526cd9be1e"
+    },
+    "src/config/object_categories.tsv": {
+      "git_blob": "e9037af59df6fa31d0086169307c931d8aa47979",
+      "mode": "100644",
+      "sha256": "0fb51b8072d3793b1006eb8d1dbf6b82f95bf4dec9c97c27df0ae6b227e68d69"
+    },
+    "src/config/objects.tsv": {
+      "git_blob": "60664658008a0490492236f1d43552911eb63832",
+      "mode": "100644",
+      "sha256": "d675a79b91d59c099237b8229f4eb8af61c406473214a28b9baef0d62be357a0"
+    },
+    "src/config/skills.tsv": {
+      "git_blob": "bd03271d3910573b1cf611a63b8742e6b28cdf1a",
+      "mode": "100644",
+      "sha256": "fe7bb70a7cb7835d85c4f068cbb3f492d26ef73fb0294b41d297451860974b42"
+    },
+    "src/config/states.tsv": {
+      "git_blob": "40630f529dc4dd2474d5b918bed83dfb1e982bcb",
+      "mode": "100644",
+      "sha256": "17bcb027f69f803f7bf877efc54a530ffae2dc462d1045a261c89680ce9cd9ae"
+    },
+    "src/config/weapon_categories.json": {
+      "git_blob": "fe060856d55af62b2809be64d152d391cddc81cf",
+      "mode": "100644",
+      "sha256": "351baef01a2928bf633fc0088877309c0d141d39b1f829973b74a05a5f6736ab"
+    },
+    "src/config/weapons.tsv": {
+      "git_blob": "16cd977445459ad1471d90c5d907a5868ec62793",
+      "mode": "100644",
+      "sha256": "e31958799f6dd2308ac86b0afc6bef6b1f10b0ae91fb8d9b8253af965c7e39dd"
+    },
+    "src/continent.py": {
+      "git_blob": "84abc8f5a9319074d322e6eb2041675ceb0c9506",
+      "mode": "100644",
+      "sha256": "e2f1843bc5b1ddb53f97c56ad04229eab3bcbfb3f103bc0777b1a42ae291a8ca"
+    },
+    "src/developer_inspection.py": {
+      "git_blob": "0abbe9784e9da85cf4465194d2c5d86342003cb0",
+      "mode": "100644",
+      "sha256": "6813688ae7f55734dae582847ef7eecbf74186663ab36dd3bfee14efeed8a31b"
+    },
+    "src/discovery.py": {
+      "git_blob": "367b4e013cec3aca4afe845cd82c70a33f2814d3",
+      "mode": "100644",
+      "sha256": "565450082fd28734e4be3daa1521b61db9ae436eccffd71c0c6e61d5fa0d3fb5"
+    },
+    "src/encounter.py": {
+      "git_blob": "f4b6b2aecd8363f713b9742761bec6fb5701b92c",
+      "mode": "100755",
+      "sha256": "ee622ee444687b7284ef1dde7136ce51d10619db54b31442b98e1e4301722d11"
+    },
+    "src/encounter_fatigue_bridge.py": {
+      "git_blob": "983b1a50e230af7ac5398fc9bf3e00d596dbaaf0",
+      "mode": "100644",
+      "sha256": "d1df2c0094211f7f3bcb61d1e880de61b6e991afa8de15568884de5f273f4d14"
+    },
+    "src/encounter_inspection.py": {
+      "git_blob": "a667dc9de43f64681f80a6d2f7878b8463731833",
+      "mode": "100644",
+      "sha256": "a71f718bf48c808ea506295ba59beab648f6fd5c7acb952c442ccafd037fb6d7"
+    },
+    "src/event.py": {
+      "git_blob": "822301bdd9ed64dcd71b8e49fd638b691e32e6d7",
+      "mode": "100755",
+      "sha256": "3d56119059d548befc1b332709b057a80e9a30bdadc07d83e51e554c5eed9029"
+    },
+    "src/exertion.py": {
+      "git_blob": "2ae3a9656b3b01485cb5c0772331f26b961f17ff",
+      "mode": "100755",
+      "sha256": "e25111239d43788361d44f4cc9c7ab462f1bdbc506f7402f16780aaf4f8f91ca"
+    },
+    "src/experience.py": {
+      "git_blob": "37d0ae5271c58e99a3e6b526ed25b8a1beb4443d",
+      "mode": "100644",
+      "sha256": "3963b21a2e1a2882f7ba9f0eaf89e03cfb2550a65633c9cba8b520b66eca4792"
+    },
+    "src/field_inquiry.py": {
+      "git_blob": "3968c77fb3bccf85f035b66b4f4c1b85d26b13f2",
+      "mode": "100644",
+      "sha256": "333a0d2663ca8a69b4f542ab88e3862dccfeb7b388509bb96e5b6277aea9f5c8"
+    },
+    "src/field_interpretation.py": {
+      "git_blob": "6ca9dfb47566779f3b615bcdc1c0a4c531a42707",
+      "mode": "100644",
+      "sha256": "071f193d4f38239f5a9ed1f5833821d1f8fcfb1853cb7477730631d62cd77709"
+    },
+    "src/field_observation.py": {
+      "git_blob": "6aa1078ad1d32400da2252c3b7657b9d306bcd2e",
+      "mode": "100644",
+      "sha256": "c2372653b478c7500c0259a32f82b09a905cd33a0e65bbd684dd8dc2ad6d86e4"
+    },
+    "src/frozen_practice.py": {
+      "git_blob": "c914f75ba9910039351b89f4848372d77c05417b",
+      "mode": "100644",
+      "sha256": "bfe7595fc8d9b5a602e0469f5b26b6943d41a743e11aa695745b8616c2bd3efc"
+    },
+    "src/geographical_drainage_terrain.py": {
+      "git_blob": "17614ed7b6863793b6bc0d5ecbf7920418bcfc9e",
+      "mode": "100644",
+      "sha256": "2ad370011735c16bdbbc6cbb26adc0281a491b5582515fbe366d5ec28965a603"
+    },
+    "src/geographical_late_tributary.py": {
+      "git_blob": "d9f857ba40ed6fa3629d1fc9fa9d6f2d334c627a",
+      "mode": "100644",
+      "sha256": "eefc6763bb4116a89ad63bd12872a45afefccab895cb952ff158d2330f0858c6"
+    },
+    "src/geographical_requirements.py": {
+      "git_blob": "b22e6836095c57ea6159b06a32c052fa46c0b9a4",
+      "mode": "100644",
+      "sha256": "7de7265388b98121c61c0bdc7464506c87f88c846bd3833ba30c14917418497a"
+    },
+    "src/geographical_watershed.py": {
+      "git_blob": "18bc349207181e071e329f9d056411bd8d898759",
+      "mode": "100644",
+      "sha256": "686f11d99d941069bff87d93b12a1c1cce9f42b8af07de94463ba3355dbbc643"
+    },
+    "src/group_member_realization.py": {
+      "git_blob": "d6d28065f166a2554d3bb367e1fbc607681c635a",
+      "mode": "100644",
+      "sha256": "46f8f27dedbcc174d977d948daefccc6b2f816c804d0406f4b4a68f85dc46d24"
+    },
+    "src/group_observation.py": {
+      "git_blob": "c54c314cd20a6365919ce6aa9e66bd3778745824",
+      "mode": "100644",
+      "sha256": "be6990517b585ed5986cc38b246616de77fda31759470c519043f5e8c9d71e1d"
+    },
+    "src/hand_resources.py": {
+      "git_blob": "61c1343461b0e4f48e709fbe52e9206053d59960",
+      "mode": "100644",
+      "sha256": "d8d2a5f372aea9fd45a6e33ce6efb898c9b9425e71e17d5438480031a21cf2d3"
+    },
+    "src/hex_facing.py": {
+      "git_blob": "9539a34cf43289849cd2b8c70ad67696ef5a5e31",
+      "mode": "100644",
+      "sha256": "e78ede62683465806f82142213af07e991f26f08258adb99d6359b4b21d0bc66"
+    },
+    "src/history_conversation.py": {
+      "git_blob": "cdd4d3debfeb6b241db81036b98b152cf066f5cb",
+      "mode": "100644",
+      "sha256": "e4f257153da4990684aa10bb85eada011bb05c550d2bc0ea2445e2bb690f1aec"
+    },
+    "src/identifiable.py": {
+      "git_blob": "8f38e4fcf8480dbd68e0032d147384d0efc24403",
+      "mode": "100755",
+      "sha256": "1b8ea8684a7d6100d783064404955c4086bf7f7a03c823e980fd4a2841b5879d"
+    },
+    "src/inhabited_scene.py": {
+      "git_blob": "04e84efc212879de4e810848413694586bd8f7e4",
+      "mode": "100644",
+      "sha256": "cdd01a89198a38c254dcddde8c14a77d11c32804ccb22369a8ccb18878d6dcd9"
+    },
+    "src/interval_staging.py": {
+      "git_blob": "3afd8adac7f2da88c118e1dd608af9e6a01fca36",
+      "mode": "100644",
+      "sha256": "47447f6610a407714b0b3f363f3849ab07a6ae0965fd32be25d9dce6084537da"
+    },
+    "src/lantern_inquiry.py": {
+      "git_blob": "3db4ba64d2cf370e8290366dc4afe50d9fd8fc18",
+      "mode": "100644",
+      "sha256": "9b1a70a97e70e790b72baf238148f483498eea7d4acb0423a792d014cbb65be6"
+    },
+    "src/library.py": {
+      "git_blob": "6d4485cc254a08446810b6d7e5751bf4402a8162",
+      "mode": "100755",
+      "sha256": "5cea895cd19012ab70243355b95b0765e84f8f78799606f33569cd9016f43d64"
+    },
+    "src/location.py": {
+      "git_blob": "29263d0306fdeda963fcba48c33816d74771f303",
+      "mode": "100755",
+      "sha256": "82dca2d6c68af0e9b6e936ee55487fc271bd1bf532404acaeafbb621bbbd4f49"
+    },
+    "src/location_observation.py": {
+      "git_blob": "d4053f687bdeabcd14acb0cec45f99bf33def6bd",
+      "mode": "100644",
+      "sha256": "fa4e65c6ef7937732a4e8545db77e5101513fa6f906e437fb61ef8fc6379c8d5"
+    },
+    "src/main.py": {
+      "git_blob": "53e0c3b690a34602fcb11f7cf070b625adc47362",
+      "mode": "100755",
+      "sha256": "4f54e8370809701325764250db4f2d318a3a33f1ede818c792d1dcc7d719b5ef"
+    },
+    "src/measured_values.py": {
+      "git_blob": "05f48e0deb65cd96f75618160baccc26a7d65902",
+      "mode": "100644",
+      "sha256": "d122b7bb9c7d6acc9237a74aef39ddb62e1f58570e8ebe2da6073057dba9cbd2"
+    },
+    "src/melee_combat.py": {
+      "git_blob": "77db712e4b9ae324ef9f28beb36e48b787fa814b",
+      "mode": "100644",
+      "sha256": "a198fff2c64c4a5533d4a0bd88eec313eba7e47058aa6fd4a8c3eda19d617635"
+    },
+    "src/melee_defense.py": {
+      "git_blob": "9c2a199a199bb05201348a6d2cbb543d442c65f5",
+      "mode": "100644",
+      "sha256": "d5f679557630bdc29980366d284943fc30f905ffd8a9f6b699ce80af64b44c8c"
+    },
+    "src/movement_intent.py": {
+      "git_blob": "5efac61eae721336f53cbb77c5db0bc4dae8329d",
+      "mode": "100644",
+      "sha256": "bd2caa1df89a8ffa3201166ea7cfc7eae827f6c5f7bbfeb280f6227a9bf35ff1"
+    },
+    "src/multiple_action_rules.py": {
+      "git_blob": "be944ad96a0a76065076b99ec369ed3d665d9a8e",
+      "mode": "100644",
+      "sha256": "af6ea2a191fe41e310c973e744519bdf22a2202ed74f63547dd0f8047b734da1"
+    },
+    "src/native_graph_snapshot.py": {
+      "git_blob": "4329aabb04583088680b7c3c41035b18dfa74e27",
+      "mode": "100644",
+      "sha256": "7c6bb387ec902936f4ee43f2f7cebbe1e6b637078d7b9d2c4f40c6d63fde99df"
+    },
+    "src/native_history.py": {
+      "git_blob": "88deeb05a1843fff0c7a313f85a01a7a66b425ad",
+      "mode": "100644",
+      "sha256": "9f48bb663f125e0bfbc8217a5f0af39ec587460e022023dc9642516d4be28eba"
+    },
+    "src/native_live_history.py": {
+      "git_blob": "7039216af945ee0e8812748d72d4ddbfd4d91cb2",
+      "mode": "100644",
+      "sha256": "0f608d0d8e44507513c36ef75a868205343b2336471919c9b4890c4ad487cd92"
+    },
+    "src/native_persistence.py": {
+      "git_blob": "8fd1e0489c9851e3ce9a7376cb87c42c0e3d0b67",
+      "mode": "100644",
+      "sha256": "79fa9ae36b90ac311d1f4426a977b746b411ced30c6df00858f957ac0e69d812"
+    },
+    "src/native_scenario.py": {
+      "git_blob": "4ecdf18679d4b93441375608ca62f0f136293ca1",
+      "mode": "100644",
+      "sha256": "740f0625a285e9fabd511857a8a467e5ff7c3b68534414c0ed8098d6e8f1cc44"
+    },
+    "src/npcgen_arena_adapter.py": {
+      "git_blob": "cc7d549005dda8791f669cce4043e1157602a230",
+      "mode": "100644",
+      "sha256": "722259431d048e312b3d3c47c8411036ba2a4ffb10bbd6c1e4d3dc93c4be6a48"
+    },
+    "src/npcgen_being_adapter.py": {
+      "git_blob": "b1f9be2539c055e8d90590d91c3440ea6f80c50d",
+      "mode": "100644",
+      "sha256": "607c9cf40a8f21ac51ec72878647dd681f1d3bef16599e457a9b11c020b6b344"
+    },
+    "src/object.py": {
+      "git_blob": "453a06f467b868886e274fcf7fa30f2522db6659",
+      "mode": "100755",
+      "sha256": "b9ab756e0f898ff82170347b90d53724abf4cbf494869c1744e2690d7f5c68d5"
+    },
+    "src/object_observation.py": {
+      "git_blob": "4bc986a602f84349e7b4f5f71ed816ffd6d5dd4e",
+      "mode": "100644",
+      "sha256": "dbb73a9d6b31d11edb65e64653cb8daba6ce5669df63322e6c6f63f46c8f4e47"
+    },
+    "src/objective_reality.py": {
+      "git_blob": "f4651392a2abf7659150a145ed8530eaf1fcab21",
+      "mode": "100644",
+      "sha256": "25749e795d59881c7f49dbc800a222bc1ca4201da409e8db858c054363914944"
+    },
+    "src/observer_proposals.py": {
+      "git_blob": "882bb1e7fa7412b45d97edb30dd850614e6a7a9d",
+      "mode": "100644",
+      "sha256": "77776c628657e097f7700b1306f56182726413b694f1f33a49021a42b5b189cc"
+    },
+    "src/perception.py": {
+      "git_blob": "2f0aca4b949660ae884d792d80a7f810233ecf46",
+      "mode": "100644",
+      "sha256": "215b612eed6777b6419ac57014172079882acb1f8417234e4edeeb0fcd52f881"
+    },
+    "src/personal_history.py": {
+      "git_blob": "e88d341ef8b73fd50fc2a1852a6d7ee8802354f3",
+      "mode": "100644",
+      "sha256": "4c40e01f934abdc00d9b1760fc5a20dc92b9050ea163384b912d3ef5f6a3e361"
+    },
+    "src/physical_contact.py": {
+      "git_blob": "ada02de418b0433ec4166dd85cd1448746189aa3",
+      "mode": "100644",
+      "sha256": "c575fbf3b14322bdcabd2a7cba0d473a40e9efa394336db6e8ca781b83e78fa2"
+    },
+    "src/physical_fatigue.py": {
+      "git_blob": "79ce06329584131c4bede621241009ba83e00d54",
+      "mode": "100644",
+      "sha256": "87926cb18c1f6cf02dfd68d2f22f81f9a6e8c3cf9fd6c700bff77124898f4926"
+    },
+    "src/physical_work.py": {
+      "git_blob": "b384a141ddda52dee82244283127283713b6259c",
+      "mode": "100644",
+      "sha256": "1f21c58c7607d3bd84fd0dd3442fb421fce5a3dea58b9266486123e97086ccd4"
+    },
+    "src/physiology_registry.py": {
+      "git_blob": "820e686536127389966d68297d78ccc20baa055b",
+      "mode": "100644",
+      "sha256": "ab813dcdce04a347823e0b685938b559c08cb8280e7cd9f48bc00b34a51cb08f"
+    },
+    "src/planetary_requirements.py": {
+      "git_blob": "1889d91a3096b3883d212f915b241e829529b508",
+      "mode": "100644",
+      "sha256": "514613a5b015012ddd1491d8052beb2bd017adcbb7f256db62056ff29959e29d"
+    },
+    "src/projectile_physics.py": {
+      "git_blob": "cb6f12b9844ab7a1fb30ded1a20f664e26326b53",
+      "mode": "100644",
+      "sha256": "2cd62370f452705198adcd50d9710c8e527fda03388ae901ac99547f6db4c5cb"
+    },
+    "src/pull_physics.py": {
+      "git_blob": "b442907456139b94b9ee005107cd27f7e15dfb4a",
+      "mode": "100644",
+      "sha256": "7dbea6eab7e24ca186fceb832ea41f602f8295b5942e86bd8885f77d2619a2f8"
+    },
+    "src/realization.py": {
+      "git_blob": "e365eaa823b37c936ab062e372a9988531447476",
+      "mode": "100644",
+      "sha256": "f37af4bd3b243c527e301647789921a74f8eebd2a218a54c5cf799ae82c62cbc"
+    },
+    "src/realization_constraints.py": {
+      "git_blob": "17eb350b3e6c24a58335635409050b99e34bd589",
+      "mode": "100644",
+      "sha256": "764005fdcf416a76ab84f6f623c36d628d0708e09ea8415ec9e3dc4a98af2089"
+    },
+    "src/reproduction_being_bridge.py": {
+      "git_blob": "8eef2b7140f2f2a965e8b3a6727d6244191625bc",
+      "mode": "100644",
+      "sha256": "345bf5e015fe7c6baa129b6e44048c2905b4704e607ebfc6e44c4798064073c0"
+    },
+    "src/reproduction_being_checkpoint.py": {
+      "git_blob": "201198449e0632ebd127090580e321dde0f5b18f",
+      "mode": "100644",
+      "sha256": "a8fb141e9aef3171b4252f848e0aa8812bab5905fd705d1654a33f0599ddbc62"
+    },
+    "src/reproduction_checkpoint.py": {
+      "git_blob": "24970a6643db60e2174a4618b8ad1d3908d0813a",
+      "mode": "100644",
+      "sha256": "2c67341ca1b8fd8c6f13c19ee5a5e23c3a6b9507f411bb10923acc710e0af6f7"
+    },
+    "src/reproduction_generation.py": {
+      "git_blob": "9d7125169bca3de1424bc80318978cfa4d058be8",
+      "mode": "100644",
+      "sha256": "a22db1a7bf7103a1c0447f92d59dfbd97f7827af863fdd67d9cd5eb8d76d576d"
+    },
+    "src/reproduction_group.py": {
+      "git_blob": "cbdfbec263c72f7ff8c15817e79be41a60721d69",
+      "mode": "100644",
+      "sha256": "c8b722e2066f6c586dc792b4b5cef9f7435ee45a55a5a80aed1187af6eef83b6"
+    },
+    "src/scheduling.py": {
+      "git_blob": "e9556fcd5c2770598d966b1ae3a2484217b0e989",
+      "mode": "100644",
+      "sha256": "c3bf7701e1639efac7971aa3d67469c41147eda52b89837702fd5cd024e51b9e"
+    },
+    "src/skill.py": {
+      "git_blob": "f6417751c9b107551ff7e3c586d1cf3d194789cf",
+      "mode": "100755",
+      "sha256": "73a387685b23510bd3c4568278dce9c1887a397a13aa4a10837dab542ecc4a9b"
+    },
+    "src/spatial/__init__.py": {
+      "git_blob": "bb907e3fbc1b1a7f8d1031d2589912ec1cb71282",
+      "mode": "100644",
+      "sha256": "231526d009b839ddae3862e1a3e256aa79ff7ca97b2a2240932987bb46e2a7b9"
+    },
+    "src/spatial/ballistic_contacts.py": {
+      "git_blob": "5dc7ac92e0073f8a8ba8037477e741500fe17e37",
+      "mode": "100644",
+      "sha256": "838de1ca2e21844044cec6b4695ddd8218d1a54d23ca69d9a3a65527c1584f74"
+    },
+    "src/spatial/cell.py": {
+      "git_blob": "989df22ffce4992eea3549fb2eb36fd9c451f970",
+      "mode": "100644",
+      "sha256": "c4e8bf639371360e95c0a5d42c2f98e53048acd8d9fff7e5b58c023e22397c5a"
+    },
+    "src/spatial/frame.py": {
+      "git_blob": "d532d62b744593dbf1edfb3ca14932749b637f91",
+      "mode": "100644",
+      "sha256": "d7d6aaeb3ca1b85cb07d6658b2657393037699eeb80ec809985a471762f40d65"
+    },
+    "src/spatial/geometry.py": {
+      "git_blob": "353f9ca5b25a3ab2454382a59dd0db4c3ad8e05d",
+      "mode": "100644",
+      "sha256": "3675c574fe6168152752942b301ba5daf598609f01fdc8310e57baf7f964d684"
+    },
+    "src/spatial/grid.py": {
+      "git_blob": "357217ab65a5dfb86b0b7c73bd61dcf47d8a150f",
+      "mode": "100644",
+      "sha256": "5a4a8cfb64d93608de10fd7c891b80d426ce4940c6ed1d5d875188aa43412231"
+    },
+    "src/spatial/isea.py": {
+      "git_blob": "dcd3cac53bd8aae4d99bbcfe35434fafb96ad4a0",
+      "mode": "100644",
+      "sha256": "4531abc266be74943322dc95ab06240fbbf4cf71cfcae26cfaab4697cbf2e03e"
+    },
+    "src/spatial/occlusion.py": {
+      "git_blob": "43d1cdf7f57ac5f947a25fa543141de45323b046",
+      "mode": "100644",
+      "sha256": "bddd2a7fc81f0c0ad8411234eb5f6c2b1cb345570901e7f29b451304648037e0"
+    },
+    "src/spatial/relation.py": {
+      "git_blob": "f03bfac22aa26e2ad38d5c3b87cd701f394e7f3c",
+      "mode": "100644",
+      "sha256": "bf7d7d4fd4f193a94856022d110f09dc17e449ee07769901cf3f6ce0a3b52113"
+    },
+    "src/spatial/state.py": {
+      "git_blob": "adf60dd5b1323b98810e44e5da11b7d2c62055e6",
+      "mode": "100644",
+      "sha256": "2e61f20de596e0b0093d235db46e1b4a961560085fe1f22e70cfb884f2b80e86"
+    },
+    "src/spatial/visibility.py": {
+      "git_blob": "8fe6586329d2b9338f531a5032fec705308a40d7",
+      "mode": "100644",
+      "sha256": "ee3bc94dde62c3e0784001b852e62486d05837276eec8152cbb91cf31f40d9b9"
+    },
+    "src/speeds.py": {
+      "git_blob": "512e0c273661d0eb9b9475451a63b24ed40e978f",
+      "mode": "100755",
+      "sha256": "4e4b77a6ccca902ebde0c627099693453d7b1feee47bc4589ef799cea636509c"
+    },
+    "src/standard_fatigue_check.py": {
+      "git_blob": "19213ea6b2bf15c36f2d1637200ca2e26e96cb26",
+      "mode": "100644",
+      "sha256": "5da66a39d1a9b587786a65261722c56bf471816de41c38edcbe9043ded396106"
+    },
+    "src/states.py": {
+      "git_blob": "759fbe652e048fe42e9f941c78b62d43d98338eb",
+      "mode": "100755",
+      "sha256": "011a12be2769b73af9bf2371fdea1710418976288a33e2c4cb12277a81abe9cb"
+    },
+    "src/statistical_group.py": {
+      "git_blob": "92b08c6bf1733504a5333ed400d056c3c46949cc",
+      "mode": "100644",
+      "sha256": "172616e481ff9ab5e8be24ac331bde0a6d3d85bd78a94ff0ef224b55ed8be10c"
+    },
+    "src/strategy.py": {
+      "git_blob": "a1948c9a9ad613702ea83fe9fe3c167da8475684",
+      "mode": "100755",
+      "sha256": "fb587f24d7c57244c40421a859e360716008b3a10930916e8e5797f940d40e77"
+    },
+    "src/tactical_duel.py": {
+      "git_blob": "e2474f5d1c31917acdb42292989f7f62d9a26d9b",
+      "mode": "100644",
+      "sha256": "6f7350fe6e8203c2364d11024f7dacfdb4b96ceeb18d5cbbd1e97373270cf110"
+    },
+    "src/throwing.py": {
+      "git_blob": "623da2332b12988322e0565c5d479d6e2e12e629",
+      "mode": "100644",
+      "sha256": "4120b24f8f7556f699e7cd9c64a8848568664595f24a1c04d97f4b5d55d7a4a8"
+    },
+    "src/transactional_progression.py": {
+      "git_blob": "72af3b18dc75aca0195b023cebfc9189ff9310bd",
+      "mode": "100644",
+      "sha256": "b6bbf507819156d52e4f547289455ee30359b9d304d76bd6675aaa09933c153b"
+    },
+    "src/universe.py": {
+      "git_blob": "1c84fb55b37b7c81f59ebe87a25da544c44e3a06",
+      "mode": "100644",
+      "sha256": "03ac411d452c1230fc24e4f51f9eb59ac5f1deb20122d8f426a6ef8a77af1081"
+    },
+    "src/universe_physical_fatigue_r4.py": {
+      "git_blob": "b37f9c8a4dfdbfcc20a3c9b8292883aa07dcc4fe",
+      "mode": "100644",
+      "sha256": "0b54662e5c0f204120792257dd7ff2c9a29394e59cc2cfd8cb51dd863e63ba3f"
+    },
+    "src/utils.py": {
+      "git_blob": "970e402fab26bd7374c7bfd5e55278f8c13db761",
+      "mode": "100755",
+      "sha256": "472017c2f9c2c6f4c6eacbcc33c6e1c82866c7c138d6af3b57db4c0498cf1f76"
+    },
+    "src/weapon.py": {
+      "git_blob": "a3057bf09eaa3abda41c7a019b5af35f54fc94c9",
+      "mode": "100644",
+      "sha256": "e5c7c171e13faa280a4d7ccdb1e055f9c9dbcb95aeb6d0a6ee49818e40778827"
+    },
+    "src/worldmap.py": {
+      "git_blob": "3be5914b673b7114a9a95877f13a7a2c615c7873",
+      "mode": "100755",
+      "sha256": "ef339114cb93330308f4860bc08e42d55e9ee613bf2ca038a597ad6ad52f7b2b"
+    },
+    "tests/fixtures/arena/all-swords.json": {
+      "git_blob": "540acd749ffd634e6ebb1442c3976e3ff092621e",
+      "mode": "100644",
+      "sha256": "0fc80fa3b4832d14ab983f7b0941c6bc725ff174c5d87abe981d3e8b8f06ce0d"
+    },
+    "tests/fixtures/arena/empty.json": {
+      "git_blob": "c5f48464816fb2529306a8287a74a26662979145",
+      "mode": "100644",
+      "sha256": "97d0b629b124e222c599a5108dc07a0ff1a195b882b11187dfe6c9196e3cc260"
+    },
+    "tests/fixtures/arena/one-random-per-weapon-group.json": {
+      "git_blob": "297e4ba086330634068f311dd637b837e5b70384",
+      "mode": "100644",
+      "sha256": "52ace825adef8b00a0231b0cd5ca4e9871694178985ba35fb686477355d25d05"
+    },
+    "tests/fixtures/arena/physical-archery.json": {
+      "git_blob": "0adcb854648f2d8f0f137e76446e6b91be9cb4bd",
+      "mode": "100644",
+      "sha256": "d8adf85a1c32de6a02046989e4d8424dd061da69153bcc50501b6d2fadaa5566"
+    },
+    "tests/fixtures/arena/starter.json": {
+      "git_blob": "0fa4625342bc207065d39481fb9fd7d24045db56",
+      "mode": "100644",
+      "sha256": "216722b7d6a76db5ca21f2b925bafa11e755bba0a54ed478c04d0e9291c33282"
+    },
+    "tests/test_arena_layout_names.py": {
+      "git_blob": "8c70379adabcb4d2e6e11610b24638353187772b",
+      "mode": "100644",
+      "sha256": "c96ec9fe2498cd9af01b9cd55715734930872792d093869eeba398216d4f18e3"
+    },
+    "tests/test_arena_persistence.py": {
+      "git_blob": "373ba711635e794caf42265a92f1437985da2eee",
+      "mode": "100644",
+      "sha256": "f3929a88fdf5f70116bf583e5d83b3783f9d6e2a3da1278c5c68f002eb12fe1b"
+    },
+    "tests/test_sustained_gameplay.py": {
+      "git_blob": "07590da794d55e17f2010304963d9f8ff7d6d423",
+      "mode": "100644",
+      "sha256": "204b95ae9a52a275e1609dd25c772b643f6ab94ec637bb75ca29358b1422f486"
+    },
+    "tools/arena_readiness_selection.py": {
+      "git_blob": "e9618de0a9710face1dd89e32b398b50b329058e",
+      "mode": "100644",
+      "sha256": "1af900273fc3a6fd7996b0baa3dd97eb3751c7d3d3d275dbeb2b78191982248b"
+    },
+    "workspace/encounter-playtest/scenarios/00-free-play-baseline.uarena": {
+      "git_blob": "296635a84fcfbf4730919ca593e401a36167e45b",
+      "mode": "100644",
+      "sha256": "4e787030159e81bc858a050076144b9d1a10f614a1b92b254844a751f5642cb2"
+    }
+  },
+  "source_commit": "e25838b34f95ad3d5181e2e7f3e93f3053710de8"
+}

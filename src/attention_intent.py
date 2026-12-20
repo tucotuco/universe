@@ -26,7 +26,8 @@ def accept_spot_attention(encounter, actor_id, *, location_ledger=None):
                                       location_ledger=location_ledger)
 
 
-def accept_discovery_attention(encounter, actor_id, sense, *, location_ledger=None):
+def accept_discovery_attention(encounter, actor_id, sense, *, location_ledger=None,
+                               preview=False):
     """Accept a target-free authored Search, Spot, or Listen declaration.
 
     Search candidates are resolved privately from authored premises. The
@@ -69,14 +70,24 @@ def accept_discovery_attention(encounter, actor_id, sense, *, location_ledger=No
         if sense == 'search' and type(target) is ObjectInstance:
             from object_observation import ObjectObservationLedger
             actor = encounter.get_being(actor_id)
-            object_ledger = actor.__dict__.get('_arena_search_object_ledger')
+            actor_data = object.__getattribute__(actor, '__dict__')
+            ledger_present = '_arena_search_object_ledger' in actor_data
+            object_ledger = actor_data.get('_arena_search_object_ledger')
             if object_ledger is None:
+                book = encounter._choice_book
+                if not preview and getattr(book, '_arena_boundary_journal', None) is not None:
+                    book._lan_record('search-ledger',
+                        (actor, ledger_present, object_ledger))
                 object_ledger = ObjectObservationLedger(actor_id)
-                actor._arena_search_object_ledger = object_ledger
+                if not preview:
+                    actor._arena_search_object_ledger = object_ledger
         action = SpotAction(encounter.universe, actor_id, target_id,
                             encounter.time, location_ledger=location_ledger,
                             object_ledger=object_ledger, sense=sense)
         book = encounter._choice_book
+        if preview:
+            book.check_declaration((action,))
+            return action
         prior_drafts = set(book._drafts)
         try:
             encounter.schedule_choice((action,))

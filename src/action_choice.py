@@ -7,8 +7,33 @@ only native scheduling dictionaries/lists/metadata, never world effects or RNG.
 from transactional_progression import guard_legacy_encounter, planning_entry, validate_action_contract, validate_choice_actions
 from dataclasses import dataclass, replace
 import math
+import weakref
+from types import MappingProxyType
 
 from scheduling import UnsupportedScheduleExtension
+
+
+_INDEX_STORES = weakref.WeakKeyDictionary()
+
+
+def _native_index_store(book, name):
+    """Private writer access; callers should hold the Universe schedule lock."""
+    return _INDEX_STORES[book][name]
+
+
+def bind_choicebook_indexes(book):
+    """Reinstall immutable historical-map aliases after strict Save/Load."""
+    if book in _INDEX_STORES:
+        return book
+    data=object.__getattribute__(book,'__dict__')
+    stores={name:dict(data.get('_'+name,{}))
+            for name in ('choices','registered','states')}
+    _INDEX_STORES[book]={**stores,'live_choices':{},'live_registered':{},
+        'live_states':{},'repeat_candidates':set(),'uncommitted_cancelled':[]}
+    for name in ('choices','registered','states'):
+        data['_'+name]=MappingProxyType(stores[name])
+    book._rebuild_live_indexes()
+    return book
 
 
 @dataclass(frozen=True)
@@ -241,7 +266,8 @@ def declaration(action, *, _initialization=None):
     names += ('map_width_cells', 'map_height_cells')
     names += ('hand', 'operation', 'hands')
     names += ('ready_motion', 'readying_seconds')
-    names += ('charge_continuation_source_id',)
+    names += ('charge_continuation_source_id', 'feint_source_action_id',
+              'prepared_defense_action_id')
     names += ('end_run_exit_position','end_run_movement_conditions',
               'end_run_occupant_willing','end_run_rate')
     names += ('get_instrument', 'damage_potential', '_status', 'on_schedule', 'prepare_schedule')
@@ -266,13 +292,62 @@ class ChoiceBook:
         self._drafts = {}
         self._closed_drafts = set()
         self._tokens = {}
-        self._choices = {}
+        stores={'choices':{},'registered':{},'states':{},'live_choices':{},
+                'live_registered':{},'live_states':{},'repeat_candidates':set(),
+                'uncommitted_cancelled':[]}
+        _INDEX_STORES[self]=stores
+        self._choices = MappingProxyType(stores['choices'])
+        # Bounded indexes for the current transaction. Completed records stay
+        # in the historical ChoiceBook index for queries and Save/Load, while
+        # native interval planning visits only accepted/executing choices.
         self._reservations = ()
-        self._registered = {}  # id -> (choice id, prepared packet, declaration)
-        self._states = {}      # registered, executing, finished, cancelled
+        self._registered = MappingProxyType(stores['registered'])
+        self._states = MappingProxyType(stores['states'])
         self._paused = {}      # action id -> committed remaining-time/pause receipt
         with self.lock:
             encounter.universe._choice_books.append(self)
+
+    def _put_index(self, name, key, value):
+        _native_index_store(self,name)[key]=value
+
+    def _drop_index(self, name, key):
+        _native_index_store(self,name).pop(key,None)
+
+    def _restore_indexes(self, registered, states):
+        for name, values in (('registered',registered),('states',states)):
+            store=_native_index_store(self,name);store.clear();store.update(values)
+
+    def _restore_choices(self, choices):
+        store=_native_index_store(self,'choices');store.clear();store.update(choices)
+
+    @property
+    def _live_choices(self):return _native_index_store(self,'live_choices')
+    @property
+    def _live_registered(self):return _native_index_store(self,'live_registered')
+    @property
+    def _live_states(self):return _native_index_store(self,'live_states')
+    @property
+    def _repeat_candidates(self):return _native_index_store(self,'repeat_candidates')
+    @property
+    def _uncommitted_cancelled(self):return _native_index_store(self,'uncommitted_cancelled')
+
+    def _rebuild_live_indexes(self):
+        """Rebuild bounded current indexes after a full native rollback/restore."""
+        live_choices = {cid: record for cid, record in self._choices.items()
+            if record.view.state in ('accepted', 'executing')}
+        active_ids = {member.action.id for record in live_choices.values()
+                      for member in record.members}
+        live_states = {aid: state for aid, state in self._states.items()
+                             if aid in active_ids and state in ('registered', 'executing')}
+        live_registered = {aid: row for aid, row in self._registered.items()
+                                 if aid in live_states}
+        repeat_candidates = {cid for cid, record in self._choices.items()
+            if record.view.state == 'finished' and len(record.members) > 1
+            and any(member.priority_penalty is not None for member in record.members)}
+        self._live_choices.clear();self._live_choices.update(live_choices)
+        self._live_states.clear();self._live_states.update(live_states)
+        self._live_registered.clear();self._live_registered.update(live_registered)
+        self._repeat_candidates.clear();self._repeat_candidates.update(repeat_candidates)
 
     @property
     def revision(self):
@@ -306,6 +381,17 @@ class ChoiceBook:
             draft = ChoiceDraft(self._id('draft'), 1, self._members(actions))
             self._drafts[draft.id] = draft
             return draft
+
+    def check_declaration(self, actions, *, replacing=()):
+        """Validate an unscheduled declaration without opening a Choice draft."""
+        with self.lock:
+            self.encounter._assert_timeline()
+            members = self._members(actions)
+            validate_choice_actions(self.encounter, members)
+            diagnostics, _, _, _ = self._evaluate(
+                ChoiceDraft("preview", 0, members), interrupt=replacing)
+            if diagnostics:
+                raise ChoiceRejected(diagnostics)
 
     def edit(self, draft, actions):
         planning_entry(self.encounter)
@@ -387,7 +473,7 @@ class ChoiceBook:
                             or next((candidate for candidate in candidates.values()
                                      if candidate.id == other.action_id), None)
                             or next((member.action for book in self.encounter.universe._choice_books
-                                for record in book._choices.values()
+                                for record in book._live_choices.values()
                                 for member, packet in zip(record.members, record.prepared)
                                 if packet.action_id == other.action_id), None))
                         if _compatible_simultaneous_object_claims(
@@ -418,7 +504,7 @@ class ChoiceBook:
                         interval=(packet.start_time,packet.end_time),
                         conflicting_action=other_packet.action_id))
             for book in self.encounter.universe._choice_books:
-                for record in book._choices.values():
+                for record in book._live_choices.values():
                     if record.view.id == exclude_choice or record.view.state not in ('accepted','executing'):
                         continue
                     for other_member,other_packet in zip(record.members,record.prepared):
@@ -449,7 +535,7 @@ class ChoiceBook:
                         conflicting_action=other_packet.action_id,
                         conflicting_interval=(other_packet.start_time, other_packet.end_time)))
             for book in self.encounter.universe._choice_books:
-                for record in book._choices.values():
+                for record in book._live_choices.values():
                     if (record.view.id == exclude_choice
                             or record.view.state not in ('accepted', 'executing')):
                         continue
@@ -471,10 +557,12 @@ class ChoiceBook:
                                 conflicting_interval=(other_packet.start_time,
                                                      other_packet.end_time)))
         for member, packet in packets:
-            for record in (r for book in self.encounter.universe._choice_books for r in book._choices.values()):
-                if record.view.id == exclude_choice:
-                    continue
-                if any(packet.action_id == p.action_id for p in record.prepared):
+            for book in self.encounter.universe._choice_books:
+                registered = book._registered.get(packet.action_id)
+                if ((registered is not None and registered[0] != exclude_choice)
+                        or any(record.view.id != exclude_choice
+                               and packet.action_id in record.view.action_ids
+                               for record in book._live_choices.values())):
                     errors.append(ChoiceDiagnostic('action_committed', member.key,
                         'This Action already belongs to an accepted or published choice'))
         by_actor = {}
@@ -566,7 +654,7 @@ class ChoiceBook:
             if _requires_multiple_action_capacity(member.action):
                 proposed_by_actor.setdefault(packet.actor_id, []).append((member, packet))
         for book in self.encounter.universe._choice_books:
-            for record in book._choices.values():
+            for record in book._live_choices.values():
                 if record.view.id == exclude_choice or record.view.state not in ('accepted', 'executing'):
                     continue
                 for existing_member, existing_packet in zip(record.members, record.prepared):
@@ -660,7 +748,8 @@ class ChoiceBook:
         # Prepare both replacement collections before their lock-protected swap.
         new_reservations = tuple(r for r in self._reservations if r.choice_id != replacing) + tuple(
             replace(r, choice_id=choice_id) for r in reservations)
-        self._choices[choice_id] = record
+        self._put_index('choices',choice_id,record)
+        self._live_choices[choice_id] = record
         self._reservations = new_reservations
         self._closed_drafts.add(draft.id)
         self.revision += 1
@@ -677,8 +766,10 @@ class ChoiceBook:
         with self.lock:
             self.encounter._assert_timeline()
             self._undoable(choice_id)
+            self._lan_record_undo(choice_id)
             self._reservations = tuple(r for r in self._reservations if r.choice_id != choice_id)
-            del self._choices[choice_id]
+            self._drop_index('choices',choice_id)
+            self._live_choices.pop(choice_id, None)
             self.revision += 1
 
     def replace(self, choice_id, token):
@@ -726,17 +817,18 @@ class ChoiceBook:
         import uuid
 
         with self.lock:
-            completed = tuple(record for record in self._choices.values()
-                if record.view.state == 'finished'
-                and record.origin in ('choice', 'multiple-action-cycle')
-                and len(record.members) > 1
-                and any(member.priority_penalty is not None for member in record.members)
-                and all(self._states.get(aid) == 'finished' for aid in record.view.action_ids))
+            completed = tuple(self._choices[cid] for cid in tuple(self._repeat_candidates)
+                if cid in self._choices
+                and self._choices[cid].view.state == 'finished'
+                and self._choices[cid].origin in ('choice', 'multiple-action-cycle')
+                and all(self._states.get(aid) == 'finished'
+                        for aid in self._choices[cid].view.action_ids))
             for record in completed:
+                self._repeat_candidates.discard(record.view.id)
                 if (self.encounter.end_time is not None
                         and boundary >= self.encounter.end_time):
-                    self._choices[record.view.id] = replace(
-                        record, origin='multiple-action-cycle-complete')
+                    self._put_index('choices',record.view.id,replace(
+                        record, origin='multiple-action-cycle-complete'))
                     continue
                 if any(not isinstance(member.action, Action)
                        or getattr(member.action, 'event_type', None) in ('change facing', 'change posture')
@@ -744,16 +836,16 @@ class ChoiceBook:
                               for name in ('on_schedule', 'on_completed', 'resolve'))
                        or getattr(member.action, 'target_action_id', None) is not None
                        for member in record.members):
-                    self._choices[record.view.id] = replace(
-                        record, origin='multiple-action-cycle-complete')
+                    self._put_index('choices',record.view.id,replace(
+                        record, origin='multiple-action-cycle-complete'))
                     continue
                 first_start = min(packet.start_time for packet in record.prepared)
                 last_end = max(packet.end_time for packet in record.prepared)
                 cycle_length = last_end - first_start
                 if cycle_length <= 0 or (self.encounter.end_time is not None
                                          and boundary + cycle_length > self.encounter.end_time):
-                    self._choices[record.view.id] = replace(
-                        record, origin='multiple-action-cycle-complete')
+                    self._put_index('choices',record.view.id,replace(
+                        record, origin='multiple-action-cycle-complete'))
                     continue
                 members = []
                 for member, packet in zip(record.members, record.prepared):
@@ -777,11 +869,11 @@ class ChoiceBook:
                     members.append(ChoiceMember(member.key, action,
                         target_action_key=member.target_action_key,
                         priority_penalty=member.priority_penalty))
-                self._choices[record.view.id] = replace(
-                    record, origin='multiple-action-cycle-complete')
+                self._put_index('choices',record.view.id,replace(
+                    record, origin='multiple-action-cycle-complete'))
                 view = self.encounter.schedule_choice(tuple(members))
-                self._choices[view.id] = replace(self._choices[view.id],
-                                                  origin='multiple-action-cycle')
+                self._put_index('choices',view.id,replace(self._choices[view.id],
+                                                  origin='multiple-action-cycle'))
 
     @property
     def reservations(self):
@@ -818,8 +910,8 @@ class ChoiceBook:
     def next_start(self, now):
         with self.lock:
             times = [r.view.first_start for r in self._choices.values() if r.view.state == 'accepted']
-            times += [p.start_time for aid, (_, p, _) in self._registered.items()
-                      if self._states[aid] == 'registered']
+            times += [p.start_time for aid, (_, p, _) in self._live_registered.items()
+                      if self._live_states[aid] == 'registered']
             return min((t for t in times if t > now), default=math.inf)
 
     def _publication_check(self, record):
@@ -833,7 +925,7 @@ class ChoiceBook:
             self.encounter._validate_prepared_schedule(member.action, packet)
             if packet.start_time == self.encounter.time and self.encounter.active_boundary is None:
                 self._handoff_ready(record.view.id, packet)
-        if type(self.encounter.pending_action_list) is not list or type(self.encounter.universe.event_history) is not dict:
+        if type(self.encounter.pending_action_list) is not list or type(self.encounter.universe.event_history) not in (dict,MappingProxyType):
             self._reject('unsupported_registry', 'Publication requires native list/dict scheduling stores')
 
     def _handoff_ready(self, choice_id, packet):
@@ -854,12 +946,17 @@ class ChoiceBook:
             data = object.__getattribute__(member.action, '__dict__')
             data.update((name, value) for name, value in packet.initialization if name != 'start_position')
             data.update(end_time=packet.end_time, parent_event_id=enc.id)
-        enc.universe.event_history.update({m.action.id: m.action for m in record.members})
+        from native_live_history import register_event
+        for member in record.members:
+            register_event(enc.universe,member.action)
         enc.pending_action_list.extend(record.view.action_ids)
         for member, packet in zip(record.members, record.prepared):
-            self._registered[packet.action_id] = (record.view.id, packet, declaration(member.action))
-            self._states[packet.action_id] = 'registered'
-        self._choices[record.view.id] = replace(record, view=replace(record.view, state='executing'))
+            self._put_index('registered',packet.action_id,(record.view.id, packet, declaration(member.action)))
+            self._live_registered[packet.action_id] = self._registered[packet.action_id]
+            self._put_index('states',packet.action_id,'registered')
+            self._live_states[packet.action_id] = 'registered'
+        self._put_index('choices',record.view.id,replace(record, view=replace(record.view, state='executing')))
+        self._live_choices[record.view.id] = self._choices[record.view.id]
 
     def publish(self, choice_id):
         guard_legacy_encounter(self.encounter, "direct ChoiceBook.publish")
@@ -881,10 +978,12 @@ class ChoiceBook:
                 for action, data in actions_before:
                     target = object.__getattribute__(action, '__dict__')
                     target.clear(); target.update(data)
-                enc.universe.event_history.clear(); enc.universe.event_history.update(history)
+                from native_live_history import restore_event_history
+                restore_event_history(enc.universe,history)
                 enc.pending_action_list[:] = pending
-                self._registered, self._states = registered, states
-                self._choices[choice_id] = record
+                self._restore_indexes(registered,states)
+                self._rebuild_live_indexes()
+                self._put_index('choices',choice_id,record)
                 raise
             self.revision += 1
             return self._choices[choice_id].view
@@ -894,7 +993,7 @@ class ChoiceBook:
         from activities import RunAction
         from melee_defense import MeleeDefense
         updates = []
-        for aid, (_, packet, _) in self._registered.items():
+        for aid, (_, packet, _) in self._live_registered.items():
             if action_ids is not None and aid not in action_ids:
                 continue
             if self._states[aid] != 'registered' or packet.start_time != now:
@@ -918,12 +1017,13 @@ class ChoiceBook:
         for aid, action, initial in updates:
             initial['_activity_started'] = True
             object.__getattribute__(action, '__dict__').update(initial)
-            self._states[aid] = 'executing'
+            self._put_index('states',aid,'executing')
+            self._live_states[aid] = 'executing'
 
     def publish_due(self, now):
         guard_legacy_encounter(self.encounter, "direct ChoiceBook.publish_due")
         with self.lock:
-            for cid, record in tuple(self._choices.items()):
+            for cid, record in tuple(self._live_choices.items()):
                 if record.view.state == 'accepted':
                     if record.view.first_start < now:
                         self._reject('missed_start', 'Accepted choice start fence was missed')
@@ -934,33 +1034,46 @@ class ChoiceBook:
     def completed(self, action_id):
         guard_legacy_encounter(self.encounter, "direct ChoiceBook.completed")
         with self.lock:
-            self._states[action_id] = 'finished'
+            self._put_index('states',action_id,'finished')
+            self._live_states.pop(action_id, None)
+            self._live_registered.pop(action_id, None)
             self.revision += 1
 
     def cancelled(self, action_id):
         planning_entry(self.encounter)
         with self.lock:
-            self._states[action_id] = 'cancelled'
+            self._put_index('states',action_id,'cancelled')
+            self._live_states.pop(action_id, None)
+            self._live_registered.pop(action_id, None)
+            self._uncommitted_cancelled.append(action_id)
             active = self.encounter.active_boundary
             self._reservations = tuple(
                 replace(r, boundary=active) if r.action_id == action_id else r
                 for r in self._reservations if r.action_id != action_id or (
                     active is not None and r.start <= active))
             if active is None:
-                for cid, record in tuple(self._choices.items()):
+                for cid, record in tuple(self._live_choices.items()):
                     if record.view.state == 'executing' and all(
                             self._states.get(aid) in ('finished', 'cancelled') for aid in record.view.action_ids):
-                        self._choices[cid] = replace(record, view=replace(record.view, state='finished'))
+                        updated=replace(record, view=replace(record.view, state='finished'))
+                        self._put_index('choices',cid,updated)
+                        self._live_choices.pop(cid, None)
+                        if len(updated.members)>1 and any(m.priority_penalty is not None for m in updated.members):
+                            self._repeat_candidates.add(cid)
             self.revision += 1
 
     def settled(self, boundary):
         guard_legacy_encounter(self.encounter, "direct ChoiceBook.settled")
         with self.lock:
             self._reservations = tuple(r for r in self._reservations if r.boundary > boundary)
-            for cid, record in tuple(self._choices.items()):
+            for cid, record in tuple(self._live_choices.items()):
                 if record.view.state == 'executing' and all(
                         self._states.get(aid) in ('finished', 'cancelled') for aid in record.view.action_ids):
-                    self._choices[cid] = replace(record, view=replace(record.view, state='finished'))
+                    updated=replace(record, view=replace(record.view, state='finished'))
+                    self._put_index('choices',cid,updated)
+                    self._live_choices.pop(cid, None)
+                    if len(updated.members)>1 and any(m.priority_penalty is not None for m in updated.members):
+                        self._repeat_candidates.add(cid)
             self.revision += 1
 
     def assert_exportable(self, *, replay=False):
@@ -984,17 +1097,253 @@ class ChoiceBook:
                 list(enc.cancelled_action_list), dict(self._choices), self._reservations,
                 dict(self._registered), dict(self._states), self.revision, set(self._closed_drafts))
 
+    def _lan_schedule_snapshot(self, actions):
+        """Bounded inverse for an unpublished transactional LAN Choice."""
+        enc = self.encounter
+        choice_id = f'{enc.id}/draft/{self._counter + 1}'
+        return {
+            'kind': 'lan_transactional_schedule',
+            'actions': [(action, dict(object.__getattribute__(action, '__dict__')))
+                        for action in actions],
+            'choice_id': choice_id,
+            'choice': self._choices.get(choice_id),
+            'live_choice': self._live_choices.get(choice_id),
+            'draft': self._drafts.get(choice_id),
+            'was_closed': choice_id in self._closed_drafts,
+            'reservations': self._reservations,
+            'counter': self._counter,
+            'revision': self.revision,
+        }
+
+    def _lan_record(self, kind, snapshot):
+        journal = getattr(self, '_arena_boundary_journal', None)
+        if (journal is not None
+                and not getattr(self, '_restoring_arena_boundary_journal', False)):
+            journal.setdefault('entries', []).append((kind, snapshot))
+
+    def _lan_cancel_snapshot(self, action_id, action):
+        from native_live_history import capture_history_root
+        registration = self._registered.get(action_id)
+        if registration is None:
+            raise RuntimeError('LAN cancellation has no registered Choice owner')
+        choice_id = registration[0]
+        stores = _native_index_store(self, 'choices')
+        index_names = ('registered', 'states', 'live_registered', 'live_states')
+        indexes = {}
+        for name in index_names:
+            store = _native_index_store(self, name)
+            indexes[name] = (action_id in store, store.get(action_id))
+        live_choices = _native_index_store(self, 'live_choices')
+        repeat = _native_index_store(self, 'repeat_candidates')
+        return {
+            'action': action,
+            'action_data': dict(object.__getattribute__(action, '__dict__')),
+            'pending_index': self.encounter.pending_action_list.index(action_id),
+            'choice_id': choice_id,
+            'choice_present': choice_id in stores,
+            'choice': stores.get(choice_id),
+            'live_choice_present': choice_id in live_choices,
+            'live_choice': live_choices.get(choice_id),
+            'indexes': indexes,
+            'reservations': self._reservations,
+            'revision': self.revision,
+            'repeat_present': choice_id in repeat,
+            'cancelled_root': capture_history_root(self.encounter.cancelled_action_list),
+            'uncommitted_cancelled_length': len(self._uncommitted_cancelled),
+        }
+
+    def _restore_lan_cancel(self, snapshot):
+        from native_live_history import rollback_history_appends
+        action = snapshot['action']
+        data = object.__getattribute__(action, '__dict__')
+        data.clear(); data.update(snapshot['action_data'])
+        pending = self.encounter.pending_action_list
+        if action.id not in pending:
+            pending.insert(min(snapshot['pending_index'], len(pending)), action.id)
+        root, revision = snapshot['cancelled_root']
+        rollback_history_appends(self.encounter.cancelled_action_list,
+                                 root, revision, (action.id,))
+        del self._uncommitted_cancelled[snapshot['uncommitted_cancelled_length']:]
+        choice_id = snapshot['choice_id']
+        for name, (present, value) in snapshot['indexes'].items():
+            store = _native_index_store(self, name)
+            if present:
+                store[action.id] = value
+            else:
+                store.pop(action.id, None)
+        choice_store = _native_index_store(self, 'choices')
+        live_choices = _native_index_store(self, 'live_choices')
+        if snapshot['choice_present']:
+            choice_store[choice_id] = snapshot['choice']
+        else:
+            choice_store.pop(choice_id, None)
+        if snapshot['live_choice_present']:
+            live_choices[choice_id] = snapshot['live_choice']
+        else:
+            live_choices.pop(choice_id, None)
+        repeat = _native_index_store(self, 'repeat_candidates')
+        if snapshot['repeat_present']:
+            repeat.add(choice_id)
+        else:
+            repeat.discard(choice_id)
+        self._reservations = snapshot['reservations']
+        self.revision = snapshot['revision']
+
+    def _lan_record_accepted_replacement(self, record):
+        from native_live_history import capture_history_root
+        actions = tuple(member.action for member in record.members)
+        identities = tuple(action.id for action in actions)
+        stores = {name: _native_index_store(self, name)
+                  for name in ('choices', 'registered', 'states', 'live_choices',
+                               'live_registered', 'live_states')}
+        index_values = {
+            name: {identity: (identity in store, store.get(identity))
+                   for identity in identities}
+            for name, store in stores.items()
+            if name != 'choices'
+        }
+        event_store = self.encounter.universe.event_history
+        event_values = {identity: (identity in event_store, event_store.get(identity))
+                        for identity in identities}
+        cancelled = self.encounter.cancelled_action_list
+        cancelled_additions = tuple(identity for identity in identities
+                                    if identity not in cancelled)
+        return {
+            'choice_id': record.view.id,
+            'choice_present': record.view.id in stores['choices'],
+            'choice': stores['choices'].get(record.view.id),
+            'live_choice_present': record.view.id in stores['live_choices'],
+            'live_choice': stores['live_choices'].get(record.view.id),
+            'actions': tuple((action, dict(object.__getattribute__(action, '__dict__')))
+                             for action in actions),
+            'index_values': index_values,
+            'event_values': event_values,
+            'cancelled_root': capture_history_root(cancelled),
+            'cancelled_additions': cancelled_additions,
+            'reservations': self._reservations,
+            'revision': self.revision,
+        }
+
+    def _restore_lan_accepted_replacement(self, snapshot):
+        from native_live_history import (event_store, rollback_history_appends,
+                                         unregister_event)
+        for action, values in snapshot['actions']:
+            data = object.__getattribute__(action, '__dict__')
+            data.clear(); data.update(values)
+        choice_id = snapshot['choice_id']
+        choices = _native_index_store(self, 'choices')
+        live_choices = _native_index_store(self, 'live_choices')
+        if snapshot['choice_present']:
+            choices[choice_id] = snapshot['choice']
+        else:
+            choices.pop(choice_id, None)
+        if snapshot['live_choice_present']:
+            live_choices[choice_id] = snapshot['live_choice']
+        else:
+            live_choices.pop(choice_id, None)
+        for name, identities in snapshot['index_values'].items():
+            store = _native_index_store(self, name)
+            for identity, (present, value) in identities.items():
+                if present:
+                    store[identity] = value
+                else:
+                    store.pop(identity, None)
+        root, revision = snapshot['cancelled_root']
+        rollback_history_appends(self.encounter.cancelled_action_list,
+                                 root, revision, snapshot['cancelled_additions'])
+        events = event_store(self.encounter.universe)
+        for identity, (present, value) in snapshot['event_values'].items():
+            if present:
+                if events.get(identity) is not value:
+                    raise RuntimeError('replacement inverse found a changed Event identity')
+            elif identity in events:
+                unregister_event(self.encounter.universe, identity, events[identity])
+        self._reservations = snapshot['reservations']
+        self.revision = snapshot['revision']
+
+    def _lan_record_undo(self, choice_id):
+        stores = {name: _native_index_store(self, name)
+                  for name in ('choices', 'live_choices')}
+        snapshot = {
+            'choice_id': choice_id,
+            'choices': (choice_id in stores['choices'], stores['choices'].get(choice_id)),
+            'live_choices': (choice_id in stores['live_choices'],
+                             stores['live_choices'].get(choice_id)),
+            'reservations': self._reservations,
+            'revision': self.revision,
+        }
+        self._lan_record('undo', snapshot)
+
+    def _restore_lan_undo(self, snapshot):
+        for name, field in (('choices', 'choices'), ('live_choices', 'live_choices')):
+            present, value = snapshot[field]
+            store = _native_index_store(self, name)
+            if present:
+                store[snapshot['choice_id']] = value
+            else:
+                store.pop(snapshot['choice_id'], None)
+        self._reservations = snapshot['reservations']
+        self.revision = snapshot['revision']
+
+    def _lan_record_pause(self, action_id):
+        prior = self._paused.get(action_id)
+        self._lan_record('pause', {
+            'action_id': action_id,
+            'present': action_id in self._paused,
+            'value': None if prior is None else dict(prior),
+            'revision': self.revision,
+        })
+
+    def _restore_lan_pause(self, snapshot):
+        if snapshot['present']:
+            self._paused[snapshot['action_id']] = dict(snapshot['value'])
+        else:
+            self._paused.pop(snapshot['action_id'], None)
+        self.revision = snapshot['revision']
+
     def _restore_schedule(self, snapshot):
+        if type(snapshot) is dict and snapshot.get('kind') == 'lan_transactional_schedule':
+            enc = self.encounter
+            for action, data in snapshot['actions']:
+                if (action.id in enc.universe.event_history
+                        or action.id in enc.pending_action_list
+                        or action.id in enc.cancelled_action_list):
+                    raise RuntimeError(
+                        'unpublished LAN Choice rollback found a published Action')
+                target = object.__getattribute__(action, '__dict__')
+                target.clear(); target.update(data)
+            choice_id = snapshot['choice_id']
+            if snapshot['choice'] is None:
+                self._drop_index('choices',choice_id)
+            else:
+                self._put_index('choices',choice_id,snapshot['choice'])
+            if snapshot['live_choice'] is None:
+                self._live_choices.pop(choice_id, None)
+            else:
+                self._live_choices[choice_id] = snapshot['live_choice']
+            if snapshot['draft'] is None:
+                self._drafts.pop(choice_id, None)
+            else:
+                self._drafts[choice_id] = snapshot['draft']
+            if snapshot['was_closed']:
+                self._closed_drafts.add(choice_id)
+            else:
+                self._closed_drafts.discard(choice_id)
+            self._reservations = snapshot['reservations']
+            self._counter = snapshot['counter']
+            self.revision = snapshot['revision']
+            return
         actions, events, pending, cancelled, choices, reservations, registered, states, revision, closed = snapshot
         enc = self.encounter
         for action, data in actions:
             target = object.__getattribute__(action, '__dict__')
             target.clear(); target.update(data)
-        enc.universe.event_history.clear(); enc.universe.event_history.update(events)
+        from native_live_history import restore_event_history
+        restore_event_history(enc.universe,events)
         enc.pending_action_list[:] = pending
         enc.cancelled_action_list[:] = cancelled
-        self._choices, self._reservations = choices, reservations
-        self._registered, self._states = registered, states
+        self._restore_choices(choices); self._reservations = reservations
+        self._restore_indexes(registered,states)
         self.revision, self._closed_drafts = revision, closed
 
     def schedule_single(self, action, interrupt=None):
@@ -1006,49 +1355,71 @@ class ChoiceBook:
             enc._assert_timeline()
             if not enc.initiated:
                 raise RuntimeError('Encounter must be initiated before scheduling actions')
+            lan_journal = getattr(self, '_arena_boundary_journal', None)
+            bounded_transaction = (interrupt is None
+                                   and enc.progression_mode == 'transactional')
+            snapshot = (self._lan_schedule_snapshot((action,))
+                        if bounded_transaction else None)
             draft = self.propose((action,))
-            errors, packets, signatures, reservations = self._evaluate(draft, interrupt=interrupt)
-            if errors:
-                first = errors[0]
-                if first.code == 'unsupported':
-                    raise UnsupportedScheduleExtension(first.reason)
-                if first.code == 'boundary':
-                    raise BoundaryInvariantError(first.reason)
-                raise ChoiceRejected(errors)
-            affected = [action]
-            if interrupt is not None:
-                affected.append(enc.universe.get_event_by_id(interrupt))
-            snapshot = self._schedule_snapshot(affected)
             try:
+                errors, packets, signatures, reservations = self._evaluate(draft, interrupt=interrupt)
+                if errors:
+                    first = errors[0]
+                    if first.code == 'unsupported':
+                        raise UnsupportedScheduleExtension(first.reason)
+                    if first.code == 'boundary':
+                        raise BoundaryInvariantError(first.reason)
+                    raise ChoiceRejected(errors)
+                if not bounded_transaction:
+                    affected = [action]
+                    if interrupt is not None:
+                        affected.append(enc.universe.get_event_by_id(interrupt))
+                    snapshot = self._schedule_snapshot(affected)
                 view = self._accept(draft, packets, signatures, reservations, origin='single-adapter')
                 if interrupt is not None:
                     enc.cancel_action(interrupt)
                 if view.first_start == enc.time and enc.active_boundary is None and enc.progression_mode == 'legacy':
                     self.publish(view.id)
             except Exception:
-                self._restore_schedule(snapshot)
+                if snapshot is not None:
+                    self._restore_schedule(snapshot)
                 raise
+            if bounded_transaction and lan_journal is not None:
+                lan_journal.setdefault('entries', []).append(('schedule', snapshot))
             return action.id
 
     def schedule_complete(self, actions):
         """Convenience adapter: one locked complete-set validation/publication."""
         planning_entry(self.encounter)
-        validate_choice_actions(self.encounter, actions)
+        members = self._members(actions)
+        validate_choice_actions(self.encounter, members)
         with self.lock:
-            self.encounter._assert_timeline()
-            draft = self.propose(actions)
-            errors, packets, signatures, reservations = self._evaluate(draft)
-            if errors:
-                raise ChoiceRejected(errors)
-            snapshot = self._schedule_snapshot([m.action for m in draft.members])
+            enc = self.encounter
+            enc._assert_timeline()
+            lan_journal = getattr(self, '_arena_boundary_journal', None)
+            bounded_transaction = enc.progression_mode == 'transactional'
+            snapshot = (self._lan_schedule_snapshot(
+                tuple(member.action for member in members))
+                if bounded_transaction else None)
             try:
+                draft = self.propose(members)
+                errors, packets, signatures, reservations = self._evaluate(draft)
+                if errors:
+                    raise ChoiceRejected(errors)
+                if not bounded_transaction:
+                    snapshot = self._schedule_snapshot(
+                        [member.action for member in draft.members])
                 view = self._accept(draft, packets, signatures, reservations)
-                if view.first_start == self.encounter.time and self.encounter.active_boundary is None and self.encounter.progression_mode == 'legacy':
+                if (view.first_start == enc.time and enc.active_boundary is None
+                        and enc.progression_mode == 'legacy'):
                     view = self.publish(view.id)
-                return view
             except Exception:
-                self._restore_schedule(snapshot)
+                if snapshot is not None:
+                    self._restore_schedule(snapshot)
                 raise
+            if bounded_transaction and lan_journal is not None:
+                lan_journal.setdefault('entries', []).append(('schedule', snapshot))
+            return view
 
     def replace_pending(self, actions, action_ids):
         """Atomically validate and replace this actor's unfinished Actions.
@@ -1067,47 +1438,64 @@ class ChoiceBook:
             enc._assert_timeline()
             if not enc.initiated:
                 raise RuntimeError('Encounter must be initiated before scheduling actions')
-            draft = self.propose(actions)
-            errors, packets, signatures, reservations = self._evaluate(
-                draft, interrupt=identities)
-            if errors:
-                raise ChoiceRejected(errors)
-            old_actions = [enc.universe.get_event_by_id(identity) or next(
-                (member.action for record in self._choices.values()
-                 if record.view.state in ('accepted', 'executing')
-                 for member in record.members if member.action.id == identity), None)
-                for identity in identities]
-            accepted_choice_by_id = {
-                identity: next((record for record in self._choices.values()
-                    if record.view.state == 'accepted'
-                    and any(member.action.id == identity for member in record.members)), None)
-                for identity in identities}
-            for record in tuple(self._choices.values()):
-                if record.view.state != 'accepted':
-                    continue
-                record_ids = {member.action.id for member in record.members}
-                if record_ids.intersection(identities) and not record_ids.issubset(identities):
-                    raise ValueError('replacement must name every unfinished member of a committed Action program')
-            snapshot = self._schedule_snapshot([member.action for member in draft.members] + old_actions)
+            journal = getattr(self, '_arena_boundary_journal', None)
+            bounded_transaction = enc.progression_mode == 'transactional'
+            owns_journal = bounded_transaction and journal is None
+            if owns_journal:
+                journal = {'entries': []}
+                self._arena_boundary_journal = journal
+            mark = len(journal['entries']) if bounded_transaction else 0
+            snapshot = None
             try:
+                members = self._members(actions)
+                if bounded_transaction:
+                    self._lan_record('schedule', self._lan_schedule_snapshot(
+                        tuple(member.action for member in members)))
+                draft = self.propose(members)
+                errors, packets, signatures, reservations = self._evaluate(
+                    draft, interrupt=identities)
+                if errors:
+                    raise ChoiceRejected(errors)
+                accepted_choice_by_id = {}
+                replacing = set(identities)
+                for record in self._live_choices.values():
+                    if record.view.state != 'accepted':
+                        continue
+                    record_ids = set(record.view.action_ids)
+                    if not record_ids.intersection(replacing):
+                        continue
+                    if not record_ids.issubset(replacing):
+                        raise ValueError('replacement must name every unfinished member of a committed Action program')
+                    accepted_choice_by_id.update((identity, record) for identity in record_ids)
+                if not bounded_transaction:
+                    old_actions = [enc.universe.get_event_by_id(identity)
+                        or next((member.action for member in accepted_choice_by_id[identity].members
+                                 if member.action.id == identity), None)
+                        for identity in identities]
+                    snapshot = self._schedule_snapshot(
+                        [member.action for member in draft.members] + old_actions)
                 view = self._accept(draft, packets, signatures, reservations,
                                     origin='atomic-replacement')
                 replaced_choice_ids = set()
                 for identity in identities:
-                    existing_choice = accepted_choice_by_id[identity]
+                    existing_choice = accepted_choice_by_id.get(identity)
                     if identity in enc.pending_action_list:
                         enc.cancel_action(identity, reason='replaced')
                     elif existing_choice is not None:
                         if existing_choice.view.id in replaced_choice_ids:
                             continue
+                        if bounded_transaction:
+                            self._lan_record('accepted-replacement',
+                                self._lan_record_accepted_replacement(existing_choice))
                         replaced_members = tuple(zip(existing_choice.members,
                                                      existing_choice.prepared))
                         self._reservations = tuple(
                             row for row in self._reservations
                             if row.choice_id != existing_choice.view.id)
-                        self._choices[existing_choice.view.id] = replace(
+                        self._put_index('choices',existing_choice.view.id,replace(
                             existing_choice,
-                            view=replace(existing_choice.view, state='finished'))
+                            view=replace(existing_choice.view, state='finished')))
+                        self._live_choices.pop(existing_choice.view.id, None)
                         # Accepted choices have not yet entered the Encounter's
                         # published event history. Preserve their replacement
                         # as durable lifecycle/cancellation facts. The old
@@ -1115,16 +1503,21 @@ class ChoiceBook:
                         # its Action IDs against the native scheduler indexes.
                         for old_member, old_packet in replaced_members:
                             old_action = old_member.action
+                            old_action.parent_event_id = enc.id
+                            old_action.start_time = old_packet.start_time
+                            old_action.end_time = old_packet.end_time
                             if old_action.id not in enc.universe.event_history:
-                                enc.universe.event_history[old_action.id] = old_action
-                            self._registered[old_action.id] = (
+                                from native_live_history import register_event
+                                register_event(enc.universe,old_action)
+                            self._put_index('registered',old_action.id,(
                                 existing_choice.view.id, old_packet,
-                                declaration(old_action))
-                            self._states[old_action.id] = 'cancelled'
+                                declaration(old_action)))
+                            self._put_index('states',old_action.id,'cancelled')
                             old_action.canceled_at = enc.time
                             old_action.cancellation_reason = 'replaced'
                             if old_action.id not in enc.cancelled_action_list:
-                                enc.cancelled_action_list.append(old_action.id)
+                                from native_live_history import append_controlled
+                                append_controlled(enc.cancelled_action_list, old_action.id)
                         self.revision += 1
                         replaced_choice_ids.add(existing_choice.view.id)
                     else:
@@ -1134,15 +1527,32 @@ class ChoiceBook:
                     view = self.publish(view.id)
                 return view
             except Exception:
-                self._restore_schedule(snapshot)
+                if bounded_transaction:
+                    self._rollback_replacement_entries(journal['entries'], mark)
+                elif snapshot is not None:
+                    self._restore_schedule(snapshot)
                 raise
+            finally:
+                if owns_journal:
+                    del self._arena_boundary_journal
+
+    def _rollback_replacement_entries(self, entries, mark):
+        """Undo the scheduler's replacement writes, leaving earlier LAN writes intact."""
+        inverses = {
+            'schedule': self._restore_schedule,
+            'cancel': self._restore_lan_cancel,
+            'accepted-replacement': self._restore_lan_accepted_replacement,
+        }
+        for kind, snapshot in reversed(entries[mark:]):
+            inverses[kind](snapshot)
+        del entries[mark:]
 
     def actor_planned_now(self, actor_id):
         with self.lock:
             return any(p.actor_id == actor_id and p.start_time <= self.encounter.time
                        and self._paused.get(p.action_id, {}).get('paused_at') is None
                        and object.__getattribute__(m.action, '__dict__').get('event_type') not in ('delay', 'hold')
-                       for record in self._choices.values() if record.view.state == 'accepted'
+                       for record in self._live_choices.values() if record.view.state == 'accepted'
                        for m, p in zip(record.members, record.prepared))
 
     def effective_end(self, action):
@@ -1178,6 +1588,7 @@ class ChoiceBook:
             if remaining<=0:
                 raise ValueError('Action has no remaining duration to pause')
             prior=self._paused.get(action_id, {})
+            self._lan_record_pause(action_id)
             self._paused[action_id]={
                 'original_end': action.end_time,
                 'effective_end': end,
@@ -1202,6 +1613,7 @@ class ChoiceBook:
             if elapsed<0:
                 raise ValueError('Encounter time precedes the pause boundary')
             remaining=row['remaining']
+            self._lan_record_pause(action_id)
             row['effective_end']=self.encounter.time+remaining
             row['total_paused']+=elapsed
             row['paused_at']=None
@@ -1241,7 +1653,7 @@ class ChoiceBook:
                         self.resume_action(identity)
                     raise
                 return ('paused', tuple(paused))
-            accepted = [record for record in self._choices.values()
+            accepted = [record for record in self._live_choices.values()
                 if record.view.state == 'accepted' and any(
                     member.action.actor_id == actor_id for member in record.members)]
             if not accepted:
@@ -1266,14 +1678,15 @@ class ChoiceBook:
                 for member in record.members)
             updated = replace(record, prepared=tuple(prepared), signatures=signatures,
                 view=replace(record.view, first_start=record.view.first_start + 1))
-            self._choices[record.view.id] = updated
+            self._put_index('choices',record.view.id,updated)
+            self._live_choices[record.view.id] = updated
             self._reservations = tuple(replace(row, start=row.start + 1,
                 boundary=row.boundary + 1) if row.choice_id == record.view.id else row
                 for row in self._reservations)
             for member, packet in zip(updated.members, updated.prepared):
                 action = member.action
                 if action.id in self._registered:
-                    self._registered[action.id] = (record.view.id, packet, declaration(action))
+                    self._put_index('registered',action.id,(record.view.id, packet, declaration(action)))
             self.revision += 1
             return ('shifted', (record.view.id, tuple(action.id for action in shifted)))
 
@@ -1302,7 +1715,8 @@ class ChoiceBook:
                 for member in record.members)
             updated = replace(record, prepared=prepared, signatures=signatures,
                 view=replace(record.view, first_start=record.view.first_start - 1))
-            self._choices[choice_id] = updated
+            self._put_index('choices',choice_id,updated)
+            self._live_choices[choice_id] = updated
             self._reservations = tuple(replace(row, start=row.start - 1,
                 boundary=row.boundary - 1) if row.choice_id == choice_id else row
                 for row in self._reservations)
@@ -1313,5 +1727,5 @@ class ChoiceBook:
                 action.start_time -= 1
                 action.end_time -= 1
                 if action.id in self._registered:
-                    self._registered[action.id] = (choice_id, packet, declaration(action))
+                    self._put_index('registered',action.id,(choice_id, packet, declaration(action)))
             self.revision += 1

@@ -81,15 +81,29 @@ _METHODS = {(cls, name): inspect.getattr_static(cls, name)
 _METHODS.update({(cls,name):inspect.getattr_static(cls,name,None) for cls in _CLASSES
     for name in ('__getattr__','on_schedule','on_completed')})
 
+# Resolve the expected owner once, while retaining the entire prefix of each
+# MRO. Runtime shadowing on a more-derived class must still fail closed.
+_METHOD_LOOKUPS = []
+for (cls, name), expected in _METHODS.items():
+    shadow_namespaces = []
+    owner_namespace = None
+    for base in cls.__mro__:
+        namespace = base.__dict__
+        if name in namespace:
+            owner_namespace = namespace
+            break
+        shadow_namespaces.append(namespace)
+    _METHOD_LOOKUPS.append((cls, name, expected, tuple(shadow_namespaces),
+                            owner_namespace))
+
 
 def _guard_methods():
-    # These are ordinary Python classes from the closed native data model.
-    # Resolve descriptors directly through their MRO dictionaries: static
-    # lookup on every class member is needlessly expensive when the closed
-    # check is repeated for each Action during sustained progression.
-    for (cls, name), expected in _METHODS.items():
-        actual = next((base.__dict__[name] for base in cls.__mro__
-                       if name in base.__dict__), None)
+    # Keep validating live class dictionaries, but avoid rebuilding a generator
+    # and scanning every MRO for every guarded Action during sustained steps.
+    for cls, name, expected, shadow_namespaces, owner_namespace in _METHOD_LOOKUPS:
+        if any(name in namespace for namespace in shadow_namespaces):
+            raise UnsupportedEvaluation(f'unreviewed {cls.__name__}.{name} interval hook')
+        actual = None if owner_namespace is None else owner_namespace.get(name)
         if actual is not expected:
             raise UnsupportedEvaluation(f'unreviewed {cls.__name__}.{name} interval hook')
 
@@ -498,6 +512,21 @@ def _first_deflect_interception(snapshot, flight, projectile_id, movement,
                         for row in by_boundary.get(boundary, ())):
                     return False
             return True
+        from native_live_history import HistoryPrefixView
+        first_full_boundary = max(1, math.floor(flight.release_time))
+        if type(rows) is HistoryPrefixView:
+            # The protected prefix stores TargetIntervalRecord values.
+            # Inspect only the suffix covering this flight's committed span.
+            from atomic_publication import TargetIntervalRecord
+            committed = reversed(rows)
+            for boundary in range(snapshot.boundary - 1, first_full_boundary - 1, -1):
+                record = next(committed, None)
+                if (type(record) is not TargetIntervalRecord
+                        or record.encounter_id != snapshot.encounter_id
+                        or record.boundary != boundary
+                        or projectile_id not in record.state.aware_of):
+                    return False
+            return projectile_id in snapshot.awareness.get(actor.id, ())
         if type(rows) is not tuple:
             return False
         by_boundary = {}
@@ -510,7 +539,6 @@ def _first_deflect_interception(snapshot, flight, projectile_id, movement,
         # Include the last committed boundary at or before release: awareness
         # acquired after launch cannot be used retroactively to justify an
         # earlier part of the observed trajectory.
-        first_full_boundary = max(1, math.floor(flight.release_time))
         for boundary in range(first_full_boundary, snapshot.boundary):
             if (boundary not in by_boundary
                     or projectile_id not in by_boundary[boundary]):
@@ -973,6 +1001,11 @@ def _semantic(value, _memo=None):
     one traversal avoids re-walking those aliases without caching a digest or
     weakening later candidate-integrity validation.
     """
+    from native_live_history import AppendOnlyHistory, HistoryPrefixView
+    if type(value) is AppendOnlyHistory:
+        return ('append_only_history', value.dependency_token())
+    if type(value) is HistoryPrefixView:
+        return ('history_prefix_view', value.dependency_token())
     memo = {} if _memo is None else _memo
     if value is None or type(value) in (str, int, float, bool):
         return value
@@ -989,12 +1022,77 @@ def _semantic(value, _memo=None):
     elif is_dataclass(value) and type(value).__dataclass_params__.frozen:
         result = (type(value).__module__, type(value).__name__, tuple(
             (f.name, _semantic(getattr(value, f.name), memo))
-            for f in fields(value) if not
-            (type(value) is IntervalCandidate and f.name == 'integrity_token')))
+            for f in fields(value) if not (
+                (type(value) is IntervalCandidate and f.name == 'integrity_token')
+                # The checkpoint's dependency token seals the read set. Its
+                # live equality and token are revalidated independently by
+                # validate_interval_candidate; serializing the complete
+                # historical read set into every candidate seal duplicated
+                # that work at issuance, validation, and publication.
+                or (type(value) is IntervalCheckpoint and f.name == 'read_set'))))
     else:
         raise UnsupportedEvaluation('opaque or mutable value escaped interval staging')
     memo[identity] = result
     return result
+
+
+def _current_event_dependencies(encounter, live_choices, live_registered):
+    """Return the scoped Event lookup and the authoritative IDs it depends on."""
+    from native_live_history import encounter_index, retained_defense_users
+
+    history = encounter.universe.event_history
+    ready_deflects = encounter_index(encounter, 'ready_deflect_action_ids', ())
+    live_ids = set(encounter.pending_action_list) | set(live_registered)
+    members = {member.action.id: member.action for record in live_choices.values()
+               for member in record.members}
+    events = {}
+    for identity in sorted(live_ids | members.keys()):
+        action = history.get(identity)
+        if action is not None:
+            events[identity] = action
+    reference_ids = set(ready_deflects)
+    for action in (events | members).values():
+        data = object.__getattribute__(action, '__dict__')
+        for field in ('prepared_defense_action_id', 'feint_source_action_id',
+                      'charge_continuation_source_id', 'touch_action_id',
+                      'trip_source_action_id'):
+            identity = data.get(field)
+            if identity is not None:
+                _require(type(identity) is str, 'native Event dependency must have a string identity')
+                reference_ids.add(identity)
+                if field == 'prepared_defense_action_id':
+                    reference_ids.update(retained_defense_users(encounter.universe, identity))
+    # Flights have a committed release Action even after it leaves the live
+    # schedule. The release ID continues to own impact effects.
+    registry = encounter.universe.object_registry.object_instances
+    for identity in encounter.non_being_object_list:
+        obj = registry.get(identity)
+        if obj is None:
+            continue
+        flight = object.__getattribute__(obj, '__dict__').get('_projectile_flight')
+        if type(flight) is ProjectileFlight and flight.status == 'in_flight':
+            reference_ids.add(flight.source_action_id)
+    lookup_ids = live_ids | members.keys() | reference_ids | set(encounter.cancelled_action_list)
+    for identity in sorted(lookup_ids - events.keys()):
+        action = history.get(identity)
+        if action is not None:
+            events[identity] = action
+    return events, lookup_ids, reference_ids
+
+
+def _validate_committed_event_dependencies(encounter, events, reference_ids):
+    """A terminal source still has exactly one registered native owner."""
+    book = encounter._choice_book
+    for identity in reference_ids:
+        if identity not in encounter.finished_action_list:
+            continue
+        action = events.get(identity)
+        registration = book._registered.get(identity)
+        choice = None if registration is None else book._choices.get(registration[0])
+        _require(action is not None and action.id == identity
+            and book._states.get(identity) == 'finished' and choice is not None
+            and any(member.action is action for member in choice.members),
+            'committed Event dependency has a missing or replaced native identity')
 
 
 def _read_set(encounter):
@@ -1005,21 +1103,36 @@ def _read_set(encounter):
     Native opaque leaves (locks/functions) are tracked by identity, never called.
     """
     ed = object.__getattribute__(encounter, '__dict__'); world = ed['universe']
+    from native_live_history import AppendOnlyHistory, retained_defense_users, retained_defense_source
     wd = object.__getattribute__(world, '__dict__'); book = ed['_choice_book']
     objects = object.__getattribute__(wd['object_registry'], '__dict__')['object_instances']
     # All registered Object identities protect registry alias/rebinding, while
     # content traversal covers only participants, holdings and Action references.
     keys = set(ed['being_list'] + ed['non_being_object_list'])
-    events = {}
-    for aid in ed['pending_action_list'] + ed['cancelled_action_list'] + ed['finished_action_list']:
-        if aid in wd['event_history']:
-            events[aid] = wd['event_history'][aid]
-    for record in book._choices.values():
+    live_choices = getattr(book, '_live_choices', book._choices)
+    live_states = getattr(book, '_live_states', book._states)
+    live_registered = getattr(book, '_live_registered', book._registered)
+    events, lookup_ids, reference_ids = _current_event_dependencies(
+        encounter, live_choices, live_registered)
+    _validate_committed_event_dependencies(encounter, events, reference_ids)
+    # Fence the authoritative lookup separately from accepted member data.
+    event_slots = tuple((aid, id(events[aid]) if aid in events else None)
+                        for aid in sorted(lookup_ids))
+    retained_registrations = tuple(
+        (aid, book._registered.get(aid), book._states.get(aid))
+        for aid in sorted(reference_ids))
+    for record in live_choices.values():
         for member in record.members:
             events[member.action.id] = member.action
+    defense_sources = set()
     for action in events.values():
         data = object.__getattribute__(action, '__dict__')
         keys.update(v for k in ('actor_id', 'target_id', 'instrument_id') if (v := data.get(k)) is not None)
+        source = retained_defense_source(action)
+        if source is not None:
+            defense_sources.add(source)
+    defense_uses = tuple((aid, retained_defense_users(world, aid))
+                         for aid in sorted(defense_sources))
     for key in tuple(keys):
         if key not in objects:
             continue
@@ -1034,20 +1147,30 @@ def _read_set(encounter):
         # replacement, reorder, insertion or deletion is detected without
         # recursively copying every previously committed receipt. Strict
         # checkpoint/inspection paths still validate row content/fingerprints.
+        if type(value) is AppendOnlyHistory:
+            return ('immutable_append_history', value.dependency_token())
         return ('append_only_history', id(value), tuple(id(row) for row in value))
 
     roots = (
         ('encounter', {k:v for k,v in ed.items() if k not in ('universe','_choice_book')}),
-        ('choice_book', {k:v for k,v in book.__dict__.items() if k not in ('encounter','lock')}),
+        ('choice_book', {k:v for k,v in book.__dict__.items() if k not in
+            ('encounter','lock','_choices','_states','_registered','_repeat_candidates')} | {
+                '_live_choices': live_choices, '_live_states': live_states,
+                '_live_registered': live_registered}),
         ('world_identity', id(world)), ('world_registry', id(wd['object_registry'])),
+        ('native_live_indexes', tuple(sorted(__import__('native_live_history').encounter_index_store(encounter).items()))),
         ('object_registry', (id(objects),tuple((k,id(v)) for k,v in objects.items()))),
-        ('event_registry', (id(wd['event_history']), tuple((k,id(v)) for k,v in wd['event_history'].items()))),
+        ('event_registry', (id(wd['event_history']), len(wd['event_history']), event_slots)),
+        ('retained_registrations', retained_registrations),
+        ('retained_defense_uses', defense_uses),
         ('objects', {key:objects[key] for key in sorted(keys) if key in objects}),
         ('events', events), ('library', wd['library']),
         ('schedule', (wd['_schedule_revision'],id(wd['_schedule_lock']),id(wd['_choice_books']),
-            tuple((id(b),id(b.encounter),b.encounter.time,b.encounter.last_processed_boundary,
-                   b._reservations,tuple(b._states.items()),tuple((cid,r.view) for cid,r in b._choices.items()))
-                  for b in wd['_choice_books']))))
+            tuple(
+                (id(b),id(b.encounter),b.encounter.time,b.encounter.last_processed_boundary,
+                 b._reservations,tuple(sorted(getattr(b,'_live_states',b._states).items())),
+                 tuple(sorted((cid,r.view) for cid,r in getattr(b,'_live_choices',b._choices).items())))
+                for b in wd['_choice_books']))))
     seen = set()
     terminals = {id(encounter), id(world), id(book)}
     def walk(value):
@@ -1074,7 +1197,7 @@ def _read_set(encounter):
                 data_token = ('mapping', data_identity, tuple(
                     (walk(key), history_token(item)
                      if ((cls.__module__, cls.__name__, key) in _APPEND_ONLY_HISTORY_FIELDS
-                         and type(item) is list) else walk(item))
+                         and type(item) in (list, AppendOnlyHistory)) else walk(item))
                     for key, item in data.items()))
             return ('native',cls.__module__,cls.__name__,identity,data_token)
         return ('opaque_identity',cls.__module__,cls.__name__,identity)
@@ -1082,11 +1205,19 @@ def _read_set(encounter):
     # their container identities while retaining actual authority descendants.
     result = []
     for name, value in roots:
-        if name in ('encounter','choice_book','objects','events'):
+        if name == 'choice_book':
+            token = tuple((key,
+                ('live_index',tuple((walk(k),walk(v)) for k,v in sorted(item.items())))
+                if key in ('_live_choices','_live_states','_live_registered') else walk(item))
+                for key,item in value.items())
+        elif name in ('encounter','objects','events'):
             token = tuple((key, history_token(item)
                 if (type(encounter).__module__, type(encounter).__name__, key)
-                    in _APPEND_ONLY_HISTORY_FIELDS and type(item) is list
+                    in _APPEND_ONLY_HISTORY_FIELDS
+                    and type(item) in (list, AppendOnlyHistory)
                 else walk(item)) for key,item in value.items())
+        elif name == 'retained_registrations':
+            token = tuple((aid, walk(row), state) for aid, row, state in value)
         elif name == 'library':
             token = walk(value)
         elif name == 'schedule':
@@ -1115,6 +1246,9 @@ _DATA_MODULES = frozenset(('being','object','weapon','armor','action','activitie
 # publication/rebinding race without making quiet-time progression quadratic.
 _APPEND_ONLY_HISTORY_FIELDS = frozenset({
     ('encounter', 'Encounter', '_atomic_interval_history'),
+    ('encounter', 'Encounter', 'fatigue_frame_history'),
+    ('encounter', 'Encounter', 'finished_action_list'),
+    ('encounter', 'Encounter', 'cancelled_action_list'),
     ('being', 'BeingInstance', '_atomic_target_history'),
     ('being', 'BeingInstance', 'skill_use_history'),
     ('object', 'ObjectInstance', '_atomic_target_history'),
@@ -1159,6 +1293,7 @@ def _rng_input(encounter, rng_state, rng_owner):
 def _preflight(encounter, boundary):
     _guard_methods()
     ed = native_data(encounter, (Encounter,)); wd = native_data(ed['universe'], (Universe,))
+    from native_live_history import AppendOnlyHistory
     _require(ed['initiated'], 'interval requires an initiated Encounter')
     _require(not any(ed[k] for k in ('_advancing','_dispatching','_running')) and ed['active_boundary'] is None
         and ed['boundary_fault'] is None and ed['_boundary_context'] is None
@@ -1172,7 +1307,7 @@ def _preflight(encounter, boundary):
         and (now == ed['start_time'] or now == ed['last_processed_boundary']) and now < boundary,
         'fractional tail or inconsistent committed checkpoint')
     _require(ed['end_time'] is None or boundary <= ed['end_time'], 'interval exceeds Encounter end')
-    _require(type(wd['event_history']) is dict and wd['event_history'].get(ed['id']) in (None,encounter),
+    _require(type(wd['event_history']) in (dict,MappingProxyType) and wd['event_history'].get(ed['id']) in (None,encounter),
         'Encounter registry identity mismatch')
     if ed['map'] is not None and type(ed['map']) is not dict:
         raise UnsupportedEvaluation('unreviewed environment/map contract')
@@ -1180,7 +1315,13 @@ def _preflight(encounter, boundary):
     registry = native_data(wd['object_registry'], (ObjectRegistry,))['object_instances']
     _require(type(registry) is dict, 'unsupported Object registry')
     for key in ('being_list','non_being_object_list','pending_action_list','finished_action_list','cancelled_action_list'):
-        _require(type(ed[key]) is list and all(type(x) is str for x in ed[key]) and len(ed[key]) == len(set(ed[key])), 'duplicate/opaque checkpoint membership')
+        value=ed[key]
+        if key in ('finished_action_list','cancelled_action_list') and type(value) is AppendOnlyHistory:
+            # Activation/restore validated the complete prefix before binding;
+            # the protected history root and revision fence later changes.
+            continue
+        _require(type(value) is list and all(type(x) is str for x in value)
+            and len(value) == len(set(value)), 'duplicate/opaque checkpoint membership')
     participants = ed['being_list']+ed['non_being_object_list']
     _require(len(participants)==len(set(participants)), 'aliased participant roles')
     for key in participants:
@@ -1212,18 +1353,21 @@ def _preflight(encounter, boundary):
         and type(wd['_choice_books']) is list and wd['_choice_books'].count(book)==1, 'choice ownership/index mismatch')
     for other in wd['_choice_books']:
         native_data(other,(ChoiceBook,)); native_data(other.encounter,(Encounter,))
-        _require(type(other._choices) is dict and type(other._registered) is dict and type(other._states) is dict
+        _require(type(other._choices) is MappingProxyType and type(other._registered) is MappingProxyType
+            and type(other._states) is MappingProxyType
             and type(other._reservations) is tuple and all(type(r) is Reservation for r in other._reservations), 'opaque choice/reservation stores')
+        active_choices = getattr(other, '_live_choices', other._choices)
         _require(all(type(r) is _Accepted and type(r.view) is ChoiceView and type(r.members) is tuple
-            and all(type(m) is ChoiceMember and type(m.key) is str for m in r.members) for r in other._choices.values()), 'unreviewed choice records')
+            and all(type(m) is ChoiceMember and type(m.key) is str for m in r.members) for r in active_choices.values()), 'unreviewed live choice records')
         _require(other.encounter.universe is ed['universe'] and other.lock is wd['_schedule_lock'], 'foreign choice-book owner')
         if other is not book and set(participants).intersection(other.encounter.being_list+other.encounter.non_being_object_list):
             raise UnsupportedEvaluation('shared cross-Encounter physical/recipient ownership requires a world coordinator')
-    _require(set(book._states)==set(book._registered), 'choice state/registration index mismatch')
-    for queue,state in (('pending_action_list',('registered','executing')),('finished_action_list',('finished',)),
-                        ('cancelled_action_list',('cancelled',))):
-        _require(set(ed[queue])=={aid for aid,value in book._states.items() if value in state},
-            'Action queue/choice lifecycle mismatch')
+    live_states = getattr(book, '_live_states', book._states)
+    live_registered = getattr(book, '_live_registered', book._registered)
+    _require(set(live_states)==set(live_registered), 'live choice state/registration index mismatch')
+    _require(set(ed['pending_action_list'])=={aid for aid,value in live_states.items()
+        if value in ('registered','executing')}, 'pending Action/live choice lifecycle mismatch')
+    for queue in ('pending_action_list',):
         for aid in ed[queue]:
             action=wd['event_history'].get(aid)
             if type(action) not in _ACTIONS:raise UnsupportedEvaluation('missing or unsupported lifecycle Action reference')
@@ -1235,10 +1379,13 @@ def _preflight(encounter, boundary):
                     'lifecycle Action registry/owner mismatch '
                     f'(registry_key_matches={data["id"] == aid}, '
                     f'parent_matches={data["parent_event_id"] == ed["id"]})')
-    _require(not set(ed['finished_action_list']).intersection(ed['cancelled_action_list']), 'conflicting terminal lifecycle')
+    # Terminal queues are protected append-only histories. Their complete
+    # chronology is checked on activation, restore, Save and historical audit.
     # Family/type preflight precedes native schedule validation or any getters.
-    action_refs = [wd['event_history'].get(aid) for aid in ed['pending_action_list']+ed['cancelled_action_list']]
-    action_refs += [m.action for record in book._choices.values() for m in record.members]
+    action_refs = [wd['event_history'].get(aid) for aid in
+        tuple(ed['pending_action_list'])+tuple(ed['cancelled_action_list'])]
+    action_refs += [m.action for record in getattr(book, '_live_choices', book._choices).values()
+                    for m in record.members]
     for action in action_refs:
         if type(action) not in _ACTIONS:raise UnsupportedEvaluation('unsupported whole-interval Action family')
         data = object.__getattribute__(action, '__dict__')
@@ -1475,6 +1622,11 @@ def _validate_closure(candidate):
         'disconnected authoritative effect projection')
     _require(changes['clock']['time']==candidate.boundary and snapshot.boundary==candidate.boundary
         and snapshot.encounter_id==candidate.encounter_id, 'wrong interval boundary/Encounter')
+    fatigue = changes['fatigue_history']
+    _require(type(fatigue) is tuple and len(fatigue) == 1
+        and fatigue[0]['start'] == candidate.start_checkpoint.start
+        and fatigue[0]['time'] == candidate.boundary,
+        'fatigue history proposal must contain exactly the newly committed frame')
     queues=changes['queues']
     _require(len(queues.pending)==len(set(queues.pending)) and not set(queues.pending).intersection(queues.finished),
         'inconsistent proposed queues')
@@ -1819,7 +1971,8 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
                 'unsupported projectile flight descriptor')
             if flight.status!='in_flight':continue
             history=object.__getattribute__(objects[key],'__dict__').get('_atomic_projectile_history')
-            prior_state=history[-1] if type(history) is list and history else None
+            from native_live_history import AppendOnlyHistory
+            prior_state=history[-1] if type(history) in (list, AppendOnlyHistory) and history else None
             _require(type(prior_state) is ProjectileBoundaryState
                 and prior_state.boundary==ed['time']
                 and prior_state.source_action_id==flight.source_action_id
@@ -1850,9 +2003,27 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
                 flight.source_effect_identity)
             positions[key]=target_position
             projectile_updates.append(ProjectileMotionUpdate(key,flight,next_flight,state))
-        pending=list(ed['pending_action_list']);events=dict(wd['event_history']);initialization={}
-        registered=dict(book._registered);states=dict(book._states)
-        choice_states={cid:r.view.state for cid,r in book._choices.items()}; records=book._choices
+        pending=list(ed['pending_action_list']);initialization={}
+        live_choices=getattr(book,'_live_choices',book._choices)
+        live_registered=getattr(book,'_live_registered',book._registered)
+        live_states=getattr(book,'_live_states',book._states)
+        records=live_choices
+        events, _, _ = _current_event_dependencies(encounter, live_choices, live_registered)
+        registered=dict(live_registered);states=dict(live_states)
+        # The bounded live-state index contains only registered/executing
+        # Actions. A mixed-duration program can have an earlier member already
+        # finished while a later member remains live; recover terminal state
+        # only for the member IDs in currently live choices so the complete
+        # Choice can close when its final component settles.
+        for record in records.values():
+            for action_id in record.view.action_ids:
+                if action_id not in states:
+                    states[action_id]=book._states.get(action_id)
+        for aid in ed['cancelled_action_list']:
+            if aid in book._registered:
+                registered[aid]=book._registered[aid]
+                states[aid]=book._states[aid]
+        choice_states={cid:r.view.state for cid,r in live_choices.items()}
         fences=[];movement=[];now=ed['time']
         def start(time,phase):
             fence=_stage_start_fence(encounter,next_boundary,time,phase,positions,pending,events,
@@ -2538,14 +2709,18 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
         # Exactly the native settled ordering: finish due Actions, apply
         # outcome-backed cancellations, release their resources, then publish
         # or start choices at the endpoint fence.
-        finished=list(ed['finished_action_list']);cancelled=tuple(ed['cancelled_action_list'])
+        finished=[];cancelled=[]
+        cancelled_added=[]
         for aid in supported.boundary.actions:
-            if aid in pending:pending.remove(aid);finished.append(aid);states[aid]='finished'
+            if aid in pending:
+                pending.remove(aid)
+                if aid not in ed['cancelled_action_list']:
+                    finished.append(aid);states[aid]='finished'
         canceled_now=[]
         for aid in sorted(interrupt_ids):
             if aid not in pending:
                 continue
-            pending.remove(aid);cancelled=cancelled+(aid,);states[aid]='cancelled'
+            pending.remove(aid);cancelled.append(aid);cancelled_added.append(aid);states[aid]='cancelled'
             canceled_now.append(aid)
         for cid,record in records.items():
             if choice_states[cid] in ('accepted','executing') and all(
@@ -2576,14 +2751,18 @@ def prepare_interval_candidate(encounter, next_boundary, *, velocities=None, vel
                 for source_id,proposal in supported.boundary.actions.items())
                 else 'last_prerequisite_grip_released')
         metadata=MappingProxyType({aid:MappingProxyType(data) for aid,data in metadata.items()})
-        queues=QueueProjection(tuple(pending),tuple(finished),cancelled,
+        queued_cancelled=tuple(book._uncommitted_cancelled)+tuple(cancelled)
+        queues=QueueProjection(tuple(pending),tuple(finished),queued_cancelled,
             tuple(RegistrationIntent(AuthorityReference('event',aid,id(events[aid])),registered[aid][0],
                 AuthorityReference('accepted_packet',aid,id(registered[aid][1])),metadata[aid])
                 for f in fences for aid in f.registered_action_ids),
             MappingProxyType(states),MappingProxyType(choice_states),reservations,revision)
         provisional=ProvisionalRNG(role,owner_identity,before_rng,supported.boundary.provisional_rng_state,
             end_run_trace+supported.boundary.trace,supported.observer_trace,supported.objective.draws)
-        history=freeze(ed['fatigue_frame_history'])+(freeze({'start':checkpoint.start,'time':next_boundary,
+        # The authoritative history remains append-only in Encounter state.
+        # A candidate needs only its new frame; publication already retains
+        # the live history list and appends this one value atomically.
+        history=(freeze({'start':checkpoint.start,'time':next_boundary,
             'views':context.snapshot.fatigue}),)
         changes=MappingProxyType({'clock':freeze({'time':next_boundary,'coordinator_time':next_boundary,
             'last_processed_boundary':next_boundary,'interval_start':next_boundary,'active_boundary':None}),

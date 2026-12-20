@@ -162,6 +162,11 @@ class _Inventory:
 
     def value(self,value,path,depth=0):
         _require(depth<=100,'inventory graph depth limit exceeded')
+        from native_live_history import AppendOnlyHistory, HistoryPrefixView
+        if type(value) is AppendOnlyHistory:
+            value = value._checkpoint_list()
+        elif type(value) is HistoryPrefixView:
+            value = list(value)
         kind=type(value)
         if value is None:return ('null',)
         if kind is bool:return ('boolean',value)
@@ -255,6 +260,9 @@ class _Inventory:
             self.issue('native_signature_rebuild_required',ref,field,'declaration() contains class/Object addresses; semantic adapter and signature revalidation required.')
             return ('derived-rebuild-required','declaration-signatures')
         if tag=='action_choice.ChoiceBook' and field=='_registered':
+            from types import MappingProxyType
+            if type(item) is MappingProxyType:
+                item = dict(item)
             _require(type(item)is dict,'unsupported registration mapping')
             return ('registration-index',tuple((aid,self.value(row[0],path+(field,aid,'choice'),depth+1),
                 self.value(row[1],path+(field,aid,'packet'),depth+1),('derived-rebuild-required','declaration-signature'))

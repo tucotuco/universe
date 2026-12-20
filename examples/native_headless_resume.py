@@ -292,7 +292,7 @@ def _validate_native_history(checkpoint):
             or any(state != "finished" for state in summary["actions"].values())):
         raise ResumeRejected("checkpoint ChoiceBook summary is not fully settled")
     state = checkpoint["state"]
-    expected_encounter_fields = {"id", "difficulty_class", "participants",
+    expected_encounter_fields = {"id", "difficulty_class", "attack_dc", "participants",
         "pending_action_ids", "cancelled_action_ids", "time", "start_time",
         "last_processed_boundary", "coordinator_time", "interval_start",
         "initiated", "awareness_by_observer"}
@@ -316,6 +316,8 @@ def _validate_native_history(checkpoint):
            for row in state["weapons"].values()):
         raise ResumeRejected("native Object field closure mismatch")
     enc = state["encounter"]
+    if type(enc["attack_dc"]) is not int or not 0 <= enc["attack_dc"] <= 30:
+        raise ResumeRejected("Encounter attack DC is invalid")
     if (enc["id"] != "headless-encounter" or enc["time"] != checkpoint["time"]
             or enc["start_time"] != checkpoint["start_time"]
             or enc["last_processed_boundary"] != checkpoint["boundary"]
@@ -352,7 +354,7 @@ def _validate_native_history(checkpoint):
 
 def _validate_replay_path_closure(initial_state, delta_row):
     """Reject changes outside the explicitly captured headless projection."""
-    encounter_fields = {"difficulty_class", "participants", "pending_action_ids",
+    encounter_fields = {"difficulty_class", "attack_dc", "participants", "pending_action_ids",
         "cancelled_action_ids", "time", "start_time", "last_processed_boundary",
         "coordinator_time", "interval_start", "initiated", "awareness_by_observer"}
     being_fields = {"name", "definition_key", "position", "hit_points", "armor_id",
@@ -445,6 +447,7 @@ def _restore_choice_book(checkpoint, encounter, actions):
     grouped = {}
     for event in checkpoint["action_history"]:
         grouped[event["choice_id"]] = event["choice"]
+    choices, drafts, registered, states = {}, {}, {}, {}
     for choice_id, choice_data in grouped.items():
         members, packets = [], []
         for member_data in choice_data["members"]:
@@ -461,13 +464,17 @@ def _restore_choice_book(checkpoint, encounter, actions):
                           tuple(choice_data["action_ids"]), choice_data["first_start"])
         signatures = tuple((member.key, declaration(member.action)) for member in members)
         record = _Accepted(view, tuple(members), tuple(packets), signatures, choice_data["origin"])
-        book._choices[choice_id] = record
-        book._drafts[choice_id] = ChoiceDraft(choice_id, choice_data["version"], tuple(members))
+        choices[choice_id] = record
+        drafts[choice_id] = ChoiceDraft(choice_id, choice_data["version"], tuple(members))
         for member, packet in zip(members, packets):
-            book._registered[member.action.id] = (choice_id, packet, declaration(member.action))
-            book._states[member.action.id] = "finished"
+            registered[member.action.id] = (choice_id, packet, declaration(member.action))
+            states[member.action.id] = "finished"
+    book._restore_choices(choices)
+    book._restore_indexes(registered, states)
+    book._drafts.update(drafts)
     book._counter = checkpoint["choice_counter"]
     book._closed_drafts = set(checkpoint["closed_draft_ids"])
+    book._rebuild_live_indexes()
 
 
 def restore_private_checkpoint(body):
@@ -539,6 +546,7 @@ def restore_private_checkpoint(body):
                 raise ResumeRejected("awareness references an absent Being")
     encounter = Encounter(universe, state["encounter"]["difficulty_class"],
         checkpoint["time"], id="headless-encounter", time=checkpoint["time"],
+        attack_dc=state["encounter"]["attack_dc"],
         initiated=True, being_list=list(state["encounter"]["participants"]),
         finished_action_list=list(checkpoint["finished_action_ids"]),
         awareness={key: set(value) for key, value in state["encounter"]["awareness_by_observer"].items()},

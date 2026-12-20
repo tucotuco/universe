@@ -275,7 +275,8 @@ def _bind_quarantined_movement_inspection(encounter, rng_owner, receipt, *, auth
     receipts = receipt if type(receipt) is tuple else (receipt,)
     history = encounter.__dict__.get('_atomic_interval_history')
     latest = receipts[-1] if receipts else None
-    if (type(history) is not list or tuple(history) != receipts or not receipts
+    from native_live_history import AppendOnlyHistory
+    if (type(history) not in (list, AppendOnlyHistory) or tuple(history) != receipts or not receipts
             or any((lambda issued, row: issued is None or issued[0]() is not row
                     or issued[1]() is not encounter)(_COMMITTED_RECEIPTS.get(id(row)), row)
                    for row in receipts)
@@ -756,17 +757,30 @@ def _all_declarations(encounter,boundary,rng_owner):
     future interval is created. Actual movement/start/effect evaluation remains
     exclusively in prepare_interval_candidate at its real next checkpoint.
     """
-    from interval_staging import _preflight,_rng_input,_StagedReadFence
+    from interval_staging import (_preflight, _rng_input, _StagedReadFence,
+        _current_event_dependencies, _validate_committed_event_dependencies)
     from observer_proposals import capture_observer_context
     from action_choice import declaration
-    ed,wd,objects,book=_preflight(encounter,boundary)
+    ed, _, _, book = _preflight(encounter, boundary)
     _,_,rng=_rng_input(encounter,None,rng_owner)
-    pending=list(ed['pending_action_list']);events=dict(wd['event_history'])
-    registered=dict(book._registered);states=dict(book._states);initial={}
-    for record in book._choices.values():
+    pending=list(ed['pending_action_list'])
+    events, _, references = _current_event_dependencies(
+        encounter, book._live_choices, book._live_registered)
+    _validate_committed_event_dependencies(encounter, events, references)
+    registered=dict(book._live_registered);states=dict(book._live_states);initial={}
+    for aid in ed['cancelled_action_list']:
+        if aid in book._registered:
+            registered[aid]=book._registered[aid]
+            states[aid]=book._states[aid]
+    for record in book._live_choices.values():
+        # Only accepted future Choices need to be staged into the next
+        # declaration fence. Executing members are already in the pending
+        # registries and checked by _pending_schedule; terminal Choice inputs
+        # are committed history and must not be revalidated as current work.
+        if record.view.state != 'accepted':
+            continue
         for member,packet in zip(record.members,record.prepared):
             validate_action_contract(encounter,member.action,_force=True)
-            if record.view.state!='accepted':continue
             aid=packet.action_id;events[aid]=member.action;pending.append(aid)
             initial[aid]={key:value for key,value in packet.initialization if key!='start_position'}
             initial[aid].update(end_time=packet.end_time,parent_event_id=encounter.id)
@@ -798,8 +812,9 @@ def _bind_restored_arena_progression(encounter, rng_owner, authority):
     ed = object.__getattribute__(encounter, '__dict__')
     history = ed.get('_atomic_interval_history')
     origin_boundary = math.floor(encounter.start_time)
-    expected_boundary = origin_boundary + len(history) if type(history) is list else None
-    if (type(history) is not list or encounter.time != encounter.last_processed_boundary
+    from native_live_history import AppendOnlyHistory
+    expected_boundary = origin_boundary + len(history) if type(history) in (list, AppendOnlyHistory) else None
+    if (type(history) not in (list, AppendOnlyHistory) or encounter.time != encounter.last_processed_boundary
             or encounter.time != expected_boundary or encounter.active_boundary is not None
             or [row.boundary for row in history]
                 != list(range(origin_boundary + 1, expected_boundary + 1))
@@ -809,6 +824,11 @@ def _bind_restored_arena_progression(encounter, rng_owner, authority):
     role, identity, state = _rng_input(encounter, None, rng_owner)
     if role != 'caller_cursor' or (history and tuple(history[-1].rng_state) != tuple(state)):
         raise TransactionalProgressionError('restored Arena RNG cursor is not the committed native state')
+    # Restore reconstructs plain Save-format collections. Reinstall the
+    # protected append-only history and private ChoiceBook indexes before the
+    # first declaration preflight reads those stores.
+    from native_live_history import bind_encounter_histories
+    bind_encounter_histories(encounter)
     encounter._choice_book.assert_accepted()
     if encounter.initiated:
         _all_declarations(encounter, encounter.last_processed_boundary + 1, rng_owner)
@@ -865,6 +885,8 @@ def _enable_transactional_progression_owned(encounter, *, rng_owner=None):
         and not ed['_choice_book']._registered)
     if not unactivated_arena:
         _all_declarations(encounter,ed['last_processed_boundary']+1,rng_owner)
+    from native_live_history import bind_encounter_histories
+    bind_encounter_histories(encounter)
     # Retain the exact cursor that anchors this native history. Receipts keep
     # post-boundary cursors; without this origin the initial boundary cannot
     # answer a historical RNG query or validate the first RNG transition.
@@ -1165,9 +1187,9 @@ def step_transactionally(encounter,duration,velocities,velocity_frame,*,adult_me
         result=EncounterStep(start,end,tuple(motion),tuple(completed),tuple(movement_decision_ids),
                              tuple(movement_outcomes))
     finally:binding.running.release()
-    # Optional native history recording observes only receipts that survived
-    # the full publisher and rollback boundary. It runs after the progression
-    # lock is released because the inspector refuses reads during a step.
+    # Native history has a one-receipt append contract. Duration > 1 recurses
+    # into one-second calls above, so each authenticated receipt is recorded
+    # after its own publication/progression ownership scope has been released.
     from native_history import record_committed_boundary
     record_committed_boundary(encounter, initial_schedule=first_initial_schedule,
                               initial_entities=first_initial_entities)

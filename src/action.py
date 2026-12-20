@@ -1436,9 +1436,10 @@ class Action(Event):
         if weapon is None:
             return damage
         attack_type = self.event_type
+        from action_calculations import armor_impact
         penetration_types = weapon.get_penetration_types(attack_type)
-        damage_to_armor = target_armor.damage_to_armor(damage, penetration_types)
-        damage_through = target_armor.damage_through(damage, weapon, attack_type)
+        damage_to_armor, damage_through = armor_impact(
+            damage, target_armor.current.defenses, penetration_types)
         target_armor.damage(damage_to_armor)
 #        print(f"_resolve_damage_to_target_armor(): {target_armor.name} hit for {damage_to_armor} from {attack_type} leaving {target_armor.hit_points()}, penetration types: {penetration_types}, {damage_through} gets through")
         return damage_through
@@ -1455,9 +1456,10 @@ class Action(Event):
         if weapon is None:
             return damage
         attack_type = self.event_type
+        from action_calculations import armor_impact
         penetration_types = weapon.get_penetration_types(attack_type)
-        damage_to_armor = actor_armor.damage_to_armor(damage, penetration_types)
-        damage_through = actor_armor.damage_through(damage, weapon, attack_type)
+        damage_to_armor, damage_through = armor_impact(
+            damage, actor_armor.current.defenses, penetration_types)
         actor_armor.damage(damage_to_armor)
 #        print(f"PTs: {penetration_types} damage to armor: {damage_to_armor} damage through: {damage_through}")
         return damage_through

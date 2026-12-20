@@ -382,6 +382,7 @@ def capture_observer_context(encounter, boundary, *, rng_state=None, _stage=None
     ed = object.__getattribute__(encounter, '__dict__')
     world = object.__getattribute__(ed['universe'], '__dict__')
     book = native_data(ed['_choice_book'], (ChoiceBook,))
+    committed_book = book
     if _stage is not None:
         ed = dict(ed, pending_action_list=_stage.pending_ids)
         world = dict(world, event_history=_stage.events)
@@ -399,7 +400,10 @@ def capture_observer_context(encounter, boundary, *, rng_state=None, _stage=None
         expected = _NATIVE_HOOKS.get(type(action))
         if 'on_completed' in data or inspect.getattr_static(type(action), 'on_completed', None) is not expected:
             raise UnsupportedEvaluation('unreviewed on_completed callback cannot bypass staging')
-        known = book['_registered'].get(aid)
+        # A ready Deflect is a completed dependency, not a live scheduler
+        # registration. Its protected terminal packet still authenticates it.
+        action_book = committed_book if view.lifecycle == 'finished' else book
+        known = action_book['_registered'].get(aid)
         _check(known is not None, 'lifecycle Action bypassed whole-choice registration')
         packet = known[1]
         resources = tuple((r.object_id, r.boundary) for r in book['_reservations'] if r.action_id == aid)
@@ -407,7 +411,7 @@ def capture_observer_context(encounter, boundary, *, rng_state=None, _stage=None
         if view.lifecycle == 'cancelled':
             _check(type(canceled_at) in (int,float) and math.isfinite(canceled_at) and canceled_at <= boundary
                 and type(reason) is str, 'unsupported cancellation metadata')
-        lifecycle[aid] = FrozenLifecycle(aid, known[0], book['_states'][aid], resources, canceled_at, reason)
+        lifecycle[aid] = FrozenLifecycle(aid, known[0], action_book['_states'][aid], resources, canceled_at, reason)
         if view.family == 'observe_group':
             if (inspect.getattr_static(type(data['observer']),'sample',None) is not _NATIVE_SAMPLE
                     or inspect.getattr_static(type(data['interpreter']),'interpret',None) is not _NATIVE_INTERPRET):
@@ -490,9 +494,14 @@ def capture_observer_context(encounter, boundary, *, rng_state=None, _stage=None
             claim = data['substituted_claim']
             _check(claim is None or type(claim) is str and bool(claim.strip()), 'unsupported claim')
             actions[aid] = ObserverActionInputs(aid, account_recipient=recipient, substituted_claim=claim)
+    from native_live_history import AppendOnlyHistory
+    finished=(ed['finished_action_list'].prefix_view() if type(ed['finished_action_list']) is AppendOnlyHistory
+              else tuple(ed['finished_action_list']))
+    cancelled=(ed['cancelled_action_list'].prefix_view() if type(ed['cancelled_action_list']) is AppendOnlyHistory
+               else tuple(ed['cancelled_action_list']))
     inputs = FrozenObserverInputs(context.snapshot, MappingProxyType(actions), MappingProxyType(recipients),
-        MappingProxyType(lifecycle), tuple(ed['pending_action_list']), tuple(ed['finished_action_list']),
-        tuple(ed['cancelled_action_list']), world['_schedule_revision'])
+        MappingProxyType(lifecycle), tuple(ed['pending_action_list']), finished,
+        cancelled, world['_schedule_revision'])
     return replace(context, observer_inputs=inputs)
 
 
@@ -778,8 +787,12 @@ def build_supported_candidate(context, *, notify=False):
                         ('visible_count',visible_total)))
                     proposal = replace(proposal, metadata=proposal.metadata + tuple(metadata))
             elif action.family == 'observe_group':
-                level, roll = roll_metadata.get(aid,(snapshot.entity(actor).data['skills'].get('spot') or 0,None))
-                metadata.extend((('skill_level_used',level),('roll',roll)))
+                if outcome == 'interrupted':
+                    proposal = ActionProposal(aid, actor,
+                        () if target is None else (target,), 'interrupted')
+                else:
+                    level, roll = roll_metadata.get(aid,(snapshot.entity(actor).data['skills'].get('spot') or 0,None))
+                    metadata.extend((('skill_level_used',level),('roll',roll)))
                 if outcome in ('success','failure'):
                     effects.append(PracticeEffect(aid,actor,'spot',item.policy[outcome]))
                 if outcome == 'success':

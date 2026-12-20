@@ -13,14 +13,16 @@ import zlib
 from arena_native_snapshot import encode as encode_native, decode as decode_native
 
 
-SCHEMA = 'universe.generated-arena-save/15'
+SCHEMA = 'universe.generated-arena-save/16'
 MAX_BYTES = 64 * 1024 * 1024
 MAX_NATIVE_STATE_BYTES = 64 * 1024 * 1024
 MAX_ARCHIVE_ENTRIES = 4098
 MAX_ARCHIVE_CONTENT_BYTES = 64 * 1024 * 1024
 _FIELDS = frozenset(('schema','native_state_base64','session','sha256'))
-_ARCHIVE_SCHEMA = 'universe.generated-arena-portable-archive/4'
-_NATIVE_SESSION_SCHEMA = 'universe.generated-arena-native-session/3'
+_ARCHIVE_SCHEMA = 'universe.generated-arena-portable-archive/5'
+_NATIVE_SESSION_SCHEMA = 'universe.generated-arena-native-session/4'
+_PUBLISHED_PREVIEW_SAVE_SCHEMA = 'universe.generated-arena-save/15'
+_PUBLISHED_PREVIEW_ARCHIVE_SCHEMA = 'universe.generated-arena-portable-archive/4'
 _NATIVE_SESSION_FIELDS = frozenset((
     'schema', 'native_state_zlib_base64', 'session', 'audio_assets', 'sha256'))
 
@@ -43,6 +45,68 @@ def _canonical(value):
                           allow_nan=False).encode('utf-8')
     except (TypeError,ValueError,UnicodeError,RecursionError) as exc:
         raise ArenaSaveRejected(f'Arena save contains unsupported data: {exc}') from exc
+
+
+def _handle_bindings(session, payload):
+    inverse = {handle: identity for identity, handle in session._view_handles.items()}
+    referenced = set()
+    def collect(value, key=None):
+        if type(value) is dict:
+            for child_key, child in value.items():
+                collect(child, child_key)
+        elif type(value) is list:
+            for child in value:
+                collect(child, key)
+        elif key and (key == 'handle' or key.endswith('_handle')
+                      or key == 'crew_handles') and value is not None:
+            if type(value) is not str or value not in inverse:
+                raise ArenaSaveRejected('saved Action intent contains an unknown entity handle')
+            referenced.add(value)
+    collect(payload)
+    return [[handle, inverse[handle]] for handle in sorted(referenced)]
+
+
+def _action_program_editor_state(session):
+    payload = session._last_action_program_payload
+    if payload is None:
+        return None
+    if (type(payload) is not dict or set(payload) != {'components'}
+            or type(payload['components']) is not list
+            or not 1 <= len(payload['components']) <= 4):
+        raise ArenaSaveRejected('saved Action Program editor base is malformed')
+    return {'payload': payload, 'handle_bindings': _handle_bindings(session, payload)}
+
+
+def _repeat_candidate_state(session):
+    payload = session._repeat_action_payload
+    path = session._repeat_action_path
+    if payload is None and path is None:
+        return None
+    if type(path) is not str or type(payload) is not dict:
+        raise ArenaSaveRejected('saved Repeat Action route or payload is malformed')
+    action_ids = list(session._last_action_program_action_ids)
+    if len(action_ids) not in (0, 1) or any(type(value) is not str for value in action_ids):
+        raise ArenaSaveRejected('Repeat Action identities are malformed')
+    choice_id = session._last_action_program_choice_id
+    if (len(action_ids) == 1) != (type(choice_id) is str and bool(choice_id)):
+        raise ArenaSaveRejected('Repeat Action Choice identity is inconsistent')
+    if len(action_ids) != 1:
+        raise ArenaSaveRejected('Repeat Action candidate must name one native Action')
+    candidate = session._active
+    if candidate is None:
+        return None
+    action_id = action_ids[0]
+    action = candidate.universe.get_event_by_id(action_id)
+    choice = candidate.encounter._choice_book._choices.get(choice_id)
+    if (action is None and (choice is None or not any(
+            member.action.id == action_id for member in choice.members))):
+        # Cancellation can deliberately remove a withdrawn Action from native
+        # event lookup. Keep the live bounded candidate until the session ends,
+        # but do not serialize a candidate whose authoritative origin cannot
+        # be reconstructed by a current-format Load.
+        return None
+    return {'path': path, 'payload': payload, 'action_ids': action_ids,
+            'choice_id': choice_id, 'handle_bindings': _handle_bindings(session, payload)}
 
 
 def _tree(value,depth=0,count=None):
@@ -112,6 +176,11 @@ def _session_record(session, native_wire):
             for key,rows in sorted(session._display_name_history.items())],
         'movement_plan_base64':plan,
         'movement_sequence':session._movement_sequence,
+        'previous_self_positions': [
+            [identity, boundary, [float(value).hex() for value in position.as_tuple()]]
+            for identity, (boundary, position) in sorted(session._previous_self_positions.items())
+            if identity in (players[0].native.being.id, players[1].native.being.id)
+            and position is not None],
         'selected_entity_id':next((key for key,value in session._view_handles.items()
             if value==session._selected_entity_handle),None),
         'source_beings':sources,
@@ -126,6 +195,8 @@ def _session_record(session, native_wire):
         'attack_dc_events':[dict(row) for row in session._attack_dc_events],
         'audio_configuration':__import__('arena_audio_configuration').configuration_manifest(
             session._audio_configuration),
+        'action_program_editor_state':_action_program_editor_state(session),
+        'repeat_candidate_state':_repeat_candidate_state(session),
     }
 
 
@@ -274,14 +345,19 @@ def _decode_archive(wire):
             raise ArenaSaveRejected(f'Arena archive {name} is not canonical')
         return value
     manifest=parse('manifest.json')
-    if type(manifest) is dict and manifest.get('save_schema') != SCHEMA:
+    archive_versions = {
+        SCHEMA: _ARCHIVE_SCHEMA,
+        _PUBLISHED_PREVIEW_SAVE_SCHEMA: _PUBLISHED_PREVIEW_ARCHIVE_SCHEMA,
+    }
+    save_schema = manifest.get('save_schema') if type(manifest) is dict else None
+    archive_schema = archive_versions.get(save_schema) if type(save_schema) is str else None
+    if type(manifest) is dict and archive_schema is None:
         raise ArenaSaveRejected(
             f"unsupported legacy Arena save schema; expected {SCHEMA}")
     current_fields={'schema','save_schema','entry_count','history_segment_count',
             'snapshot_cursor','snapshot_sha256','definitions_sha256','entries','metrics','sha256'}
     _need_archive(type(manifest) is dict
-        and set(manifest)==current_fields and manifest['schema']==_ARCHIVE_SCHEMA
-        and manifest['save_schema']==SCHEMA,
+        and set(manifest)==current_fields and manifest['schema']==archive_schema,
         'Arena archive manifest schema is unknown or malformed')
     payload={key:value for key,value in manifest.items() if key!='sha256'}
     _need_archive(type(manifest['sha256']) is str and hashlib.sha256(_canonical(payload)).hexdigest()==manifest['sha256'],
@@ -459,10 +535,29 @@ def decode(wire):
         'movement_plan_base64','movement_sequence',
         'selected_entity_id','source_beings','ground_objects','ground_loadout_provenance',
         'initial_equipment_provenance','equipment_mode'}
+    if not segmented or data['schema'] == SCHEMA:
+        required.update(('action_program_editor_state', 'repeat_candidate_state'))
     required.update(('opponent_strategy', 'authored_scenario_id', 'encounter_mode',
                      'arena_strategies', 'attack_dc_events', 'audio_configuration'))
-    if type(s) is not dict or set(s)!=required:
+    if type(s) is not dict or set(s) - {'previous_self_positions'} != required:
         raise ArenaSaveRejected('Arena session metadata has unknown or missing fields')
+    previous = s.get('previous_self_positions', [])
+    import math
+    if (type(previous) is not list or len(previous) > 2
+            or any(type(row) is not list or len(row) != 3
+                or row[0] not in (s['player_id'], s['opponent_id'])
+                or type(row[1]) is not int or row[1] < 0
+                or type(row[2]) is not list or len(row[2]) != 3
+                or any(type(value) is not str for value in row[2])
+                for row in previous)):
+        raise ArenaSaveRejected('Arena previous self-position evidence is malformed')
+    try:
+        if (len({row[0] for row in previous}) != len(previous)
+                or any(not math.isfinite(float.fromhex(value))
+                    for row in previous for value in row[2])):
+            raise ValueError()
+    except (ValueError, OverflowError) as exc:
+        raise ArenaSaveRejected('Arena previous self-position evidence is malformed') from exc
     for key in ('encounter_name','player_name','player_id','opponent_id'):
         if type(s[key]) is not str or not s[key].strip() or len(s[key])>80:
             raise ArenaSaveRejected(f'Arena {key} is malformed')
@@ -546,6 +641,102 @@ def decode(wire):
     if s['movement_plan_base64'] is not None:
         try:base64.b64decode(s['movement_plan_base64'],validate=True)
         except (TypeError,ValueError) as exc:raise ArenaSaveRejected('movement plan encoding is invalid') from exc
+    def validate_action_payload(payload, bindings, label):
+        _need_archive(type(payload) is dict,
+            f'{label} payload is malformed')
+        if 'components' in payload:
+            _need_archive(set(payload)=={'components'}
+                and type(payload['components']) is list
+                and 1<=len(payload['components'])<=4,
+                f'{label} components are malformed')
+        else:
+            _tree(payload)
+        component_fields={'kind','handle','action','motion','hand','position','unarmed',
+            'two_handed','shield_bash','grip_location_m','size_points','timing_points',
+            'value','shield_handle','weapon_handle','launcher_handle','ammunition_handle',
+            'crew_handles','aim_mode','aim_position','aim_radius_m','aim_feature_id',
+            'body_region','projectile_handle','actor_handle','coup_de_grace','direction',
+            'willing','deflect_polar_degrees','deflect_azimuth_degrees',
+            'start_offset_seconds','priority_penalty','strategy'}
+        for component in payload.get('components', ()):
+            _need_archive(type(component) is dict
+                and set(component)<=component_fields
+                and type(component.get('kind')) is str and bool(component['kind'])
+                and type(component.get('start_offset_seconds',0)) is int
+                and component.get('start_offset_seconds',0)>=0
+                and ('priority_penalty' not in component
+                    or type(component['priority_penalty']) is int),
+                f'{label} member is malformed')
+            strategy=component.get('strategy',{})
+            _need_archive(all(type(component[key]) is bool
+                              for key in ('unarmed','two_handed','shield_bash') if key in component)
+                and all(type(component[key]) is int and component[key]>=0
+                        for key in ('size_points','timing_points') if key in component)
+                and ('grip_location_m' not in component
+                     or type(component['grip_location_m']) in (int, float)),
+                f'{label} member selectors are malformed')
+            _need_archive(type(strategy) is dict
+                and set(strategy)<={'attack','defense','timing','extra_damage'}
+                and all(type(value) is int and value>=0 for value in strategy.values()),
+                f'{label} Strategy is malformed')
+        _need_archive(type(bindings) is list and len(bindings)<=64
+            and all(type(row) is list and len(row)==2
+                and all(type(value) is str and value for value in row)
+                for row in bindings)
+            and len({row[0] for row in bindings})==len(bindings)
+            and len({row[1] for row in bindings})==len(bindings),
+            f'{label} handle bindings are malformed')
+        referenced=set()
+        def collect_handles(value,key=None):
+            if type(value) is dict:
+                for child_key,child in value.items():collect_handles(child,child_key)
+            elif type(value) is list:
+                for child in value:collect_handles(child,key)
+            elif (type(key) is str and
+                  (key=='handle' or key.endswith('_handle') or key=='crew_handles')
+                  and value is not None):
+                _need_archive(type(value) is str and bool(value),
+                    f'{label} handle reference is malformed')
+                referenced.add(value)
+        collect_handles(payload)
+        _need_archive(referenced=={row[0] for row in bindings},
+            f'{label} handles and identity bindings disagree')
+        _tree(payload)
+    editor_state=s.get('action_program_editor_state')
+    if editor_state is not None:
+        _need_archive(type(editor_state) is dict
+            and set(editor_state)=={'payload','handle_bindings'},
+            'Action Program editor state is malformed')
+        validate_action_payload(editor_state['payload'], editor_state['handle_bindings'],
+            'Action Program editor')
+    repeat_state=s.get('repeat_candidate_state')
+    if repeat_state is not None:
+        _need_archive(type(repeat_state) is dict
+            and set(repeat_state)=={'path','payload','action_ids','choice_id','handle_bindings'},
+            'Repeat Action candidate state is malformed')
+        path=repeat_state['path']; payload=repeat_state['payload']
+        action_ids=repeat_state['action_ids']; choice_id=repeat_state['choice_id']
+        repeatable_routes={
+            '/api/generated/action-program','/api/generated/run','/api/generated/pickup',
+            '/api/generated/drop','/api/generated/regrip',
+            '/api/generated/ready-weapon','/api/generated/shield-equipment',
+            '/api/generated/ready-preparation','/api/generated/delay',
+            '/api/generated/spot','/api/generated/search','/api/generated/listen',
+            '/api/generated/melee-strike','/api/generated/touch',
+            '/api/generated/grappling','/api/generated/feint',
+            '/api/generated/object-strike','/api/generated/disarm',
+            '/api/generated/break-weapon','/api/generated/break-weapon-unarmed',
+            '/api/generated/coup-de-grace','/api/generated/dodge',
+            '/api/generated/parry','/api/generated/in-situ-position',
+            '/api/generated/block','/api/generated/yield'}
+        _need_archive(type(path) is str and path in repeatable_routes,
+            'Repeat Action route is malformed')
+        _need_archive(type(action_ids) is list and len(action_ids)==1
+            and all(type(identity) is str and identity for identity in action_ids),
+            'Repeat Action identity is malformed')
+        _need_archive(type(choice_id) is str and bool(choice_id),
+            'Repeat Action Choice identity is malformed')
+        validate_action_payload(payload, repeat_state['handle_bindings'], 'Repeat Action')
     if not segmented and data['schema'] == _NATIVE_SESSION_SCHEMA:
         try:
             from native_persistence import load_save

@@ -779,7 +779,8 @@ def _capture_practice_inputs(world, objects, rows, imported_prefix=None):
     beings = {}
     for key, view in rows:
         being = objects[key]; data = native_data(being, (BeingInstance,))
-        _check(type(data['skill_use_history']) is list, 'opaque skill-use history')
+        from native_live_history import AppendOnlyHistory
+        _check(type(data['skill_use_history']) in (list, AppendOnlyHistory), 'opaque skill-use history')
         prior = tuple(_copy_use(use) for use in data['skill_use_history'])
         if imported_prefix is not None and key == imported_prefix.target_id:
             # Import through the established chronology, causal-ID and copy

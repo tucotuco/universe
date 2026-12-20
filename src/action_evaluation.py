@@ -38,6 +38,11 @@ def _timing_adjustment(strategy):
 
 def freeze(value, _active=None):
     """Detach data without deepcopy/reduce/serialization extension callbacks."""
+    from native_live_history import AppendOnlyHistory, HistoryPrefixView
+    if type(value) is AppendOnlyHistory:
+        return tuple(freeze(x, _active) for x in value)
+    if type(value) is HistoryPrefixView:
+        return value
     if value is None or type(value) in (str, bool, int):
         return value
     if type(value) is float:
@@ -270,7 +275,7 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
         wd = dict(wd, event_history=_stage.events)
     registry = native_data(wd['object_registry'], (ObjectRegistry,))
     objects = registry['object_instances']
-    if type(objects) is not dict or type(wd['event_history']) not in ((dict,) if _stage is None else (dict, MappingProxyType)):
+    if type(objects) is not dict or type(wd['event_history']) not in (dict, MappingProxyType):
         raise UnsupportedEvaluation('opaque registry mapping')
     weapon_dictionary = native_data(native_data(wd['library'], (Library,))['weapon_dictionary'], (WeaponDictionary,))
     if type(weapon_dictionary['objects']) is not dict:
@@ -293,13 +298,10 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
         from objective_reality import objective_action_data
         families.update({ObserveGroupAction: 'observe_group', AskAboutPastAction: 'history_request'})
     pending_ids = freeze(ed['pending_action_list'])
-    ready_deflect_ids = tuple(aid for aid in freeze(ed['finished_action_list'])
-        if type(wd['event_history'].get(aid)) is MeleeDefense
-        and wd['event_history'][aid].kind == 'deflect'
-        and type(wd['event_history'][aid].resolution) is ActionProposal
-        and wd['event_history'][aid].resolution.outcome == 'ready')
+    from native_live_history import encounter_index, retained_defense_users
+    ready_deflect_ids = frozenset(encounter_index(encounter, 'ready_deflect_action_ids', ()))
     ids = tuple(dict.fromkeys(pending_ids + freeze(ed['cancelled_action_list'])
-                              + ready_deflect_ids))
+                              + tuple(sorted(ready_deflect_ids))))
     for order, aid in enumerate(ids):
         action = wd['event_history'].get(aid)
         if type(action) not in families:
@@ -321,6 +323,14 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
         if ad['event_type'] not in (('swing', 'thrust', 'stun', 'subdue', 'touch', 'feint', 'coup de grace', 'strike object', 'break weapon', 'disarm', 'regrip object', 'grab', 'grab object', 'wrest', 'hold', 'break hold', 'release grip', 'grapple', 'grapple escape', 'takedown','reverse','pin','trip','bull rush','pull','overrun','end-run', 'change facing','change posture', 'parry', 'dodge', 'block', 'yield', 'deflect', 'run', 'search', 'spot', 'listen', 'throw', 'shoot', 'experimental bow shot', 'pick up', 'drop object', 'ready weapon', 'ready object', 'don shield', 'remove shield', 'plant tower shield', 'orient tower shield', 'delay') + (('observe_group', 'ask_about_past') if _objective else ())):
             raise UnsupportedEvaluation('unsupported base Action activity')
         finished = aid in ed['finished_action_list']
+        if aid in ready_deflect_ids:
+            resolution = ad.get('resolution')
+            if (not finished or type(action) is not MeleeDefense
+                    or ad['kind'] != 'deflect' or ad.get('target_action_id') is not None
+                    or ad['parent_event_id'] != ed['id'] or ad['universe'] is not world
+                    or type(resolution) is not ActionProposal or resolution.action_id != aid
+                    or resolution.outcome != 'ready'):
+                raise EvaluationIntegrityError('invalid committed Deflect readiness source')
         if aid in ed['cancelled_action_list'] and ad.get('_atomic_acknowledged_boundary') is not None:
             ack = ad['_atomic_acknowledged_boundary']
             from observer_proposals import LifecycleEffect
@@ -333,7 +343,7 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
                     or type(life) is not LifecycleEffect or life.action_id != aid or life.source_action_id != aid
                     or life.boundary != ack or life.status != 'cancelled'
                     or type(outcome) is not ActionProposal or outcome.action_id != aid or outcome.outcome != 'interrupted'
-                    or type(history) is not list or not any(type(record) is PublishedInterval and record.committed
+                    or type(history).__name__ not in ('list', 'AppendOnlyHistory') or not any(type(record) is PublishedInterval and record.committed
                         and record.boundary == ack and aid in record.action_ids for record in history)):
                 raise EvaluationIntegrityError('invalid or unbacked committed cancellation acknowledgement')
             continue
@@ -436,8 +446,11 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
                 raise EvaluationIntegrityError('retained defense source is not a native MeleeDefense Action')
             source_data = native_data(source, (MeleeDefense,))
             source_resolution = source_data.get('resolution')
-            if (source_data['id'] not in ed['finished_action_list']
+            if (source_data['id'] != prepared_id
+                    or prepared_id not in ed['finished_action_list']
+                    or source_data['parent_event_id'] != ed['id'] or source_data['universe'] is not world
                     or type(source_resolution) is not ActionProposal
+                    or source_resolution.action_id != prepared_id
                     or source_resolution.outcome != 'ready'
                     or source_data.get('target_action_id') is not None
                     or source_data.get('actor_id') != ad.get('actor_id')
@@ -445,9 +458,12 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
                     or type(source_data.get('ready_at')) not in (int, float)
                     or source_data['ready_at'] > boundary):
                 raise EvaluationIntegrityError('retained defense source is not ready for this boundary')
-            if any(type(other) is MeleeDefense and
-                   object.__getattribute__(other, '__dict__').get('prepared_defense_action_id') == prepared_id
-                   for other_id, other in wd['event_history'].items() if other_id != aid):
+            # World's reverse lookup covers past registered users. The
+            # staged map also includes unpublished users in this interval.
+            if (retained_defense_users(world, prepared_id) - {aid}
+                    or (_stage is not None and any(type(other) is MeleeDefense and
+                        other.prepared_defense_action_id == prepared_id
+                        for other_id, other in wd['event_history'].items() if other_id != aid))):
                 raise EvaluationIntegrityError('one retained defense cannot be committed more than once')
             selected['prepared_defense'] = freeze({
                 'id': source_data['id'], 'kind': source_data['kind'],
@@ -483,10 +499,14 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
                     and source_target in members and ad.get('target_id') not in members
                     and ad.get('target_id') in ed['being_list'])
                 common = (source_data is not None
+                    and source_data['id'] == source_id
+                    and source_id in ed['finished_action_list']
+                    and source_data['parent_event_id'] == ed['id']
+                    and source_data['universe'] is world
                     and source_data.get('actor_id') == ad.get('actor_id')
                     and (target_matches or new_rush_obstruction)
                     and source_data.get('end_time') == ad.get('start_time')
-                    and type(resolution) is ActionProposal)
+                    and type(resolution) is ActionProposal and resolution.action_id == source_id)
                 if (type(source) is MeleeStrike and common
                         and source_data.get('charge') is True
                         and resolution.outcome in ('normal','critical')):
@@ -555,8 +575,10 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
             if (type(source) is not Action or source.event_type != 'feint'
                     or source.actor_id != ad.get('actor_id')
                     or source.target_id != ad.get('target_id')
-                    or source.id not in ed['finished_action_list']
+                    or source.id != feint_source or feint_source not in ed['finished_action_list']
+                    or source.parent_event_id != ed['id'] or source.universe is not world
                     or type(source.resolution) is not ActionProposal
+                    or source.resolution.action_id != feint_source
                     or source.resolution.outcome != 'success'):
                 raise EvaluationIntegrityError('MeleeStrike references an ineligible Feint result')
         actions[aid] = ActionView(aid, family, freeze(ad['actor_id']),
@@ -728,9 +750,11 @@ def capture_snapshot(encounter, boundary, *, rng_state=None, _objective=False, _
             # history in the detached combat snapshot.
             target_history = object.__getattribute__(obj, '__dict__').get(
                 '_atomic_target_history', ())
-            data['target_awareness_history'] = tuple(
-                (record.boundary, tuple(sorted(record.state.aware_of)))
-                for record in target_history)
+            from native_live_history import AppendOnlyHistory
+            data['target_awareness_history'] = (target_history.prefix_view()
+                if type(target_history) is AppendOnlyHistory else tuple(
+                    (record.boundary, tuple(sorted(record.state.aware_of)))
+                    for record in target_history))
             # Arena passive perception is observer-owned evidence, distinct
             # from retained Awareness. Preserve only this Being's committed
             # sighting boundaries in the detached snapshot so projectile
@@ -2283,6 +2307,15 @@ def resolve_targeted_throw_arrival(snapshot, flight, projectile_id, rng):
             None, tuple(effects), protected + critical)
 
 
+def defense_practice_skill(action, entities):
+    """Identify the skill exercised by the declared defense instrument."""
+    if action.data['kind'] != 'parry':
+        return 'tumble'
+    if action.instrument_id is None:
+        return 'unarmed combat'
+    return entities[action.instrument_id].data['original_type']
+
+
 def _defense(snapshot, action, rng):
     actor = snapshot.entity(action.actor_id)
     kind = action.data['kind']
@@ -2447,9 +2480,7 @@ def _defense(snapshot, action, rng):
                 outcome = 'blocked'
                 dependency = DefenseEffect(action.id, strike.id, kind, True, True)
                 return ActionProposal(action.id, actor.id, (attacker.id,), outcome, (), (dependency,))
-            skill = ('unarmed combat' if kind == 'parry' and action.instrument_id is None
-                else snapshot.entity(action.instrument_id).data['original_type']
-                    if kind == 'parry' else 'tumble')
+            skill = defense_practice_skill(action, snapshot.entities)
             skill_book = (actor.data['skills'] if kind == 'parry'
                           and action.instrument_id is None
                           else actor.data['weapon_skills'] if kind == 'parry'
@@ -2565,8 +2596,14 @@ def _combat(snapshot, action, rng, dependencies, *, pole_set_charge=False,
                     if distance > reach: outcome = 'out_of_reach'
                 else:
                     from action_calculations import melee_hex_occupancy_path_status
+                    path = snapshot.physical_path(actor.id, target.id)
+                    if object_target and actor.position == target.position:
+                        # A coincident ground reference has no interior segment to
+                        # obstruct. Optical sightlines still require distinct points.
+                        from spatial.visibility import PhysicalPathResult
+                        path = PhysicalPathResult(actor.position, target.position, (), ())
                     status, _ = melee_hex_occupancy_path_status(actor.position, target.position,
-                        reach, snapshot.physical_path(actor.id,target.id), layout)
+                        reach, path, layout)
                     if status != 'in_reach': outcome = status
             if outcome is None:
                 if willing:
@@ -5169,7 +5206,8 @@ def evaluate_snapshot(snapshot, action_ids=None):
     if type(snapshot) is not EvaluationSnapshot:
         raise TypeError('expected native EvaluationSnapshot')
     ids = tuple(action_ids) if action_ids is not None else tuple(a.id for a in snapshot.actions.values()
-        if a.boundary == snapshot.boundary and a.lifecycle != 'paused')
+        if a.boundary == snapshot.boundary and a.start < snapshot.boundary
+        and a.lifecycle != 'paused')
     if len(set(ids)) != len(ids):
         raise EvaluationIntegrityError('duplicate evaluation identity')
     selected = [snapshot.actions[key] for key in ids]
@@ -5569,8 +5607,7 @@ def evaluate_snapshot(snapshot, action_ids=None):
         success = not landed
         outcome = ('deflected' if defense_action.data['kind'] == 'parry' else 'evaded') if success else 'failed'
         effect = replace(defense_proposal.defenses[0], success=success)
-        skill = (snapshot.entity(defense_action.instrument_id).data['original_type']
-                 if defense_action.data['kind'] == 'parry' else 'tumble')
+        skill = defense_practice_skill(defense_action, snapshot.entities)
         practice = PracticeEffect(defense_action.id, defense_action.actor_id, skill, 10)
         by_id[defense_action.id] = replace(defense_proposal,
             outcome=outcome, effects=(practice,), defenses=(effect,))

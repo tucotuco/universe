@@ -116,8 +116,8 @@ class MeleeDefense(Action):
                 current_pool = self.dodge_strategy_pool(actor, encounter.universe)
                 if source.strategy.defense + source.strategy.timing != current_pool:
                     raise ValueError('Dodge Dexterity, Tumble, or armor state changed after preparation')
-            if any(type(old) is MeleeDefense and old.prepared_defense_action_id == source.id
-                   for old in encounter.universe.event_history.values()):
+            from native_live_history import retained_defense_users
+            if retained_defense_users(encounter.universe, source.id):
                 raise ValueError('retained defense has already been committed')
             if any(type(other) is MeleeDefense and other is not self
                    and other.prepared_defense_action_id == source.id

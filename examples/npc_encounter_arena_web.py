@@ -1,4 +1,4 @@
-"""Launch the loopback-only interactive native Encounter Arena.
+"""Launch the loopback-only developer tool for experimental native Arena bundles.
 
 From the repository root: PYTHONDONTWRITEBYTECODE=1 python examples/npc_encounter_arena_web.py
 """
@@ -19,7 +19,7 @@ from arena_local_checkpoint import (ArenaLocalCheckpointRejected,
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8000)
-    parser.add_argument("--save-path", help="host-configured absolute bundle destination outside the repository")
+    parser.add_argument("--save-path", help="developer-only experimental local bundle destination outside the repository; not a current-format Arena Save")
     parser.add_argument("--resume-from", help="host-selected saved bundle; requires --approve-local-checkpoint")
     parser.add_argument("--approve-local-checkpoint", action="store_true",
                         help="explicitly trust the exact fixed local Arena bundle for this process")

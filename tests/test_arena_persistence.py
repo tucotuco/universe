@@ -62,7 +62,7 @@ class TestArenaPersistence(unittest.TestCase):
 
     def test_segmented_reader_migrates_only_exact_pre_catalog_fingerprint(self):
         from arena_history_segments import split, reassemble
-        from arena_persistence import decode
+        from arena_persistence import SCHEMA, decode
         from checkpoint_inventory import _compatibility
         from native_graph_snapshot import _LEGACY_NATIVE_GRAPH_V2_ARENA_CATALOG_COMPATIBILITY
 
@@ -89,6 +89,56 @@ class TestArenaPersistence(unittest.TestCase):
         from arena_native_snapshot import _validate_inventory
         with self.assertRaisesRegex(ValueError, "native inventory compatibility mismatch"):
             _validate_inventory(unrecognized)
+
+    def test_segmented_reader_migrates_exact_preview_skill_projection_fingerprint(self):
+        from arena_persistence import SCHEMA, decode
+        from native_graph_snapshot import _LEGACY_NATIVE_GRAPH_V2_SKILL_PROJECTION_COMPATIBILITY
+        from arena_native_snapshot import ArenaNativeSnapshotRejected, restore
+
+        source = GeneratedArenaSession(root_seed_factory=lambda: 20261214)
+        source.generate({"starting_experience": "10000", "width_cells": "10",
+                         "height_cells": "5", "root_seed": "20261214",
+                         "equipment_mode": "unequipped", "opponent_strategy": "none",
+                         "authored_scenario": "physical-archery-shortbow"})
+        inventory = decode(source.save_encounter_bytes())["decoded_native"]
+        reviewed = (_LEGACY_NATIVE_GRAPH_V2_SKILL_PROJECTION_COMPATIBILITY,
+                    inventory[1])
+        universe, encounter, _rng = restore(reviewed)
+        self.assertIsNotNone(universe)
+        self.assertIsNotNone(encounter)
+
+        unknown = (*_LEGACY_NATIVE_GRAPH_V2_SKILL_PROJECTION_COMPATIBILITY[:2],
+                   ("implementation-source", "0" * 64),
+                   *_LEGACY_NATIVE_GRAPH_V2_SKILL_PROJECTION_COMPATIBILITY[3:])
+        with self.assertRaisesRegex(ArenaNativeSnapshotRejected,
+                                    "native inventory compatibility mismatch"):
+            restore((unknown, inventory[1]))
+
+    def test_current_and_preview_scenario00_archives_load_with_matching_dimensions(self):
+        from pathlib import Path
+
+        archives = (
+            ROOT / "workspace/encounter-playtest/scenarios/00-free-play-baseline.uarena",
+            ROOT / "workspace/encounter-playtest/archive/00-free-play-baseline-pre-lan.uarena",
+        )
+        loaded = []
+        original_bytes = [path.read_bytes() for path in archives]
+        for path, wire in zip(archives, original_bytes):
+            session = GeneratedArenaSession()
+            view = session.load_encounter_bytes(wire)
+            self.assertEqual(view["time_seconds"], 0)
+            self.assertEqual(view["state"], "active")
+            self.assertEqual(len(view["action_catalog"]["entries"]), 65)
+            map_size = (view["map"]["width_cells"], view["map"]["height_cells"])
+            loaded.append(map_size)
+            saved = session.save_encounter_bytes()
+            resumed = GeneratedArenaSession()
+            resumed_view = resumed.load_encounter_bytes(saved)
+            self.assertEqual((resumed_view["map"]["width_cells"],
+                              resumed_view["map"]["height_cells"]), map_size)
+            self.assertEqual(resumed_view["time_seconds"], 0)
+        self.assertEqual(loaded, [(10, 5), (10, 5)])
+        self.assertEqual([path.read_bytes() for path in archives], original_bytes)
 
     def test_current_snapshot_requires_reviewed_per_type_field_schemas(self):
         from arena_native_snapshot import ArenaNativeSnapshotRejected, encode, restore
@@ -861,7 +911,7 @@ print(json.dumps({'time':e.time,'ids':ids,'objects':[(o.id,o.type,o.get_position
     def test_completed_action_instances_are_stored_in_boundary_history(self):
         import io
         import zipfile
-        from arena_persistence import decode
+        from arena_persistence import SCHEMA, decode
 
         source = GeneratedArenaSession(root_seed_factory=lambda: 7071)
         source.generate({"starting_experience": "10000", "width_cells": "5",
@@ -871,7 +921,7 @@ print(json.dumps({'time':e.time,'ids':ids,'objects':[(o.id,o.type,o.get_position
         wire = source.save_encounter_bytes()
         parsed = decode(wire)
         self.assertEqual(parsed["manifest"]["save_schema"],
-                         "universe.generated-arena-save/14")
+                         SCHEMA)
         action_id = next(action.id for action in source.active_candidate.universe.event_history.values()
                          if isinstance(action, Action) and action.event_type == "run"
                          and action.resolution is not None)
@@ -982,7 +1032,7 @@ print(json.dumps({'time':e.time,'ids':ids,'objects':[(o.id,o.type,o.get_position
             _canonical as native_canonical, capture, encode as encode_native,
             decode as decode_native)
         from arena_persistence import (_canonical as save_canonical,
-            ArenaSaveRejected, decode as decode_arena)
+            ArenaSaveRejected, decode as decode_arena, SCHEMA)
 
         source = GeneratedArenaSession(root_seed_factory=lambda: 20261115)
         source.generate({"starting_experience": "10000", "width_cells": "5",
@@ -1004,18 +1054,18 @@ print(json.dumps({'time':e.time,'ids':ids,'objects':[(o.id,o.type,o.get_position
             sha256=hashlib.sha256(save_canonical(outer_payload)).hexdigest()))
 
         with self.assertRaisesRegex(ArenaSaveRejected,
-                r'unsupported legacy Arena save schema universe\.generated-arena-save/8; expected universe\.generated-arena-save/14'):
+                rf'unsupported legacy Arena save schema universe\.generated-arena-save/8; expected {SCHEMA}'):
             decode_arena(legacy_save)
 
     def test_obsolete_segmented_v10_and_v11_archives_are_clearly_rejected(self):
-        from arena_persistence import ArenaSaveRejected, decode
+        from arena_persistence import ArenaSaveRejected, SCHEMA, decode
         for filename, version in (
                 ('legacy-per-scale-010-v10.uarena', '10'),
                 ('legacy-per-scale-011-v11.uarena', '11')):
             with self.subTest(version=version):
                 wire=(ROOT/'tests/fixtures/arena'/filename).read_bytes()
                 with self.assertRaisesRegex(ArenaSaveRejected,
-                        rf'unsupported legacy Arena save schema; expected universe.generated-arena-save/14'):
+                        rf'unsupported legacy Arena save schema; expected {SCHEMA}'):
                     decode(wire)
 
 

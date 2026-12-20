@@ -140,6 +140,7 @@ def native_state(encounter, rng_owner):
         "encounter": {
             "id": encounter.id,
             "difficulty_class": encounter.difficulty_class,
+            "attack_dc": encounter.attack_dc,
             "participants": list(encounter.being_list),
             "pending_action_ids": list(encounter.pending_action_list),
             "cancelled_action_ids": list(encounter.cancelled_action_list),
@@ -368,7 +369,7 @@ def build_demo(until=7, seed=0, *, inputs=None, action_id_prefix=""):
     universe.add_object(dagger)
     a.weapons.append(dagger.id)
     a.set_body_part_holds_object("right hand", dagger.id)
-    encounter = Encounter(universe, difficulty_class=10, start_time=0, initiated=True,
+    encounter = Encounter(universe, difficulty_class=10, attack_dc=10, start_time=0, initiated=True,
                           name="Headless delta proof", id="headless-encounter")
     for being in (a, b):
         encounter.add_being(being.id)

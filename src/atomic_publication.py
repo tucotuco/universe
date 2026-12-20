@@ -16,7 +16,8 @@ from types import MappingProxyType
 
 from action_evaluation import UnsupportedEvaluation, EvaluationIntegrityError, freeze, subdual_recovery_state, stun_active_at
 from interval_staging import (IntervalCandidate, AuthorityReference, _ISSUED_CANDIDATES,
-    validate_interval_candidate, _read_set, _rng_input, _native_lock, _preflight, _semantic, _validate_closure, _digest, _guard_methods)
+    validate_interval_candidate, _read_set, _rng_input, _native_lock, _preflight, _semantic,
+    _validate_closure, _digest, _guard_methods, _current_event_dependencies)
 from action_choice import declaration
 from action_evaluation import ProjectileReleaseEffect, PickupEffect, ReadyWeaponEffect, ShieldEquipmentEffect, ReadyPreparationEffect, ReadyConsumptionEffect, DelayDefenseEffect, DropObjectEffect, DisarmTakeEffect, DisarmLandingPendingEffect, GrappleStateEffect, PositionEffect, InSituPositionEffect, ObjectGripEffect, StunEffect, SubdualEffect, PullMotionEffect, BullRushMotionEffect, BullRushTerminationEffect
 from throwing import ProjectileFlight, ProjectileBoundaryState
@@ -284,17 +285,30 @@ def choose_disarm_landing(encounter, weapon_id, column, row):
                 prior.name,prior.type_key,position,'ground',encounter.last_processed_boundary,
                 float(encounter.time),owner_id=None,equipment_status=None)
             current=dict(ledger._current);current[weapon_id]=updated
-            history=list(ledger._history)
-            indexes=[index for index,row in enumerate(history) if row.entity_id==weapon_id]
-            if indexes and history[indexes[-1]].boundary==encounter.last_processed_boundary:
-                history[indexes[-1]]=updated
+            history = ledger._history
+            from native_live_history import AppendOnlyHistory
+            if type(history) is AppendOnlyHistory:
+                replace_index = history.last_entity_at_boundary(
+                    weapon_id, encounter.last_processed_boundary)
+            elif type(history) is list:
+                replace_index = None
+                if history and history[-1].boundary == encounter.last_processed_boundary:
+                    for index in range(len(history) - 1, -1, -1):
+                        row = history[index]
+                        if row.boundary != encounter.last_processed_boundary:
+                            break
+                        if row.entity_id == weapon_id:
+                            replace_index = index
+                            break
             else:
+                raise UnsupportedEvaluation('unsupported observer history owner')
+            if replace_index is None:
                 from checkpoint_arena_perception import MAX_HISTORY_ROWS
                 if len(history)>=MAX_HISTORY_ROWS:
                     raise PublicationRejected('Disarm landing would exceed the bounded perception history')
-                history.append(updated)
             plan.contents('observers',ledger._current,current)
-            plan.contents('observers',ledger._history,history)
+            plan.history_tail('observers', ledger, '_history', updated,
+                              replace_index=replace_index)
         plan.append('mark_committed',encounter,'_disarm_landing_receipts',receipt)
         plan.validate_aliases()
         try:
@@ -309,9 +323,18 @@ def choose_disarm_landing(encounter, weapon_id, column, row):
     _DISARM_LANDING_RECEIPTS[key]=(weakref.ref(receipt,
         lambda ref,key=key:_DISARM_LANDING_RECEIPTS.pop(key,None)),
         weakref.ref(encounter),fingerprint(receipt))
+    encounter._choice_book._lan_record('disarm-landing', (encounter, plan, receipt))
     import native_history
     native_history.record_committed_disarm_landing(encounter)
     return receipt
+
+
+def _restore_lan_disarm_landing(encounter, plan, receipt):
+    """Undo the no-time write plan if its enclosing joint boundary was refused."""
+    with publication_boundary(encounter, quiescent=True):
+        if plan.rollback():
+            raise PublicationEmergency('Joint Disarm landing rollback failed')
+        del _DISARM_LANDING_RECEIPTS[id(receipt)]
 
 
 @contextmanager
@@ -399,6 +422,186 @@ class _ContentsWrite:
 
 
 @dataclass
+class _AppendWrite:
+    """O(1) reversible append for a committed append-only history list."""
+    storage: object
+    values: tuple
+    before_root: object
+    before_revision: int
+
+    def __post_init__(self):
+        from native_live_history import immutable_history_value
+        self.values = tuple(immutable_history_value(value) for value in self.values)
+
+    def apply(self):
+        from native_live_history import AppendOnlyHistory, _APPEND_AUTHORITY
+        if (type(self.storage) is not AppendOnlyHistory
+                or self.storage.revision != self.before_revision
+                or self.storage.dependency_token()[3] != id(self.before_root)):
+            raise EvaluationIntegrityError('append-only history changed before publication')
+        for value in self.values:
+            self.storage._append(value, _APPEND_AUTHORITY)
+
+    def undo(self):
+        from native_live_history import _APPEND_AUTHORITY
+        if (self.storage.revision == self.before_revision + len(self.values)
+                and self.storage[-1] is self.values[-1]):
+            self.storage._restore_root(self.before_root, self.before_revision,
+                                       _APPEND_AUTHORITY)
+        elif (self.storage.revision != self.before_revision
+              or self.storage.dependency_token()[3] != id(self.before_root)):
+            raise EvaluationIntegrityError('append-only history inverse found an unexpected tail')
+
+    def verify(self):
+        return (self.storage.revision == self.before_revision + len(self.values)
+                and len(self.storage) > 0 and self.storage[-1] is self.values[-1])
+
+
+@dataclass
+class _HistoryTailWrite:
+    """Reversible append or same-boundary suffix correction for observer evidence."""
+    storage: object
+    operation: str
+    value: object
+    before_length: int
+    before_tail: object
+    before_root: object = None
+    before_revision: int = 0
+    before_index: object = None
+    before_checkpoint_list: object = None
+    replace_index: int | None = None
+    after_root: object = None
+
+    def __post_init__(self):
+        if self.operation not in ('append', 'replace'):
+            raise ValueError('unsupported history tail operation')
+        if type(self.storage) is list:
+            if self.operation == 'replace' and not self.storage:
+                raise EvaluationIntegrityError('cannot replace an empty observer history')
+            if self.operation == 'replace':
+                if (type(self.replace_index) is not int
+                        or not 0 <= self.replace_index < len(self.storage)):
+                    raise EvaluationIntegrityError('observer history replacement index is invalid')
+                self.before_tail = self.storage[self.replace_index]
+            else:
+                self.before_tail = None
+        else:
+            from native_live_history import AppendOnlyHistory
+            if type(self.storage) is not AppendOnlyHistory:
+                raise UnsupportedEvaluation('unsupported observer history owner')
+            from native_live_history import immutable_history_value
+            self.value = immutable_history_value(self.value)
+            self.before_revision = self.storage.revision
+            self.before_root = object.__getattribute__(self.storage,
+                '_AppendOnlyHistory__root')
+            self.before_index = object.__getattribute__(self.storage,
+                '_AppendOnlyHistory__index')
+            self.before_checkpoint_list = object.__getattribute__(self.storage,
+                '_AppendOnlyHistory__checkpoint_list')
+            self.before_tail = None if self.before_root is None else self.before_root.value
+            if self.operation == 'replace' and (self.before_root is None
+                    or type(self.replace_index) is not int
+                    or not 0 <= self.replace_index < self.before_length):
+                raise EvaluationIntegrityError('cannot replace an empty observer history')
+
+    def apply(self):
+        if len(self.storage) != self.before_length:
+            raise EvaluationIntegrityError('observer history changed before publication')
+        if type(self.storage) is list:
+            if self.operation == 'append':
+                self.storage.append(self.value)
+            else:
+                if self.storage[self.replace_index] is not self.before_tail:
+                    raise EvaluationIntegrityError('observer history tail changed before publication')
+                self.storage[self.replace_index] = self.value
+            return
+        from native_live_history import _APPEND_AUTHORITY
+        if (self.storage.revision != self.before_revision
+                or object.__getattribute__(self.storage, '_AppendOnlyHistory__root') is not self.before_root):
+            raise EvaluationIntegrityError('protected observer history changed before publication')
+        if self.operation == 'append':
+            self.storage._append(self.value, _APPEND_AUTHORITY)
+        else:
+            self.storage._replace_at(self.replace_index, self.value, _APPEND_AUTHORITY)
+        self.after_root = object.__getattribute__(self.storage,
+            '_AppendOnlyHistory__root')
+
+    def undo(self):
+        if type(self.storage) is list:
+            if self.operation == 'append':
+                if len(self.storage) == self.before_length + 1 and self.storage[-1] is self.value:
+                    self.storage.pop()
+                elif len(self.storage) != self.before_length:
+                    raise EvaluationIntegrityError('observer history append inverse found an unexpected tail')
+            else:
+                if (len(self.storage) != self.before_length
+                        or self.storage[self.replace_index] is not self.value):
+                    raise EvaluationIntegrityError('observer history replacement inverse found an unexpected tail')
+                self.storage[self.replace_index] = self.before_tail
+            return
+        if self.storage.revision == self.before_revision and object.__getattribute__(
+                self.storage, '_AppendOnlyHistory__root') is self.before_root:
+            return
+        expected_revision = self.before_revision + 1
+        current_root = object.__getattribute__(self.storage, '_AppendOnlyHistory__root')
+        if (self.storage.revision != expected_revision or current_root is not self.after_root):
+            raise EvaluationIntegrityError('protected observer history inverse found an unexpected root')
+        from native_live_history import _APPEND_AUTHORITY
+        self.storage._restore_replaced_tail(self.before_root, self.before_revision,
+            self.before_index, self.before_checkpoint_list, _APPEND_AUTHORITY)
+
+    def verify(self):
+        if self.operation == 'append':
+            expected_length = self.before_length + 1
+        else:
+            expected_length = self.before_length
+        if len(self.storage) != expected_length:
+            return False
+        if type(self.storage) is list:
+            index = -1 if self.operation == 'append' else self.replace_index
+            return self.storage[index] is self.value
+        current_root = object.__getattribute__(self.storage,
+            '_AppendOnlyHistory__root')
+        if (self.storage.revision != self.before_revision + 1
+                or current_root is not self.after_root):
+            return False
+        index = -1 if self.operation == 'append' else self.replace_index
+        return self.storage[index] is self.value
+
+
+@dataclass
+class _DictEntryWrite:
+    storage: dict
+    key: object
+    before_present: bool
+    before: object
+    after_present: bool
+    after: object
+    prior_order: tuple | None = None
+
+    def apply(self):
+        if self.after_present:
+            self.storage[self.key] = self.after
+        else:
+            self.storage.pop(self.key, None)
+
+    def undo(self):
+        if self.before_present and not self.after_present and self.prior_order is not None:
+            current=dict(self.storage)
+            current[self.key]=self.before
+            ordered=((key,current[key]) for key in self.prior_order if key in current)
+            self.storage.clear();self.storage.update(ordered)
+        elif self.before_present:
+            self.storage[self.key] = self.before
+        else:
+            self.storage.pop(self.key, None)
+
+    def verify(self):
+        return ((self.key in self.storage) == self.after_present
+                and (not self.after_present or self.storage[self.key] is self.after))
+
+
+@dataclass
 class _RNGWrite:
     role: str
     owner: object
@@ -445,13 +648,59 @@ class _WritePlan:
         location=('contents',id(storage));prior=self.locations.get(location)
         self._add(phase,location,_ContentsWrite(storage,after,kind(prior.after) if prior is not None else before),chain=chain)
 
+    def dict_entry(self,phase,storage,key,value,*,delete=False):
+        if type(storage) is not dict:raise UnsupportedEvaluation('unsupported native index storage')
+        location=('dict_entry',id(storage),key)
+        prior=self.locations.get(location)
+        before_present=(key in storage) if prior is None else prior.after_present
+        before=storage.get(key) if prior is None else prior.after
+        self._add(phase,location,_DictEntryWrite(storage,key,before_present,before,
+            not delete,value,tuple(storage) if delete and prior is None and key in storage else None),
+            chain=prior is not None)
+
     def append(self,phase,obj,key,value):
+        return self.append_many(phase,obj,key,(value,))
+
+    def history_tail(self, phase, obj, key, value, *, replace_index=None):
+        """Stage one observer-history append or same-boundary indexed correction."""
+        data = object.__getattribute__(obj, '__dict__')
+        if type(data) is not dict or key not in data:
+            raise UnsupportedEvaluation('observer history owner is unavailable')
+        storage = data[key]
+        from native_live_history import AppendOnlyHistory
+        if type(storage) not in (list, AppendOnlyHistory):
+            raise UnsupportedEvaluation('unsupported observer history owner')
+        location = ('contents', id(storage))
+        replacing = replace_index is not None
+        operation = _HistoryTailWrite(storage, 'replace' if replacing else 'append',
+                                      value, len(storage), None,
+                                      replace_index=replace_index)
+        self._add(phase, location, operation)
+        return storage
+
+    def append_many(self,phase,obj,key,values):
         data=object.__getattribute__(obj,'__dict__')
+        values=tuple(values)
+        if not values:return data.get(key)
+        from native_live_history import AppendOnlyHistory
         if key not in data:
-            storage=[value];self.attr(phase,obj,key,storage)
+            storage=AppendOnlyHistory(values);self.attr(phase,obj,key,storage)
         else:
-            if type(data[key]) is not list:raise UnsupportedEvaluation('unsupported native history storage')
-            storage=data[key];self.contents(phase,storage,storage+[value])
+            if type(data[key]) is list:
+                self.contents(phase, data[key], data[key] + list(values))
+                return data[key]
+            if type(data[key]) is not AppendOnlyHistory:raise UnsupportedEvaluation('unsupported native history storage')
+            storage=data[key]
+            location=('contents',id(storage))
+            root=object.__getattribute__(storage,'_AppendOnlyHistory__root')
+            existing=self.locations.get(location)
+            if existing is not None:
+                if not isinstance(existing, _AppendWrite):
+                    raise UnsupportedEvaluation('aliased/duplicate authoritative append location')
+                existing.values += tuple(__import__('native_live_history').immutable_history_value(v)
+                                         for v in values)
+            else:
+                self._add(phase,location,_AppendWrite(storage,values,root,storage.revision))
         return storage
 
     def validate_aliases(self):
@@ -505,7 +754,7 @@ def _resolve_metadata(encounter,metadata):
 def _recipient_handles(encounter,candidate):
     handles={}
     sources=[encounter.universe.event_history[aid] for aid in candidate.pre_action_snapshot.actions if aid in encounter.universe.event_history]
-    sources += [m.action for r in encounter._choice_book._choices.values() for m in r.members]
+    sources += [m.action for r in encounter._choice_book._live_choices.values() for m in r.members]
     for action in sources:
         data=object.__getattribute__(action,'__dict__')
         if data.get('ledger') is not None:handles[('in_world_belief_ledger',id(data['ledger']))]=data['ledger']
@@ -584,10 +833,12 @@ def _make_plan(encounter,candidate,rng_owner):
             binding_record=_NativeBeingBindingRecord(
                 request_key,operation.member_id,normalized,being)
             plan.adult_reproduction_binding=(reproduction,binding_record)
-    events=dict(world.event_history)
-    for record in book._choices.values():
+    events, _, _ = _current_event_dependencies(encounter, book._live_choices,
+                                                book._live_registered)
+    for record in book._live_choices.values():
         for member in record.members:
-            if member.action.id in changes['action_metadata']:events[member.action.id]=member.action
+            if member.action.id in changes['action_metadata']:
+                events[member.action.id] = member.action
     for key,pos in changes['positions'].items():
         if pos is not None and objects[key].spatial_state.position!=pos:
             plan.attr('movement',objects[key].spatial_state,'position',pos)
@@ -1550,7 +1801,11 @@ def _make_plan(encounter,candidate,rng_owner):
     endpoint_new={aid for fence in candidate.start_fences if fence.phase=='after_settlement' for aid in fence.registered_action_ids}
     endpoint_started={aid for fence in candidate.start_fences if fence.phase=='after_settlement' for aid in fence.started_action_ids}
     endpoint_choices={cid for fence in candidate.start_fences if fence.phase=='after_settlement' for cid in fence.published_choices}
-    registrations=dict(book._registered)
+    from action_choice import _native_index_store
+    from native_live_history import feint_actor, feint_count_store
+    feint_counts = feint_count_store(world)
+    new_feint_counts = {}
+    registrations={}
     for intent in queues.event_registrations:
         action=events[intent.action.key]
         if id(action)!=intent.action.identity:raise PublicationRejected('Action publication identity mismatch')
@@ -1558,13 +1813,23 @@ def _make_plan(encounter,candidate,rng_owner):
         packet=next(p for p in record.prepared if p.action_id==action.id)
         if id(packet)!=intent.accepted_packet.identity:raise PublicationRejected('accepted packet identity mismatch')
         registrations[action.id]=(intent.choice_id,packet,declaration(action,_initialization=initial[action.id]))
-    early_events={aid:action for aid,action in events.items() if aid not in endpoint_new}
-    early_registered={aid:row for aid,row in registrations.items() if aid not in endpoint_new}
-    plan.contents('registrations',world.event_history,early_events)
-    plan.contents('registrations',book._registered,early_registered)
-    if endpoint_new:
-        plan.contents('endpoint_starts',world.event_history,events,chain=True)
-        plan.contents('endpoint_starts',book._registered,registrations,chain=True)
+        phase='endpoint_starts' if action.id in endpoint_new else 'registrations'
+        from native_live_history import (defense_use_store, event_store,
+                                         retained_defense_source)
+        event_mapping=(event_store(world) if type(world.event_history) is MappingProxyType
+                       else world.event_history)
+        plan.dict_entry(phase,event_mapping,action.id,action)
+        actor = feint_actor(action)
+        if actor is not None and feint_counts is not None:
+            count = new_feint_counts.get(actor, feint_counts.get(actor, 0)) + 1
+            new_feint_counts[actor] = count
+            plan.dict_entry(phase, feint_counts, actor, count)
+        source = retained_defense_source(action)
+        uses = defense_use_store(world)
+        if source is not None and uses is not None:
+            plan.dict_entry(phase, uses, source, uses.get(source, frozenset()) | {action.id})
+        plan.dict_entry(phase,_native_index_store(book,'registered'),action.id,registrations[action.id])
+        plan.dict_entry(phase,book._live_registered,action.id,registrations[action.id])
     for aid,data in initial.items():
         for key,value in data.items():
             late=aid in endpoint_new or (aid in endpoint_started and key in ('_activity_started','start_position','threat_at_schedule'))
@@ -1630,12 +1895,11 @@ def _make_plan(encounter,candidate,rng_owner):
             plan.contents('practice',obj.current.skills.weapon_skills,practice.weapon_levels)
             plan.contents('practice',obj.skill_experience,practice.skill_experience)
             plan.contents('practice',obj._skill_practice_baselines,practice.baselines)
-            history=list(obj.skill_use_history)
             for transition in practice.transitions:
                 uses=tuple(x for x in practice.exercises if x.skill_name==transition.skill_name)
-                history.append(BatchSkillUse(key,transition.skill_name,sum(x.experience for x in uses),
-                    transition.level_before,transition.level_after,transition.time,uses))
-            plan.contents('practice',obj.skill_use_history,history)
+                plan.append('practice',obj,'skill_use_history',
+                    BatchSkillUse(key,transition.skill_name,sum(x.experience for x in uses),
+                        transition.level_before,transition.level_after,transition.time,uses))
     for key,state in supported.objective.subjects.items():
         subject=objects[key]
         ledger=subject._composition_reality if type(subject) is StatisticalGroup else subject.personal_history.reality
@@ -1739,7 +2003,7 @@ def _make_plan(encounter,candidate,rng_owner):
         if type(ledger) is not ArenaPerceptionLedger or ledger.observer_id != observer_id:
             raise PublicationRejected('Arena observer perception ledger is missing or misowned')
         current = dict(ledger._current)
-        history = list(ledger._history)
+        history_additions = []
         aware_ids = set(awareness_updates.get(observer_id, ()))
         for entity_id, prior in tuple(current.items()):
             view = candidate.pre_action_snapshot.entities.get(entity_id)
@@ -1752,7 +2016,7 @@ def _make_plan(encounter,candidate,rng_owner):
                                   visibility_boundary=candidate.boundary)
                 current[entity_id] = updated
                 if prior.currently_observable:
-                    history.append(updated)
+                    history_additions.append(updated)
                 continue
             position = (CartesianPosition(*tower_placements[entity_id].position)
                         if entity_id in tower_placements else
@@ -1872,7 +2136,7 @@ def _make_plan(encounter,candidate,rng_owner):
                     prior.owner_id, prior.equipment_status, prior.motion_interval,
                     prior.currently_observable, prior.hex_facing, prior.posture,
                     prior.injury_category):
-                history.append(updated)
+                history_additions.append(updated)
         # A projectile that was already visible as a held Object becomes a
         # visible flight at its committed release boundary. Publish this fact
         # into the same observer-owned, native-history-backed ledger used by
@@ -1895,13 +2159,13 @@ def _make_plan(encounter,candidate,rng_owner):
                 motion_interval=(float(effect.release_time), float(effect.impact_time),
                                  *velocity))
             current[entity_id] = updated
-            same_boundary = next((index for index in range(len(history) - 1, -1, -1)
-                if history[index].entity_id == entity_id
-                and history[index].visibility_boundary == candidate.boundary), None)
+            same_boundary = next((index for index in range(len(history_additions) - 1, -1, -1)
+                if history_additions[index].entity_id == entity_id
+                and history_additions[index].visibility_boundary == candidate.boundary), None)
             if same_boundary is None:
-                history.append(updated)
+                history_additions.append(updated)
             else:
-                history[same_boundary] = updated
+                history_additions[same_boundary] = updated
         # A successful native Spot may add a previously unknown Being to the
         # observer's actual Awareness in this same atomic boundary. Publish its
         # evidence only when the post-movement segment is not blocked by
@@ -1929,7 +2193,7 @@ def _make_plan(encounter,candidate,rng_owner):
                 posture=view.data.get('posture'),
                 injury_category=_injury_category(objects[entity_id], view.hp))
             current[entity_id] = updated
-            history.append(updated)
+            history_additions.append(updated)
         # In the initial Arena, unobstructed Beings are passively observable.
         # A committed movement that removes an explicitly represented screen
         # creates one meaningful visual discovery opportunity. Do not poll or
@@ -1954,10 +2218,10 @@ def _make_plan(encounter,candidate,rng_owner):
                     posture=view.data.get('posture'),
                     injury_category=_injury_category(objects[entity_id], view.hp))
                 current[entity_id] = updated
-                history.append(updated)
+                history_additions.append(updated)
                 awareness_updates.setdefault(observer_id, set()).add(entity_id)
         plan.contents('observers', ledger._current, current)
-        plan.contents('observers', ledger._history, history)
+        plan.append_many('observers', ledger, '_history', history_additions)
     for key,value in awareness_updates.items():
         if key in encounter.awareness:
             plan.contents('observers',encounter.awareness[key],value)
@@ -1970,25 +2234,78 @@ def _make_plan(encounter,candidate,rng_owner):
         plan.attr('lifecycle',action,'_atomic_effect_ids',tuple(row.identity for row in supported.effects.values() if row.identity.source_action_id==aid))
         plan.attr('lifecycle',action,'_atomic_lifecycle',supported.lifecycle[aid])
         if snapshot.actions[aid].lifecycle=='cancelled':plan.attr('lifecycle',action,'_atomic_acknowledged_boundary',candidate.boundary)
+    from native_live_history import (arena_action_source_updates, encounter_index,
+                                     encounter_index_store)
+    sources = encounter_index(encounter, 'arena_action_sources')
+    if sources is not None:
+        updates = arena_action_source_updates(
+            sources, (events[intent.action.key] for intent in queues.event_registrations),
+            ((events[aid], proposal.outcome) for aid, proposal in supported.boundary.actions.items()))
+        for key, value in updates.items():
+            plan.dict_entry('lifecycle', sources, key, value)
+    previous_ready_deflects = encounter_index(encounter, 'ready_deflect_action_ids')
+    ready_deflects = set(previous_ready_deflects or ())
+    for update in candidate.projectile_updates:
+        added = update.next_flight.collision_receipts[len(update.prior_flight.collision_receipts):]
+        ready_deflects.difference_update(row[2] for row in added if row[0] == 'deflect')
+    for aid,proposal in supported.boundary.actions.items():
+        action=events[aid]
+        if (type(action).__name__=='MeleeDefense' and action.kind=='deflect'
+                and getattr(proposal,'outcome',None)=='ready'):
+            ready_deflects.add(aid)
+    if ready_deflects != (previous_ready_deflects or frozenset()):
+        plan.dict_entry('lifecycle', encounter_index_store(encounter),
+                        'ready_deflect_action_ids', frozenset(ready_deflects))
+    from physical_contact import advance_contact_state
+    contact_projection=advance_contact_state(encounter,supported.boundary.targets,candidate.boundary)
+    if contact_projection != encounter_index(encounter,'physical_contact_projection',((),())):
+        plan.dict_entry('lifecycle',encounter_index_store(encounter),
+            'physical_contact_projection',contact_projection)
     plan.contents('lifecycle',encounter.pending_action_list,tuple(aid for aid in queues.pending if aid not in endpoint_new))
     if endpoint_new:plan.contents('endpoint_starts',encounter.pending_action_list,queues.pending,chain=True)
-    plan.contents('lifecycle',encounter.finished_action_list,queues.finished)
-    plan.contents('lifecycle',encounter.cancelled_action_list,queues.cancelled)
-    interim_states={aid:('registered' if aid in endpoint_started else state) for aid,state in queues.action_states.items() if aid not in endpoint_new}
-    final_choices={cid:(record if record.view.state==queues.choice_states[cid] else
-        replace(record,view=replace(record.view,state=queues.choice_states[cid]))) for cid,record in book._choices.items()}
-    interim_choices={cid:(record if cid in endpoint_choices else final_choices[cid]) for cid,record in book._choices.items()}
-    plan.contents('lifecycle',book._states,interim_states)
-    plan.contents('lifecycle',book._choices,interim_choices)
-    if endpoint_started or endpoint_new:
-        plan.contents('endpoint_starts',book._states,queues.action_states,chain=True)
-        plan.contents('endpoint_starts',book._choices,final_choices,chain=True)
+    from native_live_history import AppendOnlyHistory
+    for name,existing,proposed in (
+            ('finished_action_list', encounter.finished_action_list, queues.finished),
+            ('cancelled_action_list', encounter.cancelled_action_list, queues.cancelled)):
+        if type(existing) is AppendOnlyHistory:
+            additions=tuple(action_id for action_id in proposed if action_id not in existing)
+            for action_id in additions:
+                plan.append('lifecycle',encounter,name,action_id)
+        elif proposed:
+            additions=tuple(action_id for action_id in proposed if action_id not in existing)
+            if additions:plan.contents('lifecycle', existing, list(existing) + list(additions))
+    for aid,state in queues.action_states.items():
+        interim=('registered' if aid in endpoint_started else state)
+        phase='endpoint_starts' if aid in endpoint_new or aid in endpoint_started else 'lifecycle'
+        plan.dict_entry(phase,_native_index_store(book,'states'),aid,interim)
+        if interim in ('registered','executing'):
+            plan.dict_entry(phase,book._live_states,aid,interim)
+        else:
+            plan.dict_entry(phase,book._live_states,aid,None,delete=True)
+            plan.dict_entry(phase,book._live_registered,aid,None,delete=True)
+    for cid,state in queues.choice_states.items():
+        record=book._choices.get(cid)
+        if record is None:raise PublicationRejected('live choice record disappeared during publication')
+        updated=(record if record.view.state==state else
+            replace(record,view=replace(record.view,state=state)))
+        phase='endpoint_starts' if cid in endpoint_choices else 'lifecycle'
+        plan.dict_entry(phase,_native_index_store(book,'choices'),cid,updated)
+        if state in ('accepted','executing'):
+            plan.dict_entry(phase,book._live_choices,cid,updated)
+        else:
+            plan.dict_entry(phase,book._live_choices,cid,None,delete=True)
+            if (state=='finished' and len(updated.members)>1
+                    and any(member.priority_penalty is not None for member in updated.members)):
+                repeat_candidates=set(book._repeat_candidates);repeat_candidates.add(cid)
+                plan.contents('lifecycle',book._repeat_candidates,repeat_candidates)
     plan.attr('lifecycle',book,'_reservations',queues.reservations)
+    if book._uncommitted_cancelled:
+        plan.contents('lifecycle',book._uncommitted_cancelled,[])
     plan.attr('lifecycle',world,'_schedule_revision',queues.schedule_revision-len(endpoint_choices))
     if endpoint_choices:plan.attr('endpoint_starts',world,'_schedule_revision',queues.schedule_revision,chain=True)
     plan.attr('frames_clock',encounter,'last_fatigue_frame',_frame(snapshot))
-    plan.contents('frames_clock',encounter.fatigue_frame_history,
-        encounter.fatigue_frame_history+[_materialize(changes['fatigue_history'][-1])])
+    plan.append('frames_clock',encounter,'fatigue_frame_history',
+        _materialize(changes['fatigue_history'][-1]))
     for name,value in changes['clock'].items():
         plan.attr('frames_clock',encounter,{'coordinator_time':'_coordinator_time','interval_start':'_interval_start'}.get(name,name),value)
     if plan.adult_realization is not None:
@@ -2343,7 +2660,8 @@ def _register_quarantined_movement_import(encounter, receipt, rng_owner, *, auth
          'native Arena movement activation is not bound to this Encounter')
     entity_ids = tuple(sorted(tuple(encounter.being_list) + tuple(encounter.non_being_object_list)))
     history = object.__getattribute__(encounter, '__dict__').get('_atomic_interval_history')
-    need(type(history) is list and history == [receipt]
+    from native_live_history import AppendOnlyHistory
+    need(type(history) in (list, AppendOnlyHistory) and tuple(history) == (receipt,)
          and receipt.encounter_id == encounter.id and receipt.boundary == 1
          and receipt.committed is True and not receipt.action_ids
          and not receipt.effect_ids and not receipt.notification_intents
@@ -2505,7 +2823,8 @@ def _register_arena_restored_receipts(encounter, authority):
     if type(encounter) is not Encounter:
         raise PublicationRejected('native Arena Encounter is required')
     history = encounter.__dict__.get('_atomic_interval_history')
-    if type(history) is not list:
+    from native_live_history import AppendOnlyHistory
+    if type(history) not in (list, AppendOnlyHistory):
         raise PublicationRejected('native Arena receipt history is malformed')
     if not history:
         return ()

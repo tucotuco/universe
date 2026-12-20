@@ -76,13 +76,14 @@ def _derive_choice_book_indexes(book, *, validate_existing=False):
     data = object.__getattribute__(book, '__dict__')
     encounter = data.get('encounter')
     _require(type(encounter) is Encounter
-             and type(encounter.universe.event_history) is dict,
+             and type(encounter.universe.event_history) in (dict,MappingProxyType),
              'native ChoiceBook has no native Encounter/Event owner')
     events = encounter.universe.event_history
     pending = encounter.pending_action_list
     finished = encounter.finished_action_list
     cancelled = encounter.cancelled_action_list
-    _require(all(type(rows) is list for rows in (pending, finished, cancelled)),
+    from native_live_history import AppendOnlyHistory
+    _require(all(type(rows) in (list,AppendOnlyHistory) for rows in (pending, finished, cancelled)),
              'native ChoiceBook scheduler lists are malformed')
     pending_ids, finished_ids, cancelled_ids = map(set,
         (pending, finished, cancelled))
@@ -132,7 +133,12 @@ def _derive_choice_book_indexes(book, *, validate_existing=False):
             else:
                 _require(action_id in pending_ids,
                          'published Choice Action is absent from scheduler lists')
+                # An endpoint start fence registers a newly accepted Action
+                # after settlement at its start second. It carries its start
+                # metadata, while remaining registered until the following
+                # interval begins. A strictly earlier start is executing.
                 status = ('executing' if action_data.get('_activity_started') is True
+                          and action_data.get('start_time', encounter.time) < encounter.time
                           else 'registered')
             registered[action_id] = (choice_id, packet, declaration(action))
             states[action_id] = status
@@ -462,6 +468,13 @@ class NativeInventory(_Inventory):
                 _require(all(r is None or type(r)is str and r in objects for r in refs),'dangling equipment/possession')
 
     def value(self,value,path,depth=0):
+        from native_live_history import AppendOnlyHistory, HistoryPrefixView
+        if type(value) is AppendOnlyHistory:
+            # Durable formats remain ordinary lists; native runtime storage is
+            # materialized only at the explicit Save boundary.
+            return self.value(value._checkpoint_list(),path,depth)
+        if type(value) is HistoryPrefixView:
+            return self.value(list(value),path,depth)
         kind=type(value)
         self._objects_by_identity[id(value)]=value
         if kind in self.types:
@@ -486,7 +499,8 @@ class NativeInventory(_Inventory):
                 and tag in ('object.ObjectInstance', 'weapon.WeaponInstance')):
             from throwing import ProjectileBoundaryState
             owner = self._objects_by_identity.get(self._owner_identity(ref))
-            _require(owner is not None and type(item) is list
+            from native_live_history import AppendOnlyHistory
+            _require(owner is not None and type(item) in (list,AppendOnlyHistory)
                      and all(type(row) is ProjectileBoundaryState for row in item),
                      'projectile interval history is not a reviewed native list')
             from encounter import Encounter
@@ -527,7 +541,8 @@ class NativeInventory(_Inventory):
         if (self.compact_native_fatigue_frames
                 and tag == 'encounter.Encounter'
                 and field == 'fatigue_frame_history'):
-            _require(type(item) is list,
+            from native_live_history import AppendOnlyHistory
+            _require(type(item) in (list,AppendOnlyHistory),
                      'Encounter fatigue frame cache is not a native list')
             owner = self._objects_by_identity.get(self._owner_identity(ref))
             _require(owner is not None,
@@ -555,7 +570,7 @@ class NativeInventory(_Inventory):
         if (self.compact_native_choice_indexes
                 and tag == 'action_choice.ChoiceBook'
                 and field in ('_registered', '_states')):
-            _require(type(item) is dict,
+            _require(type(item) in (dict,MappingProxyType),
                      'ChoiceBook derived index is not a native dictionary')
             book = self._objects_by_identity.get(self._owner_identity(ref))
             _require(book is not None,
@@ -583,7 +598,8 @@ class NativeInventory(_Inventory):
             from atomic_publication import PublishedInterval
             from encounter_inspection import CommittedBoundaryRecord
             from native_history import _canonical, _plain
-            _require(type(item) is list and all(
+            from native_live_history import AppendOnlyHistory
+            _require(type(item) in (list,AppendOnlyHistory) and all(
                 type(row) is PublishedInterval and row.committed is True
                 and type(row.inspection) is CommittedBoundaryRecord
                 for row in item),
@@ -703,7 +719,8 @@ class NativeInventory(_Inventory):
                 and field == '_disarm_landing_receipts'):
             from encounter_inspection import DisarmLandingReceipt
             from native_history import _canonical, _plain
-            _require(type(item) is list and all(
+            from native_live_history import AppendOnlyHistory
+            _require(type(item) in (list,AppendOnlyHistory) and all(
                 type(row) is DisarmLandingReceipt for row in item),
                 'Disarm landing history cannot be compacted from unreviewed records')
             source_digest = hashlib.sha256(_canonical(_plain(item))).hexdigest()
@@ -724,7 +741,8 @@ class NativeInventory(_Inventory):
             from action_settlement import TargetCandidate
             from atomic_publication import TargetIntervalRecord
             owner = self._objects_by_identity.get(self._owner_identity(ref))
-            _require(type(item) is list and owner is not None
+            from native_live_history import AppendOnlyHistory
+            _require(type(item) in (list,AppendOnlyHistory) and owner is not None
                      and all(type(row) is TargetIntervalRecord
                          and row.encounter_id in self.world.event_history
                          and type(row.boundary) is int and row.boundary > 0
@@ -1385,10 +1403,21 @@ class NativeInventory(_Inventory):
             history_rows=data.get('_atomic_target_history',[])
             _require(type(history_rows) is list,
                      'Target history storage has an unsupported optional representation')
+            from native_live_history import AppendOnlyHistory
+            skill_use_history=data.get('skill_use_history')
             _require(type(data.get('skill_experience')) is dict
-                     and type(data.get('skill_use_history')) is list
+                     and type(skill_use_history) in (list,AppendOnlyHistory)
                      and type(data.get('_skill_practice_baselines')) is dict,
                      'Being practice fields have an unsupported optional representation')
+            # Being.skill_use_history is append-only in current native live
+            # state. Accept that exact immutable owner as well as the list
+            # representation used by older in-memory fixtures, while still
+            # validating every row through the closed native practice schema.
+            try:
+                for use in skill_use_history:
+                    _copy_use(use)
+            except (TypeError,ValueError,KeyError,AttributeError) as exc:
+                raise CheckpointRejected('Being skill-use history contains an unsupported native row') from exc
             current_data=_fields(current)
             from skill import Skills
             _require(type(current_data['skills']) is Skills,'Being current Skills owner has unsupported type')

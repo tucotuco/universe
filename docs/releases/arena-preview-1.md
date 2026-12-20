@@ -1,6 +1,6 @@
 # Universe — Arena Playable Preview 1
 
-**Status:** proposed local preview checkpoint; not yet published. Tag: `arena-preview-1`. Implementation commit: `2fd5f5c5e5288d56d7d2f375fc00e2593c99f8dd` (the annotated tag will pin the final candidate tree). This preview preserves the owner-selected closest-to-playable Arena checkpoint; it is not a completed Universe release and does not accept U-ACT-FULL-003 Phase 3.
+**Status:** Arena Playable Preview 1 GitHub pre-release. Annotated tag: `arena-preview-1`, targeting verified release commit `aa7804ae47bc700d218a98b08f72e671614b2214`. The underlying implementation checkpoint begins at `2fd5f5c5e5288d56d7d2f375fc00e2593c99f8dd`. This preview preserves the owner-selected closest-to-playable Arena checkpoint; it is not a completed Universe release and does not accept U-ACT-FULL-003 Phase 3.
 
 ## Scope
 
@@ -28,18 +28,10 @@ The permanent six-test scenario-00 regression set and 10 targeted scenario-00/UI
 
 Known boundaries remain: exact Objective Calculation Ledger formatting and cross-Action Strategy validity; full owner walkthrough of the eligible-target Coup workflow; owner review of observed state on unconsciousness; human visual and audible quality review, including crossing cues; a scheduler audit-metadata difference after independent Save/Load continuation; deferred integer-centimetre/centisecond and compact-identifier representation; deferred append-only/incremental history architecture. These do not change the limited scenario-00 scope. See the current engineering report for exact evidence, test commands, and remaining owner verification.
 
-## GitHub publication plan (owner approval required)
+## NPC Generator dependency availability
 
-The prepared remote is `origin` (`https://github.com/tucotuco/universe.git`); authentication, repository visibility and remote tip have not been checked. At execution start, local `main` was 402 commits ahead of `origin/main`. The candidate tag descends from that local history. Publishing it may make those ancestor commits reachable on GitHub even if `main` is not advanced. Review the exact commit, tag, remote and history exposure before approving publication.
+The compatible source checked for this preview is `npcgen` commit `6e852f97d2756c24df7a999ff6fc58663c22c2b7` (source version 2.2.0). The exact commit's independent consumer availability has not been established: the local sibling checkout has no configured remote, and no canonical public fetch URL for this commit is available in these release materials. The example `pip install -e ../npc-generator` assumes consumers have already obtained that checkout. Universe does not vendor or modify the NPC Generator. Consumers should treat the Arena preview as requiring a separately obtained compatible dependency; this repository alone does not provide that dependency or establish where to fetch the pinned commit.
 
-After that approval, verify the candidate and publish the tag without force:
+## Publication scope
 
-```sh
-git show --no-patch --format='%H %s' arena-preview-1
-git rev-parse arena-preview-1^{tree}
-git status --short
-git push --dry-run origin refs/tags/arena-preview-1
-git push origin refs/tags/arena-preview-1
-```
-
-Then create a GitHub **pre-release** (not a completed Universe release) for tag `arena-preview-1`, titled `Universe — Arena Playable Preview 1`, using this file as the release description. In the GitHub Releases UI, choose **Draft a new release**, select the existing tag, paste these notes, check **Set as a pre-release**, and publish only after owner approval. The repository itself contains the scenario and credited WAV assets; no extra binary attachment is required. Do not publish the prepared branch unless the owner separately approves its exact ref and history scope.
+This is a GitHub pre-release for tag `arena-preview-1`, not a completed Universe release. The owner authorized publishing this exact tag to the public `origin` remote and accepted its audited outgoing history. Only the tag ref is published; `main` and the preparation branch are not part of the publication. The tag preserves scenario 00 only and does not accept overall U-ACT-FULL-003 Phase 3.

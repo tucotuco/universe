@@ -397,7 +397,9 @@ def encode_detached_arena_perception_ledger(ledger, *, observer_id, entity_ids,
           "Arena perception ledger has unknown or missing fields")
     _need(ledger.observer_id == observer_id and ledger.environment == ENVIRONMENT,
           "detached Arena ledger observer/environment mismatch")
-    _need(type(ledger._current) is dict and type(ledger._history) is list,
+    from native_live_history import AppendOnlyHistory
+    _need(type(ledger._current) is dict
+          and type(ledger._history) in (list, AppendOnlyHistory),
           "Arena perception ledger storage has unsupported shape")
     _need(len(ledger._current) <= MAX_LEDGER_ENTITIES - 1
           and len(ledger._history) <= MAX_HISTORY_ROWS,
@@ -423,7 +425,9 @@ def encode_arena_perception_ledger(ledger, *, observer, encounter, registry):
           "Arena perception ledger has unknown or missing fields")
     _need(ledger.observer_id == observer.id, "Arena perception ledger owner mismatch")
     _need(ledger.environment == ENVIRONMENT, "unsupported Arena perception environment")
-    _need(type(ledger._current) is dict and type(ledger._history) is list,
+    from native_live_history import AppendOnlyHistory
+    _need(type(ledger._current) is dict
+          and type(ledger._history) in (list, AppendOnlyHistory),
           "Arena perception ledger storage has unsupported shape")
     _need(len(ledger._current) <= MAX_LEDGER_ENTITIES - 1
           and len(ledger._history) <= MAX_HISTORY_ROWS,
@@ -552,9 +556,10 @@ def decode_arena_perception_ledger(data, *, observer_id, entity_ids,
 
 def arena_perception_history_order(ledger):
     """Return the minimal ordered identity index for history-backed restore."""
+    from native_live_history import AppendOnlyHistory
     _need(type(ledger) is ArenaPerceptionLedger
-          and type(ledger._history) is list,
-          "Arena perception ledger history is not a native ordered list")
+          and type(ledger._history) in (list, AppendOnlyHistory),
+          "Arena perception ledger history has unsupported storage")
     rows = []
     previous = -1
     seen = set()

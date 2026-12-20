@@ -187,7 +187,8 @@ class Universe(Identifiable):
             if isinstance(event, Action):
                 raise ValueError('Actions must register through native Encounter choice publication')
             if isinstance(event, Event):
-                self.event_history[event.id]=event
+                from native_live_history import register_event
+                register_event(self,event)
 
     def save_to_file(self, filename):
         from transactional_progression import is_quarantined

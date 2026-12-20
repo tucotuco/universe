@@ -1,9 +1,10 @@
-"""Launch the generated loopback Arena browser shell.
+"""Launch the generated Arena browser shell (loopback by default; trusted LAN is opt-in).
 
 From the repository root:
   PYTHONPATH=../npc-generator .venv/bin/python examples/generated_arena_browser.py
   ARENA_TRACE_UI=1 PYTHONPATH=../npc-generator .venv/bin/python examples/generated_arena_browser.py
-  PYTHONPATH=../npc-generator .venv/bin/python examples/generated_arena_browser.py --port 8001 --authored-draw-scenario
+  PYTHONPATH=../npc-generator .venv/bin/python examples/generated_arena_browser.py --port 8053 --authored-draw-scenario
+  PYTHONPATH=src:examples:../npc-generator .venv/bin/python examples/generated_arena_browser.py --host 0.0.0.0 --port 8053
 """
 from pathlib import Path
 import argparse
@@ -21,7 +22,8 @@ from arena_web import serve_local
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--host", default="127.0.0.1", help="bind address; use 0.0.0.0 only for trusted LAN play")
+    parser.add_argument("--port", type=int, default=8053)
     equipment = parser.add_mutually_exclusive_group()
     equipment.add_argument("--ground-loadout-profile",
                         help="opt in to a caller-authored local JSON ground-equipment profile")
@@ -61,7 +63,7 @@ def main():
     trace_ui = args.trace_ui or os.environ.get("ARENA_TRACE_UI") == "1"
     if trace_ui:
         print("Arena UI terminal tracing enabled.", flush=True)
-    serve_local(args.port, session=GeneratedArenaSession(
+    serve_local(args.port, host=args.host, session=GeneratedArenaSession(
         trace_ui=trace_ui, ground_loadout_profile=profile,
         authored_draw_scenario=draw_scenario,
         default_equipment_mode="equipped"))

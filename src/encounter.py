@@ -364,7 +364,8 @@ class Encounter(Event):
         except BaseException:
             # The private source shell is restored in place if construction
             # fails before a result can be returned.
-            event_history.clear(); event_history.update(event_snapshot)
+            from native_live_history import restore_event_history
+            restore_event_history(self.universe,event_snapshot)
             books[:] = books_snapshot
             world_data['_schedule_revision'] = revision
             if encounter is not None:
@@ -1122,6 +1123,10 @@ class Encounter(Event):
             if old[0] == boundary and old[1] == bearer_id and old[2] == shield_id)
         if same_shield_count + len(selected) > size:
             raise ValueError('selected attacks exceed this shield’s per-round size capacity')
+        # This write replaces the list. The LAN journal can restore the old
+        # container directly if the joint boundary is refused.
+        self._choice_book._lan_record('shield-allocation',
+                                     (self, self._shield_allocation_choices))
         self._shield_allocation_choices = choices + [row]
         return row
 
@@ -1244,16 +1249,16 @@ class Encounter(Event):
                     object.__getattribute__(self, "__dict__").pop("_transactional_mode", None)
                 self.initiated = state["initiated"]
                 self.arena_activation = state["arena_activation"]
-                self.universe.event_history.clear(); self.universe.event_history.update(state["universe_history"])
+                from native_live_history import restore_event_history
+                restore_event_history(self.universe,state["universe_history"])
                 self.pending_action_list[:] = state["pending"]
                 book._counter = state["counter"]
                 book._drafts.clear(); book._drafts.update(state["drafts"])
                 book._tokens.clear(); book._tokens.update(state["tokens"])
-                book._choices.clear(); book._choices.update(state["choices"])
+                book._restore_choices(state["choices"])
                 book._reservations = state["reservations"]
                 book._closed_drafts.clear(); book._closed_drafts.update(state["closed"])
-                book._registered.clear(); book._registered.update(state["registered"])
-                book._states.clear(); book._states.update(state["states"])
+                book._restore_indexes(state["registered"], state["states"])
                 book.revision = state["revision"]
                 data = object.__getattribute__(action, "__dict__")
                 data.clear(); data.update(state["action"])
@@ -1375,10 +1380,14 @@ class Encounter(Event):
                     and any(member.priority_penalty is not None for member in record.members)):
                 self._choice_book.abort_multiple_action(record.view.id, reason=reason)
                 return action
+        if getattr(self._choice_book, '_arena_boundary_journal', None) is not None:
+            self._choice_book._lan_record(
+                'cancel', self._choice_book._lan_cancel_snapshot(action_id, action))
         self.pending_action_list.remove(action_id)
         action.canceled_at = self.time
         action.cancellation_reason = reason
-        self.cancelled_action_list.append(action_id)
+        from native_live_history import append_controlled
+        append_controlled(self.cancelled_action_list, action_id)
         self._choice_book.cancelled(action_id)
         return action
 

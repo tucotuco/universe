@@ -18,6 +18,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from action import Action
+from arena_equipment_labels import weapon_group_display_label
 from arena_initialization import ArenaInitializationRefusal, initialize_two_being_arena
 from activities import RunAction, ReadyWeaponAction, ShieldEquipmentAction, ThrowAction, ShootAction
 from melee_combat import MeleeStrike, effective_melee_reach_meters
@@ -39,6 +40,24 @@ _MOVEMENT_DISABLED = (
 )
 _RATES = frozenset(("walk", "hustle", "jog", "run", "sprint"))
 _CLIENT_SEQUENCE = re.compile(r"[1-9][0-9]{0,9}\Z")
+_REPEATABLE_ARENA_ACTION_ROUTES = frozenset({
+    "/api/generated/run", "/api/generated/pickup", "/api/generated/drop", "/api/generated/regrip",
+    "/api/generated/ready-weapon", "/api/generated/shield-equipment",
+    "/api/generated/ready-preparation", "/api/generated/delay",
+    "/api/generated/spot", "/api/generated/search", "/api/generated/listen",
+    "/api/generated/melee-strike", "/api/generated/touch",
+    "/api/generated/grappling", "/api/generated/feint",
+    "/api/generated/object-strike", "/api/generated/disarm",
+    "/api/generated/break-weapon", "/api/generated/break-weapon-unarmed",
+    "/api/generated/coup-de-grace", "/api/generated/dodge",
+    "/api/generated/parry", "/api/generated/in-situ-position",
+    "/api/generated/block", "/api/generated/yield",
+})
+_NONREPEATABLE_ARENA_ACTION_ROUTES = frozenset({
+    "/api/generated/multiple-touch", "/api/generated/multiple-contact",
+})
+_RECORDED_ARENA_ACTION_ROUTES = (
+    _REPEATABLE_ARENA_ACTION_ROUTES | _NONREPEATABLE_ARENA_ACTION_ROUTES)
 
 
 @lru_cache(maxsize=1)
@@ -379,6 +398,18 @@ class ArenaBrowserRequestError(ValueError):
         self.movement_refusal = movement_refusal
 
 
+def action_program_refusal_reason(error):
+    """Report public composition diagnostics without native resource identities."""
+    from action_choice import ChoiceRejected
+    if isinstance(error, ChoiceRejected):
+        public_codes = {"multiple_action_priority", "orphaned_priority",
+                        "multiple_action_skill", "multiple_action_shared_defense"}
+        diagnostic = error.diagnostics[0]
+        if diagnostic.code in public_codes:
+            return diagnostic.reason
+    return "Review current targets, equipment, start offsets and resource allocations."
+
+
 def _safe_native_progression_diagnostic(exc):
     """Return a bounded, privacy-safe reason code for server diagnostics."""
     chain = []
@@ -480,11 +511,13 @@ class GeneratedArenaSession:
         self._arena_strategies = ["none", "none"]
         self._opponent_attack_refusal = "strategy_disabled"
         self._cheat_mode = False
+        self._diagnostic_revision = 0
         self._diagnostic_cache = None
         self._movement_plan = None
         self._last_movement_rate = "walk"
         self._movement_sequence = 0
         self._movement_outcome = None
+        self._previous_self_positions = {}
         self._trace = ArenaUITerminalTrace(trace_ui, stream=trace_stream)
         # Optional caller-owned initial conditions; the browser still exposes
         # only its existing three Generate fields and has no gear distribution.
@@ -517,6 +550,20 @@ class GeneratedArenaSession:
         # Action target is a player-owned parameter selection, independent of
         # which Being/Object inspector is currently open.
         self._action_target_entity_id = None
+        # Bounded exact declaration snapshot for the player's most recently
+        # accepted complete Action Program. The native ChoiceBook remains the
+        # authority for whether it is pending; this copy only lets the editor
+        # reopen the member parameters when constructing a complete replacement.
+        self._last_action_program_payload = None
+        self._last_action_program_action_ids = ()
+        self._last_action_program_choice_id = None
+        self._repeat_version_key = secrets.token_bytes(32)
+        self._repeat_action_witness = None
+        self._repeat_action_peers = ()
+        self._repeat_action_ambiguous = False
+        self._repeat_action_path = None
+        self._repeat_action_payload = None
+        self._repeat_action_terminal_status = None
         self._display_names = {}
         # Observer designations are current presentation state. This separate
         # timeline preserves wording attached to evidence already seen; later
@@ -525,6 +572,9 @@ class GeneratedArenaSession:
         self._action_history_cache_identity = None
         self._action_history_cache_boundary = None
         self._action_history_cache = {}
+        self._base_action_lookup_identity = None
+        self._base_action_lookup_signature = None
+        self._base_action_lookup_cache = {}
         # Append-only presentation cache for observer evidence and committed
         # outcomes. Live progression consumes authoritative current state and
         # appends only newly committed presentation rows.
@@ -673,6 +723,9 @@ class GeneratedArenaSession:
         with self._lock:
             if self._active is None:
                 raise ArenaBrowserRequestError("Generate or load an Encounter before exporting its calculation ledger")
+            if not self._objective_diagnostics_authorized_unlocked():
+                raise ArenaBrowserRequestError(
+                    "Enable objective diagnostics with explicit Cheat mode before exporting the Calculation Ledger.")
             view = self._view_unlocked()
             lines = ["Universe Arena Calculation Ledger",
                 f"Encounter: {self._encounter_name}",
@@ -1094,6 +1147,17 @@ class GeneratedArenaSession:
             # records native activation only; it does not schedule an Action,
             # advance time, or draw from the restored RNG owner.
             encounter.activate_arena_from_pristine_state(meta['player_id'], rng_owner=rng_owner)
+            # This is optional presentation evidence, not a committed
+            # Encounter history. A supported native Action can advance the
+            # Encounter without updating this browser-only movement hint; its
+            # consumer already ignores stale entries unless they are exactly
+            # from the immediately preceding second. Reject only future hints.
+            if any(row[1] >= encounter.time
+                   for row in meta.get('previous_self_positions', [])):
+                boundaries=[row[1] for row in meta.get('previous_self_positions', [])]
+                raise ArenaBrowserRequestError(
+                    "Saved previous self-position boundary is inconsistent "
+                    f"(encounter_time={encounter.time}, saved_boundaries={boundaries!r}).")
         except ArenaBrowserRequestError:
             raise
         except (TypeError,ValueError,RuntimeError,KeyError,IndexError) as exc:
@@ -1108,9 +1172,16 @@ class GeneratedArenaSession:
                  self._player_action_id,self._player_action_outcome,self._pickup_action_id,
                  self._pickup_action_outcome,self._ready_weapon_action_id,
                  self._ready_weapon_action_outcome,self._ready_weapon_end_time,
-                 self._attack_dc_events,self._audio_configuration)
+                 self._attack_dc_events,self._audio_configuration,self._previous_self_positions,
+                 self._cheat_mode,self._diagnostic_revision,self._diagnostic_cache,
+                 self._last_action_program_payload,self._last_action_program_action_ids,
+                 self._last_action_program_choice_id,self._repeat_action_path,
+                 self._repeat_action_payload,self._repeat_action_terminal_status,
+                 self._repeat_action_witness,self._repeat_action_peers,
+                 self._repeat_action_ambiguous,self._repeat_version_key)
             try:
                 self._active=candidate;self._authored_scenario_id=meta.get('authored_scenario_id');self._encounter_name=meta['encounter_name']
+                self._diagnostic_revision += 1
                 self._player_name=meta['player_name'];self._rng_cursor=rng_owner
                 self._attack_dc_events=[dict(row) for row in attack_dc_events]
                 self._audio_configuration=audio_configuration
@@ -1119,7 +1190,71 @@ class GeneratedArenaSession:
                 self._arena_strategies=list(meta.get('arena_strategies', ['none', meta['opponent_strategy']]))
                 self._opponent_attack_refusal="restored"
                 self._movement_plan=plan;self._movement_sequence=meta['movement_sequence']
+                self._previous_self_positions = {
+                    identity: (boundary, CartesianPosition(*(float.fromhex(v) for v in coordinates)))
+                    for identity, boundary, coordinates in meta.get('previous_self_positions', [])
+                }
                 self._display_names=dict(meta['display_names']);self._view_handles={}
+                editor_state = meta.get('action_program_editor_state')
+                if editor_state is None:
+                    self._last_action_program_payload = None
+                else:
+                    self._last_action_program_payload = copy.deepcopy(
+                        editor_state['payload'])
+                repeat_state = meta.get('repeat_candidate_state')
+                self._last_action_program_action_ids = ()
+                self._last_action_program_choice_id = None
+                self._repeat_action_path = None
+                self._repeat_action_payload = None
+                self._repeat_action_terminal_status = None
+                self._repeat_action_witness = None
+                self._repeat_action_peers = ()
+                self._repeat_action_ambiguous = False
+                self._repeat_version_key = secrets.token_bytes(32)
+                binding_map = {}
+                if editor_state is not None:
+                    binding_map.update((row[0], row[1])
+                        for row in editor_state['handle_bindings'])
+                if repeat_state is not None:
+                    action_id = repeat_state['action_ids'][0]
+                    action = universe.get_event_by_id(action_id)
+                    if action is None:
+                        action = next((member.action
+                            for record in encounter._choice_book._choices.values()
+                            for member in record.members
+                            if member.action.id == action_id), None)
+                    saved_choice = encounter._choice_book._choices.get(
+                        repeat_state['choice_id'])
+                    if (action is None or action.actor_id != meta['player_id']
+                            or saved_choice is None
+                            or action_id not in saved_choice.view.action_ids):
+                        raise ArenaBrowserRequestError(
+                            "Saved Repeat Action identity does not belong to this player and Encounter.")
+                    repeat_bindings = repeat_state['handle_bindings']
+                    if any(universe.get_object_by_id(identity) is None
+                           for _handle, identity in repeat_bindings):
+                        raise ArenaBrowserRequestError(
+                            "Saved Repeat Action refers to an Entity outside this Encounter.")
+                    for handle, identity in repeat_bindings:
+                        if handle in binding_map and binding_map[handle] != identity:
+                            raise ArenaBrowserRequestError(
+                                "Saved Action configurations contain conflicting Entity handles.")
+                        binding_map[handle] = identity
+                    self._last_action_program_action_ids = (action_id,)
+                    self._last_action_program_choice_id = repeat_state['choice_id']
+                    self._repeat_action_path = repeat_state['path']
+                    self._repeat_action_payload = copy.deepcopy(repeat_state['payload'])
+                    self._remember_repeat_witness(action)
+                    terminal = self._repeat_termination(action_id)
+                    if terminal is not None:
+                        self._repeat_action_ambiguous = any(
+                            member.action.id != action_id
+                            and member.action.actor_id == action.actor_id
+                            and self._repeat_termination(member.action.id) == terminal
+                            for record in encounter._choice_book._choices.values()
+                            for member in record.members)
+                self._view_handles = {identity: handle
+                    for handle, identity in binding_map.items()}
                 self._display_name_history={key:[(when,name) for when,name in rows]
                     for key,rows in meta['display_name_history']}
                 self._selected_entity_handle=None;self._movement_outcome=None
@@ -1176,7 +1311,13 @@ class GeneratedArenaSession:
                  self._player_action_id,self._player_action_outcome,self._pickup_action_id,
                  self._pickup_action_outcome,self._ready_weapon_action_id,
                  self._ready_weapon_action_outcome,self._ready_weapon_end_time,
-                 self._attack_dc_events,self._audio_configuration)=old
+                 self._attack_dc_events,self._audio_configuration,self._previous_self_positions,
+                 self._cheat_mode,self._diagnostic_revision,self._diagnostic_cache,
+                 self._last_action_program_payload,self._last_action_program_action_ids,
+                 self._last_action_program_choice_id,self._repeat_action_path,
+                 self._repeat_action_payload,self._repeat_action_terminal_status,
+                 self._repeat_action_witness,self._repeat_action_peers,
+                 self._repeat_action_ambiguous,self._repeat_version_key)=old
                 raise
 
     def _action_program_views(self, candidate, player, ledger):
@@ -1217,13 +1358,21 @@ class GeneratedArenaSession:
                         else f"{prefix}{event_type}-at-{target_kind}")
                 elif event_type == "strike object" and motion in ("swing", "thrust"):
                     canonical_action_id = ("two-handed-" if getattr(action, "two_handed", False) else "") + f"{motion}-at-object"
+                elif event_type == "pin" and getattr(action, "grapple_position", None) in (
+                        "pin_top", "pin_bottom"):
+                    canonical_action_id = ("pin-from-above" if action.grapple_position == "pin_top"
+                                           else "pin-from-below")
                 else:
                     canonical_action_id = event_type.replace(" ", "-")
                 components.append({
                     "commitment_id": action.id,
                     "canonical_action_id": canonical_action_id,
                     "order": index,
-                    "name": action.event_type.replace("_", " ").title(),
+                    "name": ("Pin from above" if event_type == "pin"
+                             and getattr(action, "grapple_position", None) == "pin_top"
+                             else "Pin from below" if event_type == "pin"
+                             and getattr(action, "grapple_position", None) == "pin_bottom"
+                             else action.event_type.replace("_", " ").title()),
                     "status": ("paused" if candidate.encounter._choice_book.is_paused(action.id)
                         else "executing" if action.id in candidate.encounter.pending_action_list
                         else "accepted"),
@@ -1246,6 +1395,55 @@ class GeneratedArenaSession:
                            "first_start_seconds": record.view.first_start,
                            "components": components})
         return result
+
+    def _observed_running_actions(self, candidate, observer, actor_id, ledger,
+                                  *, excluded_action_ids=()):
+        """Actions still executing at t, after at least one observed second.
+
+        A newly accepted declaration at t describes the next interval. It is
+        never evidence of activity in the interval already processed.
+        """
+        encounter = candidate.encounter
+        now = encounter.time
+        evidence = next((row for row in ledger.current if row.entity_id == actor_id
+                         and row.category == "being"), None)
+        if actor_id != observer.id and (evidence is None
+                or not encounter.is_aware(observer.id, actor_id)):
+            return []
+        book = encounter._choice_book
+        actions = {identity: candidate.universe.get_event_by_id(identity)
+                   for identity in encounter.pending_action_list}
+        for record in book._choices.values():
+            for member in record.members:
+                if book._states.get(member.action.id) == "executing":
+                    actions[member.action.id] = member.action
+        labels = []
+        for identity, action in actions.items():
+            if (action is None or identity in excluded_action_ids
+                    or action.actor_id != actor_id or book.is_paused(identity)
+                    or not action.start_time < now < book.effective_end(action)
+                    or (actor_id != observer.id and evidence.time < action.start_time + 1)):
+                continue
+            labels.append(action.event_type.replace("_", " ").title())
+        return labels
+
+    def _previous_observed_cell(self, candidate, observer, ledger, entity_id):
+        now = candidate.encounter.time
+        if now < 1:
+            return None
+        if entity_id == observer.id:
+            record = self._previous_self_positions.get(entity_id)
+            position = None if record is None or record[0] != now - 1 else record[1]
+        else:
+            # The ledger records changes. The last entry at or before the
+            # preceding boundary applies until a visibility or position change.
+            evidence = next((row for row in reversed(ledger.history)
+                if row.entity_id == entity_id and row.visibility_boundary <= now - 1), None)
+            position = (None if evidence is None or not evidence.currently_observable
+                        else evidence.position)
+        address = (None if position is None else
+                   candidate.arena_map.layout.cell_at_position(position))
+        return None if address is None else {"column": address.column, "row": address.row}
 
     @staticmethod
     def _visible_being_family(being):
@@ -1280,7 +1478,7 @@ class GeneratedArenaSession:
         dictionary = candidate.universe.library.weapon_dictionary
         shields = set(dictionary.get_objects_in_category('Shields'))
         if type_key in shields:
-            return 'Shield'
+            return weapon_group_display_label('Shields')
         categories = dictionary.object_categories
         groups = [name for name, weapons in categories.items() if type_key in weapons]
         if not groups:
@@ -1295,7 +1493,7 @@ class GeneratedArenaSession:
                     (skills.get(group, 0) > 0 or any(skills.get(member, 0) > 0
                                                      for member in members))):
                 return type_key
-        return groups[0] + ' weapon'
+        return weapon_group_display_label(groups[0])
 
     def _estimate_visible_movement_category(self, candidate, being, motion_interval):
         """Report a rate only when current visual speed uniquely matches R61."""
@@ -1377,7 +1575,10 @@ class GeneratedArenaSession:
                 "prior_evidence_by_id": {}, "evidence_index": {},
                 "observable_times_by_entity": {},
                 "object_identity_labels": {},
-                "processed_action_ids": set(), "observation_history": [],
+                "observation_history": [],
+                "observer_processed_action_ids": set(),
+                "calculation_processed_action_ids": set(),
+                "feedback_processed_action_ids": set(),
                 "calculation_ledger": [], "feedback_events": [],
             }
             self._observer_history_projection_cache = history_cache
@@ -1700,6 +1901,8 @@ class GeneratedArenaSession:
                 "handle": handle, "category": evidence.category,
                 "name": visible_name,
                 "type": visible_type,
+                "can_rename_object": (evidence.category == "object"
+                    and evidence.currently_observable and native_object is not None),
                 "designation_state": ("designated" if evidence.entity_id in self._display_names
                     else "named" if native_object is not None
                     and getattr(native_object, "name", None) else "unnamed")
@@ -1727,6 +1930,8 @@ class GeneratedArenaSession:
                     and type(native_object).__name__ == "BeingInstance" else None),
                 "evidence_time_seconds": evidence.time,
                 "cell": None if address is None else {"column": address.column, "row": address.row},
+                "previous_cell": (self._previous_observed_cell(candidate, player.native.being,
+                    ledger, evidence.entity_id) if evidence.category == "being" else None),
                 "pickup_available": pickup_available,
                 "pickup_unavailable_reason": pickup_unavailable_reason,
                 "projectile": projectile_evidence,
@@ -1736,9 +1941,17 @@ class GeneratedArenaSession:
         # native Entity IDs are replaced with the session's opaque handles.
         observation_history = history_cache["observation_history"]
         calculation_ledger = history_cache["calculation_ledger"]
+        diagnostics_authorized = self._objective_diagnostics_authorized_unlocked()
+        if not diagnostics_authorized and calculation_ledger:
+            calculation_ledger.clear()
         feedback_events = history_cache["feedback_events"]
         prior_evidence_by_id = history_cache["prior_evidence_by_id"]
         evidence_index = history_cache["evidence_index"]
+        # The observer always knows their own identity, even when the current
+        # perception ledger contains only external Being observations.
+        currently_known_being_ids = {player.native.being.id} | {
+            row.entity_id for row in ledger.current
+            if row.category == "being" and row.currently_observable}
         for evidence in ledger.history[history_cache["evidence_cursor"]:]:
             indexed = evidence_index.setdefault(evidence.entity_id, ([], []))
             indexed[0].append(evidence.visibility_boundary)
@@ -1790,7 +2003,8 @@ class GeneratedArenaSession:
                 if identity_label is None:
                     identity_label = f"Object {len(history_cache['object_identity_labels']) + 1}"
                     history_cache["object_identity_labels"][evidence.entity_id] = identity_label
-                if evidence.owner_id is not None:
+                if (evidence.owner_id is not None
+                        and evidence.owner_id in currently_known_being_ids):
                     possessor = candidate.universe.get_object_by_id(evidence.owner_id)
                     if possessor is not None and type(possessor).__name__ == "BeingInstance":
                         possessor_name = self._display_name_at(evidence.owner_id,
@@ -1850,7 +2064,10 @@ class GeneratedArenaSession:
                 index = bisect_right(entry[0], boundary) - 1
                 return None if index < 0 else entry[1][index]
             for action_id, receipt in native_actions.items():
-                if action_id in history_cache["processed_action_ids"]:
+                observer_done = action_id in history_cache["observer_processed_action_ids"]
+                diagnostics_done = action_id in history_cache["calculation_processed_action_ids"]
+                feedback_done = action_id in history_cache["feedback_processed_action_ids"]
+                if observer_done and (not diagnostics_authorized or diagnostics_done) and feedback_done:
                     continue
                 committed_action = candidate.universe.get_event_by_id(action_id)
                 if committed_action is None or committed_action.end_time > candidate.encounter.time:
@@ -1875,7 +2092,8 @@ class GeneratedArenaSession:
                         and evidence_value(target_evidence, "currently_observable"))))
                 instrument_evidence = (None if committed_action.instrument_id is None else
                     evidence_at(committed_action.instrument_id, receipt.resolved_boundary))
-                instrument_object = (None if committed_action.instrument_id is None else
+                instrument_object = (None if not diagnostics_authorized
+                    or committed_action.instrument_id is None else
                     candidate.universe.get_object_by_id(committed_action.instrument_id))
                 objective_instrument_name = getattr(instrument_object, "name", None)
                 instrument_name = (None if instrument_evidence is None or not evidence_value(
@@ -1886,20 +2104,30 @@ class GeneratedArenaSession:
                     actor_name = self._display_names.get(observer_id,
                         player.native.being.name or "You")
                 elif actor_evidence is None or not evidence_value(actor_evidence, "currently_observable"):
-                    objective_actor = candidate.universe.get_object_by_id(
-                        committed_action.actor_id)
-                    actor_name = getattr(objective_actor, "name", "Unknown Being")
+                    actor_name = "Unknown Being"
                 else:
                     actor_name = evidence_name(actor_evidence, committed_action.actor_id,
                         receipt.resolved_boundary)
+                diagnostic_actor_name = actor_name
+                if (diagnostics_authorized and not actor_is_observer
+                        and (actor_evidence is None or not evidence_value(
+                            actor_evidence, "currently_observable"))):
+                    objective_actor = candidate.universe.get_object_by_id(
+                        committed_action.actor_id)
+                    diagnostic_actor_name = getattr(objective_actor, "name", "Unknown Being")
                 if target_id is None:
                     target_name = None
                 elif target_evidence is None or not evidence_value(target_evidence, "currently_observable"):
-                    objective_target = candidate.universe.get_object_by_id(target_id)
-                    target_name = getattr(objective_target, "name", "Unknown target")
+                    target_name = "Unknown target"
                 else:
                     target_name = evidence_name(target_evidence, target_id,
                         receipt.resolved_boundary)
+                diagnostic_target_name = target_name
+                if (diagnostics_authorized and target_id is not None
+                        and (target_evidence is None or not evidence_value(
+                            target_evidence, "currently_observable"))):
+                    objective_target = candidate.universe.get_object_by_id(target_id)
+                    diagnostic_target_name = getattr(objective_target, "name", "Unknown target")
                 damage_rows = []
                 feedback_targets = []
                 for damaged_id, components in receipt.damage_by_target.items():
@@ -1936,23 +2164,25 @@ class GeneratedArenaSession:
                 injury = evidence_value(target_evidence, "injury_category")
                 outcome = ("hit" if receipt.facts.outcome in ("normal", "critical", "fatal")
                            else receipt.facts.outcome)
-                facts = receipt.facts
-                native_metadata = dict(getattr(facts, "metadata", ()))
-                draw_rows = list(native_metadata.pop("random_draws", ()))
-                unavailable_facts = []
-                calculation = ({
-                    "status": "available",
-                    "draws": [{"purpose": purpose, "sides": sides, "value": value}
-                              for purpose, sides, value in draw_rows],
-                    "native_facts": [{"name": key, "value": value}
-                        for key, value in sorted(native_metadata.items())],
-                    "unavailable_facts": unavailable_facts,
-                    "strategy": {key: getattr(committed_action.strategy, key, 0)
-                        for key in ("attack", "defense", "timing", "extra_damage")},
-                    "duration_seconds": (committed_action.end_time
-                        - committed_action.start_time),
-                })
-                if committed_action.event_type in ("swing", "thrust"):
+                calculation = None
+                if diagnostics_authorized and not diagnostics_done:
+                    facts = receipt.facts
+                    native_metadata = dict(getattr(facts, "metadata", ()))
+                    draw_rows = list(native_metadata.pop("random_draws", ()))
+                    unavailable_facts = []
+                    calculation = ({
+                        "status": "available",
+                        "draws": [{"purpose": purpose, "sides": sides, "value": value}
+                                  for purpose, sides, value in draw_rows],
+                        "native_facts": [{"name": key, "value": value}
+                            for key, value in sorted(native_metadata.items())],
+                        "unavailable_facts": unavailable_facts,
+                        "strategy": {key: getattr(committed_action.strategy, key, 0)
+                            for key in ("attack", "defense", "timing", "extra_damage")},
+                        "duration_seconds": (committed_action.end_time
+                            - committed_action.start_time),
+                    })
+                if calculation is not None and committed_action.event_type in ("swing", "thrust"):
                     timing_weapon = candidate.universe.get_object_by_id(
                         committed_action.instrument_id)
                     timing_motion = ("S" if committed_action.event_type == "swing"
@@ -1974,7 +2204,8 @@ class GeneratedArenaSession:
                             "base_seconds": base_timing,
                             "actual_seconds": actual_duration,
                         }
-                calculation["diagnostic_instrument"] = objective_instrument_name
+                if calculation is not None:
+                    calculation["diagnostic_instrument"] = objective_instrument_name
                 history_row = {"kind": "action_outcome",
                     "time_seconds": float(receipt.resolved_boundary),
                     "actor": actor_name,
@@ -1982,21 +2213,25 @@ class GeneratedArenaSession:
                     "target": target_name, "instrument": instrument_name,
                     "outcome": outcome,
                     "damage": damage_rows, "injury_category": injury}
-                diagnostic = self._diagnostic_projection_unlocked(candidate)
-                receipt_row = next((row for row in diagnostic["actions"]
-                    if row["event_id"] == committed_action.id), None)
-                if receipt_row is not None:
-                    calculation["diagnostic_targets"] = receipt_row["targets"]
-                    calculation["diagnostic_context"] = receipt_row[
-                        "calculation_context"]
-                    calculation["declaration_inputs"] = receipt_row[
-                        "declaration_inputs"]
-                calculation_row = {
-                    "time_seconds": float(receipt.resolved_boundary),
-                    "actor": actor_name, "action": committed_action.event_type.replace("_", " ").title(),
-                    "target": target_name, "instrument": objective_instrument_name,
-                    "outcome": outcome, "calculation": calculation,
-                }
+                if calculation is not None:
+                    receipt_row = self._diagnostic_action_row_unlocked(
+                        candidate, committed_action.id)
+                    if receipt_row is None:
+                        diagnostic = self._diagnostic_projection_unlocked(candidate)
+                        receipt_row = next((row for row in diagnostic["actions"]
+                            if row["event_id"] == committed_action.id), None)
+                    if receipt_row is not None:
+                        calculation["diagnostic_targets"] = receipt_row["targets"]
+                        calculation["diagnostic_context"] = receipt_row[
+                            "calculation_context"]
+                        calculation["declaration_inputs"] = receipt_row[
+                            "declaration_inputs"]
+                    calculation_row = {
+                        "time_seconds": float(receipt.resolved_boundary),
+                        "actor": diagnostic_actor_name, "action": committed_action.event_type.replace("_", " ").title(),
+                        "target": diagnostic_target_name, "instrument": objective_instrument_name,
+                        "outcome": outcome, "calculation": calculation,
+                    }
                 # Damage and protection effects are already the authoritative
                 # immutable result of native resolution. Keep their readable
                 # projection in the optional ledger; do not append explanatory
@@ -2007,7 +2242,7 @@ class GeneratedArenaSession:
                     "metadata", ())).get("resolution_parameters", ()))
                 from action_evaluation import DamageEffect, ProtectionEffect
                 impact_rows = []
-                for effect in receipt_effects:
+                for effect in (receipt_effects if calculation is not None else ()):
                     if type(effect) not in (DamageEffect, ProtectionEffect):
                         continue
                     effect_evidence = evidence_at(effect.target_id,
@@ -2044,10 +2279,12 @@ class GeneratedArenaSession:
                             "amount": effect.amount})
                 if impact_rows:
                     calculation["native_effects"] = impact_rows
-                calculation_ledger.append(calculation_row)
-                if visible_action:
+                if calculation is not None:
+                    calculation_ledger.append(calculation_row)
+                    history_cache["calculation_processed_action_ids"].add(action_id)
+                if visible_action and not observer_done:
                     observation_history.append(history_row)
-                history_cache["processed_action_ids"].add(action_id)
+                history_cache["observer_processed_action_ids"].add(action_id)
                 cues = []
                 target_role_cue = None
                 participant_ids = tuple(row.native.being.id for row in candidate.participants)
@@ -2055,18 +2292,19 @@ class GeneratedArenaSession:
                     target_role_cue = "player_hit"
                 elif len(participant_ids) > 1 and target_id == participant_ids[1]:
                     target_role_cue = "arena_hit"
-                if visible_action and outcome == "hit":
+                if visible_action and outcome == "hit" and not feedback_done:
                     if target_role_cue is not None:
                         cues.append(target_role_cue)
-                    target_health = next((row for row in calculation.get(
-                        "diagnostic_targets", ()) if row.get("id") == target_id), None)
-                    if (target_role_cue is not None and target_health is not None
-                            and type(target_health.get("hp_before")) in (int, float)
-                            and type(target_health.get("hp_after")) in (int, float)
-                            and target_health["hp_before"] >= 0
-                            and target_health["hp_after"] < 0):
-                        cues.append("player_below_zero" if target_role_cue == "player_hit"
-                                    else "arena_below_zero")
+                    # The adopted below-zero sound is ordinary audiovisual
+                    # feedback, not a Calculation Ledger delivery. Resolve
+                    # just this newly committed Action's target threshold and
+                    # discard the objective row before building the client view.
+                    if (target_role_cue is not None and calculation is None
+                            and target_id is not None):
+                        if self._observer_below_zero_feedback_unlocked(
+                                candidate, action_id, target_id):
+                            cues.append("player_below_zero" if target_role_cue == "player_hit"
+                                        else "arena_below_zero")
                     target_handle = self._view_handles.get(target_id)
                     if target_handle and not any(row.get("handle") == target_handle
                             for row in feedback_targets):
@@ -2089,7 +2327,7 @@ class GeneratedArenaSession:
                     if explicit_fall or explicit_prone:
                         visible_fall_target = (effect_target_id, effect_target)
                         break
-                if visible_fall_target is not None:
+                if visible_fall_target is not None and not feedback_done:
                     fall_id, fall_evidence = visible_fall_target
                     fall_handle = self._view_handles.get(fall_id)
                     if (fall_handle and not any(row.get("handle") == fall_handle
@@ -2098,7 +2336,7 @@ class GeneratedArenaSession:
                             "name": evidence_name(fall_evidence, fall_id,
                                 receipt.resolved_boundary),
                             "category": evidence_value(fall_evidence, "category")})
-                if cues or feedback_targets:
+                if (cues or feedback_targets) and not feedback_done:
                     event_key = hashlib.sha256(
                         (player.native.being.id + "\0" + action_id).encode("utf-8")
                     ).hexdigest()[:24]
@@ -2107,6 +2345,7 @@ class GeneratedArenaSession:
                         "action": committed_action.event_type.replace("_", " ").title(),
                         "outcome": outcome, "targets": feedback_targets,
                         "cues": list(dict.fromkeys(cues))})
+                history_cache["feedback_processed_action_ids"].add(action_id)
         search_ledger = player.native.being.__dict__.get('_arena_search_object_ledger')
         if search_ledger is not None:
             for observation in search_ledger.observations:
@@ -2222,12 +2461,9 @@ class GeneratedArenaSession:
             movement_available=movement_available)
         action_programs = self._action_program_views(
             candidate, player.native.being, ledger)
-        # Publish only currently occurring, observer-authorized activity. Native
-        # action IDs, targets, and future program components remain private.
-        activity_fields = (action, pickup_action, ready_weapon_action,
-            ready_preparation_action, delay_action, spot_action, melee_action,
-            touch_action, grappling_action, feint_action, coup_de_grace_action,
-            object_strike_action, disarm_action, defense_action)
+        # Publish only currently occurring, observer-authorized activity. The
+        # committed-program projection retains future starts and countdowns;
+        # this activity list contains only Actions already in progress.
         def apparent_action_label(row):
             name = row.get("name")
             if type(name) is not str or not name:
@@ -2241,36 +2477,68 @@ class GeneratedArenaSession:
             instrument_name = row.get("instrument_name") or row.get("weapon_name")
             if instrument_name:
                 label += " using " + instrument_name
-            remaining = row.get("seconds_remaining")
-            resolves = row.get("end_time", row.get("end_seconds"))
-            if type(remaining) is int and type(resolves) in (int, float):
-                label += f" in {remaining}s (t={resolves:g})"
             return label
-        player_actions = list(dict.fromkeys(
-            label for row in activity_fields
-            if isinstance(row, dict) and row.get("status") in
-                ("executing", "committed", "preparing")
-            and row.get("seconds_remaining", 1) > 0
-            for label in (apparent_action_label(row),) if label is not None))
+        player_actions = []
+        represented_running_action_ids = set()
         for program in action_programs:
             for component in program.get("components", ()):
                 if (component.get("status") == "executing"
                         and component.get("start_seconds", candidate.encounter.time)
-                            <= candidate.encounter.time
-                        < component.get("end_seconds", candidate.encounter.time)
-                        and apparent_action_label(component) not in player_actions):
+                            < candidate.encounter.time
+                        < component.get("end_seconds", candidate.encounter.time)):
+                    commitment_id = component.get("commitment_id")
+                    if type(commitment_id) is str:
+                        represented_running_action_ids.add(commitment_id)
                     label = apparent_action_label(component)
-                    if label is not None:
+                    if label is not None and label not in player_actions:
                         player_actions.append(label)
-        player_activity = {"actions": player_actions}
+        player_activity = {"actions": list(dict.fromkeys((
+            *player_actions,
+            *self._observed_running_actions(
+                candidate, player.native.being, player.native.being.id, ledger,
+                excluded_action_ids=represented_running_action_ids))))}
+        previous_self = self._previous_self_positions.get(player.native.being.id)
+        if (previous_self is not None and previous_self[0] == candidate.encounter.time - 1
+                and previous_self[1] != position):
+            player_activity["movement_category"] = "Moving"
+        character["apparent_activity"] = player_activity
+        character["movement"]["previous_cell"] = self._previous_observed_cell(
+            candidate, player.native.being, ledger, player.native.being.id)
         if selected_being is not None and selected is not None:
-            targeted = [label for label in player_actions
-                        if f" → {selected.get('name')}" in label]
+            # Inspection summarizes this observer's committed targeting state,
+            # which has a different lifecycle from current apparent activity.
+            # In particular, an accepted Action at its start fence is committed
+            # but is not yet an Action in progress. Match projected component
+            # IDs against the active native choice book to keep the summary
+            # actor- and target-specific, including authored scenarios with
+            # multiple visible actors. Native Choice members, rather than the
+            # Universe Event registry, own these committed identities. Staged
+            # LAN proposals are not native commitments and do not enter this
+            # choice book.
+            targeted = []
+            inspected_target_id = self._action_target_entity_id
+            own_target_commitment_ids = {
+                member.action.id
+                for record in candidate.encounter._choice_book._choices.values()
+                if record.view.state in ("accepted", "executing")
+                for member in record.members
+                if (member.action.actor_id == player.native.being.id
+                        and member.action.target_id == inspected_target_id)
+            }
+            for program in action_programs:
+                for component in program.get("components", ()):
+                    if component.get("status") not in ("accepted", "executing", "paused"):
+                        continue
+                    commitment_id = component.get("commitment_id")
+                    if commitment_id not in own_target_commitment_ids:
+                        continue
+                    label = apparent_action_label(component)
+                    if label is not None and label not in targeted:
+                        targeted.append(label)
             selected_being["committed_actions_targeting"] = [
                 f"{self._player_name}: {label}" for label in targeted]
-        if (self._movement_plan is not None and movement_plan is not None
-                and movement_plan["remaining_distance_meters"] > 0):
-            player_activity["movement_category"] = movement_plan["rate"].title()
+        if ("movement_category" in player_activity and self._movement_plan is not None
+                and movement_plan is not None):
             player_activity["movement_target"] = (movement_plan.get("target_name")
                 or f"hex ({movement_plan['destination_cell']['column']}, {movement_plan['destination_cell']['row']})")
         opponent_actions = []
@@ -2301,23 +2569,24 @@ class GeneratedArenaSession:
             if observed.get("currently_observable") is not True:
                 continue
             activity = {"actions": []}
-            if observed.get("handle") == opponent_handle:
-                activity["actions"] = list(opponent_actions)
-            if observed.get("handle") == self._view_handles.get(player.native.being.id):
-                activity["actions"] = list(player_actions)
-                if "movement_category" in player_activity:
-                    activity["movement_category"] = player_activity["movement_category"]
-            elif observed.get("category") == "being":
+            if observed.get("category") == "being":
+                identity = next((key for key, value in self._view_handles.items()
+                                 if value == observed.get("handle")), None)
+                # Passive sight does not establish private declarations such as
+                # Search or Listen. Retain only activity already disclosed by
+                # the existing opponent activity projection.
+                if observed.get("handle") == opponent_handle:
+                    disclosed = tuple(label.casefold() for label in opponent_actions)
+                    activity["actions"] = [label for label in self._observed_running_actions(
+                        candidate, player.native.being, identity, ledger)
+                        if any(text.startswith(label.casefold()) for text in disclosed)]
                 native_being = candidate.universe.get_object_by_id(
-                    next((identity for identity, handle in self._view_handles.items()
-                          if handle == observed.get("handle")), ""))
-                category = (None if native_being is None else
-                    self._estimate_visible_movement_category(candidate,
-                        native_being, tuple(observed["observed_motion_interval"])
-                            if observed.get("observed_motion_interval") is not None
-                            else None))
-                if category is not None:
-                    activity["movement_category"] = category
+                    identity or "")
+                motion = observed.get("observed_motion_interval")
+                if motion is not None:
+                    category = self._estimate_visible_movement_category(
+                        candidate, native_being, tuple(motion))
+                    activity["movement_category"] = category or "Moving"
             if activity["actions"] or activity.get("movement_category"):
                 observed["apparent_activity"] = activity
                 if (selected_being is not None
@@ -2361,6 +2630,7 @@ class GeneratedArenaSession:
             and any(component["seconds_remaining"] > 0
                     for component in program["components"])
             for program in action_programs)
+        repeat_reason, repeat_version = self._repeat_status()
         spectator_projection = None
         if self._encounter_mode == "arena_vs_arena":
             chronology = []
@@ -2480,6 +2750,14 @@ class GeneratedArenaSession:
             "selected_entity": selected,
             "action_catalog": action_catalog,
             "action_programs": action_programs,
+            "action_program_editor_base": copy.deepcopy(
+                self._last_action_program_payload),
+            "repeat_action_configuration": (None if self._repeat_action_path is None
+                else {"path": self._repeat_action_path,
+                      "payload": copy.deepcopy(self._repeat_action_payload)}),
+            "repeat_available": repeat_version is not None,
+            "repeat_reason": repeat_reason,
+            "repeat_version": repeat_version,
             "run_available": (candidate.encounter.initiated and not any(
                 type(action) is RunAction and action.actor_id == player.native.being.id
                 and action.id in candidate.encounter.pending_action_list
@@ -2519,22 +2797,25 @@ class GeneratedArenaSession:
             "movement_plan": movement_plan,
             "movement_outcome": self._movement_outcome,
             "spot_available": (self._authored_scenario_id == "arena-spot-demo"
-                and candidate.encounter.initiated and self._encounter_mode == "player_vs_arena"
+                and candidate.encounter.initiated
+                and self._encounter_mode in ("player_vs_arena", "player_vs_player")
                 and discovery_candidate_available['spot'] and not discovery_action_pending),
             "spot_reason": ("Native target-free Spot is a six-second Action; it does not disclose a target identity."
                 if self._authored_scenario_id == "arena-spot-demo" and candidate.encounter.initiated
+                   and self._encounter_mode in ("player_vs_arena", "player_vs_player")
                 else _SPOT_DISABLED),
             "search_available": (candidate.encounter.initiated
-                and self._encounter_mode == "player_vs_arena"
+                and self._encounter_mode in ("player_vs_arena", "player_vs_player")
                 and supported_actions.get(SpotAction, False)
                 and not _native_spot_action_pending(candidate, player.native.being.id, 'search')),
             "listen_available": (candidate.encounter.initiated
-                and self._encounter_mode == "player_vs_arena"
+                and self._encounter_mode in ("player_vs_arena", "player_vs_player")
                 and supported_actions.get(SpotAction, False)
                 and not _native_spot_action_pending(candidate, player.native.being.id, 'listen')),
         }
-        view["cheat_mode"] = self._cheat_mode
-        if self._cheat_mode:
+        view["cheat_mode"] = diagnostics_authorized
+        view["diagnostic_revision"] = self._diagnostic_revision
+        if diagnostics_authorized:
             view["diagnostic"] = self._diagnostic_projection_unlocked(candidate)
         cursors = (history_cursor, calculation_cursor, feedback_cursor)
         if any(value is not None for value in cursors):
@@ -2605,13 +2886,179 @@ class GeneratedArenaSession:
         with self._lock:
             if self._active is None:
                 raise ArenaBrowserRequestError("Generate or load an Encounter before enabling diagnostic mode.")
+            if (isinstance(getattr(self, "_lan_role_states", None), dict)
+                    and getattr(self, "_lan_current_role", None) != "host"):
+                raise ArenaBrowserRequestError(
+                    "Only the authenticated LAN host may enable objective diagnostics.")
             prior = self._cheat_mode
             self._cheat_mode = payload["enabled"]
+            if prior != self._cheat_mode:
+                self._diagnostic_revision += 1
+                cache = self._observer_history_projection_cache
+                if isinstance(cache, dict):
+                    cache["calculation_ledger"] = []
+                    cache["calculation_processed_action_ids"] = set()
             try:
                 return self._view_unlocked()
             except Exception:
                 self._cheat_mode = prior
+                if prior != payload["enabled"]:
+                    self._diagnostic_revision += 1
                 raise
+
+    def _objective_diagnostics_authorized_unlocked(self):
+        """Return whether this response's authenticated operator opted in."""
+        if not self._cheat_mode:
+            return False
+        role_states = getattr(self, "_lan_role_states", None)
+        if isinstance(role_states, dict):
+            return getattr(self, "_lan_current_role", None) == "host"
+        return True
+
+    def _observer_below_zero_feedback_unlocked(self, candidate, action_id, target_id):
+        """Resolve one authorized audiovisual threshold cue without a ledger row."""
+        history = getattr(candidate.encounter, "_atomic_interval_history", ())
+        if not history or action_id not in history[-1].action_ids:
+            return False
+        published = history[-1]
+        meta = published.inspection
+        row = meta.actions.get(action_id)
+        if row is None or target_id not in getattr(row[1], "target_ids", ()):
+            return False
+        target = candidate.universe.get_object_by_id(target_id)
+        anchor = meta.target_anchors.get(target_id)
+        if target is None or anchor is None:
+            raise ArenaBrowserRequestError(
+                "committed feedback target is missing its native boundary anchor")
+        storage = object.__getattribute__(target, "__dict__").get(
+            "_atomic_target_history")
+        from atomic_publication import TargetIntervalRecord
+        from encounter_inspection import fingerprint
+        from native_live_history import AppendOnlyHistory
+        owned = (storage[-1] if type(storage) in (list, AppendOnlyHistory)
+                 and storage else None)
+        if (type(owned) is not TargetIntervalRecord
+                or owned.encounter_id != candidate.encounter.id
+                or owned.boundary != published.boundary
+                or (type(storage) is list and id(storage) != anchor[3])
+                or id(owned) != anchor[4]
+                or fingerprint(owned) != anchor[5]):
+            raise ArenaBrowserRequestError(
+                "committed feedback target failed its native receipt anchor")
+        before, after = owned.state.starting_hp, owned.state.projected_hp
+        return (type(before) in (int, float) and type(after) in (int, float)
+                and before >= 0 and after < 0)
+
+    def _diagnostic_action_row_unlocked(self, candidate, action_id):
+        """Project one latest committed Action from its issued receipt only."""
+        history = getattr(candidate.encounter, "_atomic_interval_history", ())
+        if not history:
+            return None
+        published = history[-1]
+        if action_id not in published.action_ids:
+            return None
+        from atomic_publication import TargetIntervalRecord
+        from dataclasses import fields as dataclass_fields, is_dataclass
+        from encounter_inspection import fingerprint
+        encounter = candidate.encounter
+        world = candidate.universe
+        meta = published.inspection
+        action = world.get_event_by_id(action_id)
+        row = meta.actions.get(action_id)
+        if row is None or action is None:
+            raise ArenaBrowserRequestError(
+                "committed Action is missing its native diagnostic receipt")
+        _declaration, facts = row
+
+        targets = []
+        for target_id in getattr(facts, "target_ids", ()):
+            target = world.get_object_by_id(target_id)
+            entity = meta.entities.get(target_id)
+            anchor = meta.target_anchors.get(target_id)
+            if target is None or entity is None or anchor is None:
+                raise ArenaBrowserRequestError(
+                    "committed Action target is missing its boundary inspection")
+            storage = object.__getattribute__(target, "__dict__").get(
+                "_atomic_target_history")
+            from native_live_history import AppendOnlyHistory
+            owned = (storage[-1]
+                     if type(storage) in (list, AppendOnlyHistory) and storage
+                     else None)
+            if (type(owned) is not TargetIntervalRecord
+                    or owned.encounter_id != encounter.id
+                    or owned.boundary != published.boundary
+                    or (type(storage) is list and id(storage) != anchor[3])
+                    or id(owned) != anchor[4]
+                    or fingerprint(owned) != anchor[5]):
+                raise ArenaBrowserRequestError(
+                    "committed Action target history failed its receipt anchor")
+            targets.append({"id": target_id,
+                "name": getattr(target, "name", "Unknown target"),
+                "category": type(target).__name__,
+                "hp_before": owned.state.starting_hp,
+                "hp_after": owned.state.projected_hp,
+                "pre_action": self._diagnostic_value_unlocked(entity.pre_action),
+                "hp_basis": "common pre-action snapshot to simultaneous committed boundary"})
+
+        context_ids = tuple(dict.fromkeys((facts.actor_id,
+            *getattr(facts, "target_ids", ()))))
+        calculation_context = []
+        for identity in context_ids:
+            entity = meta.entities.get(identity)
+            if entity is not None:
+                calculation_context.append({"identity": identity,
+                    "category": entity.category,
+                    "position": self._diagnostic_value_unlocked(entity.position),
+                    "pre_action": self._diagnostic_value_unlocked(entity.pre_action)})
+
+        metadata = dict(getattr(facts, "metadata", ()))
+        draws = metadata.pop("random_draws", ())
+        effect_rows = []
+        for item in meta.effects.values():
+            if item.identity.source_action_id != action_id:
+                continue
+            effect = item.effect
+            values = ({field.name: getattr(effect, field.name)
+                for field in dataclass_fields(effect)} if is_dataclass(effect) else {})
+            effect_rows.append({"kind": type(effect).__name__, "values": values})
+        return {"event_id": action_id,
+            "time_seconds": published.boundary,
+            "actor_id": facts.actor_id,
+            "action": action.event_type,
+            "target_ids": list(getattr(facts, "target_ids", ())),
+            "instrument_id": action.instrument_id,
+            "outcome": facts.outcome,
+            "declaration_inputs": self._diagnostic_value_unlocked(row[0]),
+            "strategy": {key: getattr(action.strategy, key, 0)
+                for key in ("attack", "defense", "timing", "extra_damage")},
+            "native_facts": metadata,
+            "random_draws": [{"purpose": purpose, "sides": sides, "value": value}
+                for purpose, sides, value in draws],
+            "targets": targets,
+            "calculation_context": calculation_context,
+            "effects": effect_rows}
+
+    @staticmethod
+    def _diagnostic_value_unlocked(value):
+        """Convert the closed native inspection value vocabulary."""
+        from dataclasses import fields as dataclass_fields, is_dataclass
+        from types import MappingProxyType
+        if value is None or type(value) in (str, bool, int, float):
+            return value
+        if type(value) in (dict, MappingProxyType):
+            return {str(key): GeneratedArenaSession._diagnostic_value_unlocked(item)
+                    for key, item in value.items()}
+        if type(value) in (tuple, list):
+            return [GeneratedArenaSession._diagnostic_value_unlocked(item)
+                    for item in value]
+        if type(value) in (set, frozenset):
+            return [GeneratedArenaSession._diagnostic_value_unlocked(item)
+                    for item in sorted(value, key=str)]
+        if is_dataclass(value):
+            return {field.name: GeneratedArenaSession._diagnostic_value_unlocked(
+                        getattr(value, field.name)) for field in dataclass_fields(value)}
+        raise ArenaBrowserRequestError(
+            "native diagnostic contains an unsupported value; no partial view returned")
 
     def _diagnostic_projection_unlocked(self, candidate):
         """Explicit opt-in read-only objective diagnostic, separate from Observer evidence."""
@@ -2823,6 +3270,16 @@ class GeneratedArenaSession:
         duration = pickup_duration_seconds(target.current.weight, lift_limit)
         if duration is None:
             return False, "This Object exceeds known effective lifting capacity or its weight/capacity is unsupported."
+        from activities import PickUpAction
+        try:
+            action = PickUpAction(candidate.encounter, player.id, target.id,
+                candidate.encounter.time, map_width_cells=candidate.arena_map.width_cells,
+                map_height_cells=candidate.arena_map.height_cells)
+            if not action.hands:
+                return False, "Pick up requires suitable functional, available hands."
+            candidate.encounter.prepare_action(action)
+        except (ValueError, TypeError, RuntimeError) as exc:
+            return False, f"Native Pick up preflight refused: {exc}"
         return True, f"Native Pick up is available; this Object requires {duration} second{'s' if duration != 1 else ''}."
 
     def _ready_weapon_target_unlocked(self, candidate, player, entity_id, evidence):
@@ -3057,7 +3514,8 @@ class GeneratedArenaSession:
     # restricted to a Dagger.
     _initial_ready_dagger_id = _initial_ready_weapon_id
 
-    def _melee_weapon_options(self, candidate, player, target_id, evidence, motion):
+    def _melee_weapon_options(self, candidate, player, target_id, evidence, motion,
+                             *, charge=False, refusal_reasons=None):
         """Project only currently held, observer-addressable weapon/grip choices."""
         from weapon import WeaponInstance
         shield_names = set(candidate.universe.library.weapon_dictionary
@@ -3075,12 +3533,16 @@ class GeneratedArenaSession:
                 try:
                     _action, _weapon, prepared, _distance, _reach = self._melee_strike_preflight(
                         candidate, player, target_id, evidence, motion,
-                        weapon_id=object_id, two_handed=two_handed)
-                except (ArenaBrowserRequestError, TypeError, ValueError):
+                        charge=charge, weapon_id=object_id, two_handed=two_handed)
+                except (ArenaBrowserRequestError, TypeError, ValueError) as exc:
+                    if refusal_reasons is not None:
+                        refusal_reasons.append(str(exc))
                     continue
                 options.append({"handle": handle, "name": weapon.name or weapon.current.obj_type,
                     "type": weapon.current.obj_type, "hand": hand,
                     "grip": "two-handed" if two_handed else "one-handed",
+                    **({"motion": motion, "two_handed": two_handed}
+                       if charge else {}),
                     "damage_die_sides": _melee_damage_die_sides(weapon, motion),
                     "duration_seconds": prepared.end_time - prepared.start_time,
                     "strategy_limits": _strategy_preview_limits(
@@ -3220,6 +3682,18 @@ class GeneratedArenaSession:
 
     @staticmethod
     def _player_touch_action(candidate, player):
+        from native_live_history import encounter_index
+        encounter = candidate.encounter
+        sources = encounter_index(encounter, 'arena_action_sources')
+        if sources is not None:
+            latest = sources.get(('touch', player.id))
+            prior = None if latest is None else candidate.universe.get_event_by_id(latest[1])
+            active = (member.action for record in encounter._choice_book._live_choices.values()
+                      for member in record.members
+                      if type(member.action) is Action and member.action.actor_id == player.id
+                      and member.action.event_type == "touch")
+            return max((action for action in (prior, *active) if action is not None),
+                       key=lambda action: (action.start_time, action.id), default=None)
         event_by_id = dict(candidate.universe.event_history)
         committed_ids = (set(candidate.encounter.pending_action_list)
                          | set(candidate.encounter.finished_action_list)
@@ -3239,6 +3713,12 @@ class GeneratedArenaSession:
     @staticmethod
     def _player_trip_contact_action(candidate, player, target):
         from physical_contact import trip_contact_kind
+        from native_live_history import encounter_index
+        sources = encounter_index(candidate.encounter, 'arena_action_sources')
+        if sources is not None:
+            prior = sources.get(('trip', player.id, target.id))
+            return (None if prior is None
+                    else candidate.universe.get_event_by_id(prior[1]))
         actions = [event for event in candidate.universe.event_history.values()
                    if type(event) in (Action, MeleeStrike) and event.actor_id == player.id
                    and event.target_id == target.id
@@ -3327,13 +3807,33 @@ class GeneratedArenaSession:
                    and event.actor_id == player.id and event.id in committed_ids]
         return max(actions, key=lambda action: (action.start_time, action.id), default=None)
 
+    def _player_base_action(self, candidate, player, event_type):
+        encounter = candidate.encounter
+        signature = (id(encounter), player.id, encounter.time,
+                     len(candidate.universe.event_history),
+                     len(encounter._choice_book._choices),
+                     len(encounter.pending_action_list),
+                     len(encounter.finished_action_list),
+                     len(encounter.cancelled_action_list))
+        if (self._base_action_lookup_identity != id(encounter)
+                or self._base_action_lookup_signature != signature):
+            self._base_action_lookup_identity = id(encounter)
+            self._base_action_lookup_signature = signature
+            self._base_action_lookup_cache = {}
+        if event_type in self._base_action_lookup_cache:
+            return self._base_action_lookup_cache[event_type]
+        result = self._lookup_player_base_action(candidate, player, event_type)
+        self._base_action_lookup_cache[event_type] = result
+        return result
+
     @staticmethod
-    def _player_base_action(candidate, player, event_type):
+    def _lookup_player_base_action(candidate, player, event_type):
         from activities import ReadyPreparationAction, DelayAction
+        encounter = candidate.encounter
         event_by_id=dict(candidate.universe.event_history)
-        ids=(set(candidate.encounter.pending_action_list)|set(candidate.encounter.finished_action_list)
-             |set(candidate.encounter.cancelled_action_list))
-        for choice in candidate.encounter._choice_book._choices.values():
+        ids=(set(encounter.pending_action_list)|set(encounter.finished_action_list)
+             |set(encounter.cancelled_action_list))
+        for choice in encounter._choice_book._choices.values():
             if choice.view.state not in ("accepted","executing","finished"):continue
             ids.update(choice.view.action_ids)
             for member in choice.members:
@@ -3343,22 +3843,29 @@ class GeneratedArenaSession:
             and event.actor_id==player.id and event.event_type==event_type and event.id in ids]
         return max(rows,key=lambda action:(action.start_time,action.id),default=None)
 
-    @staticmethod
-    def _named_base_action_view(candidate, player, event_type, label):
+    def _named_base_action_view(self, candidate, player, event_type, label):
         from action_evaluation import ActionProposal
-        action=GeneratedArenaSession._player_base_action(candidate,player,event_type)
+        action=self._player_base_action(candidate,player,event_type)
         if action is None:return None
         if GeneratedArenaSession._melee_action_pending(candidate,action):
             return {"name":label,"status":"executing","outcome":None,
                 "seconds_remaining":max(0,math.ceil(action.end_time-candidate.encounter.time))}
         if action.id in candidate.encounter.cancelled_action_list:
             return {"name":label,"status":"cancelled","outcome":None,"seconds_remaining":0}
-        try:receipt=candidate.encounter.inspect_committed(int(math.ceil(action.end_time))).action(action.id)
-        except (ValueError,KeyError,AttributeError):
-            return {"name":label,"status":"completed","outcome":"unavailable","seconds_remaining":0}
-        result={"name":label,"status":"completed","outcome":receipt.facts.outcome,"seconds_remaining":0}
+        receipt_row = self._diagnostic_action_row_unlocked(candidate, action.id)
+        if receipt_row is not None:
+            outcome = receipt_row["outcome"]
+            metadata = dict(receipt_row["native_facts"])
+        else:
+            try:
+                receipt=candidate.encounter.inspect_committed(
+                    int(math.ceil(action.end_time))).action(action.id)
+            except (ValueError,KeyError,AttributeError):
+                return {"name":label,"status":"completed","outcome":"unavailable","seconds_remaining":0}
+            outcome = receipt.facts.outcome
+            metadata = dict(receipt.facts.metadata)
+        result={"name":label,"status":"completed","outcome":outcome,"seconds_remaining":0}
         if event_type=='disarm':
-            metadata=dict(receipt.facts.metadata)
             result.update({"margin":metadata.get('margin'),
                 "maximum_landing_hexes":metadata.get('maximum_landing_hexes')})
         return result
@@ -3385,6 +3892,25 @@ class GeneratedArenaSession:
     @staticmethod
     def _available_feint_source(candidate, player, target_id):
         from action_evaluation import ActionProposal
+        from native_live_history import encounter_index
+        sources = encounter_index(candidate.encounter, 'arena_action_sources')
+        if sources is not None:
+            prior = sources.get(('feint', player.id, target_id))
+            if prior is None:
+                return None
+            end, identity, outcome = prior
+            latest = sources.get(('choice_start', player.id))
+            if latest is not None and latest[0] >= end:
+                return None
+            if any(member.action.actor_id == player.id and member.action.id != identity
+                   and member.action.start_time >= end
+                   for record in candidate.encounter._choice_book._live_choices.values()
+                   for member in record.members):
+                return None
+            source = candidate.universe.get_event_by_id(identity)
+            return (identity if source is not None
+                    and type(source.resolution) is ActionProposal
+                    and source.resolution.outcome == outcome else None)
         rows = []
         for event in candidate.universe.event_history.values():
             if (type(event) is not Action or event.event_type != "feint"
@@ -3472,6 +3998,24 @@ class GeneratedArenaSession:
     def _retained_defense(candidate, actor, kind, instrument_id=None,
                           require_unarmed=False, parry_hand=None):
         encounter = candidate.encounter
+        from native_live_history import encounter_index, retained_defense_users
+        sources = encounter_index(encounter, 'arena_action_sources')
+        if sources is not None and kind != "deflect":
+            booked = {member.action.prepared_defense_action_id
+                      for record in encounter._choice_book._live_choices.values()
+                      for member in record.members if type(member.action) is MeleeDefense}
+            ready = []
+            for identity in sources.get(('ready_defense', actor.id, kind), ()):
+                action = candidate.universe.get_event_by_id(identity)
+                if (type(action) is MeleeDefense and action.ready_at is not None
+                        and action.ready_at <= encounter.time and identity not in booked
+                        and not retained_defense_users(candidate.universe, identity)
+                        and (instrument_id is None or action.instrument_id == instrument_id)
+                        and (not require_unarmed or action.instrument_id is None)
+                        and (parry_hand is None or action.parry_hand == parry_hand)):
+                    ready.append(action)
+            return max(ready, key=lambda action: (action.ready_at, action.start_time, action.id),
+                       default=None)
         used = {action.prepared_defense_action_id
                 for action in GeneratedArenaSession._all_melee_defenses(candidate)
                 if action.prepared_defense_action_id is not None}
@@ -3519,9 +4063,9 @@ class GeneratedArenaSession:
                 or evidence.present_state != "present" or evidence.time != encounter.time
                 or evidence.position is None or not encounter.is_aware(defender.id, attacker.id)):
             return None
-        visible_after = [action for action in GeneratedArenaSession._all_melee_actions(candidate)
-                         if action.actor_id == attacker.id and action.target_id == defender.id
-                         and action.id in encounter.pending_action_list
+        visible_after = [action for identity in encounter.pending_action_list
+                         if type(action := candidate.universe.get_event_by_id(identity)) is MeleeStrike
+                         and action.actor_id == attacker.id and action.target_id == defender.id
                          and action.start_time < encounter.time
                          and evidence.time >= action.start_time + 1]
         return min(visible_after, key=lambda action: (action.end_time, action.start_time, action.id),
@@ -3832,18 +4376,11 @@ class GeneratedArenaSession:
                     "facing": heading}
         if status != "out_of_reach":
             return {"kind": "none", "reason": "native_thrust_" + str(status)}
-        # Ground placements are immutable provenance for the published Arena,
-        # not a live inventory. Do not strand attack-only pursuit after the
-        # player has lawfully picked up every placed Object. Native movement
-        # validation still rejects routes that cross a currently grounded
-        # Object cell, so only live uncontained ground Objects block pursuit.
-        if any(
-            (native := candidate.universe.get_object_by_id(row.native_object_id)) is not None
-            and native.parent_container_id is None
-            and native.get_position() is not None
-            for row in candidate.ground_objects
-        ):
-            return {"kind": "none", "reason": "unmodeled_ground_objects"}
+        # Controller intent uses only the target's current observer evidence.
+        # Do not let unrelated, unseen or geometryless ground Objects veto an
+        # otherwise lawful approach here. Native movement validation receives
+        # the complete modeled physical snapshot and remains authoritative for
+        # Being occupancy, terrain and represented Object geometry.
         layout = candidate.arena_map.layout
         observed_cell = layout.cell_at_position(evidence.position)
         start = opponent.get_position()
@@ -4082,7 +4619,7 @@ class GeneratedArenaSession:
             raise ArenaBrowserRequestError(str(exc)) from exc
         return action, prepared
 
-    def choose_touch(self, payload):
+    def choose_touch(self, payload, *, preview=False):
         if type(payload) is not dict or set(payload) != {"handle"}:
             raise ArenaBrowserRequestError("Touch requires one currently perceived Being or Object handle")
         handle = payload["handle"]
@@ -4102,11 +4639,14 @@ class GeneratedArenaSession:
                 (row for row in ledger.current if row.entity_id == entity_id), None)
             action, prepared = self._touch_preflight(
                 candidate, player, entity_id, evidence, supported=True)
+            if preview:
+                return self._preview_single_action(action)
             try:
                 candidate.encounter.schedule_action(action)
             except Exception as exc:
                 raise ArenaBrowserRequestError(
                     "native Touch Choice was not accepted; Arena state is unchanged") from exc
+            self._supersede_explicit_move_unlocked()
             self._selected_entity_handle = handle
             self._trace.native_advance(None, None,
                 f"action=touch opposed=true duration={prepared.end_time-prepared.start_time:g}s")
@@ -4202,7 +4742,7 @@ class GeneratedArenaSession:
                 f"action=multiple_grapple_break order={','.join(payload['actions'])} choice={view.state}")
             return self._view_unlocked()
 
-    def choose_action_program(self, payload):
+    def choose_action_program(self, payload, *, preview=False):
         """Submit an ordered, one-to-four member program using native Choice validation.
 
         Component selectors are intentionally limited to actions with complete Arena
@@ -4223,6 +4763,7 @@ class GeneratedArenaSession:
         if type(replace_pending) is not bool:
             raise ArenaBrowserRequestError("replace_pending must be a boolean.")
         allowed = {"kind", "handle", "action", "motion", "hand", "position", "unarmed",
+                   "two_handed", "shield_bash", "grip_location_m", "size_points", "timing_points",
                    "value",
                    "shield_handle",
                    "weapon_handle",
@@ -4259,8 +4800,12 @@ class GeneratedArenaSession:
                     or set(strategy) - {"attack", "defense", "timing", "extra_damage"}
                     or any(type(value) is not int or value < 0 for value in strategy.values())):
                 raise ArenaBrowserRequestError("Each component strategy uses nonnegative integer allocations.")
-            if "unarmed" in component and type(component["unarmed"]) is not bool:
-                raise ArenaBrowserRequestError("The Disarm mode selector must be boolean.")
+            if any(key in component and type(component[key]) is not bool
+                   for key in ("unarmed", "two_handed", "shield_bash")):
+                raise ArenaBrowserRequestError("The selected Action mode and grip selectors must be boolean.")
+            if any(type(component.get(key, 0)) is not int or component.get(key, 0) < 0
+                   for key in ("size_points", "timing_points")):
+                raise ArenaBrowserRequestError("Shield allocations require nonnegative integers.")
             if ("coup_de_grace" in component
                     and type(component["coup_de_grace"]) is not bool):
                 raise ArenaBrowserRequestError("The thrown Coup de grace selector must be boolean.")
@@ -4272,7 +4817,7 @@ class GeneratedArenaSession:
                      or not math.isfinite(component.get("deflect_azimuth_degrees", 0.0))
                      or not 0 <= component.get("deflect_azimuth_degrees", 0.0) < 360)):
                 raise ArenaBrowserRequestError("Deflect direction must use polar 0–180° and azimuth 0–359°.")
-            normalized.append(component)
+            normalized.append(dict(component))
         offsets = [component.get("start_offset_seconds", 0) for component in normalized]
         if offsets != sorted(offsets):
             raise ArenaBrowserRequestError("Component order must follow nondecreasing start offsets.")
@@ -4392,10 +4937,16 @@ class GeneratedArenaSession:
                         body_region=component.get("body_region"))
                 elif kind == "disarm" and motion in ("swing", "thrust"):
                     action, _, _ = self._disarm_preflight(candidate, player,
-                        entity_id, evidence, motion, component.get("unarmed", False))
+                        entity_id, evidence, motion, component.get("unarmed", False),
+                        take_hand=component.get("hand"))
                 elif kind == "object-strike" and motion in ("swing", "thrust"):
+                    weapon_id = next((key for key, value in self._view_handles.items()
+                                      if value == component.get("weapon_handle")), None)
+                    if "weapon_handle" in component and weapon_id is None:
+                        raise ArenaBrowserRequestError("Choose a currently held Weapon for this Object strike.")
                     action, _, _, _ = self._object_strike_preflight(
-                        candidate, player, entity_id, evidence, motion)
+                        candidate, player, entity_id, evidence, motion, weapon_id=weapon_id,
+                        two_handed=component.get("two_handed", False))
                 elif kind == "coup-de-grace" and motion in ("swing", "thrust"):
                     action, _ = self._coup_de_grace_preflight(
                         candidate, player, entity_id, evidence, motion,
@@ -4490,7 +5041,8 @@ class GeneratedArenaSession:
                     shield_id = next((key for key, value in self._view_handles.items()
                                       if value == component.get("shield_handle")), None)
                     action, _, _ = self._player_block_preflight(candidate, player,
-                        entity_id, evidence, shield_id)
+                        entity_id, evidence, shield_id, component.get("size_points", 0),
+                        component.get("timing_points", 0))
                 elif kind == "parry":
                     attacker = encounter.get_being(entity_id) if type(entity_id) is str else None
                     weapon_id = next((key for key, value in self._view_handles.items()
@@ -4517,10 +5069,15 @@ class GeneratedArenaSession:
                         allow_composition=True)
                 elif kind == "object-contact" and component.get("action") in ("grab object", "wrest", "release grip"):
                     action, _ = self._object_grappling_preflight(candidate, actor,
-                        entity_id, evidence, component["action"], component.get("hand"))
+                        entity_id, evidence, component["action"], component.get("hand"),
+                        component.get("grip_location_m"))
                 else:
                     raise ArenaBrowserRequestError(
                         f"Component {index + 1} is not a supported native Arena Action selector.")
+                if kind in ("melee", "charge", "object-strike"):
+                    weapon_handle = self._view_handles.get(action.instrument_id)
+                    if weapon_handle is not None:
+                        component["weapon_handle"] = weapon_handle
                 offset = component.get("start_offset_seconds", 0)
                 action.start_time += offset
                 action.end_time += offset
@@ -4602,7 +5159,7 @@ class GeneratedArenaSession:
                 pending = {identity for identity in encounter.pending_action_list
                     if (event := candidate.universe.get_event_by_id(identity)) is not None
                     and event.actor_id == player.id and event.end_time > encounter.time}
-                for record in encounter._choice_book._choices.values():
+                for record in encounter._choice_book._live_choices.values():
                     if record.view.state not in ("accepted", "executing"):
                         continue
                     pending.update(member.action.id for member in record.members
@@ -4623,6 +5180,10 @@ class GeneratedArenaSession:
                     "This program has reach-dependent attacks against different targets; no single approach can be selected.")
             approach_plan = (None if not approach_actions else
                 self._melee_approach_plan(candidate, player, approach_actions[0], pending_ids))
+            if preview:
+                if members:
+                    encounter._choice_book.check_declaration(members, replacing=pending_ids)
+                return tuple(member.action for member in members)
             if members:
                 try:
                     if replace_pending:
@@ -4631,7 +5192,7 @@ class GeneratedArenaSession:
                         view = encounter.schedule_choice(tuple(members))
                 except Exception as exc:
                     raise ArenaBrowserRequestError(
-                        f"Native Action program rejected the complete declaration; no component was scheduled or replaced: {exc}") from exc
+                        "Native Action program rejected the complete declaration. " + action_program_refusal_reason(exc)) from exc
             else:
                 if replace_pending:
                     raise ArenaBrowserRequestError(
@@ -4646,7 +5207,18 @@ class GeneratedArenaSession:
             if (replace_pending and self._movement_plan is not None
                     and self._movement_plan.associated_action_id in pending_ids):
                 self._movement_plan = None
-            if approach_plan is not None:
+            elif members and not approach_actions:
+                # Ordinary accepted Actions replace the actor's independent
+                # Move intention, matching the standalone Action routes. A
+                # lawful explicit destination may coexist with its separately
+                # represented melee Action; refusals leave the prior plan intact.
+                self._supersede_explicit_move_unlocked()
+            # PT-031–PT-037: a separately committed destination owns the
+            # single movement trajectory. An implicit melee approach may
+            # supply movement only when no explicit destination is active.
+            if (approach_plan is not None
+                    and (self._movement_plan is None
+                         or self._movement_plan.associated_action_id is not None)):
                 self._movement_sequence += 1
                 self._movement_plan = approach_plan
             if selected_handles and selected_handles[0] is not None:
@@ -4654,15 +5226,297 @@ class GeneratedArenaSession:
             if members:
                 self._trace.native_advance(None, None,
                     f"action=general_program components={len(members)} state={view.state}")
+                # Store one bounded copy only after native complete-set
+                # admission succeeds. Rejected edits cannot replace the base.
+                self._last_action_program_payload = copy.deepcopy({
+                    "components": normalized,
+                })
+                self._last_action_program_action_ids = (
+                    tuple(member.action.id for member in members)
+                    if len(members) == 1 else ())
+                self._last_action_program_choice_id = (
+                    view.id if len(members) == 1 else None)
+                if len(members) == 1:
+                    self._repeat_action_path = "/api/generated/action-program"
+                    self._repeat_action_payload = copy.deepcopy({
+                        "components": normalized,
+                    })
+                    self._repeat_action_terminal_status = None
+                    self._remember_repeat_witness(members[0].action)
+                else:
+                    self._repeat_action_path = None
+                    self._repeat_action_payload = None
+                    self._repeat_action_terminal_status = None
+                    self._repeat_action_ambiguous = False
             elif designation_request is not None:
                 self._trace.native_advance(None, None,
                     "action=observer_designation committed_without_simulation_change")
             return self._view_unlocked()
 
+    def _repeat_operation(self, route):
+        operations = {
+            "/api/generated/run": lambda _value, **options: self.choose_run(**options),
+            "/api/generated/pickup": self.choose_pickup,
+            "/api/generated/drop": self.choose_drop,
+            "/api/generated/regrip": self.choose_regrip,
+            "/api/generated/ready-weapon": self.choose_ready_weapon,
+            "/api/generated/shield-equipment": self.choose_shield_equipment,
+            "/api/generated/ready-preparation": self.choose_ready_preparation,
+            "/api/generated/delay": self.choose_delay,
+            "/api/generated/spot": self.choose_spot,
+            "/api/generated/search": lambda value, **options: self.choose_discovery(
+                {**value, "sense": "search"}, **options),
+            "/api/generated/listen": lambda value, **options: self.choose_discovery(
+                {**value, "sense": "listen"}, **options),
+            "/api/generated/melee-strike": self.choose_melee_strike,
+            "/api/generated/touch": self.choose_touch,
+            "/api/generated/grappling": self.choose_grappling,
+            "/api/generated/feint": self.choose_feint,
+            "/api/generated/object-strike": self.choose_object_strike,
+            "/api/generated/disarm": self.choose_disarm,
+            "/api/generated/break-weapon": self.choose_break_weapon,
+            "/api/generated/break-weapon-unarmed": self.choose_unarmed_break_weapon,
+            "/api/generated/coup-de-grace": self.choose_coup_de_grace,
+            "/api/generated/dodge": self.choose_dodge,
+            "/api/generated/parry": self.choose_parry,
+            "/api/generated/in-situ-position": self.choose_in_situ_position,
+            "/api/generated/block": self.choose_block,
+            "/api/generated/yield": self.choose_yield,
+        }
+        if route == "/api/generated/action-program":
+            return self.choose_action_program
+        return operations.get(route)
+
+    def _preview_single_action(self, action):
+        self._active.encounter._choice_book.check_declaration((action,))
+        return (action,)
+
+    def _remember_repeat_witness(self, action):
+        self._repeat_action_witness = self._repeat_action_identity(action)
+        self._repeat_action_ambiguous = False
+        self._repeat_action_peers = tuple(
+            member.action.id
+            for record in self._active.encounter._choice_book._live_choices.values()
+            for member in record.members
+            if member.action.actor_id == action.actor_id and member.action.id != action.id)
+
+    @staticmethod
+    def _repeat_action_identity(action):
+        # Discovery is declared without a public target. Its private native
+        # binding is chosen by the same discovery preflight each time.
+        if action.event_type in ("search", "spot", "listen"):
+            return type(action), action.event_type, None, None
+        strategy = tuple(getattr(action.strategy, name, 0)
+                         for name in ("attack", "defense", "timing", "extra_damage"))
+        selectors = tuple(getattr(action, name, None) for name in (
+            "two_handed", "shield_bash", "launcher_id", "ammunition_id",
+            "parry_motion", "parry_hand", "new_posture", "new_facing"))
+        return type(action), action.event_type, action.target_id, action.instrument_id, strategy, selectors
+
+    def _repeat_termination(self, action_id):
+        candidate = self._active
+        encounter = candidate.encounter
+        action = candidate.universe.get_event_by_id(action_id)
+        if action is None:
+            return None
+        if action_id in encounter.cancelled_action_list:
+            return getattr(action, "canceled_at", None)
+        if action_id in encounter.finished_action_list:
+            return action.end_time
+        return None
+
+    def _note_repeat_terminations(self):
+        """Latch simultaneous own terminal work from only the new interval."""
+        candidate = self._active
+        encounter = candidate.encounter
+        history = encounter._atomic_interval_history
+        if not history or history[-1].boundary != encounter.time:
+            return
+        endings = {}
+        for identity in history[-1].action_ids:
+            action = candidate.universe.get_event_by_id(identity)
+            terminal = self._repeat_termination(identity)
+            if action is not None and terminal is not None and math.ceil(terminal) == encounter.time:
+                key = (action.actor_id, terminal)
+                endings[key] = endings.get(key, 0) + 1
+        ambiguous = {actor_id for (actor_id, _), count in endings.items() if count > 1}
+        if candidate.participants[0].native.being.id in ambiguous:
+            self._repeat_action_ambiguous = True
+        role = getattr(self, "_lan_current_role", None)
+        if role is not None and candidate.participants[1].native.being.id in ambiguous:
+            other_role = "guest" if role == "host" else "host"
+            self._lan_role_states[other_role]["_repeat_action_ambiguous"] = True
+
+    def _repeat_current_references(self, payload):
+        """Require current observer evidence or custody for explicit selectors."""
+        candidate = self._active
+        player = candidate.participants[0].native.being
+        ledger = object.__getattribute__(player, "__dict__").get("_arena_perception_ledger")
+        owned = set(player.possessions) | {player.id}
+        available = owned | {row.entity_id for row in (() if ledger is None else ledger.current)
+                             if row.currently_observable}
+        handles = set()
+        # Traverse the bounded configuration, not the historical observer ledger.
+        def collect(value, key=None):
+            if type(value) is dict:
+                for field, child in value.items():
+                    collect(child, field)
+            elif type(value) is list:
+                for child in value:
+                    collect(child, key)
+            elif value is not None and key and (
+                    key == "handle" or key.endswith("_handle") or key == "crew_handles"):
+                handles.add(value)
+        collect(payload)
+        return handles.issubset({self._view_handles.get(identity) for identity in available})
+
+    def _repeat_status(self):
+        """Project the same bounded, non-declaring preflight used at Commit."""
+        candidate = self._active
+        if candidate is None or self._encounter_mode not in ("player_vs_arena", "player_vs_player"):
+            return "Repeat requires a player-controlled Encounter.", None
+        if self._repeat_action_ambiguous:
+            return "Several of your Actions terminated together. Choose a new Action before Repeat.", None
+        saved = self._repeat_action_payload
+        action_ids = self._last_action_program_action_ids
+        choice_id = self._last_action_program_choice_id
+        operation = self._repeat_operation(self._repeat_action_path)
+        if operation is None or type(saved) is not dict or len(action_ids) != 1:
+            return "No unambiguous single Action has been chosen. Choose an Action first.", None
+        encounter = candidate.encounter
+        book = encounter._choice_book
+        player = candidate.participants[0].native.being
+        action_id = action_ids[0]
+        record = book._choices.get(choice_id)
+        state = book._states.get(action_id)
+        if state in ("registered", "executing") or (
+                record is not None and record.view.state in ("accepted", "executing")):
+            return "The last chosen Action is still executing.", None
+        if any(member.action.actor_id == player.id
+               and (active.view.state == "accepted"
+                    or member.action.id in book._live_states
+                    or member.action.id in encounter.pending_action_list)
+               for active in book._live_choices.values() for member in active.members):
+            return "Repeat is unavailable while one of your Actions is pending.", None
+        terminal = self._repeat_termination(action_id)
+        cancelled = self._repeat_action_terminal_status == "cancelled"
+        if terminal is None and not cancelled:
+            return "The last chosen Action has no authoritative terminal record.", None
+        if terminal is not None and any(
+                self._repeat_termination(peer) == terminal for peer in self._repeat_action_peers):
+            return "Several of your Actions terminated together. Choose a new Action before Repeat.", None
+        if not self._repeat_current_references(saved):
+            return "A previous target or required Object is no longer currently perceived or held.", None
+        try:
+            previewed, = operation(copy.deepcopy(saved), preview=True)
+        except ArenaBrowserRequestError as exc:
+            if "awareness" in str(exc).lower():
+                return "The last Action requires current awareness of its target.", None
+            return "The last Action no longer meets its current native requirements. Review its configuration and resources.", None
+        except (ValueError, TypeError, RuntimeError):
+            return "The last Action no longer meets its current native requirements. Review its configuration and resources.", None
+        if (self._repeat_action_witness is not None
+                and self._repeat_action_identity(previewed) != self._repeat_action_witness):
+            return "The last Action's original target or instrument is unavailable.", None
+        key = f"{encounter.id}:{player.id}:{encounter.time}:{action_id}"
+        version = hashlib.blake2b(key.encode(), key=self._repeat_version_key, digest_size=18)
+        return None, version.hexdigest()
+
+    def validate_repeat_request(self, payload):
+        if type(payload) is not dict or set(payload) != {"version"} or type(payload["version"]) is not str:
+            raise ArenaBrowserRequestError("Repeat requires the current declaration version.")
+        reason, version = self._repeat_status()
+        if reason:
+            raise ArenaBrowserRequestError(reason)
+        if payload["version"] != version:
+            raise ArenaBrowserRequestError("Stale Repeat request. Refresh the current Encounter.")
+
+    def repeat_last_action(self, payload):
+        """Make one fresh declaration with no time progression."""
+        with self._lock:
+            self.validate_repeat_request(payload)
+            route, replay = self._repeat_action_path, copy.deepcopy(self._repeat_action_payload)
+            previous_choice_id = self._latest_native_choice_id()
+            result = self._repeat_operation(route)(replay)
+            if route != "/api/generated/action-program":
+                self._invalidate_action_program_editor_base()
+                self._capture_repeat_action_choice(route, replay, previous_choice_id)
+                self._update_repeat_projection(result)
+            return result
+
+    def _update_repeat_projection(self, view):
+        reason, version = self._repeat_status()
+        view.update(repeat_available=version is not None, repeat_reason=reason,
+                    repeat_version=version, action_program_editor_base=copy.deepcopy(
+                        self._last_action_program_payload),
+                    repeat_action_configuration=(None if self._repeat_action_path is None else {
+                        "path": self._repeat_action_path,
+                        "payload": copy.deepcopy(self._repeat_action_payload),
+                    }))
+
+    def _invalidate_action_program_editor_base(self):
+        """Drop the bounded program snapshot after a different Action choice."""
+        with self._lock:
+            self._last_action_program_payload = None
+
+    def _latest_native_choice_id(self):
+        if self._active is None:
+            return None
+        choices = self._active.encounter._choice_book._choices
+        return next(reversed(choices), None) if choices else None
+
+    def _capture_repeat_action_choice(self, path, payload, previous_choice_id):
+        """Index one newly accepted direct Action without retaining history."""
+        if path in _NONREPEATABLE_ARENA_ACTION_ROUTES:
+            with self._lock:
+                self._repeat_action_path = None
+                self._repeat_action_payload = None
+                self._repeat_action_terminal_status = None
+                self._repeat_action_ambiguous = False
+                self._last_action_program_action_ids = ()
+                self._last_action_program_choice_id = None
+            return
+        if path not in _REPEATABLE_ARENA_ACTION_ROUTES:
+            return
+        with self._lock:
+            if self._active is None:
+                return
+            candidate = self._active
+            player_id = candidate.participants[0].native.being.id
+            book = candidate.encounter._choice_book
+            choice_id = self._latest_native_choice_id()
+            if choice_id is None or choice_id == previous_choice_id:
+                self._repeat_action_path = None
+                self._repeat_action_payload = None
+                self._repeat_action_terminal_status = None
+                self._last_action_program_action_ids = ()
+                self._last_action_program_choice_id = None
+                return
+            record = book._choices[choice_id]
+            if (record.view.state not in ("accepted", "executing")
+                    or len(record.members) != 1
+                    or record.members[0].action.actor_id != player_id):
+                self._repeat_action_path = None
+                self._repeat_action_payload = None
+                self._last_action_program_action_ids = ()
+                self._last_action_program_choice_id = None
+                return
+            self._repeat_action_path = path
+            self._repeat_action_payload = copy.deepcopy(payload)
+            self._repeat_action_terminal_status = None
+            self._last_action_program_action_ids = (record.members[0].action.id,)
+            self._last_action_program_choice_id = choice_id
+            self._remember_repeat_witness(record.members[0].action)
+            if path in ("/api/generated/melee-strike", "/api/generated/object-strike"):
+                weapon_handle = self._view_handles.get(record.members[0].action.instrument_id)
+                if weapon_handle is not None:
+                    self._repeat_action_payload["weapon_handle"] = weapon_handle
+
     def cancel_multiple_action(self, payload):
         """Stop the player's own declared Multiple-action program without exposing IDs."""
-        if payload != {}:
-            raise ArenaBrowserRequestError("Multiple-action cancellation accepts an empty request.")
+        if payload not in ({}, {"clear_set": True}) or (
+                payload and type(payload.get("clear_set")) is not bool):
+            raise ArenaBrowserRequestError("Cancel the Multiple-action program or explicitly clear the pending set.")
         with self._lock:
             if self._active is None:
                 raise ArenaBrowserRequestError("Generate an Encounter before cancelling Multiple actions.")
@@ -4670,9 +5524,10 @@ class GeneratedArenaSession:
             encounter = candidate.encounter
             player_id = candidate.participants[0].native.being.id
             book = encounter._choice_book
-            records = [record for record in book._choices.values()
+            records = [record for record in book._live_choices.values()
                 if record.view.state in ("accepted", "executing")
-                and len(record.members) > 1
+                and (len(record.members) > 1 or payload and
+                     record.view.id == self._last_action_program_choice_id)
                 and any(member.action.actor_id == player_id
                         for member in record.members)]
             if len(records) != 1:
@@ -4690,6 +5545,13 @@ class GeneratedArenaSession:
                                 _abort_program=False)
             except (ValueError, RuntimeError) as exc:
                 raise ArenaBrowserRequestError("Native Action-program cancellation was refused.") from exc
+            if len(record.members) == 1:
+                self._repeat_action_terminal_status = "cancelled"
+            if (self._movement_plan is not None and
+                    self._movement_plan.associated_action_id in record.view.action_ids):
+                self._movement_plan = None
+                self._movement_outcome = "attack_cancelled"
+            self._last_action_program_payload = None
             return self._view_unlocked()
 
     def _grappling_preflight(self, candidate, player, entity_id, evidence,
@@ -4762,7 +5624,10 @@ class GeneratedArenaSession:
                 from melee_combat import MeleeStrike
                 from action_evaluation import ActionProposal
                 source = None
-                for action_id in reversed(encounter.finished_action_list):
+                history = encounter._atomic_interval_history
+                recent = (history[-1].action_ids if history and history[-1].boundary == encounter.time
+                          else ())
+                for action_id in reversed(recent):
                     prior = candidate.universe.get_event_by_id(action_id)
                     if (prior is None or prior.actor_id != player.id
                             or prior.target_id != target.id or prior.end_time != encounter.time
@@ -4967,7 +5832,7 @@ class GeneratedArenaSession:
             raise ArenaBrowserRequestError(str(exc)) from exc
         return action,prepared
 
-    def choose_grappling(self, payload):
+    def choose_grappling(self, payload, *, preview=False):
         if (type(payload) is not dict or set(payload) - {"handle", "action", "hand", "position", "exit_cell", "grip_location_m", "actor_handle"}
                 or not {"handle", "action"}.issubset(payload)
                 or type(payload.get("handle")) is not str
@@ -5010,6 +5875,8 @@ class GeneratedArenaSession:
                     candidate, actor, entity_id, evidence, payload["action"], payload.get("hand"), payload.get("position"),
                     None if "exit_cell" not in payload else
                         (payload["exit_cell"]["column"],payload["exit_cell"]["row"]))
+            if preview:
+                return self._preview_single_action(action)
             try:
                 candidate.encounter.schedule_action(action)
             except Exception as exc:
@@ -5063,6 +5930,8 @@ class GeneratedArenaSession:
                     raise
                 raise ArenaBrowserRequestError(
                     "The contact Action could not be withdrawn; Encounter state is unchanged.") from exc
+            if action.id in self._last_action_program_action_ids:
+                self._repeat_action_terminal_status = "cancelled"
             self._trace.native_advance(None, None,
                 f"action={action.event_type} player_withdrawal=true")
             return self._view_unlocked()
@@ -5236,7 +6105,7 @@ class GeneratedArenaSession:
                     else math.dist(player.get_position().as_tuple(), target_position.as_tuple()))
         return action, prepared, distance, reach
 
-    def choose_object_strike(self, payload):
+    def choose_object_strike(self, payload, *, preview=False):
         if (type(payload) is not dict or set(payload) not in
                 (frozenset({'handle','motion'}), frozenset({'handle','motion','weapon_handle'}),
                  frozenset({'handle','motion','two_handed'}),
@@ -5268,6 +6137,8 @@ class GeneratedArenaSession:
                 candidate,player,entity_id,evidence,motion,weapon_id=weapon_id,
                 two_handed=payload.get('two_handed', False),
                 strategy_values=payload.get('strategy'))
+            if preview:
+                return self._preview_single_action(action)
             try:
                 candidate.encounter.schedule_action(action)
             except Exception as exc:
@@ -5326,7 +6197,7 @@ class GeneratedArenaSession:
         except Exception as exc:raise ArenaBrowserRequestError('Native Disarm prerequisites are not satisfied.') from exc
         return action,prepared,defender
 
-    def choose_disarm(self,payload):
+    def choose_disarm(self,payload, *, preview=False):
         if (type(payload) is not dict or not {'handle','motion'}<=set(payload)
                 or set(payload)-{'handle','motion','unarmed','hand'}
                 or ('unarmed' in payload and type(payload['unarmed']) is not bool)):
@@ -5343,6 +6214,8 @@ class GeneratedArenaSession:
             if ledger is None or ledger.observer_id!=player.id:raise ArenaBrowserRequestError('Player perception evidence is unavailable.')
             evidence=None if entity_id is None else next((row for row in ledger.current if row.entity_id==entity_id),None)
             action,prepared,_=self._disarm_preflight(candidate,player,entity_id,evidence,motion,unarmed,take_hand)
+            if preview:
+                return self._preview_single_action(action)
             try:candidate.encounter.schedule_action(action)
             except Exception as exc:raise ArenaBrowserRequestError('Native Disarm Choice refused; Arena state is unchanged.') from exc
             self._selected_entity_handle=handle
@@ -5450,7 +6323,7 @@ class GeneratedArenaSession:
         except Exception as exc:raise ArenaBrowserRequestError(str(exc)) from exc
         return action,prepared,strike
 
-    def choose_unarmed_break_weapon(self,payload):
+    def choose_unarmed_break_weapon(self,payload, *, preview=False):
         if type(payload) is not dict or set(payload)!={'handle'} or type(payload['handle']) is not str:
             raise ArenaBrowserRequestError('Unarmed Break weapon accepts one currently perceived opponent handle.')
         with self._lock:
@@ -5460,6 +6333,8 @@ class GeneratedArenaSession:
             ledger=object.__getattribute__(player,'__dict__').get('_arena_perception_ledger')
             evidence=None if ledger is None else next((row for row in ledger.current if row.entity_id==entity_id),None)
             action,prepared,strike=self._unarmed_break_weapon_preflight(candidate,player,entity_id,evidence)
+            if preview:
+                return self._preview_single_action(action)
             try:candidate.encounter.schedule_action(action)
             except Exception as exc:raise ArenaBrowserRequestError('Native Unarmed Break weapon Choice refused; Arena state is unchanged.') from exc
             self._selected_entity_handle=payload['handle']
@@ -5467,7 +6342,7 @@ class GeneratedArenaSession:
                 f'action=break_weapon_unarmed target_weapon={strike.instrument_id} duration={prepared.end_time-prepared.start_time:g}s')
             return self._view_unlocked()
 
-    def choose_break_weapon(self,payload):
+    def choose_break_weapon(self,payload, *, preview=False):
         if type(payload) is not dict or set(payload)!={'handle'} or type(payload['handle']) is not str:
             raise ArenaBrowserRequestError('Break weapon accepts one currently perceived opponent handle.')
         with self._lock:
@@ -5478,6 +6353,8 @@ class GeneratedArenaSession:
             if ledger is None or ledger.observer_id!=player.id:raise ArenaBrowserRequestError('Player perception evidence is unavailable.')
             evidence=None if entity_id is None else next((row for row in ledger.current if row.entity_id==entity_id),None)
             action,prepared,strike=self._break_weapon_preflight(candidate,player,entity_id,evidence)
+            if preview:
+                return self._preview_single_action(action)
             try:candidate.encounter.schedule_action(action)
             except Exception as exc:raise ArenaBrowserRequestError('Native Break weapon Choice refused; Arena state is unchanged.') from exc
             self._selected_entity_handle=payload['handle']
@@ -5485,7 +6362,7 @@ class GeneratedArenaSession:
                 f'action=break_weapon weapon={strike.instrument_id} duration={prepared.end_time-prepared.start_time:g}s')
             return self._view_unlocked()
 
-    def choose_in_situ_position(self, payload):
+    def choose_in_situ_position(self, payload, *, preview=False):
         if (type(payload) is not dict or set(payload) != {"action", "value"}
                 or payload["action"] not in ("change facing", "change posture")):
             raise ArenaBrowserRequestError("In-situ position change requires an Action and its selected value")
@@ -5509,6 +6386,8 @@ class GeneratedArenaSession:
                 if type(payload["value"]) is not str:
                     raise ArenaBrowserRequestError("Change posture requires a native posture name")
                 action.new_posture=payload["value"]
+            if preview:
+                return self._preview_single_action(action)
             try:
                 prepared=encounter.prepare_action(action)
                 encounter.schedule_action(action)
@@ -5582,7 +6461,7 @@ class GeneratedArenaSession:
                 "Native Feint Choice is unavailable under the current Encounter state.") from exc
         return action, prepared
 
-    def choose_feint(self, payload):
+    def choose_feint(self, payload, *, preview=False):
         if (type(payload) is not dict or not {"handle", "motion"} <= set(payload)
                 or set(payload) - {"handle", "motion", "unarmed", "body_region"}
                 or ("unarmed" in payload and type(payload["unarmed"]) is not bool)):
@@ -5608,14 +6487,17 @@ class GeneratedArenaSession:
             action, prepared = self._feint_preflight(
                 candidate, player, entity_id, evidence, motion,
                 unarmed=unarmed, body_region=body_region)
+            if preview:
+                return self._preview_single_action(action)
             # Action IDs are durable Encounter identity, so a legal post-load
             # choice must not receive a fresh uuid4.  The count derives only
             # from already registered native Feints and is identical after a
             # strict restore; the Encounter ID supplies the stable namespace.
-            sequence = 1 + sum(
-                type(event) is Action and event.event_type == "feint"
-                and event.actor_id == player.id
-                for event in candidate.universe.event_history.values())
+            from native_live_history import feint_actor, feint_count_store
+            counts = feint_count_store(candidate.universe)
+            sequence = 1 + (counts.get(player.id, 0) if counts is not None else sum(
+                feint_actor(event) == player.id
+                for event in candidate.universe.event_history.values()))
             action.id = f"{candidate.encounter.id}/arena-player-feint/{sequence}"
             try:
                 candidate.encounter.schedule_action(action)
@@ -5671,7 +6553,7 @@ class GeneratedArenaSession:
         except Exception as exc: raise ArenaBrowserRequestError('Native Coup de grace prerequisites are not satisfied.') from exc
         return action,prepared
 
-    def choose_coup_de_grace(self,payload):
+    def choose_coup_de_grace(self,payload, *, preview=False):
         if (type(payload) is not dict or not {'handle','motion'} <= set(payload)
                 or set(payload) - {'handle','motion','strategy'}
                 or ('strategy' in payload and type(payload['strategy']) is not dict)):
@@ -5686,6 +6568,8 @@ class GeneratedArenaSession:
             action,prepared=self._coup_de_grace_preflight(candidate,player,entity_id,evidence,motion,
                 payload.get('strategy',{}))
             approach_plan=self._melee_approach_plan(candidate,player,action)
+            if preview:
+                return self._preview_single_action(action)
             try:candidate.encounter.schedule_action(action)
             except Exception as exc:raise ArenaBrowserRequestError('Native Coup de grace Choice refused; state unchanged.') from exc
             if approach_plan is not None:
@@ -5695,7 +6579,7 @@ class GeneratedArenaSession:
             self._trace.native_advance(None,None,f'action=coup_de_grace motion={motion} duration={prepared.end_time-prepared.start_time:g}s')
             return self._view_unlocked()
 
-    def choose_melee_strike(self, payload):
+    def choose_melee_strike(self, payload, *, preview=False):
         allowed = {"handle", "motion", "charge", "weapon_handle", "two_handed",
                    "shield_bash", "strategy"}
         if (type(payload) is not dict or not {"handle", "motion"} <= set(payload)
@@ -5733,6 +6617,8 @@ class GeneratedArenaSession:
                 strategy_values=payload.get("strategy"))
             approach_plan = (None if payload.get("charge", False) else
                 self._melee_approach_plan(candidate, player, action))
+            if preview:
+                return self._preview_single_action(action)
             try:
                 candidate.encounter.schedule_action(action)
             except Exception as exc:
@@ -5782,7 +6668,7 @@ class GeneratedArenaSession:
                 "The native two-second Dodge cannot be ready before this strike's impact.") from exc
         return action, prepared, strike
 
-    def choose_dodge(self, payload):
+    def choose_dodge(self, payload, *, preview=False):
         if (type(payload) is dict and set(payload) == {"defense", "timing"}):
             return self.prepare_dodge(payload)
         if type(payload) is not dict or set(payload) != {"handle"}:
@@ -5804,6 +6690,8 @@ class GeneratedArenaSession:
                 (row for row in ledger.current if row.entity_id == entity_id), None)
             action, prepared, _strike = self._player_dodge_preflight(
                 candidate, player, entity_id, evidence)
+            if preview:
+                return self._preview_single_action(action)
             try:
                 candidate.encounter.schedule_action(action)
             except Exception as exc:
@@ -5815,7 +6703,7 @@ class GeneratedArenaSession:
                 f"{dict(prepared.initialization)['ready_at']-prepared.start_time:g}s")
             return self._view_unlocked()
 
-    def choose_parry(self, payload):
+    def choose_parry(self, payload, *, preview=False):
         if type(payload) is not dict:
             raise ArenaBrowserRequestError("Parry request must be an object")
         if set(payload) == {"weapon_handle", "motion"}:
@@ -5843,6 +6731,8 @@ class GeneratedArenaSession:
                     raise ArenaBrowserRequestError("This native weapon already has a retained Parry")
                 action = MeleeDefense(encounter, player.id, kind="parry",
                                       weapon_id=weapon.id, parry_motion=motion)
+                if preview:
+                    return self._preview_single_action(action)
                 try:
                     prepared = encounter.prepare_action(action)
                     encounter.schedule_action(action)
@@ -5873,6 +6763,8 @@ class GeneratedArenaSession:
                 if self._retained_defense(candidate, player, "parry", require_unarmed=True) is not None:
                     raise ArenaBrowserRequestError("An unarmed Parry is already retained")
                 action = MeleeDefense(encounter, player.id, kind="parry", parry_hand=hand)
+                if preview:
+                    return self._preview_single_action(action)
                 try:
                     prepared = encounter.prepare_action(action)
                     encounter.schedule_action(action)
@@ -5909,6 +6801,8 @@ class GeneratedArenaSession:
                     raise ArenaBrowserRequestError("No currently perceived pending native strike can be parried")
                 action = MeleeDefense(encounter, player.id, attacker.id, kind="parry",
                     target_action_id=strike.id, prepared_defense_action_id=source.id)
+                if preview:
+                    return self._preview_single_action(action)
                 try:
                     encounter.prepare_action(action)
                     encounter.schedule_action(action)
@@ -5948,6 +6842,8 @@ class GeneratedArenaSession:
             action = MeleeDefense(encounter, player.id, attacker.id, kind="parry",
                                   target_action_id=strike.id,
                                   prepared_defense_action_id=source.id)
+            if preview:
+                return self._preview_single_action(action)
             try:
                 prepared = encounter.prepare_action(action)
                 encounter.schedule_action(action)
@@ -6055,7 +6951,7 @@ class GeneratedArenaSession:
             raise ArenaBrowserRequestError(str(exc)) from exc
         return action, prepared, strike
 
-    def choose_block(self, payload):
+    def choose_block(self, payload, *, preview=False):
         if (type(payload) is not dict
                 or not {"handle", "shield_handle"}.issubset(payload)
                 or set(payload) - {"handle", "shield_handle", "size_points", "timing_points"}):
@@ -6082,6 +6978,8 @@ class GeneratedArenaSession:
             action, prepared, strike = self._player_block_preflight(
                 candidate, player, entity_id, evidence, shield_id,
                 size_points, timing_points)
+            if preview:
+                return self._preview_single_action(action)
             try:
                 candidate.encounter.schedule_action(action)
             except Exception as exc:
@@ -6167,7 +7065,7 @@ class GeneratedArenaSession:
             raise ArenaBrowserRequestError(str(exc)) from exc
         return action, prepared, strike
 
-    def choose_yield(self, payload):
+    def choose_yield(self, payload, *, preview=False):
         if type(payload) is not dict or set(payload) != {"handle"} or type(payload["handle"]) is not str:
             raise ArenaBrowserRequestError("Yield accepts exactly one currently perceived attacker handle")
         with self._lock:
@@ -6184,6 +7082,8 @@ class GeneratedArenaSession:
                 (row for row in ledger.current if row.entity_id == entity_id), None)
             action, prepared, _strike = self._player_yield_preflight(
                 candidate, player, entity_id, evidence)
+            if preview:
+                return self._preview_single_action(action)
             try:
                 candidate.encounter.schedule_action(action)
             except Exception as exc:
@@ -6627,6 +7527,7 @@ class GeneratedArenaSession:
                 status, reason = "unavailable", "Select a currently perceived opposing Being."
                 hands = []
                 exit_cells = []
+                default_position = None
                 if selected is not None and selected.get("category") == "being":
                     try:
                         if event_type == "grab":
@@ -6703,9 +7604,12 @@ class GeneratedArenaSession:
                 catalog_rows.append({"name":name,"group":"Physical contact",
                     "target_type":"being","required_skill":source_row["required_skill"],
                     "is_melee":source_row["is_melee"],"status":status,
-                    "display_name":(f"{display} ({duration:g} s)" if duration is not None else display),"reason":reason,
+                    "display_name":(("Pin from above" if default_position == "pin_top" else
+                                     "Pin from below") if event_type == "pin" else
+                                    f"{display} ({duration:g} s)" if duration is not None else display),"reason":reason,
                     "target":target_view,"hands":hands,"exit_cells":exit_cells,"duration_seconds":duration,
-                    "event_type":event_type})
+                    "event_type":event_type,
+                    **({"position": default_position} if event_type == "pin" else {})})
                 continue
             elif name.casefold() in ("grab object","wrest") or (name.casefold() == "release grip" and selected is not None and selected.get("category") == "object"):
                 event_type=name.casefold()
@@ -7033,6 +7937,7 @@ class GeneratedArenaSession:
                                         coup_available = True
                                     except ArenaBrowserRequestError:
                                         pass
+
                                 row = {"launcher_handle": launcher["handle"],
                                     "launcher_name": launcher["name"],
                                     "ammunition_handle": ammo["handle"],
@@ -7180,32 +8085,82 @@ class GeneratedArenaSession:
             "display_name":"Subdue","reason":("Declared melee bludgeon Subdue; records separate subdual and ordinary damage, with one-point-per-hour recovery." if subdue_options else subdue_reason),
             "target":target_view,"weapon_options":subdue_options})
 
-        if (entity_id is not None and evidence is not None
-                and evidence.category == "being"
-                and evidence.present_state == "present"):
-            charge_status, charge_reason, charge_duration = (
-                "unavailable", "Select an aware opponent with a legal approach route.", None)
-            try:
-                _charge, _weapon, charge_prepared, _distance, _reach = (
-                    self._melee_strike_preflight(candidate, player, entity_id,
-                        evidence, "thrust", charge=True))
-                charge_status = "available"
-                charge_duration = charge_prepared.end_time-charge_prepared.start_time
-                charge_reason = ("Native Charge uses the actual relative movement speed at impact; "
-                    "the legal movement plan must culminate at 4 yd/s or faster and within weapon reach. "
-                    "The native resolver applies +2 to hit and its adopted speed-based damage increment.")
-            except ArenaBrowserRequestError as exc:
-                charge_reason = str(exc)
-            catalog_rows.append({"name": "Charge", "group": "Being targets",
-                "target_type": "being", "required_skill": "none", "is_melee": True,
-                "status": charge_status, "display_name":
-                    f"Dagger Charge · thrust ({charge_duration:g} s)" if charge_duration is not None
-                    else "Dagger Charge · thrust", "reason": charge_reason,
-                "target": {"handle": handle, "name": selected["name"],
-                           "type": selected["type"],
-                           "present_state": selected["present_state"]},
-                "motion": "thrust", "charge": True,
-                "duration_seconds": charge_duration})
+        charge_targets = []
+        selected_charge_reasons = []
+        if supported_actions.get(MeleeStrike, False):
+            for observed in ledger.current:
+                target_handle = self._view_handles.get(observed.entity_id)
+                if (not target_handle or not observed.currently_observable
+                        or observed.entity_id == player.id
+                        or observed.category != "being"
+                        or observed.present_state != "present"):
+                    continue
+                options = []
+                reasons = []
+                for motion in ("swing", "thrust"):
+                    options.extend(self._melee_weapon_options(
+                        candidate, player, observed.entity_id, observed, motion,
+                        charge=True, refusal_reasons=reasons))
+                if observed.entity_id == entity_id:
+                    selected_charge_reasons = reasons
+                charge_targets.append({
+                    "handle": target_handle,
+                    "name": self._display_names.get(observed.entity_id, observed.name),
+                    "type": observed.type_key,
+                    "present_state": observed.present_state,
+                    "weapon_options": options})
+        selected_charge = next((row for row in charge_targets
+            if row["handle"] == handle), None)
+        charge_target = (None if selected_charge is None else
+            {key: selected_charge[key] for key in ("handle", "name", "type", "present_state")})
+        charge_options = ([] if selected_charge is None else
+                          selected_charge["weapon_options"])
+        charge_target_options = [{key: row[key] for key in
+            ("handle", "name", "type", "present_state")} for row in charge_targets]
+        if not supported_actions.get(MeleeStrike, False):
+            charge_status = "not_implemented"
+            charge_reason = "The native Charge scheduler or resolver contract is unavailable."
+        elif charge_options:
+            charge_status = "available"
+            charge_reason = ("Native Charge declaration is available for the listed held Weapon, motion, "
+                "and grip choices. At resolution, actual relative movement must reach at least 4 yd/s "
+                "and the target must be within that Weapon's native reach; the ordinary resolver still "
+                "determines the outcome. No movement or hit is guaranteed.")
+        elif any(row["weapon_options"] for row in charge_targets):
+            charge_status = "available"
+            charge_reason = ("Choose a currently perceived opposing Being, then select a held Weapon, "
+                "supported motion, and grip that pass native Charge preflight. Speed and reach are "
+                "evaluated at resolution; success is not guaranteed." if selected_charge is None else
+                "No held Weapon, motion, or grip currently passes native Charge declaration checks for "
+                "this target. Choose another eligible perceived Being or correct the listed prerequisites.")
+            if selected_charge is not None and not charge_options:
+                charge_status = "unavailable"
+                specific = next(iter(dict.fromkeys(selected_charge_reasons)), None)
+                if specific:
+                    charge_reason += " " + specific
+        elif charge_targets:
+            charge_status = "unavailable"
+            specific = next(iter(dict.fromkeys(selected_charge_reasons)), None)
+            charge_reason = ("No currently perceived opposing Being has a held Weapon, motion, and grip "
+                "that pass native Charge declaration checks." + (f" {specific}" if specific else ""))
+        else:
+            charge_status = "unavailable"
+            specific = next(iter(dict.fromkeys(selected_charge_reasons)), None)
+            charge_reason = ("No held Weapon, motion, or grip currently passes the native Charge "
+                "declaration checks for this target." + (f" {specific}" if specific else
+                    " Select a currently perceived opposing Being." if not charge_targets else ""))
+        first_charge = charge_options[0] if charge_options else None
+        charge_duration = (None if first_charge is None
+                           else first_charge["duration_seconds"])
+        catalog_rows.append({"name": "Charge", "group": "Being targets",
+            "target_type": "being", "required_skill": "none", "is_melee": True,
+            "status": charge_status, "display_name":
+                f"Charge · {first_charge['type']} {first_charge['motion']} · {first_charge['grip']} ({charge_duration:g} s)"
+                if first_charge is not None else "Charge",
+            "reason": charge_reason, "target": charge_target,
+            "target_options": charge_target_options,
+            "weapon_options": charge_options, "charge": True,
+            "duration_seconds": charge_duration})
 
         if supported_actions.get(RunAction):
             run_available = (candidate.encounter.initiated and not any(
@@ -7226,7 +8181,7 @@ class GeneratedArenaSession:
              and player.hex_facing is not None and player.get_position() is not None))
         arena_rows.append({"name": "Move", "group": "Movement",
             "status": "available" if movement_ready else "unavailable",
-            "reason": ("Choose a destination hex and lawful rate in the map Movement control; "
+            "reason": ("Choose a destination hex and lawful rate in the Move dialog; "
                 "ordinary translational movement is independent of the Run skill Action."
                 if movement_ready else _MOVEMENT_DISABLED)})
         in_situ_available = (supported_actions.get(Action, False)
@@ -7256,7 +8211,7 @@ class GeneratedArenaSession:
                 "choices": choices if enabled else []})
         for sense in ('search', 'listen'):
             enabled = (candidate.encounter.initiated
-                       and self._encounter_mode == "player_vs_arena"
+                       and self._encounter_mode in ("player_vs_arena", "player_vs_player")
                        and supported_actions.get(SpotAction, False)
                        and not _native_spot_actions(candidate, player.id, sense))
             arena_rows.append({"name": sense.title(), "group": "Discovery Actions",
@@ -7285,7 +8240,8 @@ class GeneratedArenaSession:
             spot_status = "not_implemented"
             spot_reason = "The native Spot scheduler or resolver contract is unavailable."
         elif (self._authored_scenario_id == "arena-spot-demo"
-                and candidate.encounter.initiated and self._encounter_mode == "player_vs_arena"
+                and candidate.encounter.initiated
+                and self._encounter_mode in ("player_vs_arena", "player_vs_player")
                 and len(eligible_discovery_targets(candidate.encounter,
                     player.id, 'spot')) == 1
                 and not any(item.id in candidate.encounter.pending_action_list
@@ -7478,6 +8434,10 @@ class GeneratedArenaSession:
         shield_options = []
         block_status, block_reason = "unavailable", "No native shield is equipped in a functioning arm."
         shields = player.shielded_with(candidate.universe)
+        # A role can refresh or retry within the same observed attack window.
+        # Reuse only handles that still appear in this eligible projection.
+        prior_attack_handles = {attack_id: handle
+                                for handle, attack_id in self._shield_attack_handles.items()}
         self._shield_attack_handles = {}
         known_incoming = {}
         if ledger is not None and ledger.observer_id == player.id:
@@ -7523,17 +8483,19 @@ class GeneratedArenaSession:
                 for boundary, attacks in sorted(known_incoming.items()):
                     attack_options = []
                     for attack in attacks:
-                        opaque = secrets.token_urlsafe(18)
+                        attack_id = attack[0].id if isinstance(attack, tuple) else attack.id
+                        opaque = prior_attack_handles.get(attack_id)
+                        if opaque is None:
+                            opaque = prior_attack_handles[attack_id] = secrets.token_urlsafe(18)
+                        self._shield_attack_handles[opaque] = attack_id
                         if isinstance(attack, tuple):
                             projectile, flight = attack
-                            self._shield_attack_handles[opaque] = projectile.id
                             attack_options.append({"handle": opaque,
                                 "attacker_handle": self._view_handles.get(flight.attacker_id),
                                 "name": projectile.name or projectile.current.obj_type,
                                 "kind": "visible projectile flight",
                                 "boundary": boundary})
                         else:
-                            self._shield_attack_handles[opaque] = attack.id
                             attack_options.append({"handle": opaque,
                                 "attacker_handle": self._view_handles.get(attack.actor_id),
                                 "name": attack.event_type.title(),
@@ -7665,7 +8627,9 @@ class GeneratedArenaSession:
         weapon_ranks = sorted((str(name), rank) for name, rank in
             player.current.skills.weapon_skills.items()
             if type(name) is str and type(rank) is int and rank >= 0)
+        from multiple_action_rules import priority_allocations
         resources = {"multi_action_skill": player.get_skill_level("multi-action") or 0,
+            "priority_allocations": priority_allocations(),
             "strength_points": max(0, (player.STR() - 10) // 2),
             "dexterity_points": max(0, (player.DEX() - 10) // 2),
             "skill_ranks": [{"name": name, "rank": rank} for name, rank in skill_ranks],
@@ -7940,6 +8904,33 @@ class GeneratedArenaSession:
             name = row.get("name")
             if type(name) is str and name.casefold() not in contextual:
                 contextual[name.casefold()] = row
+        # Touch and Pick up must be discoverable without first inspecting an
+        # Object. Project each currently observed target through the same
+        # preflight used by submission, including after movement boundaries.
+        contact_options = {"touch": [], "pick-up": []}
+        contact_reasons = {"touch": [], "pick-up": []}
+        for observed in ledger.current:
+            observed_handle = self._view_handles.get(observed.entity_id)
+            if (not observed_handle or not observed.currently_observable
+                    or observed.entity_id == player.id
+                    or observed.category not in ("being", "object", "weapon", "armor")):
+                continue
+            target_info = {"handle": observed_handle,
+                "name": self._display_names.get(observed.entity_id, observed.name),
+                "type": observed.type_key, "present_state": observed.present_state}
+            try:
+                self._touch_preflight(candidate, player, observed.entity_id, observed,
+                                      supported=supported_actions.get(Action, False), allow_composition=True)
+                contact_options["touch"].append(target_info)
+            except ArenaBrowserRequestError as exc:
+                contact_reasons["touch"].append(str(exc))
+            if observed.category != "being" and observed.present_state == "ground":
+                ok, reason = self._pickup_status_unlocked(
+                    candidate, player, observed.entity_id, observed)
+                if ok:
+                    contact_options["pick-up"].append(target_info)
+                else:
+                    contact_reasons["pick-up"].append(reason)
         inventory_rows = []
         inventory_names = {definition["name"].casefold()
             for definition in _arena_action_inventory()}
@@ -7967,6 +8958,19 @@ class GeneratedArenaSession:
             row["action_id"] = definition["action_id"]
             row["name"] = definition["name"]
             row["group"] = definition["group"]
+            if definition["action_id"] in contact_options:
+                action_id = definition["action_id"]
+                options = contact_options[action_id]
+                selected_option = next((option for option in options
+                    if option["handle"] == handle), None)
+                row.update(status="available" if options else "unavailable",
+                    target_type="entity" if action_id == "touch" else "object",
+                    target_options=options, target=selected_option,
+                    reason=("Choose a currently perceived target. Physical Touch access is "
+                        "resolved at the native boundary." if action_id == "touch" and options
+                        else "Choose a free ground Object in your hex." if options
+                        else next(iter(contact_reasons[action_id]),
+                            "No currently perceived eligible target is available.")))
             inventory_rows.append(row)
         controls = {}
         for row in (*catalog_rows, *arena_rows):
@@ -7984,7 +8988,7 @@ class GeneratedArenaSession:
                 "replacement_available": any(
                     member.action.actor_id == player.id
                     and member.action.end_time > candidate.encounter.time
-                    for record in candidate.encounter._choice_book._choices.values()
+                    for record in candidate.encounter._choice_book._live_choices.values()
                     if record.view.state in ("accepted", "executing")
                     for member in record.members)}
 
@@ -8400,44 +9404,101 @@ class GeneratedArenaSession:
             if (type(ordinary_explicit) not in (tuple, list)
                     or type(weapons_explicit) not in (tuple, list)):
                 raise ArenaBrowserRequestError("explicit initial skill ranks are malformed")
-            ordinary_map = dict(ordinary_explicit)
-            weapon_map = dict(weapons_explicit)
+            ordinary_initial = dict(ordinary_explicit)
+            weapon_initial = dict(weapons_explicit)
             current_ordinary = current.skills.skills
             current_weapons = current.skills.weapon_skills
             if type(current_ordinary) is not dict or type(current_weapons) is not dict:
                 raise ArenaBrowserRequestError("native effective skill ranks are malformed")
-            derived_weapons = {name: rank for name, rank in current_weapons.items()
-                               if name not in weapon_map and rank > 0}
-            practice_names = (set(ordinary_map) | set(weapon_map)
-                              | set(current_ordinary) | set(current_weapons)
-                              | set(skill_experience))
             for name, practice in skill_experience.items():
                 if type(name) is not str or not name or type(practice) is not int or practice < 0:
                     raise ArenaBrowserRequestError("native skill-practice state cannot be projected safely")
 
-            def rank_rows(rank_map, *, derived=False):
-                rows = []
-                for name, rank in sorted(rank_map.items()):
+            def validated_rank_map(rank_map):
+                for name, rank in rank_map.items():
                     if (type(name) is not str or not name
                             or type(rank) not in (int, float) or not math.isfinite(rank) or rank < 0):
                         raise ArenaBrowserRequestError("native skill ranks cannot be projected safely")
+                return {name: rank for name, rank in rank_map.items() if rank > 0}
+
+            current_ordinary = validated_rank_map(current_ordinary)
+            current_weapons = validated_rank_map(current_weapons)
+            ordinary_initial = validated_rank_map(ordinary_initial)
+            weapon_initial = validated_rank_map(weapon_initial)
+
+            # The native dictionaries classify acquired ordinary Skills and
+            # weapon Skills, but do not expose a broad combat taxonomy. These
+            # four names have explicit combat/defense roles in native resolvers;
+            # weapon rows use their configured WeaponDictionary categories.
+            combat_skill_names = {"armed combat", "unarmed combat", "multi-action", "tumble"}
+            skill_definitions = candidate.universe.library.skill_dictionary.skills
+            weapon_categories = candidate.universe.library.weapon_dictionary.object_categories
+            weapon_category_by_name = {}
+            for category, names in weapon_categories.items():
+                for name in names:
+                    weapon_category_by_name.setdefault(name, []).append(category)
+
+            def rank_rows(rank_map, *, weapon=False, acquired_names=None):
+                rows = []
+                for name, rank in sorted(rank_map.items()):
+                    definition = skill_definitions.get(name)
+                    if type(definition) is not dict:
+                        raise ArenaBrowserRequestError("native Skill classification is unavailable")
+                    if weapon:
+                        classification = "weapon skill"
+                        categories = sorted(weapon_category_by_name.get(name, ()))
+                    else:
+                        ordinary = definition.get("is_ordinary")
+                        progressive = definition.get("is_progressive")
+                        if type(ordinary) is not bool or type(progressive) is not bool:
+                            raise ArenaBrowserRequestError("native Skill classification is malformed")
+                        classification = ("ordinary" if ordinary else "extraordinary") + ", " + (
+                            "progressive" if progressive else "non-progressive")
+                        categories = []
                     rows.append({"name": name, "rank": rank,
                                  "practice_experience": skill_experience.get(name, 0),
-                                 "individually_acquired": not derived})
+                                 "individually_acquired": (acquired_names is None
+                                     or name in acquired_names),
+                                 "classification": classification,
+                                 "native_categories": categories})
                 return rows
 
+            # Native current ordinary ranks are the acquired values. A weapon
+            # row is individually acquired when present in the initial native
+            # profile or subsequently practiced; other positive native weapon
+            # ranks are the current category-derived effective value.
+            individually_acquired_weapons = set(weapon_initial) | {
+                name for name, practice in skill_experience.items() if practice > 0}
+            direct_weapons = {name: rank for name, rank in current_weapons.items()
+                              if name in individually_acquired_weapons}
+            derived_weapons = {name: rank for name, rank in current_weapons.items()
+                               if name not in individually_acquired_weapons}
+            ordinary_rows = rank_rows(current_ordinary)
+            weapon_rows = rank_rows(direct_weapons, weapon=True)
+            combat_rows = [row for row in ordinary_rows
+                           if row["name"].casefold() in combat_skill_names]
+            other_rows = [row for row in ordinary_rows
+                          if row["name"].casefold() not in combat_skill_names]
+            combat_rows.extend(weapon_rows)
+            combat_rows.sort(key=lambda row: (row["name"].casefold(), row["name"]))
+            other_rows.sort(key=lambda row: (row["name"].casefold(), row["name"]))
+            effective_weapon_rows = rank_rows(derived_weapons, weapon=True,
+                                               acquired_names=set())
+
+            practice_names = (set(ordinary_initial) | set(weapon_initial)
+                              | set(current_ordinary) | set(current_weapons)
+                              | set(skill_experience))
             practice_rows = []
             for name in sorted(practice_names):
                 practice = skill_experience.get(name, 0)
-                if type(practice) is not int or practice < 0:
+                if type(name) is not str or not name or type(practice) is not int or practice < 0:
                     raise ArenaBrowserRequestError("native skill-practice state cannot be projected safely")
                 practice_rows.append({"name": name, "experience": practice})
+
             skill_groups = [
-                {"kind": "initial_ordinary", "source_status": initial_skills["status"],
-                 "skills": rank_rows(ordinary_map)},
-                {"kind": "initial_weapon", "source_status": initial_skills["status"],
-                 "skills": rank_rows(weapon_map)},
-                {"kind": "effective_category_weapon", "skills": rank_rows(derived_weapons, derived=True)},
+                {"kind": "combat", "skills": combat_rows},
+                {"kind": "other_acquired", "skills": other_rows},
+                {"kind": "effective_category_weapon", "skills": effective_weapon_rows},
                 {"kind": "earned_practice", "skills": practice_rows},
             ]
 
@@ -8504,6 +9565,9 @@ class GeneratedArenaSession:
             }
             if movement_plan is not None:
                 movement["selected_plan"] = {
+                    "mode": "follow" if movement_plan.get("destination_kind") == "target" else "fixed",
+                    "state": self._movement_outcome or "committed",
+                    "action_associated": self._movement_plan.associated_action_id is not None,
                     "rate": movement_plan["rate"],
                     "facing_policy": movement_plan["facing_policy"],
                     "target_name": movement_plan.get("target_name"),
@@ -8629,6 +9693,7 @@ class GeneratedArenaSession:
                 "conditions": None, "status": unknown},
             "anatomy": {"status": "available", "hands": hands},
             "movement": {"position_meters": position, "cell": evidence.get("cell"),
+                "previous_cell": evidence.get("previous_cell"),
                 "hex_facing": evidence.get("hex_facing"),
                 "posture": evidence.get("posture"), "selected_plan": None,
                 "observed_motion_interval": evidence.get("observed_motion_interval"),
@@ -8860,10 +9925,13 @@ class GeneratedArenaSession:
             return {"status": "unavailable", "items": [], "carried_weight_pounds": None,
                     "encumbrance_status": "Unavailable: native custody, Object identity, type, or weight validation failed."}
 
-    def public_view(self):
+    def public_view(self, *, history_cursor=None, calculation_cursor=None,
+                    feedback_cursor=None):
         """Return an allowlisted player-facing projection, never Reality/source data."""
         with self._lock:
-            return self._view_unlocked()
+            return self._view_unlocked(history_cursor=history_cursor,
+                calculation_cursor=calculation_cursor,
+                feedback_cursor=feedback_cursor)
 
     @staticmethod
     @lru_cache(maxsize=1)
@@ -9123,6 +10191,8 @@ class GeneratedArenaSession:
                     "Arena generation failed; the previous active session was preserved.") from exc
 
             self._active = candidate
+            self._diagnostic_revision += 1
+            self._previous_self_positions = {}
             from arena_audio_configuration import default_configuration
             self._audio_configuration = default_configuration()
             self._attack_dc_events = []
@@ -9149,7 +10219,14 @@ class GeneratedArenaSession:
             self._view_handles = {}
             self._selected_entity_handle = None
             self._action_target_entity_id = None
+            self._last_action_program_payload = None
+            self._last_action_program_action_ids = ()
+            self._last_action_program_choice_id = None
+            self._repeat_action_path = None
+            self._repeat_action_payload = None
+            self._repeat_action_terminal_status = None
             self._display_names = {}
+            self._repeat_action_ambiguous = False
             self._display_name_history = {}
             opponent = candidate.participants[1].native.being
             if opponent.name == self._player_name:
@@ -9166,6 +10243,7 @@ class GeneratedArenaSession:
             raise ArenaBrowserRequestError("New Encounter accepts an empty request")
         with self._lock:
             self._active = None
+            self._previous_self_positions = {}
             self._authored_scenario_id = None
             self._encounter_name = self._player_name = None
             self._rng_cursor = None
@@ -9174,7 +10252,13 @@ class GeneratedArenaSession:
             self._arena_strategies = ["none", "none"]
             self._opponent_attack_refusal = "strategy_disabled"
             self._player_action_id = self._player_action_outcome = None
+            self._last_action_program_payload = None
+            self._last_action_program_action_ids = ()
+            self._last_action_program_choice_id = None
+            self._repeat_action_path = None
+            self._repeat_action_payload = None
             self._pickup_action_id = self._pickup_action_outcome = None
+            self._repeat_action_ambiguous = False
             self._ready_weapon_action_id = self._ready_weapon_action_outcome = None
             self._ready_weapon_end_time = None
             self._movement_plan = None
@@ -9263,6 +10347,13 @@ class GeneratedArenaSession:
             self._movement_outcome = "tracking"
             return self._view_unlocked()
 
+    def _supersede_explicit_move_unlocked(self):
+        """Retire only a player-selected Move after native Action acceptance."""
+        if (self._movement_plan is not None
+                and self._movement_plan.associated_action_id is None):
+            self._movement_plan = None
+            self._movement_outcome = "superseded"
+
     def choose_destination(self, payload):
         if type(payload) is not dict or set(payload) != {"column", "row", "rate", "facing_policy"}:
             raise ArenaBrowserRequestError(
@@ -9279,6 +10370,10 @@ class GeneratedArenaSession:
             if self._active is None:
                 raise ArenaBrowserRequestError("Generate an Encounter before choosing a destination")
             candidate = self._active
+            if (self._movement_plan is not None
+                    and self._movement_plan.associated_action_id is not None):
+                raise ArenaBrowserRequestError(
+                    "Movement belongs to an unfinished Action and cannot be replaced by Move.")
             layout = candidate.arena_map.layout
             address = HexAddress(column, row)
             if not layout.contains(address):
@@ -9289,6 +10384,7 @@ class GeneratedArenaSession:
             current = player.get_position()
             destination = layout.center_position(address, z=current.z)
             if destination == current:
+                self._last_movement_rate = rate
                 self._movement_plan = None
                 self._movement_outcome = "already_at_destination"
                 return self._view_unlocked()
@@ -9318,7 +10414,7 @@ class GeneratedArenaSession:
             self._movement_outcome = "stopped"
             return self._view_unlocked()
 
-    def choose_run(self):
+    def choose_run(self, *, preview=False):
         """Schedule the player's ordinary native target-free Run Action."""
         with self._lock:
             if self._active is None:
@@ -9329,10 +10425,13 @@ class GeneratedArenaSession:
             player = candidate.participants[0].native.being
             action = RunAction(candidate.universe, player.id, candidate.encounter.time,
                                duration=1, minimum_distance=0.1, experience=0)
+            if preview:
+                return self._preview_single_action(action)
             try:
                 candidate.encounter.schedule_action(action)
             except Exception as exc:
                 raise ArenaBrowserRequestError("native Run Action was not accepted; the Arena remains unchanged") from exc
+            self._supersede_explicit_move_unlocked()
             self._player_action_id = action.id
             return self._view_unlocked()
 
@@ -9423,6 +10522,16 @@ class GeneratedArenaSession:
                 "Player designation updates require the player's own observer evidence.")
         evidence = next((row for row in ledger.current
             if row.entity_id == entity_id), None)
+        book = self._active.encounter._choice_book
+        if getattr(book, '_arena_boundary_journal', None) is not None:
+            timeline_present = entity_id in self._display_name_history
+            timeline = self._display_name_history.get(entity_id)
+            book._lan_record('designation', (
+                self, self._display_names, self._display_name_history, entity_id,
+                entity_id in self._display_names,
+                self._display_names.get(entity_id), timeline_present, timeline,
+                len(timeline) if timeline_present else 0,
+                self._player_name, self._selected_entity_handle))
         if name:
             self._display_names[entity_id] = name
         else:
@@ -9469,7 +10578,41 @@ class GeneratedArenaSession:
                 self._selected_entity_handle = handle
             return self._view_unlocked()
 
-    def choose_pickup(self, payload):
+    def rename_world_object(self, payload):
+        """Rename a currently perceived non-Being Object through its native identity.
+
+        LAN callers must additionally pass the coordinator's host authorization.
+        Observer-local designations remain independent of this shared name.
+        """
+        from arena_perception import ArenaPerceptionLedger
+        from being import BeingInstance
+        from object import ObjectInstance
+        if type(payload) is not dict or set(payload) != {"handle", "name"}:
+            raise ArenaBrowserRequestError("Object rename requires exactly handle and name")
+        name = self._validate_name(payload["name"])
+        with self._lock:
+            if self._active is None or type(payload["handle"]) is not str:
+                raise ArenaBrowserRequestError("A currently perceived Object is required")
+            identity = next((key for key, value in self._view_handles.items()
+                             if value == payload["handle"]), None)
+            player = self._active.participants[0].native.being
+            ledger = player.__dict__.get("_arena_perception_ledger")
+            evidence = (next((row for row in ledger.current if row.entity_id == identity
+                         and row.currently_observable), None)
+                        if type(ledger) is ArenaPerceptionLedger and ledger.observer_id == player.id
+                        else None)
+            obj = self._active.universe.get_object_by_id(identity) if identity else None
+            if (evidence is None or evidence.category != "object"
+                    or not isinstance(obj, ObjectInstance) or isinstance(obj, BeingInstance)):
+                raise ArenaBrowserRequestError("Only a currently perceived non-Being Object can be renamed")
+            obj.set_name(name)
+            self._display_names[identity] = name
+            self._display_name_history.setdefault(identity, []).append((
+                math.nextafter(float(self._active.encounter.time), math.inf), name))
+            self._selected_entity_handle = payload["handle"]
+            return self._view_unlocked()
+
+    def choose_pickup(self, payload, *, preview=False):
         from activities import PickUpAction
         from arena_perception import ArenaPerceptionLedger
         if type(payload) is not dict or set(payload) != {"handle"}:
@@ -9492,16 +10635,19 @@ class GeneratedArenaSession:
             action = PickUpAction(self._active.encounter, player.id, entity_id,
                 self._active.encounter.time, map_width_cells=self._active.arena_map.width_cells,
                 map_height_cells=self._active.arena_map.height_cells)
+            if preview:
+                return self._preview_single_action(action)
             try:
                 self._active.encounter.schedule_action(action)
             except Exception as exc:
                 raise ArenaBrowserRequestError("native Pick up Choice was not accepted; Arena state is unchanged") from exc
+            self._supersede_explicit_move_unlocked()
             self._pickup_action_id = action.id
             self._pickup_action_outcome = None
             self._selected_entity_handle = handle
             return self._view_unlocked()
 
-    def choose_drop(self, payload):
+    def choose_drop(self, payload, *, preview=False):
         """Declare the provisional one-second native voluntary Drop Action."""
         from action import Action
         from arena_perception import ArenaPerceptionLedger
@@ -9528,6 +10674,8 @@ class GeneratedArenaSession:
             action = Action(self._active.universe, self._active.encounter.time,
                 self._active.encounter.time + 1, "drop object", player.id, entity_id, None)
             action.end_time = self._active.encounter.time + 1
+            if preview:
+                return self._preview_single_action(action)
             try:
                 if not self._active.encounter.initiated:
                     self._active.encounter.activate_arena_for_player_action(
@@ -9539,7 +10687,7 @@ class GeneratedArenaSession:
             self._selected_entity_handle = payload["handle"]
             return self._view_unlocked()
 
-    def choose_regrip(self, payload):
+    def choose_regrip(self, payload, *, preview=False):
         """Declare the provisional one-second same-Being hand transfer."""
         from action import Action
         if type(payload) is not dict or set(payload) != {"handle", "hand"}:
@@ -9565,6 +10713,8 @@ class GeneratedArenaSession:
             action.end_time = self._active.encounter.time + 1
             action.holder_hand = source
             action.grab_hand = destination
+            if preview:
+                return self._preview_single_action(action)
             try:
                 if not self._active.encounter.initiated:
                     self._active.encounter.activate_arena_for_player_action(
@@ -9576,7 +10726,7 @@ class GeneratedArenaSession:
             self._selected_entity_handle = handle
             return self._view_unlocked()
 
-    def choose_ready_weapon(self, payload):
+    def choose_ready_weapon(self, payload, *, preview=False):
         from activities import ReadyWeaponAction
         from arena_perception import ArenaPerceptionLedger
         if type(payload) is not dict or set(payload) != {"handle", "hand"}:
@@ -9604,6 +10754,8 @@ class GeneratedArenaSession:
                 raise ArenaBrowserRequestError("Choose one of the currently free native hands shown by the Action selector.")
             action = ReadyWeaponAction(self._active.encounter, player.id, entity_id,
                 hand, self._active.encounter.time)
+            if preview:
+                return self._preview_single_action(action)
             try:
                 if not self._active.encounter.initiated:
                     self._active.encounter.activate_arena_for_player_action(
@@ -9619,7 +10771,7 @@ class GeneratedArenaSession:
             self._selected_entity_handle = handle
             return self._view_unlocked()
 
-    def choose_shield_equipment(self, payload):
+    def choose_shield_equipment(self, payload, *, preview=False):
         from activities import ShieldEquipmentAction
         from arena_perception import ArenaPerceptionLedger
         from weapon import WeaponInstance
@@ -9672,6 +10824,8 @@ class GeneratedArenaSession:
             action = ShieldEquipmentAction(self._active.encounter, player.id, entity_id,
                 hand, operation, self._active.encounter.time,
                 facing=facing if tower_operation else None)
+            if preview:
+                return self._preview_single_action(action)
             try:
                 if not self._active.encounter.initiated:
                     self._active.encounter.activate_arena_for_player_action(
@@ -9687,7 +10841,7 @@ class GeneratedArenaSession:
             self._selected_entity_handle = handle
             return self._view_unlocked()
 
-    def choose_ready_preparation(self, payload):
+    def choose_ready_preparation(self, payload, *, preview=False):
         from activities import ReadyPreparationAction
         from arena_perception import ArenaPerceptionLedger
         from strategy import Strategy
@@ -9731,6 +10885,8 @@ class GeneratedArenaSession:
                 entity_id, motion, self._active.encounter.time,
                 ammunition_id=ammunition_id,
                 strategy=Strategy(timing=strategy_data.get("timing", 0)))
+            if preview:
+                return self._preview_single_action(action)
             try:
                 if not self._active.encounter.initiated:
                     self._active.encounter.activate_arena_for_player_action(
@@ -9743,7 +10899,7 @@ class GeneratedArenaSession:
             self._selected_entity_handle = handle
             return self._view_unlocked()
 
-    def choose_delay(self, payload):
+    def choose_delay(self, payload, *, preview=False):
         from activities import DelayAction
         if type(payload) is not dict or payload:
             raise ArenaBrowserRequestError("Delay takes no target, mode, or allocation parameters")
@@ -9755,6 +10911,8 @@ class GeneratedArenaSession:
             player = self._active.participants[0].native.being
             encounter = self._active.encounter
             book = encounter._choice_book
+            if preview:
+                return self._preview_single_action(DelayAction(encounter, player.id, encounter.time))
             try:
                 deferral = (book.defer_actor_one_second(player.id)
                             if encounter.initiated else ('none', ()))
@@ -9762,6 +10920,10 @@ class GeneratedArenaSession:
                 raise ArenaBrowserRequestError(
                     f"The current Action cannot be deferred: {exc}") from exc
             action = DelayAction(encounter, player.id, encounter.time)
+            journal = getattr(book, "_arena_boundary_journal", None)
+            journal_entry = ("deferred", deferral)
+            if journal is not None:
+                journal.setdefault("entries", []).append(journal_entry)
             try:
                 if not self._active.encounter.initiated:
                     self._active.encounter.activate_arena_for_player_action(
@@ -9769,6 +10931,9 @@ class GeneratedArenaSession:
                 else:
                     self._active.encounter.schedule_action(action)
             except Exception as exc:
+                if (journal is not None and journal.get("entries")
+                        and journal["entries"][-1] == journal_entry):
+                    journal["entries"].pop()
                 try:
                     book.restore_deferred(deferral)
                 except Exception as rollback_error:
@@ -9776,15 +10941,16 @@ class GeneratedArenaSession:
                         "Delay was refused and deferred Action restoration failed; native recovery is required") from rollback_error
                 raise ArenaBrowserRequestError(
                     "native Delay Choice was not accepted; Arena state is unchanged") from exc
+            self._supersede_explicit_move_unlocked()
             return self._view_unlocked()
 
-    def choose_spot(self, payload):
+    def choose_spot(self, payload, *, preview=False):
         """Accept a native target-free Spot without returning hidden target IDs."""
         if type(payload) is not dict or payload:
             raise ArenaBrowserRequestError("Spot accepts an empty request")
-        return self.choose_discovery({'sense': 'spot'})
+        return self.choose_discovery({'sense': 'spot'}, preview=preview)
 
-    def choose_discovery(self, payload):
+    def choose_discovery(self, payload, *, preview=False):
         """Accept one native target-free discovery Action."""
         if type(payload) is not dict or set(payload) != {'sense'}:
             raise ArenaBrowserRequestError("Discovery accepts only a Search, Spot, or Listen choice")
@@ -9795,27 +10961,31 @@ class GeneratedArenaSession:
         with self._lock:
             candidate = self._active
             if (candidate is None
-                    or self._encounter_mode != "player_vs_arena"
+                    or self._encounter_mode not in ("player_vs_arena", "player_vs_player")
                     or not candidate.encounter.initiated
                     or sense == 'spot' and self._authored_scenario_id != "arena-spot-demo"
                     or not _has_native_transactional_action_contract(SpotAction)):
                 raise ArenaBrowserRequestError("Native target-free discovery is unavailable in this scenario state.")
             player = candidate.participants[0].native.being
-            if any(item.id in candidate.encounter.pending_action_list
-                   or any(item.id in record.view.action_ids
-                          and record.view.state in ("accepted", "executing")
-                          for record in candidate.encounter._choice_book._choices.values())
-                   for item in _native_spot_actions(candidate, player.id, sense)):
+            if any(type(member.action) is SpotAction and member.action.actor_id == player.id
+                   and member.action.event_type == sense
+                   and member.action.end_time > candidate.encounter.time
+                   for record in candidate.encounter._choice_book._live_choices.values()
+                   for member in record.members):
                 raise ArenaBrowserRequestError(f"A native {sense.title()} Action is already underway.")
             try:
                 from attention_intent import accept_discovery_attention
-                result = accept_discovery_attention(candidate.encounter, player.id, sense)
+                result = accept_discovery_attention(candidate.encounter, player.id, sense,
+                                                    preview=preview)
             except (TypeError, ValueError, RuntimeError) as exc:
                 raise ArenaBrowserRequestError(
                     "Native discovery Choice was not accepted; hidden target details are unavailable.") from exc
-            if not result.accepted:
+            if preview and type(result) is SpotAction:
+                return (result,)
+            if not result.accepted or preview:
                 raise ArenaBrowserRequestError(
                     "Native discovery Choice was not accepted; hidden target details are unavailable.")
+            self._supersede_explicit_move_unlocked()
             return self._view_unlocked()
 
     def choose_pause_action(self, payload):
@@ -9858,6 +11028,10 @@ class GeneratedArenaSession:
             if self._active is None:
                 raise ArenaBrowserRequestError("Generate an Encounter before advancing")
             candidate = self._active
+            before_participant_positions = {
+                row.native.being.id: row.native.being.get_position()
+                for row in candidate.participants
+            }
             from throwing import ProjectileFlight
             active_owned_projectile = any(
                 type(object.__getattribute__(obj, "__dict__").get("_projectile_flight"))
@@ -9962,7 +11136,8 @@ class GeneratedArenaSession:
                     and row["reason"] == "opponent_action_already_pending")
                 for row in controller_decisions.values()) or opponent_facing_pending
             self._opponent_attack_refusal = opponent_decision["reason"]
-            if (self._player_action_id is None and self._pickup_action_id is None
+            if (self._encounter_mode != "player_vs_player"
+                    and self._player_action_id is None and self._pickup_action_id is None
                     and self._ready_weapon_action_id is None and not melee_pending
                     and not ready_preparation_pending
                     and not delay_pending
@@ -9982,7 +11157,8 @@ class GeneratedArenaSession:
                                           before_time, before_position, before_cell, None,
                                           "refused", reason="no_movement_plan")
                 raise ArenaBrowserRequestError("choose a destination or an explicit Run Choice before advancing")
-            if (self._movement_plan is None and self._player_action_id is not None
+            if (self._encounter_mode != "player_vs_player"
+                    and self._movement_plan is None and self._player_action_id is not None
                     and self._player_action_outcome is not None
                     and not (self._ready_weapon_action_id is not None
                              and self._ready_weapon_action_outcome is None)
@@ -10003,7 +11179,8 @@ class GeneratedArenaSession:
                                           before_time, before_position, before_cell, None,
                                           "refused", reason="run_choice_resolved")
                 raise ArenaBrowserRequestError("the accepted Run Choice has already resolved")
-            if (self._movement_plan is None and self._pickup_action_id is not None
+            if (self._encounter_mode != "player_vs_player"
+                    and self._movement_plan is None and self._pickup_action_id is not None
                     and self._pickup_action_outcome is not None
                     and not (self._ready_weapon_action_id is not None
                              and self._ready_weapon_action_outcome is None)
@@ -10021,7 +11198,8 @@ class GeneratedArenaSession:
                     and not active_owned_projectile
                     and not active_physical_motion):
                 raise ArenaBrowserRequestError("the accepted Pick up Choice has already resolved")
-            if (self._movement_plan is None and self._ready_weapon_action_id is not None
+            if (self._encounter_mode != "player_vs_player"
+                    and self._movement_plan is None and self._ready_weapon_action_id is not None
                     and self._ready_weapon_action_outcome is not None and not melee_pending
                     and not ready_preparation_pending
                     and not delay_pending
@@ -10164,6 +11342,79 @@ class GeneratedArenaSession:
                         next_boundary, facing_policy="turn"))
                     movement_conditions[opponent_id] = self._movement_conditions(
                         candidate, opponent_id)
+                lan_guest_plan = None
+                if self._encounter_mode == "player_vs_player":
+                    guest_state = getattr(self, "_lan_role_states", {}).get("guest", {})
+                    guest_plan = guest_state.get("_movement_plan")
+                    if guest_plan is not None:
+                        if (guest_plan.associated_action_id is not None
+                                and (guest_plan.associated_action_id in candidate.encounter.cancelled_action_list
+                                     or guest_plan.associated_action_id in candidate.encounter.finished_action_list)):
+                            guest_state["_movement_plan"] = None
+                            guest_state["_movement_outcome"] = (
+                                "attack_cancelled" if guest_plan.associated_action_id
+                                in candidate.encounter.cancelled_action_list else "attack_resolved")
+                            guest_plan = None
+                    if guest_plan is not None:
+                        guest = candidate.participants[1].native.being
+                        guest_destination = guest_plan.destination
+                        guest_tracking_lost = False
+                        guest_within_reach = False
+                        if guest_plan.target_id is not None:
+                            ledger = object.__getattribute__(guest, "__dict__").get(
+                                "_arena_perception_ledger")
+                            evidence = None if ledger is None else next(
+                                (row for row in ledger.current
+                                 if row.entity_id == guest_plan.target_id
+                                 and row.currently_observable and row.position is not None), None)
+                            if evidence is None:
+                                guest_tracking_lost = True
+                            else:
+                                guest_destination = evidence.position
+                                if guest_plan.associated_action_id is not None:
+                                    associated = _native_arena_action_by_id(candidate.universe,
+                                        candidate.encounter, guest_plan.associated_action_id)
+                                    reach = None if associated is None else getattr(associated, "reach", None)
+                                else:
+                                    from melee_combat import reference_arm_length_inches, INCHES_TO_METERS
+                                    reach = reference_arm_length_inches(
+                                        height_inches=guest.current.height,
+                                        length_inches=guest.current.length) * INCHES_TO_METERS
+                                guest_distance = math.dist(guest.get_position().as_tuple(),
+                                    guest_destination.as_tuple())
+                                guest_within_reach = (type(reach) in (int, float)
+                                    and math.isfinite(reach) and guest_distance <= reach)
+                                if (guest_plan.associated_action_id is not None
+                                        and type(reach) in (int, float)
+                                        and math.isfinite(reach) and guest_distance > reach
+                                        and guest_distance > 0):
+                                    from spatial.state import CartesianPosition
+                                    stop_distance = max(0.0, float(reach)
+                                        - max(1e-9, float(reach) * 1e-9))
+                                    fraction = (guest_distance - stop_distance) / guest_distance
+                                    origin = guest.get_position()
+                                    guest_destination = CartesianPosition(
+                                        origin.x + (guest_destination.x-origin.x)*fraction,
+                                        origin.y + (guest_destination.y-origin.y)*fraction,
+                                        origin.z + (guest_destination.z-origin.z)*fraction)
+                        if guest_tracking_lost:
+                            guest_state["_movement_outcome"] = "tracking_lost"
+                            guest_state["_movement_plan"] = replace(
+                                guest_plan, tracking_lost=True)
+                            guest_plan = None
+                        elif guest_within_reach:
+                            guest_state["_movement_outcome"] = "within_reach"
+                            if guest_plan.associated_action_id is None:
+                                guest_state["_movement_plan"] = None
+                            guest_plan = None
+                        if guest_plan is not None:
+                            movement_intents.append(MovementIntent(
+                                guest.id, guest_destination, guest_plan.rate,
+                                f"{guest_plan.decision_id}:boundary:{next_boundary}",
+                                next_boundary, facing_policy=guest_plan.facing_policy))
+                            movement_conditions[guest.id] = self._movement_conditions(
+                                candidate, guest.id)
+                            lan_guest_plan = (guest_plan, guest_destination)
                 if movement_intents:
                     step_result = candidate.encounter.step(1, movement_intents=tuple(movement_intents),
                                              movement_conditions=movement_conditions)
@@ -10171,6 +11422,26 @@ class GeneratedArenaSession:
                     step_result = candidate.encounter.step(1)
                 else:
                     step_result = candidate.encounter.step(1)
+                self._note_repeat_terminations()
+                if lan_guest_plan is not None:
+                    guest_plan, guest_destination = lan_guest_plan
+                    guest_state = self._lan_role_states["guest"]
+                    guest = candidate.participants[1].native.being
+                    if (guest_plan.associated_action_id is not None
+                            and (guest_plan.associated_action_id in candidate.encounter.cancelled_action_list
+                                 or guest_plan.associated_action_id in candidate.encounter.finished_action_list)):
+                        guest_state["_movement_plan"] = None
+                        guest_state["_movement_outcome"] = (
+                            "attack_cancelled" if guest_plan.associated_action_id
+                            in candidate.encounter.cancelled_action_list else "attack_resolved")
+                    elif guest_plan.target_id is None and guest.get_position() == guest_destination:
+                        guest_state["_movement_plan"] = None
+                        guest_state["_movement_outcome"] = "arrived"
+                    elif any(actor_id == guest.id and reason == "occupied_next_hex"
+                             for actor_id, reason in getattr(step_result, "movement_outcomes", ())):
+                        guest_state["_movement_outcome"] = "blocked_occupied_hex"
+                    else:
+                        guest_state["_movement_outcome"] = "progressed"
                 if any(aid in candidate.encounter.finished_action_list
                        for aid in deferred_delay_ids):
                     book = candidate.encounter._choice_book
@@ -10270,18 +11541,28 @@ class GeneratedArenaSession:
                 after_time = candidate.encounter.time
                 after_position = player.get_position()
                 rolled_back = (after_time == before_time and after_position == before_position)
+                committed = (after_time == before_time + 1
+                             and candidate.encounter.last_processed_boundary == before_time + 1)
                 movement_refusal = _safe_movement_refusal(exc)
                 diagnostic = _safe_native_progression_diagnostic(exc)
                 logging.getLogger(__name__).error(
-                    "Arena advancement rolled back at native time %s; diagnostic=%s",
+                    "Arena advancement %s at native time %s; diagnostic=%s",
+                    "committed before a post-commit failure" if committed else "rolled back",
                     before_time, diagnostic)
                 self._trace_advance_state(
                     candidate, trace_request_id, trace_client_sequence,
                     before_time, before_position, before_cell, accepted_plan,
-                    "rolled_back" if rolled_back else "failed_after_state_change",
+                    "committed_postprocessing_failed" if committed else
+                    ("rolled_back" if rolled_back else "failed_after_state_change"),
                     reason=(movement_refusal["category"] if movement_refusal
                             else (type(exc.__cause__).__name__
                                   if exc.__cause__ is not None else type(exc).__name__)))
+                if committed:
+                    self._note_repeat_terminations()
+                    raise ArenaBrowserRequestError(
+                        "Native one-second advancement committed before a later processing step failed. "
+                        f"The Encounter is at time {after_time}; refresh before submitting another choice. "
+                        f"Server diagnostic: {diagnostic}.") from exc
                 if movement_refusal is not None:
                     raise ArenaBrowserRequestError(
                         movement_refusal["message"],
@@ -10292,6 +11573,10 @@ class GeneratedArenaSession:
             self._trace_advance_state(candidate, trace_request_id, trace_client_sequence,
                                       before_time, before_position, before_cell, accepted_plan,
                                       "committed")
+            self._previous_self_positions = {
+                identity: (before_time, position)
+                for identity, position in before_participant_positions.items()
+            }
             return self._view_unlocked(history_cursor=history_cursor,
                 calculation_cursor=calculation_cursor,
                 feedback_cursor=feedback_cursor)

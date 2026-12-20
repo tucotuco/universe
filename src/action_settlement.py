@@ -14,7 +14,7 @@ from action_evaluation import (EvaluationSnapshot, EvaluationResult, ActionView,
     EntityView, ActionProposal, DamageEffect, FatalEffect, ProtectionEffect, DropObjectEffect, DisarmTakeEffect, DisarmLandingPendingEffect, GrappleStateEffect, PositionEffect, InSituPositionEffect,
     PracticeEffect, AwarenessEffect, DefenseEffect, DelayDefenseEffect, EffectIdentity, IdentifiedEffect,
     RandomDraw, ProjectileReleaseEffect, PickupEffect, ReadyWeaponEffect, ShieldEquipmentEffect, ReadyPreparationEffect, ReadyConsumptionEffect, ObjectGripEffect, StunEffect, SubdualEffect, PullMotionEffect, BullRushMotionEffect, BullRushTerminationEffect, UnsupportedEvaluation,
-    EvaluationIntegrityError, freeze, position, pickup_eligibility)
+    EvaluationIntegrityError, defense_practice_skill, freeze, position, pickup_eligibility)
 
 
 class SettlementIntegrityError(EvaluationIntegrityError):
@@ -413,8 +413,16 @@ def _copy_proposal(proposal, actions, entities):
     action = actions[proposal.action_id]
     _require(proposal.actor_id == action.actor_id, 'proposal actor does not match declaration')
     _require(type(proposal.outcome) is str, 'opaque outcome')
-    allowed = {'interrupted'} if action.lifecycle == 'cancelled' else _OUTCOMES[action.family]
-    if action.family == 'melee' and action.lifecycle != 'cancelled':
+    if action.lifecycle == 'cancelled':
+        targets = () if action.target_id is None else (action.target_id,)
+        _require(proposal.outcome == 'interrupted' and _tuple(proposal.target_ids) == targets
+                 and all(target in entities for target in targets)
+                 and not _tuple(proposal.effects) and not _tuple(proposal.defenses)
+                 and not _tuple(proposal.metadata),
+                 'interrupted Action must carry only its declared target and no resolution effects')
+        return ActionProposal(action.id, action.actor_id, targets, 'interrupted')
+    allowed = _OUTCOMES[action.family]
+    if action.family == 'melee':
         allowed = (allowed & ({'stunned','stunned_critical','stun_failed','normal','critical','fatal','miss','hit self','spectacular miss','drop weapon',
                               'unable_to_act','target_down','weapon_unavailable','unplaced','out_of_reach','not_facing','blocked','uncertain_path','parried','dodged'}
                    if action.data.get('event_type') == 'stun' else
@@ -560,8 +568,6 @@ def _copy_proposal(proposal, actions, entities):
     defenses = tuple(_effect(d) for d in _tuple(proposal.defenses))
     _require(all(type(d) is DefenseEffect for d in defenses), 'non-defense dependency')
     _require(not any(type(e) is DefenseEffect for e in effects), 'defenses must use dependency channel')
-    if action.lifecycle == 'cancelled':
-        _require(not effects and not defenses, 'interrupted Action may not propose active effects')
     expected_targets = set(() if action.target_id is None else (action.target_id,))
     if action.family in ('combat', 'melee', 'object_strike', 'disarm', 'drop', 'grappling', 'throw', 'experimental_archery', 'shoot'):
         expected_targets.update(e.target_id for e in effects)
@@ -1553,10 +1559,7 @@ def _validate_effect(effect, proposal, action, actions, entities, participants, 
             _require(proposal.outcome in ('success', 'failure'), 'ineligible observation practice')
         elif action.family == 'defense':
             _require(action.data['kind'] in ('parry', 'dodge') and proposal.outcome in ('deflected', 'evaded', 'failed'), 'ineligible defense practice')
-            skill = ('unarmed combat' if action.data['kind'] == 'parry'
-                and action.instrument_id is None else
-                entities[action.instrument_id].data['original_type']
-                    if action.data['kind'] == 'parry' else 'tumble')
+            skill = defense_practice_skill(action, entities)
             _require(effect.skill == skill, 'invalid defense practice skill')
         else:
             _require(proposal.outcome in _ATTACK_OUTCOMES | {'parried', 'dodged'}, 'inapplicable strike practice')
@@ -1649,8 +1652,7 @@ def _validate_complete_outcome(proposal, action, entities, snapshot):
         elif (action.family == 'defense' and action.data.get('target_action_id') is not None
               and action.data['kind'] in ('parry', 'dodge')
               and proposal.defenses[0].eligible):
-            skill = entities[action.instrument_id].data['original_type'] if action.data['kind'] == 'parry' else 'tumble'
-            expected_practice = (skill, 10)
+            expected_practice = (defense_practice_skill(action, entities), 10)
         elif action.family == 'observe_group' and proposal.outcome in ('success', 'failure'):
             expected_practice = ('spot', action.data['experience_policy'][proposal.outcome])
         elif action.family == 'run' and proposal.outcome in ('success', 'partial'):

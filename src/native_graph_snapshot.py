@@ -155,11 +155,43 @@ _LEGACY_NATIVE_GRAPH_V2_ARENA_CATALOG_COMPATIBILITY = (
     ('python-native-rng', 'MT19937-state-v3'),
     ('restore-adapters', 'not-implemented'),
 )
+# Exact native graph /2 fingerprint used by LAN Preview 1 saves. Commit
+# 2170539 changed only the Being-skill presentation projection after the LAN
+# checkpoint; the rule-kernel fingerprint and native graph adapters did not
+# change. Migrate this reviewed envelope while retaining exact checks for all
+# other compatibility fields and rejecting unrecognized source fingerprints.
+_LEGACY_NATIVE_GRAPH_V2_SKILL_PROJECTION_COMPATIBILITY = (
+    'compatibility-draft', 'universe.checkpoint-inventory-draft/1',
+    ('implementation-source', '4bc1aa0d2f4790132c046e2b1fc84bb85f58b74dc56ba24146e7f3f8563c224d'),
+    ('rule-kernel-source', 'fb8ef7c622680ddde3c4ef8ae250cc41babca291630b4f6b8e4ed723abc1aaf4'),
+    ('authoritative-decisions', '65539e8eef0e4a56601f0811ca2c1d262c696fbc7372d17335510f73e749ee44'),
+    ('python-runtime', 'cpython', (3, 14, 3, 'final', 0)),
+    ('numeric', 'IEEE754-binary64-hex'),
+    ('python-native-rng', 'MT19937-state-v3'),
+    ('restore-adapters', 'not-implemented'),
+)
+# Exact native graph /2 fingerprint in the immutable arena-preview-1 archive.
+# It is independently derived from the published tag and has the same
+# authoritative decisions, rule-kernel source, runtime, RNG and adapter
+# metadata as the current reader. Keep it enumerated so unknown source hashes
+# continue to fail closed.
+_LEGACY_NATIVE_GRAPH_V2_PREVIEW_RELEASE_COMPATIBILITY = (
+    'compatibility-draft', 'universe.checkpoint-inventory-draft/1',
+    ('implementation-source', 'ef3366aff3087779f083e3c0d0379582e40c54611ea0b1e598c925288b4fff2e'),
+    ('rule-kernel-source', 'fb8ef7c622680ddde3c4ef8ae250cc41babca291630b4f6b8e4ed723abc1aaf4'),
+    ('authoritative-decisions', '65539e8eef0e4a56601f0811ca2c1d262c696fbc7372d17335510f73e749ee44'),
+    ('python-runtime', 'cpython', (3, 14, 3, 'final', 0)),
+    ('numeric', 'IEEE754-binary64-hex'),
+    ('python-native-rng', 'MT19937-state-v3'),
+    ('restore-adapters', 'not-implemented'),
+)
 _LEGACY_NATIVE_GRAPH_V2_COMPATIBILITIES = (
     _LEGACY_NATIVE_GRAPH_V2_TARGET_COMPATIBILITY,
     _LEGACY_NATIVE_GRAPH_V2_ENTITY_COMPATIBILITY,
     _LEGACY_NATIVE_GRAPH_V2_RECEIPT_FACTS_COMPATIBILITY,
     _LEGACY_NATIVE_GRAPH_V2_ARENA_CATALOG_COMPATIBILITY,
+    _LEGACY_NATIVE_GRAPH_V2_SKILL_PROJECTION_COMPATIBILITY,
+    _LEGACY_NATIVE_GRAPH_V2_PREVIEW_RELEASE_COMPATIBILITY,
 )
 _LEGACY_NATIVE_GRAPH_V1_COMPATIBILITIES = (
     _LEGACY_NATIVE_GRAPH_V1_COMPATIBILITY,
@@ -361,7 +393,8 @@ def capture(world, encounter, rng_owner):
                'native_signature_rebuild_required', 'receipt_rebinding_required'}
     _need(all(row.code in allowed for row in candidate.diagnostics),
           'native Arena state contains a value outside the supported save contract: '
-          + ', '.join(sorted({row.code for row in candidate.diagnostics if row.code not in allowed})))
+          + '; '.join(f'{row.code} owner={row.owner!r} field={row.field!r}: {row.reason}'
+                      for row in candidate.diagnostics if row.code not in allowed))
     _need(candidate.envelope[0] == _compatibility(), 'native compatibility changed during capture')
     _validate_arena_field_schema(candidate.envelope)
     return candidate.envelope
@@ -620,7 +653,14 @@ def _validate_inventory(envelope, *, allow_legacy_paths=False,
           'native inventory envelope is malformed')
     compatibility, body = envelope
     from checkpoint_inventory import _compatibility
-    expected_compatibility = _compatibility() if expected_compatibility is None else expected_compatibility
+    if expected_compatibility is None:
+        expected_compatibility = _compatibility()
+        if compatibility in _LEGACY_NATIVE_GRAPH_V2_COMPATIBILITIES:
+            # These tuples are complete, reviewed producer fingerprints. The
+            # exact saved tuple still binds every compatibility component;
+            # The downstream schema-specific field validator still checks
+            # the exact inventory shape and adapter versions.
+            expected_compatibility = compatibility
     if compatibility != expected_compatibility:
         saved = {row[0]: row[1:] for row in compatibility
                  if type(row) is tuple and row}
@@ -1171,7 +1211,16 @@ def restore(envelope, *, native=False, companion_rng_owners=None,
     # the complete native inspection gate before exposing the graph.
     from atomic_publication import (_register_arena_restored_receipts,
                                     _register_arena_restored_disarm_landings)
+    from native_live_history import immutable_history_value
+    sealed_receipt_values = {}
     for saved_encounter in encounters:
+        for receipt in saved_encounter.__dict__.get('_atomic_interval_history', ()):
+            # Older published graph writers materialized frozen receipt
+            # dataclasses around mutable nested JSON dictionaries. Seal each
+            # detached inspection record before issuing its process-local
+            # receipt fingerprint and before binding append-only storage.
+            immutable_history_value(receipt.inspection, _freeze_record_tree=True,
+                                    _memo=sealed_receipt_values)
         _register_arena_restored_receipts(saved_encounter, _ARENA_RESTORE_AUTHORITY)
         _register_arena_restored_disarm_landings(saved_encounter, _ARENA_RESTORE_AUTHORITY)
     pristine = (not encounter.initiated and encounter.time == encounter.start_time

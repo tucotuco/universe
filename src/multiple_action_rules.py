@@ -20,6 +20,11 @@ _PENALTY_MULTISETS = {
 }
 
 
+def priority_allocations():
+    """Publish the adopted distributions for the Action Program editor."""
+    return {count: rows for count, rows in _PENALTY_MULTISETS.items()}
+
+
 def validate_priority_penalties(penalties):
     """Validate one simultaneous action set's assigned penalty magnitudes.
 

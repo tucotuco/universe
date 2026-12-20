@@ -282,6 +282,9 @@ def detached(value):
         _ALLOWED = frozenset(allowed)
     if value is None or type(value) in (str, int, float, bool):
         return freeze(value)
+    from native_live_history import AppendOnlyHistory, HistoryPrefixView
+    if type(value) in (AppendOnlyHistory,HistoryPrefixView):
+        return tuple(detached(v) for v in value)
     if type(value) in (tuple, list):
         return tuple(detached(v) for v in value)
     if type(value) in (frozenset, set):
@@ -358,6 +361,11 @@ def prepare_record(encounter, candidate, anchors, events):
         supported.effects, supported.objective.subjects, supported.objective_use,
         supported.recipients, candidate.start_fences, snap.participant_ids,
         candidate.proposed_authoritative_changes['queues'], projectile_states))
+    # Seal the complete detached boundary record before it is authenticated
+    # and published. Observer and objective projections can contain nested
+    # dictionaries even when their outer dataclasses are frozen.
+    from native_live_history import immutable_history_value
+    immutable_history_value(record, _freeze_record_tree=True)
     # A committed receipt is unique per boundary, but many of its immutable
     # projections can be exactly unchanged. Share those values with the prior
     # receipt instead of retaining another copy of the same historical fact.
@@ -585,7 +593,19 @@ def _validate_live_latest(encounter, targets, meta, objectives, recipients, acti
                 ledger = object.__getattribute__(observer, '__dict__').get(
                     '_arena_perception_ledger')
                 history = getattr(ledger, '_history', ())
-                evidenced_this_boundary = {row.entity_id for row in history
+                from native_live_history import AppendOnlyHistory
+                if type(history) is AppendOnlyHistory:
+                    boundary_rows = history.tail_values_at_boundary(meta.end)
+                elif type(history) is list:
+                    boundary_rows = []
+                    if history and history[-1].boundary == meta.end:
+                        for row in reversed(history):
+                            if row.boundary != meta.end:
+                                break
+                            boundary_rows.append(row)
+                else:
+                    boundary_rows = ()
+                evidenced_this_boundary = {row.entity_id for row in boundary_rows
                     if getattr(row, 'observer_id', None) == key
                     and getattr(row, 'category', None) == 'being'
                     and getattr(row, 'boundary', None) == meta.end
@@ -720,7 +740,7 @@ def inspect_encounter(encounter, boundary=None, *, receipt=None):
         _require(encounter.universe is world, 'Encounter world changed')
         from object import ObjectRegistry
         registry=native_data(wd['object_registry'],(ObjectRegistry,))
-        _require(type(registry['object_instances']) is dict and type(wd['event_history']) is dict,
+        _require(type(registry['object_instances']) is dict and type(wd['event_history']) in (dict,MappingProxyType),
                  'unreviewed registry storage')
         _require(all(type(key) is str for key in registry['object_instances'])
             and all(type(key) is str for key in wd['event_history']), 'unreviewed registry keys')
@@ -731,7 +751,7 @@ def inspect_encounter(encounter, boundary=None, *, receipt=None):
         from action_choice import ChoiceBook
         from transactional_progression import validate_action_contract
         book=native_data(encounter._choice_book,(ChoiceBook,))
-        _require(type(book['_choices']) is dict, 'unreviewed choice storage')
+        _require(type(book['_choices']) in (dict,MappingProxyType), 'unreviewed choice storage')
         for choice in book['_choices'].values():
             from action_choice import _Accepted
             _require(type(choice) is _Accepted, 'unreviewed accepted choice')
@@ -742,14 +762,15 @@ def inspect_encounter(encounter, boundary=None, *, receipt=None):
                 validate_action_contract(encounter, member.action)
         for field in ('pending_action_list','finished_action_list','cancelled_action_list'):
             rows=encounter.__dict__[field]
-            _require(type(rows) is list and all(type(aid) is str for aid in rows), 'unreviewed Action queue')
+            from native_live_history import AppendOnlyHistory
+            _require(type(rows) in (list,AppendOnlyHistory) and all(type(aid) is str for aid in rows), 'unreviewed Action queue')
             for aid in rows:
                 validate_action_contract(encounter,wd['event_history'].get(aid))
         for field in ('time','_coordinator_time','last_processed_boundary','start_time'):
             freeze(encounter.__dict__[field])
         encounter._pending_schedule()
         history = encounter.__dict__.get('_atomic_interval_history')
-        _require(type(history) is list and bool(history), 'no committed transactional boundary')
+        _require(type(history) in (list,AppendOnlyHistory) and bool(history), 'no committed transactional boundary')
         # Authenticate and detach before reading any user-corruptible nested
         # fields or comparing identities. No opaque equality/repr hooks run.
         copies=[]
@@ -866,7 +887,8 @@ def inspect_encounter(encounter, boundary=None, *, receipt=None):
             obj = objects.get(key)
             native_data(obj, _OBJECTS)
             storage = obj.__dict__.get('_atomic_target_history')
-            _require(type(storage) is list, 'Target history is not a native list')
+            from native_live_history import AppendOnlyHistory
+            _require(type(storage) in (list,AppendOnlyHistory), 'Target history is not a native native history sequence')
             records = {}
             for row in storage:
                 _require(type(row) is publication.TargetIntervalRecord,
@@ -987,7 +1009,9 @@ def inspect_encounter(encounter, boundary=None, *, receipt=None):
                     and spatial_identity_ok, 'Target identity changed')
                 storage = target_storage.get(key)
                 owned = target_records.get(key, {}).get(record.boundary)
-                _require(type(storage) is list and id(storage) == anchor[3],
+                _require(type(storage) in (list,AppendOnlyHistory)
+                         and (type(storage) is AppendOnlyHistory
+                              or id(storage) == anchor[3]),
                          'Target history identity changed')
                 _require(owned is not None and id(owned) == anchor[4]
                     and fingerprint(owned) == anchor[5],
@@ -1089,7 +1113,8 @@ def inspect_committed_boundary_actions(encounter, boundary=None):
         _require(encounter.universe is world and wd['event_history'].get(encounter.id) is encounter,
                  'Encounter ownership identity changed')
         history = ed.get('_atomic_interval_history')
-        _require(type(history) is list and bool(history), 'no committed transactional boundary')
+        from native_live_history import AppendOnlyHistory
+        _require(type(history) in (list,AppendOnlyHistory) and bool(history), 'no committed transactional boundary')
         boundary = history[-1].boundary if boundary is None else boundary
         _require(type(boundary) is int and boundary == history[-1].boundary
                  and boundary == encounter.last_processed_boundary == encounter.time,
